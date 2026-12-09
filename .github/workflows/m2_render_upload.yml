@@ -2,6 +2,14 @@ name: M2 - Render Video & Scheduled YouTube Upload
 
 on:
   workflow_dispatch:
+    inputs:
+      voice_provider:
+        description: 'Voice provider preference'
+        type: choice
+        options:
+          - auto
+          - edge-tts
+        default: auto
   schedule:
     - cron: "0 4 */2 * *" # 09:30 AM IST every 2 days (after M1 buffer runs)
 
@@ -45,6 +53,6 @@ jobs:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           HF_HUB_DISABLE_XET: '1'
           HF_HUB_DOWNLOAD_TIMEOUT: '120'
+          FOLIOCASE_TTS_PROVIDER: ${{ inputs.voice_provider || 'auto' }}
           FOLIOCASE_INDIC_TIMEOUT_SECONDS: ${{ vars.FOLIOCASE_INDIC_TIMEOUT_SECONDS || '1500' }}
-          SARVAM_API_KEY: ${{ secrets.SARVAM_API_KEY }}
         run: python src/m2_render_upload.py

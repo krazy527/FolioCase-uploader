@@ -1,5 +1,4 @@
 import asyncio
-import base64
 import json
 import math
 import os
@@ -8,8 +7,6 @@ import re
 import subprocess
 import sys
 import tempfile
-import textwrap
-import urllib.request
 import wave
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
@@ -29,7 +26,15 @@ from drive_utils import (
     upsert_json,
 )
 
-from m1_write_buffer import DEFAULT_SHORT_CTA, archive_records, episode_matches, list_episode_folders, normalize_title
+from m1_write_buffer import (
+    DEFAULT_SHORT_CTA,
+    DEVANAGARI_LETTER,
+    archive_records,
+    episode_matches,
+    list_episode_folders,
+    normalize_thumbnail_hook,
+    normalize_title,
+)
 
 
 FONT_BOLD_PATH = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
@@ -120,7 +125,7 @@ def load_indic_model(description):
     cpu_count = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 1
     torch.set_num_threads(min(4, cpu_count))
     model = ParlerTTSForConditionalGeneration.from_pretrained(
-        INDIC_MODEL, attn_implementation="sdpa", low_cpu_mem_usage=True, use_safetensors=True,
+        INDIC_MODEL, attn_implementation="eager", low_cpu_mem_usage=True, use_safetensors=True,
     ).eval()
     tokenizer = AutoTokenizer.from_pretrained(INDIC_MODEL)
     description_tokenizer = AutoTokenizer.from_pretrained(model.config.text_encoder._name_or_path)
@@ -143,24 +148,6 @@ def synthesize_indic(text, path, description):
     soundfile.write(path, audio.float().cpu().numpy().reshape(-1), model.config.sampling_rate)
 
 
-def synthesize_sarvam(text, path, voice_cfg):
-    request = urllib.request.Request(
-        "https://api.sarvam.ai/text-to-speech",
-        data=json.dumps({
-            "text": text,
-            "language_code": "hi-IN",
-            "model": "bulbul:v3",
-            "speaker": voice_cfg.get("sarvam_speaker", "anand"),
-            "output_audio_codec": "wav",
-        }).encode(),
-        headers={"Content-Type": "application/json", "api-subscription-key": os.environ["SARVAM_API_KEY"]},
-        method="POST",
-    )
-    with urllib.request.urlopen(request, timeout=25) as response:
-        audio = json.load(response)["audios"][0]
-    Path(path).write_bytes(base64.b64decode(audio, validate=True))
-
-
 async def synthesize_text(text, audio_path, voice_cfg, provider="indic"):
     chunks = speech_chunks(text)
     with tempfile.TemporaryDirectory(prefix="speech_", dir=Path(audio_path).parent) as scratch:
@@ -176,8 +163,6 @@ async def synthesize_text(text, audio_path, voice_cfg, provider="indic"):
                 if provider == "indic":
                     raw = raw.with_suffix(".wav")
                     synthesize_indic(sentence, raw, voice_cfg.get("indic_description") or NARRATOR)
-                elif provider == "sarvam":
-                    await asyncio.to_thread(synthesize_sarvam, sentence, raw, voice_cfg)
                 elif provider == "edge":
                     communicator = edge_tts.Communicate(
                         sentence,
@@ -245,23 +230,25 @@ def narration_pace(durations, word_count, intro_duration=INTRO_DURATION):
 def synthesize_episode(scenes, short_cta, voice_cfg, work_dir, word_count=0, intro_duration=INTRO_DURATION):
     # Keep the same narrator for all scenes and the Short. Retry the entire episode on provider failure.
     narrations = [scene["narration"] for scene in scenes] + [short_cta]
-    request_path = os.path.join(work_dir, "indic_request.json")
-    Path(request_path).write_text(json.dumps({"texts": narrations, "voice": voice_cfg}, ensure_ascii=False), encoding="utf-8")
-    timeout = int(os.environ.get("FOLIOCASE_INDIC_TIMEOUT_SECONDS", "1200"))
-    try:
-        subprocess.run(
-            [sys.executable, __file__, "--indic-worker", request_path], timeout=timeout, check=True,
-        )
-        paths = [os.path.join(work_dir, f"voice_{index:03d}.wav") for index in range(1, len(narrations) + 1)]
-        narration_pace([media_duration(path) for path in paths[:-1]], word_count, intro_duration)
-        return paths[:-1], paths[-1]
-    except (subprocess.SubprocessError, OSError, ValueError) as error:
-        log_provider_failure("Indic Parler", error)
+    edge_first = os.environ.get("FOLIOCASE_TTS_PROVIDER") == "edge-tts"
+    token_available = bool(os.environ.get("HF_TOKEN", "").strip())
+    if edge_first:
+        print("Edge TTS selected for this run.")
+    elif os.environ.get("GITHUB_ACTIONS") == "true" and not token_available:
+        print("HF_TOKEN is missing. Starting with the available TTS fallbacks.")
+    else:
+        request_path = os.path.join(work_dir, "indic_request.json")
+        Path(request_path).write_text(json.dumps({"texts": narrations, "voice": voice_cfg}, ensure_ascii=False), encoding="utf-8")
+        timeout = int(os.environ.get("FOLIOCASE_INDIC_TIMEOUT_SECONDS", "1200"))
+        try:
+            subprocess.run([sys.executable, __file__, "--indic-worker", request_path], timeout=timeout, check=True)
+            paths = [os.path.join(work_dir, f"voice_{index:03d}.wav") for index in range(1, len(narrations) + 1)]
+            narration_pace([media_duration(path) for path in paths[:-1]], word_count, intro_duration)
+            return paths[:-1], paths[-1]
+        except (subprocess.SubprocessError, OSError, ValueError) as error:
+            log_provider_failure("Indic Parler", error)
 
-    providers = ["edge", "gtts"]
-    if os.environ.get("SARVAM_API_KEY"):
-        providers.insert(0, "sarvam")
-    for provider in providers:
+    for provider in ("edge", "gtts"):
         try:
             paths = asyncio.run(synthesize_batch(narrations, voice_cfg, work_dir, provider))
             narration_pace([media_duration(path) for path in paths[:-1]], word_count, intro_duration)
@@ -525,8 +512,9 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
 def build_vertical_short(episode, files_map, drive, audio_paths, cta_path, work_dir, bgm_path=None):
     """Builds a <=58s 720x1280 vertical Short with burned-in captions from the episode hook."""
-    scenes = episode["script"]["scenes"]
-    short_cta = episode["script"].get("short_cta") or DEFAULT_SHORT_CTA
+    script = episode["script"]
+    scenes = script["scenes"]
+    short_cta = script.get("short_cta") or DEFAULT_SHORT_CTA
     dur_1 = media_duration(audio_paths[0])
     dur_cta = media_duration(cta_path)
 
@@ -555,14 +543,16 @@ def build_vertical_short(episode, files_map, drive, audio_paths, cta_path, work_
 
     # Download or prepare 3 vertical 720x1280 images
     vertical_imgs = []
-    for idx in range(1, 4):
-        v_name = f"short_{idx:03d}.jpg"
+    short_image_files = script.get("short_image_files") or [f"short_{idx:03d}.jpg" for idx in range(1, 4)]
+    for idx, v_name in enumerate(short_image_files, start=1):
         v_path = os.path.join(work_dir, v_name)
         if v_name in files_map:
             download_file(drive, files_map[v_name], v_path)
         else:
             # Backward compatibility if buffer predates vertical images
-            fallback_src = os.path.join(work_dir, f"scene_{min(idx, len(scenes)):03d}.jpg")
+            scene_number = min(idx, len(scenes))
+            scene_name = scenes[scene_number - 1].get("image_file", f"scene_{scene_number:03d}.jpg")
+            fallback_src = os.path.join(work_dir, scene_name)
             with Image.open(fallback_src) as image:
                 ImageOps.fit(image.convert("RGB"), (720, 1280)).save(v_path, format="JPEG", quality=90)
         vertical_imgs.append(v_path)
@@ -611,39 +601,65 @@ def build_vertical_short(episode, files_map, drive, audio_paths, cta_path, work_
     return final_short_mp4
 
 
+def fit_thumbnail_text(draw, text, width, max_lines, max_size, min_size):
+    font_paths = [FONT_BOLD_PATH]
+    if DEVANAGARI_LETTER.search(text):
+        font_paths.insert(0, "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf")
+    font_path = next((path for path in font_paths if os.path.isfile(path)), None)
+    words = text.split()
+
+    for size in range(max_size, min_size - 1, -2):
+        font = ImageFont.truetype(font_path, size) if font_path else ImageFont.load_default(size=size)
+        lines = [""]
+        for word in words:
+            candidate = f"{lines[-1]} {word}".strip()
+            if lines[-1] and draw.textlength(candidate, font=font) > width:
+                lines.append(word)
+            else:
+                lines[-1] = candidate
+        if len(lines) <= max_lines and all(draw.textlength(line, font=font) <= width for line in lines):
+            return "\n".join(lines), font
+
+    trimmed = lines[:max_lines]
+    for index, line in enumerate(trimmed):
+        if draw.textlength(line, font=font) > width or (index == max_lines - 1 and len(lines) > max_lines):
+            while line and draw.textlength(line + "…", font=font) > width:
+                line = line[:-1].rstrip()
+            trimmed[index] = line + "…"
+    return "\n".join(trimmed), font
+
+
 def build_noir_thumbnail(base_path, out_path, book_title, category, thumbnail_hook=None):
-    img = Image.open(base_path).convert("RGBA").resize((1280, 720), Image.Resampling.LANCZOS)
+    with Image.open(base_path) as source:
+        img = ImageOps.fit(source.convert("RGB"), (1280, 720), Image.Resampling.LANCZOS)
 
-    overlay = Image.new("RGBA", (1280, 720), (0, 0, 0, 0))
-    odraw = ImageDraw.Draw(overlay)
-    for y in range(280, 720):
-        alpha = int(((y - 280) / 440) * 235)
-        odraw.line([(0, y), (1280, y)], fill=(18, 18, 18, alpha))
-    img = Image.alpha_composite(img, overlay)
-
+    # Darken the headline area and fade into the focal subject on the right.
+    shade = Image.new("L", (img.width, 1))
+    shade.putdata([round(228 * (1 - min(1, max(0, (x - 330) / 550))) ** 1.5) for x in range(img.width)])
+    img = Image.composite(Image.new("RGB", img.size, (8, 9, 14)), img, shade.resize(img.size))
     draw = ImageDraw.Draw(img)
-    try:
-        title_font = ImageFont.truetype(FONT_BOLD_PATH, 62)
-        badge_font = ImageFont.truetype(FONT_BOLD_PATH, 26)
-    except OSError:
-        title_font = ImageFont.load_default()
-        badge_font = ImageFont.load_default()
 
-    draw.rectangle([64, 415, 76, 650], fill=(239, 68, 68, 255))
-    badge = (thumbnail_hook or f"FOLIOCASE | {category[:18]}").upper()
-    badge = badge[:55]
-    badge_width = round(draw.textlength(badge, font=badge_font)) + 32
-    draw.rectangle([96, 415, 96 + badge_width, 455], fill=(159, 26, 47, 255))
-    draw.text((112, 422), badge, font=badge_font, fill=(250, 245, 239, 255))
+    cream = "#faf5ef"
+    crimson = "#a31d37"
+    label = "FOLIOCASE" if thumbnail_hook or not category else f"FOLIOCASE  /  {category.upper()}"
+    label, label_font = fit_thumbnail_text(draw, label, 475, max_lines=1, max_size=28, min_size=20)
+    draw.rectangle((80, 150, 117, 155), fill="#ec4c58")
+    draw.text((132, 154), label, font=label_font, fill=cream, anchor="lm")
 
-    wrapped = textwrap.fill(book_title.upper(), width=24)
-    lines = wrapped.split("\n")[:2]
-    y_cursor = 475
-    for line in lines:
-        draw.text((96, y_cursor), line, font=title_font, fill=(250, 245, 239, 255))
-        y_cursor += 74
+    hook = normalize_thumbnail_hook(thumbnail_hook)
+    hook, hook_font = fit_thumbnail_text(draw, hook, 490, max_lines=2, max_size=86, min_size=48)
+    left, top, right, bottom = draw.multiline_textbbox((0, 0), hook, font=hook_font, spacing=3)
+    x, y = 80, 219
+    padding_x, padding_y = 25, 20
+    badge_width = right - left + 2 * padding_x
+    badge_height = bottom - top + 2 * padding_y
+    draw.rounded_rectangle((x, y, x + badge_width, y + badge_height), radius=10, fill=crimson)
+    draw.multiline_text((x + padding_x - left, y + padding_y - top), hook, font=hook_font, fill=cream, spacing=3)
 
-    img.convert("RGB").save(out_path, format="JPEG", quality=92)
+    title, title_font = fit_thumbnail_text(draw, book_title, 470, max_lines=3, max_size=48, min_size=26)
+    _, title_top, _, _ = draw.multiline_textbbox((0, 0), title, font=title_font, spacing=6)
+    draw.multiline_text((x, y + badge_height + 32 - title_top), title, font=title_font, fill=cream, spacing=6)
+    img.save(out_path, format="JPEG", quality=91, optimize=True)
 
 
 def get_or_create_playlist(youtube, title):
@@ -675,6 +691,9 @@ def select_buffered_episode(drive, buffer_id, archive_id, books_data, history_da
             episode = read_json(drive, "episode.json", folder["id"])
         except FileNotFoundError:
             print(f"Skipping incomplete buffer {folder['name']}.")
+            continue
+        if episode.get("status") == "awaiting_visuals":
+            print(f"Skipping {folder['name']} while its visuals are pending.")
             continue
         title = episode["book_title"]
         book_id = episode["book_id"]
@@ -889,8 +908,9 @@ def main():
         youtube = get_youtube_service()
         if not video_id:
             final_mp4, srt_path, chapter_lines = render_long_video(episode, audio_paths, work_dir, intro_path, bgm_path)
-            thumbnail_base = os.path.join(work_dir, "thumbnail_base.jpg")
-            download_file(drive, files_map["thumbnail_base.jpg"], thumbnail_base)
+            thumbnail_name = script.get("thumbnail_image_file") or "thumbnail_base.jpg"
+            thumbnail_base = os.path.join(work_dir, thumbnail_name)
+            download_file(drive, files_map[thumbnail_name], thumbnail_base)
             thumbnail = os.path.join(work_dir, "thumbnail.jpg")
             build_noir_thumbnail(thumbnail_base, thumbnail, episode["book_title"], episode["category"],
                                  script.get("thumbnail_hook"))

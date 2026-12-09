@@ -1,3 +1,4 @@
+import argparse
 import hashlib
 import io
 import json
@@ -10,10 +11,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from googleapiclient.errors import HttpError
-from PIL import Image, ImageDraw, ImageFilter, ImageOps
+from PIL import Image, ImageOps
 
-from drive_utils import get_drive_service, get_or_create_folder, read_json, upsert_bytes, upsert_json
+from drive_utils import get_drive_service, get_or_create_folder, list_files_in_folder, read_json, upsert_bytes, upsert_json
 
 
 GEMINI_MODELS = ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite")
@@ -24,6 +24,7 @@ DEVANAGARI_LETTER = re.compile(r"[\u0904-\u0939]")
 SCRIPT_WORD_RANGE = (1800, 2200)
 EPISODE_PATTERN = re.compile(r"ep_(.+)_p([1-9]\d*)")
 CHARACTER_IDS = ("char_1", "char_2", "char_3")
+FLUX_MODEL = "black-forest-labs/flux.1-schnell"
 ASSET_STYLE = "noir graphic novel, charcoal shadows, crimson accents, no text or watermarks"
 DEFAULT_THUMBNAIL_HOOK = "THE HIDDEN LESSON"
 DEFAULT_SHORT_CTA = "पूरी कहानी और असली twist के लिए, title के ऊपर related video link पर tap करें।"
@@ -276,12 +277,15 @@ that works on its own as a Short. Scene 2 escalates the mystery and introduces t
 It should work immediately after the hook in the Short and after a title bumper in the long video. {disclaimer}
 Return these top-level keys:
 youtube_title (under 68 chars), short_title (under 65 chars), youtube_description, tags,
-thumbnail_prompt (strong metaphor), thumbnail_hook (3–4 uppercase English words, e.g. "TIME RUNS OUT"),
+thumbnail_prompt (one striking subject or concrete visual metaphor that captures this episode's central dilemma),
+thumbnail_character_id (a recurring character ID when that character is the focal subject, otherwise null),
+thumbnail_hook (3–4 uppercase English words, e.g. "TIME RUNS OUT". Make it specific to the central dilemma),
 short_cta (12–18 words directing viewers to the related video link above the title.
 Use Devanagari for Hindi words, as in "{DEFAULT_SHORT_CTA}"),
 short_visuals (three objects with visual_prompt and character_ids, composed vertically),
 characters (0–3 objects with id and appearance; use char_1, char_2 and char_3 in that order,
-only for figures that recur. Include body type, face, hair and wardrobe in appearance),
+only for figures that recur. Write a stable English appearance description including approximate age,
+build, skin tone, face shape, hair, clothing and a distinguishing detail),
 scenes (array).
 """, validate_first)
     repair_narration_language(first["scenes"], book["title"])
@@ -340,200 +344,154 @@ def jpeg_bytes(image):
     return out.getvalue()
 
 
-def make_noir_art(prompt, seed, width, height, portraits=(), portrait=False):
-    # Compose an illustrated noir frame at a fixed working scale, then resize.
-    rng = random.Random(f"{seed}:{prompt}")
-    w, h = round(480 * width / max(width, height)), round(480 * height / max(width, height))
-    image = Image.new("RGB", (w, h), (12, 12, 17))
-    glow = Image.new("RGB", (w, h))
-    glow_draw = ImageDraw.Draw(glow)
-    x = rng.uniform(.27, .73) * w
-    y = rng.uniform(.25, .52) * h
-    r = max(w, h) * .37
-    glow_draw.ellipse((x-r, y-r, x+r, y+r), fill=(96, 35, 43))
-    image = Image.blend(image, glow.filter(ImageFilter.GaussianBlur(r / 2)), .8)
-    draw = ImageDraw.Draw(image)
-    draw.polygon([(0, h), (x-w*.08, y), (x+w*.08, y), (w, h)], fill=(31, 27, 33))
-    for i in range(12):
-        left = i * w / 12
-        top = y + rng.uniform(-.05, .45) * h
-        if top < h*.84:
-            draw.rectangle((left, top, left + w / 16, h*.84), fill=(16, 16, 23))
-    draw.line([(0, h*.98), (x, y), (w, h*.98)], fill=(106, 42, 52), width=2)
-    for i in range(1, 8):
-        line_y = y + (h-y) * (i / 8)**2
-        draw.line([(0, line_y), (w, line_y)], fill=(51, 33, 43), width=1)
-
-    if portrait:
-        head_w = w * rng.uniform(.21, .28)
-        face = (114 + rng.randrange(35), 79 + rng.randrange(22), 72 + rng.randrange(20))
-        draw.ellipse((w*.07, h*.62, w*.93, h*1.20), fill=(22, 21, 29), outline=(124, 53, 61), width=2)
-        draw.rounded_rectangle(
-            (w/2-head_w, h*.2, w/2+head_w, h*.69), radius=w*.17, fill=face, outline=(176, 82, 81), width=2,
-        )
-        draw.pieslice((w/2-head_w-2, h*.18, w/2+head_w+2, h*.51), 176, 355, fill=(19, 17, 23))
-        draw.polygon([(w*.49, h*.33), (w*.30, h*.45), (w*.32, h*.58), (w*.48, h*.68)], fill=(63, 43, 48))
-        for eye_x in (.40, .57):
-            draw.line([(w*eye_x, h*.44), (w*(eye_x+.06), h*.435)], fill=(36, 24, 29), width=2)
-        draw.line([(w*.43, h*.60), (w*.57, h*.59)], fill=(54, 32, 37), width=2)
-    elif portraits:
-        card_width = min(int(w*.35), int(w*.77 / len(portraits)))
-        card_height = int(h*.57)
-        for index, data in enumerate(portraits):
-            with Image.open(io.BytesIO(data)) as ref:
-                card = ImageOps.fit(ref, (card_width, card_height))
-            left = (w - len(portraits)*card_width)//2 + index*card_width
-            top = int(h*.17)
-            image.paste(card, (left, top))
-            draw.rectangle((left, top, left+card_width-1, top+card_height-1), outline=(145, 53, 64), width=2)
-    else:
-        cx, cy = w * rng.uniform(.35, .65), h * .46
-        radius = min(w, h) * .16
-        motif = next((word for word in ("clock", "mirror", "stairs", "door", "book", "coin", "window")
-                      if word in prompt.lower()), "")
-        if motif in {"clock", "coin", "mirror"}:
-            draw.ellipse((cx-radius, cy-radius*1.2, cx+radius, cy+radius*1.2),
-                         fill=(32, 24, 31), outline=(192, 101, 97), width=3)
-            draw.line([(cx, cy-radius*.75), (cx, cy), (cx+radius*.64, cy+radius*.24)], fill=(232, 181, 153), width=2)
-        elif motif in {"door", "window", "book"}:
-            draw.rectangle((cx-radius, cy-radius*1.5, cx+radius, cy+radius*1.5),
-                           fill=(56, 38, 46), outline=(187, 93, 92), width=3)
-            draw.line([(cx, cy-radius*1.5), (cx, cy+radius*1.5)], fill=(228, 144, 126), width=2)
-        else:
-            for i in range(4):
-                arc = radius * (1 + i * .30)
-                draw.arc((cx-arc, cy-arc, cx+arc, cy+arc), 192+i*10, 350-i*13,
-                         fill=(171-i*24, 72-i*8, 79-i*7), width=2)
-            draw.polygon([(cx, cy-radius*.7), (cx+radius*.68, cy), (cx, cy+radius*.92),
-                          (cx-radius*.62, cy)], fill=(74, 39, 49), outline=(205, 108, 98))
-
-    return jpeg_bytes(image.resize((width, height), Image.Resampling.LANCZOS))
-
-
-def fetch_noir_image(prompt, style, seed, width, height, model, key, reference_url=None):
-    aspect = "vertical 9:16 portrait" if height > width else "16:9 widescreen"
-    full_prompt = f"{prompt}, {style.replace('16:9 widescreen', aspect)}, {aspect}"
-    query = {"model": model, "width": width, "height": height, "seed": seed}
-    if reference_url:
-        query["image"] = reference_url
-    url = f"https://gen.pollinations.ai/image/{urllib.parse.quote(full_prompt, safe='')}?{urllib.parse.urlencode(query)}"
-    request = urllib.request.Request(url, headers={"Authorization": f"Bearer {key}", "User-Agent": "FolioCaseBot/1.0"})
+def pollinations_quest_key(key):
+    request = urllib.request.Request(
+        "https://gen.pollinations.ai/account/key", headers={"Authorization": f"Bearer {key}"},
+    )
     try:
-        with urllib.request.urlopen(request, timeout=28) as response:
-            with Image.open(io.BytesIO(response.read())) as source:
-                return jpeg_bytes(ImageOps.fit(source.convert("RGB"), (width, height)))
+        with urllib.request.urlopen(request, timeout=10) as response:
+            info = json.load(response)
+        return isinstance(info, dict) and info.get("valid") is True and info.get("questPollenOnly") is True
     except (OSError, ValueError) as error:
-        print(f"[Warn] {model} image unavailable for seed {seed}: {type(error).__name__}")
-        if isinstance(error, urllib.error.HTTPError) and error.code in {401, 402, 403, 429}:
-            raise
-        return None
+        print(f"[Warn] Could not verify the Pollinations key ({type(error).__name__}).")
+        return False
 
 
-def public_reference_url(service, file_id):
-    permissions = service.permissions().list(fileId=file_id, fields="permissions(type, role)").execute()
-    if not any(permission["type"] == "anyone" for permission in permissions.get("permissions", [])):
-        service.permissions().create(
-            fileId=file_id, body={"type": "anyone", "role": "reader", "allowFileDiscovery": False},
-        ).execute()
-    return f"https://lh3.googleusercontent.com/d/{file_id}"
+def fetch_flux_image(prompt, style, seed, width, height, key):
+    if height == width:
+        aspect = "square 1:1 portrait"
+    else:
+        aspect = "vertical 9:16 portrait" if height > width else "16:9 widescreen"
+    full_prompt = f"{prompt}, {style.replace('16:9 widescreen', aspect)}, {aspect}"
+    query = urllib.parse.urlencode({"model": FLUX_MODEL, "width": width, "height": height, "seed": seed})
+    url = f"https://gen.pollinations.ai/image/{urllib.parse.quote(full_prompt, safe='')}?{query}"
+    request = urllib.request.Request(url, headers={"Authorization": f"Bearer {key}", "User-Agent": "FolioCaseBot/1.0"})
+    with urllib.request.urlopen(request, timeout=28) as response:
+        with Image.open(io.BytesIO(response.read())) as source:
+            return jpeg_bytes(ImageOps.fit(source.convert("RGB"), (width, height)))
 
 
-def upload_visuals(service, folder_id, script, brand, episode_id):
-    style = brand.get("visual_style_suffix", ASSET_STYLE)
-    settings = brand.get("visuals", {})
+def upload_visuals(service, folder_id, script, brand, episode_id, *, prefix=""):
     key = os.environ.get("POLLINATIONS_API_KEY", "").strip()
-    premium = bool(key and settings.get("premium_thumbnail") is True)
-    flux = bool(key and settings.get("allow_metered_flux") is True)
-    kontext = bool(key and settings.get("allow_metered_kontext") is True)
+    if not key or not pollinations_quest_key(key):
+        raise RuntimeError("Set POLLINATIONS_API_KEY to a valid Quest-balance-only Pollinations key.")
+
+    print("Generating Flux text-to-image artwork using Quest credits.")
+    style = brand.get("visual_style_suffix", ASSET_STYLE)
     seed_base = int.from_bytes(hashlib.sha256(episode_id.encode()).digest()[:3], "big")
     deadline = time.monotonic() + 360
+    cast = script.get("characters", [])
+    characters = {character["id"]: character["appearance"] for character in cast}
 
-    def remote(prompt, seed, width, height, model, reference_url=None):
-        nonlocal key
-        if key and time.monotonic() < deadline:
-            try:
-                return fetch_noir_image(prompt, style, seed, width, height, model, key, reference_url)
-            except urllib.error.HTTPError as error:
-                print(f"[Warn] Pollinations stopped for this episode (HTTP {error.code}).")
-                key = ""
-        return None
-
-    characters = {character["id"]: character["appearance"] for character in script["characters"]}
-    portraits = {}
-    references = {}
-
-    def share_reference(ids, file_id):
+    def save_picture(filename, prompt, seed, width, height, *, target_folder=folder_id):
+        if time.monotonic() >= deadline:
+            raise RuntimeError(f"Flux generation timed out before {filename}.")
         try:
-            references[ids] = public_reference_url(service, file_id)
-        except (HttpError, OSError) as error:
-            references[ids] = None
-            print(f"[Warn] Could not share {'/'.join(ids)}; using local portraits: {type(error).__name__}")
+            picture = fetch_flux_image(prompt, style, seed, width, height, key)
+        except urllib.error.HTTPError as error:
+            if error.code == 402:
+                raise RuntimeError("Pollinations declined Flux generation. Check the available Quest credits.") from error
+            raise RuntimeError(f"Pollinations could not generate {filename} (HTTP {error.code}).") from error
+        except (OSError, ValueError) as error:
+            raise RuntimeError(f"Flux did not return a usable image for {filename}.") from error
+        upsert_bytes(service, filename, picture, "image/jpeg", target_folder)
 
-    for index, (char_id, appearance) in enumerate(characters.items(), start=1):
-        char_seed = seed_base + 300 + index
-        prompt = f"Head and shoulders portrait of {appearance}, looking at the camera"
-        portrait = remote(prompt, char_seed, 640, 640, "flux") if flux else None
-        portraits[char_id] = portrait or make_noir_art(prompt, char_seed, 640, 640, portrait=True)
-        file_id = upsert_bytes(service, f"ref_{char_id}.jpg", portraits[char_id], "image/jpeg", folder_id)
-        if kontext and key:
-            share_reference((char_id,), file_id)
-
-    thumb_prompt = f"{script['thumbnail_prompt']}, strong key art, clear lower-left space for typography"
-    thumb = remote(thumb_prompt, seed_base + 900, 1280, 720, "gptimage") if premium else None
-    if thumb is None and flux:
-        thumb = remote(thumb_prompt, seed_base + 900, 1280, 720, "flux")
-    upsert_bytes(service, "thumbnail_base.jpg", thumb or make_noir_art(thumb_prompt, seed_base+900, 1280, 720),
-                 "image/jpeg", folder_id)
+    if cast:
+        # The archive cleanup prunes JPGs in the episode folder and leaves this subfolder intact.
+        ref_folder = get_or_create_folder(service, "character_references", folder_id)
+        files = list_files_in_folder(service, ref_folder)
+        generated_portraits = 0
+        for index, character in enumerate(cast, start=1):
+            char_id = character["id"]
+            appearance = character["appearance"]
+            prompt = (
+                f"Head-and-shoulders character reference portrait of {appearance.rstrip('. ')}. "
+                "One subject, front-facing with a neutral expression, hair and clothing fully visible, "
+                "plain background, no lettering."
+            )
+            seed = seed_base + 300 + index
+            # Keep the same portrait on a retry or a visual refresh with an unchanged description.
+            identity = hashlib.sha256(f"{FLUX_MODEL}\n{prompt}\n{style}\n{seed}".encode()).hexdigest()[:10]
+            basename = f"ref_{char_id}_{identity}"
+            image_name, details_name = f"{basename}.jpg", f"{basename}.json"
+            if image_name not in files:
+                save_picture(image_name, prompt, seed, 640, 640, target_folder=ref_folder)
+                generated_portraits += 1
+            if details_name not in files:
+                details = {
+                    "character_id": char_id, "appearance": appearance, "image_file": image_name,
+                    "portrait_prompt": prompt, "visual_style": style, "model": FLUX_MODEL, "seed": seed,
+                }
+                upsert_json(service, details_name, details, ref_folder)
+            character["reference"] = {
+                "image_file": f"character_references/{image_name}",
+                "details_file": f"character_references/{details_name}",
+            }
+        print(f"Character references saved: {len(cast)} ({generated_portraits} new portraits).")
 
     def save_scene(visual, filename, seed, width, height):
-        char_ids = tuple(sorted(set(visual["character_ids"])))
-        prompt = visual["visual_prompt"]
-        picture = None
-        if char_ids and kontext and key and time.monotonic() < deadline:
-            if len(char_ids) > 1 and char_ids not in references:
-                # Kontext takes one input image. Put the locked portraits in reading order.
-                size = 384
-                sheet_height = 512 if len(char_ids) == 3 else size
-                sheet = Image.new("RGB", (size * len(char_ids), sheet_height), (16, 16, 23))
-                for index, char_id in enumerate(char_ids):
-                    with Image.open(io.BytesIO(portraits[char_id])) as portrait:
-                        start = (size * index, (sheet_height - size) // 2)
-                        sheet.paste(ImageOps.fit(portrait.convert("RGB"), (size, size)), start)
-                name = f"ref_{'_'.join(char_ids)}.jpg"
-                file_id = upsert_bytes(service, name, jpeg_bytes(sheet), "image/jpeg", folder_id)
-                share_reference(char_ids, file_id)
-            if reference_url := references.get(char_ids):
-                descriptions = " ".join(f"{char_id}: {characters[char_id]}." for char_id in char_ids)
-                picture = remote(
-                    f"{prompt}. Preserve each subject's face, hair and wardrobe from the reference portrait "
-                    f"(left to right for multiple subjects). Compose one scene. {descriptions}",
-                    seed, width, height, "kontext", reference_url,
-                )
-        elif not char_ids and flux:
-            picture = remote(prompt, seed, width, height, "flux")
-        if not picture:
-            picture = make_noir_art(prompt, seed, width, height, [portraits[char_id] for char_id in char_ids])
-        upsert_bytes(service, filename, picture, "image/jpeg", folder_id)
+        char_ids = sorted(set(visual.get("character_ids", [])))
+        descriptions = " ".join(f"{char_id}: {characters[char_id]}." for char_id in char_ids)
+        prompt = f"{visual['visual_prompt']} {descriptions}".strip()
+        save_picture(filename, prompt, seed, width, height)
+
+    thumb_prompt = (
+        f"{script['thumbnail_prompt'].rstrip('. ')}. Cinematic noir editorial key art. "
+        "Place one large, recognizable focal subject in the right half of the frame. Use a close-up of "
+        "the face or object with crisp detail, dark charcoal shadows and controlled crimson rim lighting. "
+        "Keep the left 45 percent dark, softly textured and empty for large headline typography. "
+        "Keep the subject away from the edge. No lettering, logos, borders, or watermarks."
+    )
+    thumbnail_character_id = script.get("thumbnail_character_id")
+    if isinstance(thumbnail_character_id, str) and thumbnail_character_id in characters:
+        thumb_prompt += f" Focal character appearance: {characters[thumbnail_character_id]}"
+    script["thumbnail_image_file"] = f"{prefix}thumbnail_base.jpg"
+    save_picture(script["thumbnail_image_file"], thumb_prompt, seed_base + 900, 1280, 720)
 
     for scene in script["scenes"]:
         index = scene["scene_id"]
-        scene["image_file"] = f"scene_{index:03d}.jpg"
+        scene["image_file"] = f"{prefix}scene_{index:03d}.jpg"
         save_scene(scene, scene["image_file"], seed_base + index, 1280, 720)
+    short_visuals = script.get("short_visuals")
+    if not short_visuals:
+        prompts = script.get("short_visual_prompts") or [scene["visual_prompt"] for scene in script["scenes"][:3]]
+        short_visuals = [{"visual_prompt": prompts[index % len(prompts)]} for index in range(3)]
     script["short_image_files"] = []
-    for index, visual in enumerate(script.pop("short_visuals"), start=1):
-        filename = f"short_{index:03d}.jpg"
+    for index, visual in enumerate(short_visuals, start=1):
+        filename = f"{prefix}short_{index:03d}.jpg"
         save_scene(visual, filename, seed_base + 100 + index, 720, 1280)
         script["short_image_files"].append(filename)
+    total_images = 1 + len(script["scenes"]) + len(script["short_image_files"])
+    print(f"Visuals uploaded: {total_images} AI-generated, 0 local.")
 
 
-def main():
+def refresh_buffered_visuals(service, buffer_id, episode_id, brand):
+    folders = [folder for folder in list_episode_folders(service, buffer_id) if folder["name"] == episode_id]
+    if len(folders) != 1:
+        raise ValueError(f"Expected one buffered folder named {episode_id}, found {len(folders)}.")
+    folder_id = folders[0]["id"]
+    package = read_json(service, "episode.json", folder_id)
+    if package.get("episode_id") != episode_id or package.get("status") != "buffered" or package.get("youtube_upload"):
+        raise ValueError(f"{episode_id} must be buffered and awaiting upload to replace its visuals.")
+    script = package["script"]
+    # Write the replacement assets under unused names before switching the episode to them.
+    prefix = "" if script.get("thumbnail_image_file") == "refresh_thumbnail_base.jpg" else "refresh_"
+    upload_visuals(service, folder_id, script, brand, episode_id, prefix=prefix)
+    upsert_json(service, "episode.json", package, folder_id)
+    print(f"Refreshed AI artwork for {episode_id} using the existing script.")
+
+
+def main(refresh_episode=None):
     service = get_drive_service()
     root_id = get_or_create_folder(service, "FolioCase")
     state_id = get_or_create_folder(service, "state", root_id)
     buffer_id = get_or_create_folder(service, "buffer", root_id)
-    archive_id = get_or_create_folder(service, "archive", root_id)
-
     brand = read_json(service, "brand.json", state_id)
+    if refresh_episode:
+        refresh_buffered_visuals(service, buffer_id, refresh_episode, brand)
+        return
+
+    archive_id = get_or_create_folder(service, "archive", root_id)
     books_data = read_json(service, "books.json", state_id)
     history_data = read_json(service, "history.json", state_id)
     archived = archive_records(service, archive_id, books_data.get("queue", []))
@@ -552,13 +510,16 @@ def main():
         package = None
     if package is None:
         script = generate_hinglish_script(book, brand)
-        upload_visuals(service, ep_folder_id, script, brand, episode_id)
         package = {
             "episode_id": episode_id, "book_id": book["id"], "book_title": book["title"],
             "author": book["author"], "category": book["category"], "part": part_num,
-            "parts_total": book.get("parts_total", 1), "status": "buffered", "script": script,
+            "parts_total": book.get("parts_total", 1), "status": "awaiting_visuals", "script": script,
             "word_count": sum(narration_word_count(scene["narration"]) for scene in script["scenes"]),
         }
+        upsert_json(service, "episode.json", package, ep_folder_id)
+    if package.get("status") == "awaiting_visuals":
+        upload_visuals(service, ep_folder_id, package["script"], brand, episode_id)
+        package["status"] = "buffered"
         upsert_json(service, "episode.json", package, ep_folder_id)
 
     # Re-read just before updating so a render or queue replenishment during generation is retained.
@@ -577,4 +538,6 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--refresh-visuals", metavar="EPISODE_ID", help="Regenerate visuals for a buffered episode")
+    main(parser.parse_args().refresh_visuals)
