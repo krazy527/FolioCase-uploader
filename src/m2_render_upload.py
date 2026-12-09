@@ -7,6 +7,7 @@ import tempfile
 import textwrap
 from datetime import datetime, timedelta, timezone
 import edge_tts
+from gtts import gTTS
 from googleapiclient.http import MediaFileUpload
 from PIL import Image, ImageDraw, ImageFont
 from drive_utils import (
@@ -71,8 +72,39 @@ async def synthesize_text(text, mp3_path, voice_cfg):
     rate = voice_cfg.get("rate", "+4%")
     pitch = voice_cfg.get("pitch", "-2Hz")
     clean_text = text.strip() or "..."
-    comm = edge_tts.Communicate(text=clean_text, voice=voice_id, rate=rate, pitch=pitch)
-    await comm.save(mp3_path)
+
+    # Primary: Microsoft Edge Neural TTS
+    try:
+        comm = edge_tts.Communicate(text=clean_text, voice=voice_id, rate=rate, pitch=pitch)
+        await comm.save(mp3_path)
+        return
+    except Exception as edge_err:
+        print(f"[Warn] edge-tts blocked/failed ({type(edge_err).__name__}), switching to gTTS fallback...")
+
+    # Fallback: Google TTS (Indian Hinglish) + slight pacing boost
+    raw_gtts = mp3_path + ".raw.mp3"
+    tts = gTTS(text=clean_text, lang="hi", tld="co.in", slow=False)
+    tts.save(raw_gtts)
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-i",
+            raw_gtts,
+            "-af",
+            "atempo=1.06",
+            "-c:a",
+            "libmp3lame",
+            "-q:a",
+            "4",
+            mp3_path,
+        ],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    if os.path.exists(raw_gtts):
+        os.remove(raw_gtts)
 
 
 async def synthesize_all_scenes(scenes, voice_cfg, work_dir):
