@@ -256,14 +256,65 @@ Dialogue: 0,0:00:00.55,0:00:03.00,Tagline,,0,0,0,,{{\\fad(350,350)\\pos(640,405)
     return intro_mp4
 
 
-def generate_ambient_noir_bgm(work_dir):
-    """Synthesizes a subtle, warm dark-noir ambient drone bed if no custom bgm.mp3 is on Drive."""
+def generate_ambient_noir_bgm(work_dir, category="General", episode_id="ep_001"):
+    """Synthesizes a unique stereo Recap Noir ambient score tailored to book category & episode."""
     bgm_path = os.path.join(work_dir, "ambient_noir_bgm.mp3")
-    # 30-second seamless minor-ninth sub-pad loop
-    expr = (
-        "0.22*sin(2*PI*55*t) + 0.14*sin(2*PI*65.41*t) + "
-        "0.10*sin(2*PI*82.41*t) + 0.08*sin(2*PI*98*t)"
+    cat = (category or "").lower()
+
+    # Deterministic pitch & pulse shift per episode so same-category episodes still feel fresh
+    ep_seed = sum(ord(c) for c in str(episode_id))
+    semitone_shift = [-2, -1, 0, 1, 2][ep_seed % 5]
+    ratio = 2 ** (semitone_shift / 12.0)
+
+    if any(k in cat for k in ("psych", "behavior", "mind", "neuro", "habit")):
+        # Hypnotic D-Minor / Phrygian tension pad (half-step suspense)
+        notes = [73.42, 77.78, 110.00, 130.81]
+        pulse_hz = 0.36
+        pulse_depth = 0.45
+        cutoff = 215
+        mood_name = "Psychological Tension Pad"
+    elif any(k in cat for k in ("finance", "wealth", "business", "entrepreneur", "money", "econ")):
+        # Sleek E-Minor 9th late-night boardroom pulse
+        notes = [82.41, 123.47, 146.83, 185.00]
+        pulse_hz = 0.55
+        pulse_depth = 0.40
+        cutoff = 240
+        mood_name = "Executive Investigation Pulse"
+    elif any(k in cat for k in ("fiction", "story", "biography", "history", "classic", "thriller")):
+        # Deep C-Minor cinematic cello-style emotional drone
+        notes = [65.41, 77.78, 98.00, 116.54]
+        pulse_hz = 0.20
+        pulse_depth = 0.48
+        cutoff = 195
+        mood_name = "Cinematic Noir Drone"
+    else:
+        # Warm A-Minor 9th philosophical / productivity ambient bed
+        notes = [55.00, 82.41, 98.00, 123.47]
+        pulse_hz = 0.26
+        pulse_depth = 0.35
+        cutoff = 205
+        mood_name = "Deep Reflective Ambient"
+
+    f1, f2, f3, f4 = [round(n * ratio, 2) for n in notes]
+
+    # Stereo left | right phase-offset synthesis for wide headphone depth
+    left_expr = (
+        f"0.22*sin(2*PI*{f1}*t) + 0.14*sin(2*PI*{f2}*t) + "
+        f"0.10*sin(2*PI*{f3}*t) + 0.07*sin(2*PI*{f4}*t)"
     )
+    right_expr = (
+        f"0.22*sin(2*PI*{f1}*t+0.4) + 0.13*sin(2*PI*{f2}*t+1.1) + "
+        f"0.11*sin(2*PI*{f3}*t+0.7) + 0.08*sin(2*PI*{f4}*t+1.6)"
+    )
+
+    af = (
+        f"lowpass=f={cutoff},"
+        f"tremolo=f={pulse_hz}:d={pulse_depth},"
+        f"aecho=0.8:0.65:450:0.22,"
+        f"afade=t=in:ss=0:d=2.5,"
+        f"afade=t=out:st=29.5:d=2.5"
+    )
+
     subprocess.run(
         [
             "ffmpeg",
@@ -271,9 +322,9 @@ def generate_ambient_noir_bgm(work_dir):
             "-f",
             "lavfi",
             "-i",
-            f"aevalsrc={expr}:s=44100:d=30",
+            f"aevalsrc='{left_expr}|{right_expr}':s=44100:d=32",
             "-af",
-            "lowpass=f=185,tremolo=f=0.25:d=0.35,afade=t=in:ss=0:d=2,afade=t=out:st=28:d=2",
+            af,
             "-c:a",
             "libmp3lame",
             "-q:a",
@@ -286,7 +337,9 @@ def generate_ambient_noir_bgm(work_dir):
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
+    print(f"Synthesized {mood_name} (shift={semitone_shift:+d} st) for {category}")
     return bgm_path
+
 
 
 def render_scene_clip(img_path, mp3_path, clip_path, duration, zoom_in=True, chapter_label=None):
@@ -723,13 +776,16 @@ def main():
             download_file(drive, files_map[img_name], os.path.join(work_dir, img_name))
 
         # Load custom bgm.mp3 & intro.mp4 from FolioCase/state/ if uploaded, else auto-synthesize
-        bgm_path = os.path.join(work_dir, "bgm.mp3")
+                bgm_path = os.path.join(work_dir, "bgm.mp3")
         if "bgm.mp3" in state_files:
             download_file(drive, state_files["bgm.mp3"], bgm_path)
             print("Loaded custom bgm.mp3 from Drive state/")
         else:
-            bgm_path = generate_ambient_noir_bgm(work_dir)
-            print("Generated ambient Recap Noir BGM track.")
+            bgm_path = generate_ambient_noir_bgm(
+                work_dir,
+                category=episode.get("category", "General"),
+                episode_id=episode.get("episode_id", "ep_001"),
+            )
 
         intro_path = os.path.join(work_dir, "intro.mp4")
         if "intro.mp4" in state_files:
