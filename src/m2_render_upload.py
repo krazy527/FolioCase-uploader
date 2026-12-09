@@ -156,7 +156,7 @@ async def synthesize_text(text, mp3_path, voice_cfg):
     except Exception as sarvam_err:
         print(f"[Info] Sarvam TTS skipped/exhausted ({type(sarvam_err).__name__}), using free Edge-TTS...")
 
-    # Tier 2: 100% Free Microsoft Edge Neural TTS (v7.3.0+ with Sec-MS-GEC v2 support)
+    # Tier 2: 100% Free Microsoft Edge Neural TTS
     try:
         comm = edge_tts.Communicate(text=clean_text, voice=voice_id, rate=rate, pitch=pitch)
         await comm.save(raw_tmp + ".mp3")
@@ -209,7 +209,6 @@ Dialogue: 0,0:00:00.55,0:00:03.00,Tagline,,0,0,0,,{{\\fad(350,350)\\pos(640,405)
         fh.write(ass_content)
 
     intro_mp4 = os.path.join(work_dir, "intro_bumper.mp4")
-    # Dark #121212 frame + crimson #EF4444 accent bar + synthesized cinematic low sub-bass drop
     vf = (
         "drawbox=x=460:y=368:w=360:h=4:color=0xEF4444:t=fill,"
         "ass=intro.ass,vignette=PI/5,format=yuv420p"
@@ -261,34 +260,29 @@ def generate_ambient_noir_bgm(work_dir, category="General", episode_id="ep_001")
     bgm_path = os.path.join(work_dir, "ambient_noir_bgm.mp3")
     cat = (category or "").lower()
 
-    # Deterministic pitch & pulse shift per episode so same-category episodes still feel fresh
     ep_seed = sum(ord(c) for c in str(episode_id))
     semitone_shift = [-2, -1, 0, 1, 2][ep_seed % 5]
     ratio = 2 ** (semitone_shift / 12.0)
 
     if any(k in cat for k in ("psych", "behavior", "mind", "neuro", "habit")):
-        # Hypnotic D-Minor / Phrygian tension pad (half-step suspense)
         notes = [73.42, 77.78, 110.00, 130.81]
         pulse_hz = 0.36
         pulse_depth = 0.45
         cutoff = 215
         mood_name = "Psychological Tension Pad"
     elif any(k in cat for k in ("finance", "wealth", "business", "entrepreneur", "money", "econ")):
-        # Sleek E-Minor 9th late-night boardroom pulse
         notes = [82.41, 123.47, 146.83, 185.00]
         pulse_hz = 0.55
         pulse_depth = 0.40
         cutoff = 240
         mood_name = "Executive Investigation Pulse"
     elif any(k in cat for k in ("fiction", "story", "biography", "history", "classic", "thriller")):
-        # Deep C-Minor cinematic cello-style emotional drone
         notes = [65.41, 77.78, 98.00, 116.54]
         pulse_hz = 0.20
         pulse_depth = 0.48
         cutoff = 195
         mood_name = "Cinematic Noir Drone"
     else:
-        # Warm A-Minor 9th philosophical / productivity ambient bed
         notes = [55.00, 82.41, 98.00, 123.47]
         pulse_hz = 0.26
         pulse_depth = 0.35
@@ -297,7 +291,6 @@ def generate_ambient_noir_bgm(work_dir, category="General", episode_id="ep_001")
 
     f1, f2, f3, f4 = [round(n * ratio, 2) for n in notes]
 
-    # Stereo left | right phase-offset synthesis for wide headphone depth
     left_expr = (
         f"0.22*sin(2*PI*{f1}*t) + 0.14*sin(2*PI*{f2}*t) + "
         f"0.10*sin(2*PI*{f3}*t) + 0.07*sin(2*PI*{f4}*t)"
@@ -339,7 +332,6 @@ def generate_ambient_noir_bgm(work_dir, category="General", episode_id="ep_001")
     )
     print(f"Synthesized {mood_name} (shift={semitone_shift:+d} st) for {category}")
     return bgm_path
-
 
 
 def render_scene_clip(img_path, mp3_path, clip_path, duration, zoom_in=True, chapter_label=None):
@@ -776,7 +768,7 @@ def main():
             download_file(drive, files_map[img_name], os.path.join(work_dir, img_name))
 
         # Load custom bgm.mp3 & intro.mp4 from FolioCase/state/ if uploaded, else auto-synthesize
-                bgm_path = os.path.join(work_dir, "bgm.mp3")
+        bgm_path = os.path.join(work_dir, "bgm.mp3")
         if "bgm.mp3" in state_files:
             download_file(drive, state_files["bgm.mp3"], bgm_path)
             print("Loaded custom bgm.mp3 from Drive state/")
