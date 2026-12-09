@@ -29,7 +29,7 @@ from drive_utils import (
     upsert_json,
 )
 
-from m1_write_buffer import archive_records, episode_matches, list_episode_folders, normalize_title
+from m1_write_buffer import DEFAULT_SHORT_CTA, archive_records, episode_matches, list_episode_folders, normalize_title
 
 
 FONT_BOLD_PATH = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
@@ -48,7 +48,6 @@ VOICE_MASTER = (
     "acompressor=threshold=0.125:ratio=2.2:attack=12:release=140:makeup=1.8,"
     "alimiter=limit=0.86:level=false:latency=true"
 )
-DEFAULT_SHORT_CTA = "पूरी कहानी और असली twist के लिए, title के ऊपर related video link पर tap करें।"
 
 
 def format_srt_time(seconds):

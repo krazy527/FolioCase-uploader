@@ -17,9 +17,12 @@ from drive_utils import get_drive_service, get_or_create_folder, read_json, upse
 
 
 GEMINI_MODELS = ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite")
+GEMINI_RETRYABLE_STATUS = {408, 500, 502, 503, 504}
+GEMINI_PASS_TIMEOUT = 300
 EPISODE_PATTERN = re.compile(r"ep_(.+)_p([1-9]\d*)")
 CHARACTER_IDS = ("char_1", "char_2", "char_3")
 ASSET_STYLE = "noir graphic novel, charcoal shadows, crimson accents, no text or watermarks"
+DEFAULT_SHORT_CTA = "पूरी कहानी और असली twist के लिए, title के ऊपर related video link पर tap करें।"
 
 
 def normalize_title(title):
@@ -102,21 +105,41 @@ def ask_gemini(prompt, validator):
         "generationConfig": {"responseMimeType": "application/json", "maxOutputTokens": 16384},
     }).encode()
     headers = {"Content-Type": "application/json", "x-goog-api-key": os.environ["GEMINI_API_KEY"]}
-    for model in GEMINI_MODELS:
-        try:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-            request = urllib.request.Request(url, data=body, headers=headers, method="POST")
-            with urllib.request.urlopen(request, timeout=150) as response:
-                candidate = json.load(response)["candidates"][0]
-            if candidate.get("finishReason") != "STOP":
-                raise ValueError(f"Gemini finish reason: {candidate.get('finishReason')}")
-            answer = "".join(part["text"] for part in candidate["content"]["parts"] if not part.get("thought"))
-            result = json.loads(answer)
-            validator(result)
-            return result
-        except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError) as error:
-            print(f"[Warn] {model} script pass failed: {error}")
-            last_error = error
+    deadline = time.monotonic() + GEMINI_PASS_TIMEOUT
+    models = GEMINI_MODELS
+    last_error = None
+    for attempt in range(2):
+        retry_models = []
+        for model in models:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            try:
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+                request = urllib.request.Request(url, data=body, headers=headers, method="POST")
+                with urllib.request.urlopen(request, timeout=min(150, remaining)) as response:
+                    candidate = json.load(response)["candidates"][0]
+                if candidate.get("finishReason") != "STOP":
+                    raise ValueError(f"Gemini finish reason: {candidate.get('finishReason')}")
+                answer = "".join(part["text"] for part in candidate["content"]["parts"] if not part.get("thought"))
+                result = json.loads(answer)
+                validator(result)
+                return result
+            except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError) as error:
+                if isinstance(error, urllib.error.HTTPError):
+                    if error.code in GEMINI_RETRYABLE_STATUS:
+                        retry_models.append(model)
+                    error.close()
+                elif isinstance(error, (TimeoutError, ConnectionError, urllib.error.URLError)):
+                    retry_models.append(model)
+                print(f"[Warn] {model} script pass failed: {error}")
+                last_error = error
+        if attempt == 0 and retry_models and deadline - time.monotonic() > 5:
+            print("Retrying Gemini models that reported a temporary failure in 5 seconds.")
+            time.sleep(5)
+            models = retry_models
+        else:
+            break
     raise RuntimeError("Gemini could not produce a valid script pass") from last_error
 
 
@@ -179,13 +202,11 @@ Identify recurring characters via their IDs in the character_ids array. Use [] f
             short_ids = visual["character_ids"]
             if not visual["visual_prompt"].strip() or not isinstance(short_ids, list) or not set(short_ids).issubset(ids):
                 raise ValueError("Invalid Short visual")
-        for field in ("youtube_title", "short_title", "youtube_description", "thumbnail_prompt", "short_cta"):
+        for field in ("youtube_title", "short_title", "youtube_description", "thumbnail_prompt"):
             if not result[field].strip():
                 raise ValueError(f"Missing metadata: {field}")
         if not isinstance(result["tags"], list) or not all(isinstance(tag, str) for tag in result["tags"]):
             raise ValueError("Expected a list of tags")
-        if not re.search(r"[\u0904-\u0939]", result["short_cta"]):
-            raise ValueError("The Short CTA needs Devanagari narration")
         scene_list(result, 1, 12, ids)
 
     print("Generating metadata and scenes 1–12.")
@@ -197,12 +218,17 @@ It should work immediately after the hook in the Short and after a title bumper 
 Return these top-level keys:
 youtube_title (under 68 chars), short_title (under 65 chars), youtube_description, tags,
 thumbnail_prompt (strong metaphor), thumbnail_hook (3–4 separate English words, uppercase),
-short_cta (12–18 words directing viewers to the related video link above the title),
+short_cta (12–18 words directing viewers to the related video link above the title.
+Use Devanagari for Hindi words, as in "{DEFAULT_SHORT_CTA}"),
 short_visuals (three objects with visual_prompt and character_ids, composed vertically),
 characters (0–3 objects with id and appearance; use char_1, char_2 and char_3 in that order,
 only for figures that recur. Include body type, face, hair and wardrobe in appearance),
 scenes (array).
 """, validate_first)
+    short_cta = first.get("short_cta")
+    if not isinstance(short_cta, str) or not re.search(r"[\u0904-\u0939]", short_cta):
+        print("Using the default Devanagari Short CTA.")
+        first["short_cta"] = DEFAULT_SHORT_CTA
     character_ids = {char["id"] for char in first["characters"]}
     context = [{"chapter": scene["chapter"], "narration": scene["narration"]} for scene in first["scenes"]]
     print("Generating scenes 13–24.")
@@ -460,6 +486,8 @@ def main():
     try:
         package = read_json(service, "episode.json", ep_folder_id)
     except FileNotFoundError:
+        package = None
+    if package is None:
         script = generate_hinglish_script(book, brand)
         upload_visuals(service, ep_folder_id, script, brand, episode_id)
         package = {
