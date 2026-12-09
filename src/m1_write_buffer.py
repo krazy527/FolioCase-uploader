@@ -47,20 +47,24 @@ def generate_hinglish_script(book, brand):
     )
 
     prompt = f"""
-You are the lead writer for '{brand["channel_name"]}' ({brand["tagline"]}), a movie-recap style Hinglish videobook channel.
-Create a complete episode script for:
+You are the lead thriller-documentary scriptwriter for '{brand["channel_name"]}' ({brand["tagline"]}), a movie-recap style Hinglish videobook channel.
+Create a complete, emotionally gripping episode script for:
 - Book: "{book["title"]}" by {book["author"]}
 - Category: {book["category"]}
 - Part: {part_num} of {parts_total}
 
-Rules:
-1. Language: Natural, gripping Hinglish (Hindi in Roman script mixed with everyday English words, like a sharp late-night film narrator).
-2. Structure: Generate exactly 24 scenes totaling 1,800 to 2,200 words of narration (~13-15 minutes spoken).
-3. Hook (Scenes 1-2): Scene 1 (65-85 words) and Scene 2 (65-85 words) must form a self-contained high-stakes curiosity hook that also works standalone as a YouTube Short.
-4. Short CTA: Write a punchy 1-sentence Hinglish CTA (12-18 words) telling viewers to tap the related video link right above the title to watch the full breakdown.
-5. Copyright & Originality: {fiction_rule}
-6. Disclaimer: {disclaimer_instruction}
-7. Visuals: Write concrete English visual prompts describing moody noir scenes or metaphors (NO text or words inside any image).
+Storytelling & Voice Emotion Rules:
+1. Language & Rhythm: Write natural, high-tension Hinglish (Hindi in Roman script mixed with everyday English words) like a charismatic late-night film narrator.
+2. Emotional Delivery Cues: Use short punchy sentences (8-16 words), dramatic ellipsis pauses ("..."), rhetorical questions ("Lekin asli twist abhi baaki tha..."), and relatable Indian everyday examples so TTS narration sounds expressive, intense, and human—never flat or academic.
+3. Structure: Generate exactly 24 scenes totaling 1,800 to 2,200 words (~13-15 minutes spoken).
+4. Cold-Open Hook (Scenes 1-2):
+   - Scene 1 (60-80 words): Drop straight into a shocking paradox or high-stakes human dilemma (an animated FolioCase title card plays right after Scene 1).
+   - Scene 2 (65-85 words): Escalate the mystery and introduce the book as the case file. Together, Scenes 1 and 2 must also work standalone as a YouTube Short.
+5. Lower-Third Chapter Labels: Group scenes into 6-8 punchy chapters using crisp 2-4 word ALL-CAPS titles (e.g., "THE COLD OPEN", "THE HIDDEN TRAP", "RULE 01: ILLUSION", "THE TURNING POINT", "FINAL VERDICT").
+6. Short CTA: Write a punchy 1-sentence Hinglish CTA (12-18 words) telling viewers to tap the related video link right above the title to watch the full breakdown.
+7. Copyright & Originality: {fiction_rule}
+8. Disclaimer: {disclaimer_instruction}
+9. Visuals: Write concrete English visual prompts describing moody noir scenes, shadows, or visual metaphors (NO text or words inside any image).
 
 Return ONLY valid JSON matching this schema:
 {{
@@ -78,8 +82,8 @@ Return ONLY valid JSON matching this schema:
   "scenes": [
     {{
       "scene_id": 1,
-      "chapter": "The Hook",
-      "narration": "Hinglish narration text...",
+      "chapter": "THE COLD OPEN",
+      "narration": "Hinglish narration text with natural pauses...",
       "visual_prompt": "English visual description..."
     }}
   ]
@@ -94,7 +98,6 @@ Return ONLY valid JSON matching this schema:
         },
     }).encode("utf-8")
 
-    # All 4 models below are supported on Google AI Studio Free Tier
     models_to_try = [
         GEMINI_MODEL,
         "gemini-4-hydrogen",
