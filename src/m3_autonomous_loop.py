@@ -53,6 +53,12 @@ def generate_new_books(brand, existing_titles, top_categories, next_id_num):
     api_key = os.environ["GEMINI_API_KEY"]
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent?key={api_key}"
 
+    def normalize(title):
+        base = title.split(":")[0].split(" - ")[0].strip().lower()
+        return "".join(ch for ch in base if ch.isalnum())
+
+    seen_titles = {normalize(t) for t in existing_titles if t}
+
     fav_hint = (
         f"Prioritize high-engagement categories like: {', '.join(top_categories[:3])}."
         if top_categories
@@ -61,11 +67,11 @@ def generate_new_books(brand, existing_titles, top_categories, next_id_num):
 
     prompt = f"""
 You are the content strategist for '{brand["channel_name"]}' ({brand["tagline"]}), a movie-recap style Hinglish videobook channel.
-Suggest 5 new high-hook books to add to the production queue.
+Suggest 7 new high-hook books to add to the production queue.
 
 Rules:
 1. Do NOT repeat any of these existing books: {json.dumps(existing_titles)}
-2. Every book in this batch of 5 MUST have a DIFFERENT category (no consecutive same-category episodes).
+2. Every book in this batch MUST have a DIFFERENT category (no consecutive same-category episodes).
 3. {fav_hint}
 4. Only mark "public_domain": true for pre-1928 works; for modern non-fiction, set "public_domain": false.
 5. Set "requires_disclaimer": true for Personal Finance, Investing, Health, or Legal topics; otherwise false.
@@ -105,10 +111,16 @@ Return ONLY valid JSON:
 
     parsed = json.loads(raw_resp["candidates"][0]["content"]["parts"][0]["text"])
     formatted = []
-    for offset, item in enumerate(parsed.get("new_books", [])[:5]):
+    for item in parsed.get("new_books", []):
+        clean_title = item["title"].strip()
+        norm_key = normalize(clean_title)
+        if not norm_key or norm_key in seen_titles:
+            continue
+
+        seen_titles.add(norm_key)
         formatted.append({
-            "id": f"book_{next_id_num + offset:03d}",
-            "title": item["title"].strip(),
+            "id": f"book_{next_id_num + len(formatted):03d}",
+            "title": clean_title,
             "author": item["author"].strip(),
             "category": item["category"].strip(),
             "public_domain": bool(item.get("public_domain", False)),
@@ -117,6 +129,9 @@ Return ONLY valid JSON:
             "parts_done": 0,
             "status": "pending",
         })
+        if len(formatted) == 5:
+            break
+
     return formatted
 
 
