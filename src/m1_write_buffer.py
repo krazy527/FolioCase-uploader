@@ -1,5 +1,7 @@
 import argparse
+import base64
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -25,6 +27,7 @@ SCRIPT_WORD_RANGE = (1800, 2200)
 EPISODE_PATTERN = re.compile(r"ep_(.+)_p([1-9]\d*)")
 CHARACTER_IDS = ("char_1", "char_2", "char_3")
 FLUX_MODEL = "black-forest-labs/flux.1-schnell"
+CLOUDFLARE_FLUX_MODEL = "@cf/black-forest-labs/flux-1-schnell"
 ASSET_STYLE = "noir graphic novel, charcoal shadows, crimson accents, no text or watermarks"
 DEFAULT_THUMBNAIL_HOOK = "THE HIDDEN LESSON"
 DEFAULT_SHORT_CTA = "पूरी कहानी और असली twist के लिए, title के ऊपर related video link पर tap करें।"
@@ -352,49 +355,148 @@ def pollinations_quest_key(key):
         with urllib.request.urlopen(request, timeout=10) as response:
             info = json.load(response)
         return isinstance(info, dict) and info.get("valid") is True and info.get("questPollenOnly") is True
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, http.client.HTTPException) as error:
         print(f"[Warn] Could not verify the Pollinations key ({type(error).__name__}).")
         return False
 
 
-def fetch_flux_image(prompt, style, seed, width, height, key):
+def flux_prompt(prompt, style, width, height):
     if height == width:
         aspect = "square 1:1 portrait"
     else:
         aspect = "vertical 9:16 portrait" if height > width else "16:9 widescreen"
-    full_prompt = f"{prompt}, {style.replace('16:9 widescreen', aspect)}, {aspect}"
+    return f"{prompt}, {style.replace('16:9 widescreen', aspect)}, {aspect}"
+
+
+def fitted_jpeg(raw, width, height):
+    with Image.open(io.BytesIO(raw)) as source:
+        return jpeg_bytes(ImageOps.fit(source.convert("RGB"), (width, height)))
+
+
+def fetch_flux_image(prompt, style, seed, width, height, key):
+    full_prompt = flux_prompt(prompt, style, width, height)
     query = urllib.parse.urlencode({"model": FLUX_MODEL, "width": width, "height": height, "seed": seed})
     url = f"https://gen.pollinations.ai/image/{urllib.parse.quote(full_prompt, safe='')}?{query}"
     request = urllib.request.Request(url, headers={"Authorization": f"Bearer {key}", "User-Agent": "FolioCaseBot/1.0"})
     with urllib.request.urlopen(request, timeout=28) as response:
-        with Image.open(io.BytesIO(response.read())) as source:
-            return jpeg_bytes(ImageOps.fit(source.convert("RGB"), (width, height)))
+        return fitted_jpeg(response.read(), width, height)
 
 
-def upload_visuals(service, folder_id, script, brand, episode_id, *, prefix=""):
-    key = os.environ.get("POLLINATIONS_API_KEY", "").strip()
-    if not key or not pollinations_quest_key(key):
-        raise RuntimeError("Set POLLINATIONS_API_KEY to a valid Quest-balance-only Pollinations key.")
+def check_cloudflare_subscriptions(account_url, headers):
+    page, seen = 1, 0
+    while True:
+        request = urllib.request.Request(f"{account_url}/subscriptions?page={page}&per_page=50", headers=headers)
+        with urllib.request.urlopen(request, timeout=10) as response:
+            data = json.load(response)
+        if not isinstance(data, dict) or data.get("success") is not True or not isinstance(data.get("result"), list):
+            raise ValueError("Invalid subscriptions response")
+        subscriptions = data["result"]
+        for subscription in subscriptions:
+            plan = subscription.get("rate_plan") if isinstance(subscription, dict) else None
+            if not isinstance(plan, dict) or not isinstance(plan.get("id"), str):
+                raise ValueError("Missing subscription plan")
+            plan_id = plan["id"].casefold()
+            plan_name = str(plan.get("public_name") or "").casefold()
+            workers_plan = "workers" in plan_id or "workers" in plan_name
+            free_plan = plan_id in {"free", "workers_free"} and plan.get("is_contract") is not True
+            if workers_plan and not free_plan:
+                raise RuntimeError("A Cloudflare Workers subscription other than Free was found")
+        seen += len(subscriptions)
+        result_info = data.get("result_info") or {}
+        if not isinstance(result_info, dict):
+            raise ValueError("Invalid subscriptions pagination")
+        total = result_info.get("total_count", seen)
+        if not isinstance(total, int) or total < seen or result_info.get("page", page) != page:
+            raise ValueError("Invalid subscriptions total")
+        if seen == total:
+            return
+        if not subscriptions:
+            raise ValueError("Incomplete subscriptions list")
+        page += 1
 
-    print("Generating Flux text-to-image artwork using Quest credits.")
+
+def fetch_cloudflare_flux_image(prompt, style, width, height, account_url, headers):
+    full_prompt = flux_prompt(prompt, style, width, height)
+    if width != height:
+        safe_area = "center half of the image's width" if height > width else "middle half of the image's height"
+        full_prompt += f". Keep all important details inside the {safe_area} for cropping."
+    request = urllib.request.Request(
+        f"{account_url}/ai/run/{CLOUDFLARE_FLUX_MODEL}",
+        data=json.dumps({"prompt": full_prompt, "steps": 4}).encode(),
+        headers={**headers, "Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(request, timeout=28) as response:
+        data = json.load(response)
+    result = data.get("result") if isinstance(data, dict) and data.get("success") is True else None
+    if not isinstance(result, dict) or not isinstance(result.get("image"), str):
+        raise ValueError("Missing Cloudflare Flux image")
+    return fitted_jpeg(base64.b64decode(result["image"], validate=True), width, height)
+
+
+def upload_visuals(service, folder_id, script, brand, episode_id, *, prefix="", resume=False):
+    account_id = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
+    token = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
+    account_url = f"https://api.cloudflare.com/client/v4/accounts/{account_id}"
+    headers = {"Authorization": f"Bearer {token}"}
+    cloudflare_available = bool(re.fullmatch(r"[0-9a-fA-F]{32}", account_id) and token)
+    cloudflare_checked = False
+    pollinations_key = None
+    provider_counts = {CLOUDFLARE_FLUX_MODEL: 0, FLUX_MODEL: 0}
+    existing_files = list_files_in_folder(service, folder_id) if resume else {}
+    reused = 0
     style = brand.get("visual_style_suffix", ASSET_STYLE)
     seed_base = int.from_bytes(hashlib.sha256(episode_id.encode()).digest()[:3], "big")
     deadline = time.monotonic() + 360
     cast = script.get("characters", [])
     characters = {character["id"]: character["appearance"] for character in cast}
 
-    def save_picture(filename, prompt, seed, width, height, *, target_folder=folder_id):
-        if time.monotonic() >= deadline:
-            raise RuntimeError(f"Flux generation timed out before {filename}.")
+    def generate_picture(filename, prompt, seed, width, height):
+        nonlocal cloudflare_available, cloudflare_checked, pollinations_key
+        if cloudflare_available:
+            try:
+                if not cloudflare_checked:
+                    check_cloudflare_subscriptions(account_url, headers)
+                    cloudflare_checked = True
+                    print("Generating Flux artwork on Cloudflare Workers AI.")
+                picture = fetch_cloudflare_flux_image(prompt, style, width, height, account_url, headers)
+                return picture, CLOUDFLARE_FLUX_MODEL
+            except (OSError, ValueError, RuntimeError, http.client.HTTPException) as error:
+                cloudflare_available = False
+                reason = f"HTTP {error.code}" if isinstance(error, urllib.error.HTTPError) else type(error).__name__
+                if isinstance(error, RuntimeError):
+                    reason = str(error)
+                stage = "image generation" if cloudflare_checked else "subscription check"
+                print(f"[Warn] Cloudflare {stage} failed ({reason}). Trying Pollinations Quest credits.")
+        if pollinations_key is None:
+            key = os.environ.get("POLLINATIONS_API_KEY", "").strip()
+            if not key or not pollinations_quest_key(key):
+                raise RuntimeError(
+                    "Cloudflare Flux is unavailable. Configure CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN "
+                    "for a Workers Free account with Billing Read, or set POLLINATIONS_API_KEY "
+                    "to a valid Quest-balance-only Pollinations key."
+                )
+            pollinations_key = key
+            print("Generating Flux artwork using Pollinations Quest credits.")
         try:
-            picture = fetch_flux_image(prompt, style, seed, width, height, key)
+            return fetch_flux_image(prompt, style, seed, width, height, pollinations_key), FLUX_MODEL
         except urllib.error.HTTPError as error:
             if error.code == 402:
                 raise RuntimeError("Pollinations declined Flux generation. Check the available Quest credits.") from error
             raise RuntimeError(f"Pollinations could not generate {filename} (HTTP {error.code}).") from error
-        except (OSError, ValueError) as error:
+        except (OSError, ValueError, http.client.HTTPException) as error:
             raise RuntimeError(f"Flux did not return a usable image for {filename}.") from error
+
+    def save_picture(filename, prompt, seed, width, height, *, target_folder=folder_id):
+        nonlocal reused
+        if target_folder == folder_id and filename in existing_files:
+            reused += 1
+            return
+        if time.monotonic() >= deadline:
+            raise RuntimeError(f"Flux generation timed out before {filename}.")
+        picture, model = generate_picture(filename, prompt, seed, width, height)
         upsert_bytes(service, filename, picture, "image/jpeg", target_folder)
+        provider_counts[model] += 1
+        return model
 
     if cast:
         # The archive cleanup prunes JPGs in the episode folder and leaves this subfolder intact.
@@ -414,14 +516,19 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, prefix=""):
             identity = hashlib.sha256(f"{FLUX_MODEL}\n{prompt}\n{style}\n{seed}".encode()).hexdigest()[:10]
             basename = f"ref_{char_id}_{identity}"
             image_name, details_name = f"{basename}.jpg", f"{basename}.json"
+            model = None
             if image_name not in files:
-                save_picture(image_name, prompt, seed, 640, 640, target_folder=ref_folder)
+                model = save_picture(image_name, prompt, seed, 640, 640, target_folder=ref_folder)
                 generated_portraits += 1
             if details_name not in files:
                 details = {
                     "character_id": char_id, "appearance": appearance, "image_file": image_name,
-                    "portrait_prompt": prompt, "visual_style": style, "model": FLUX_MODEL, "seed": seed,
+                    "portrait_prompt": prompt, "visual_style": style,
                 }
+                if model:
+                    details["model"] = model
+                if model == FLUX_MODEL:
+                    details["seed"] = seed
                 upsert_json(service, details_name, details, ref_folder)
             character["reference"] = {
                 "image_file": f"character_references/{image_name}",
@@ -461,8 +568,10 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, prefix=""):
         filename = f"{prefix}short_{index:03d}.jpg"
         save_scene(visual, filename, seed_base + 100 + index, 720, 1280)
         script["short_image_files"].append(filename)
-    total_images = 1 + len(script["scenes"]) + len(script["short_image_files"])
-    print(f"Visuals uploaded: {total_images} AI-generated, 0 local.")
+    print(
+        f"Visuals ready: {provider_counts[CLOUDFLARE_FLUX_MODEL]} Cloudflare, "
+        f"{provider_counts[FLUX_MODEL]} Pollinations Quest, {reused} existing episode images reused."
+    )
 
 
 def refresh_buffered_visuals(service, buffer_id, episode_id, brand):
@@ -508,6 +617,7 @@ def main(refresh_episode=None):
         package = read_json(service, "episode.json", ep_folder_id)
     except FileNotFoundError:
         package = None
+    resume_visuals = package is not None
     if package is None:
         script = generate_hinglish_script(book, brand)
         package = {
@@ -518,7 +628,7 @@ def main(refresh_episode=None):
         }
         upsert_json(service, "episode.json", package, ep_folder_id)
     if package.get("status") == "awaiting_visuals":
-        upload_visuals(service, ep_folder_id, package["script"], brand, episode_id)
+        upload_visuals(service, ep_folder_id, package["script"], brand, episode_id, resume=resume_visuals)
         package["status"] = "buffered"
         upsert_json(service, "episode.json", package, ep_folder_id)
 
