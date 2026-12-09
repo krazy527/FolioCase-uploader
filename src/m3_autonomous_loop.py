@@ -12,7 +12,7 @@ from drive_utils import (
     upsert_json,
 )
 
-GEMINI_MODEL = "gemini-3.8-flash"
+GEMINI_MODEL = "gemini-3.5-flash-lite"
 MIN_PENDING_BOOKS = 3
 ARCHIVE_IMAGE_RETENTION_DAYS = 30
 

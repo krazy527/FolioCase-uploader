@@ -13,7 +13,7 @@ from drive_utils import (
     upsert_json,
 )
 
-GEMINI_MODEL = "gemini-3.8-flash"
+GEMINI_MODEL = "gemini-3.5-flash-lite"
 
 
 def pick_next_book(books_data, history_data):
@@ -89,33 +89,40 @@ Return ONLY valid JSON matching this schema:
     body = json.dumps({
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {
-            "temperature": 0.75,
             "responseMimeType": "application/json",
             "thinkingConfig": {"thinkingLevel": "low"},
         },
     }).encode("utf-8")
 
-    models_to_try = [GEMINI_MODEL, "gemini-4-carbon"]
+    # All 4 models below are supported on Google AI Studio Free Tier
+    models_to_try = [
+        GEMINI_MODEL,
+        "gemini-4-hydrogen",
+        "gemini-3.6-flash",
+        "gemini-3.8-flash",
+    ]
     last_err = None
-    for attempt in range(3):
-        model_name = models_to_try[min(attempt, len(models_to_try) - 1)]
+    for idx, model_name in enumerate(models_to_try, start=1):
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
         try:
-            print(f"Generating script with {model_name} (attempt {attempt + 1}/3)...")
+            print(f"Generating script with {model_name} (attempt {idx}/{len(models_to_try)})...")
             req = urllib.request.Request(
                 url,
                 data=body,
                 headers={"Content-Type": "application/json"},
                 method="POST",
             )
-            with urllib.request.urlopen(req, timeout=300) as resp:
+            with urllib.request.urlopen(req, timeout=240) as resp:
                 raw_resp = json.loads(resp.read().decode("utf-8"))
             text_out = raw_resp["candidates"][0]["content"]["parts"][0]["text"]
             return json.loads(text_out)
         except Exception as err:
             last_err = err
-            print(f"[Warn] Script generation attempt {attempt + 1} failed on {model_name}: {err}")
-            time.sleep(5 * (attempt + 1))
+            detail = ""
+            if hasattr(err, "read"):
+                detail = err.read().decode("utf-8", errors="ignore")[:220]
+            print(f"[Warn] Attempt {idx} failed on {model_name}: {err} {detail}")
+            time.sleep(5 * idx)
 
     raise RuntimeError(f"All Gemini script attempts failed: {last_err}")
 
