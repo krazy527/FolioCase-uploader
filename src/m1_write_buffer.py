@@ -25,7 +25,6 @@ def pick_next_book(books_data, history_data):
     if not candidates:
         return None
 
-    # Rule: Avoid consecutive videos from the same category
     different_cat = [b for b in candidates if b.get("category") != last_cat]
     return different_cat[0] if different_cat else candidates[0]
 
@@ -58,17 +57,25 @@ Create a complete episode script for:
 Rules:
 1. Language: Natural, gripping Hinglish (Hindi in Roman script mixed with everyday English words, like a sharp late-night film narrator).
 2. Structure: Generate exactly 24 scenes totaling 1,800 to 2,200 words of narration (~13-15 minutes spoken).
-3. Hook: Scene 1 must open with a high-stakes curiosity gap in the first 35 seconds.
-4. Copyright & Originality: {fiction_rule}
-5. Disclaimer: {disclaimer_instruction}
-6. Visuals: For each scene, write a concrete English visual_prompt describing a moody noir scene, metaphor, or character action (NO text or words inside the image).
+3. Hook (Scenes 1-2): Scene 1 (65-85 words) and Scene 2 (65-85 words) must form a self-contained high-stakes curiosity hook that also works standalone as a YouTube Short.
+4. Short CTA: Write a punchy 1-sentence Hinglish CTA (12-18 words) telling viewers to tap the related video link right above the title to watch the full breakdown.
+5. Copyright & Originality: {fiction_rule}
+6. Disclaimer: {disclaimer_instruction}
+7. Visuals: Write concrete English visual prompts describing moody noir scenes or metaphors (NO text or words inside any image).
 
 Return ONLY valid JSON matching this schema:
 {{
   "youtube_title": "Catchy Hinglish/English title under 68 chars",
-  "youtube_description": "SEO description with key takeaways and chapter timestamps placeholder",
+  "short_title": "Punchy hook title for YouTube Short under 65 chars",
+  "youtube_description": "SEO description with key takeaways",
   "tags": ["tag1", "tag2", "tag3", "tag4", "tag5", "tag6", "tag7", "tag8", "tag9", "tag10"],
   "thumbnail_prompt": "Dramatic visual metaphor for YouTube thumbnail, no text",
+  "short_cta": "Poora case aur asli twist samajhne ke liye neeche title ke upar wale link par tap karo.",
+  "short_visual_prompts": [
+    "Vertical 9:16 moody noir visual 1, no text",
+    "Vertical 9:16 moody noir visual 2, no text",
+    "Vertical 9:16 moody noir visual 3, no text"
+  ],
   "scenes": [
     {{
       "scene_id": 1,
@@ -84,8 +91,8 @@ Return ONLY valid JSON matching this schema:
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {
             "temperature": 0.75,
-            "responseMimeType": "application/json"
-        }
+            "responseMimeType": "application/json",
+        },
     }).encode("utf-8")
 
     req = urllib.request.Request(
@@ -101,26 +108,34 @@ Return ONLY valid JSON matching this schema:
     return json.loads(text_out)
 
 
-def make_noir_fallback(seed_idx):
-    img = Image.new("RGB", (1280, 720), (18, 18, 18))
+def make_noir_fallback(seed_idx, width=1280, height=720):
+    img = Image.new("RGB", (width, height), (18, 18, 18))
     draw = ImageDraw.Draw(img)
     accent = (239, 68, 68)
-    offset = (seed_idx * 37) % 240
-    draw.rectangle([80 + offset, 120, 1200 - offset, 600], outline=accent, width=3)
+    margin_x = int(width * 0.08)
+    margin_y = int(height * 0.14)
+    offset = (seed_idx * 29) % max(40, margin_x)
+    draw.rectangle(
+        [margin_x + offset, margin_y, width - margin_x - offset, height - margin_y],
+        outline=accent,
+        width=3,
+    )
     buf = io.BytesIO()
     img.save(buf, format="JPEG", quality=88)
     return buf.getvalue()
 
 
-def fetch_noir_image(prompt, style_suffix, seed):
-    full_prompt = f"{prompt}, {style_suffix}"
+def fetch_noir_image(prompt, style_suffix, seed, width=1280, height=720):
+    aspect_hint = "vertical 9:16 portrait composition" if height > width else "16:9 widescreen"
+    clean_suffix = style_suffix.replace("16:9 widescreen", aspect_hint)
+    full_prompt = f"{prompt}, {clean_suffix}"
     encoded = urllib.parse.quote(full_prompt, safe="")
     pollinations_key = os.environ.get("POLLINATIONS_API_KEY", "").strip()
 
     if pollinations_key:
         img_url = (
             f"https://gen.pollinations.ai/image/{encoded}"
-            f"?model=flux&width=1280&height=720&seed={seed}&key={urllib.parse.quote(pollinations_key)}"
+            f"?model=flux&width={width}&height={height}&seed={seed}&key={urllib.parse.quote(pollinations_key)}"
         )
         headers = {
             "User-Agent": "FolioCaseBot/1.0",
@@ -129,7 +144,7 @@ def fetch_noir_image(prompt, style_suffix, seed):
     else:
         img_url = (
             f"https://image.pollinations.ai/prompt/{encoded}"
-            f"?model=flux&width=1280&height=720&nologo=true&seed={seed}"
+            f"?model=flux&width={width}&height={height}&nologo=true&seed={seed}"
         )
         headers = {"User-Agent": "FolioCaseBot/1.0"}
 
@@ -139,16 +154,16 @@ def fetch_noir_image(prompt, style_suffix, seed):
             with urllib.request.urlopen(req, timeout=60) as resp:
                 data = resp.read()
             im = Image.open(io.BytesIO(data)).convert("RGB")
-            im = im.resize((1280, 720), Image.Resampling.LANCZOS)
+            im = im.resize((width, height), Image.Resampling.LANCZOS)
             out = io.BytesIO()
             im.save(out, format="JPEG", quality=90)
             return out.getvalue()
         except Exception as err:
-            print(f"[Warn] Image attempt {attempt + 1} failed (seed={seed}): {err}")
+            print(f"[Warn] Image attempt {attempt + 1} failed ({width}x{height}, seed={seed}): {err}")
             time.sleep(3 * (attempt + 1))
 
-    print(f"[Fallback] Using Recap Noir placeholder for seed={seed}")
-    return make_noir_fallback(seed)
+    print(f"[Fallback] Using Recap Noir placeholder ({width}x{height}, seed={seed})")
+    return make_noir_fallback(seed, width=width, height=height)
 
 
 def main():
@@ -178,20 +193,24 @@ def main():
     ep_folder_id = get_or_create_folder(service, episode_id, buffer_id)
     style_suffix = brand["visual_style_suffix"]
 
-    # 1. Generate & upload thumbnail base
+    # 1. Generate & upload 16:9 thumbnail base
     thumb_bytes = fetch_noir_image(
         script_data.get("thumbnail_prompt", book["title"]),
         style_suffix,
         seed=9001,
+        width=1280,
+        height=720,
     )
     upsert_bytes(service, "thumbnail_base.jpg", thumb_bytes, "image/jpeg", ep_folder_id)
 
-    # 2. Generate & upload scene visuals
+    # 2. Generate & upload 24 widescreen scene visuals (1280x720)
     for idx, scene in enumerate(scenes, start=1):
         img_bytes = fetch_noir_image(
             scene.get("visual_prompt", "dramatic noir shadow silhouette"),
             style_suffix,
             seed=1000 + idx,
+            width=1280,
+            height=720,
         )
         filename = f"scene_{idx:03d}.jpg"
         scene["image_file"] = filename
@@ -199,7 +218,29 @@ def main():
         print(f"Uploaded {filename} ({idx}/{len(scenes)})")
         time.sleep(1.5)
 
-    # 3. Save episode metadata + script
+    # 3. Generate & upload 3 vertical 9:16 visuals for YouTube Short (720x1280)
+    short_prompts = script_data.get("short_visual_prompts") or [
+        s.get("visual_prompt", book["title"]) for s in scenes[:3]
+    ]
+    short_files = []
+    for s_idx in range(1, 4):
+        v_prompt = short_prompts[(s_idx - 1) % len(short_prompts)]
+        v_bytes = fetch_noir_image(
+            v_prompt,
+            style_suffix,
+            seed=5000 + s_idx,
+            width=720,
+            height=1280,
+        )
+        v_name = f"short_{s_idx:03d}.jpg"
+        upsert_bytes(service, v_name, v_bytes, "image/jpeg", ep_folder_id)
+        short_files.append(v_name)
+        print(f"Uploaded vertical Short visual {v_name} ({s_idx}/3)")
+        time.sleep(1.5)
+
+    script_data["short_image_files"] = short_files
+
+    # 4. Save episode metadata + script
     package = {
         "episode_id": episode_id,
         "book_id": book["id"],
@@ -214,7 +255,7 @@ def main():
     }
     upsert_json(service, "episode.json", package, ep_folder_id)
 
-    # 4. Update state files on Drive
+    # 5. Update state files on Drive
     book["parts_done"] = part_num
     if book["parts_done"] >= book.get("parts_total", 1):
         book["status"] = "buffered"
@@ -222,7 +263,7 @@ def main():
 
     upsert_json(service, "books.json", books_data, state_id)
     upsert_json(service, "history.json", history_data, state_id)
-    print(f"M1 Complete! {episode_id} buffered safely on Google Drive.")
+    print(f"M1 Complete! {episode_id} (long + Short assets) buffered safely on Google Drive.")
 
 
 if __name__ == "__main__":
