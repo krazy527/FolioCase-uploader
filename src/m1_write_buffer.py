@@ -31,7 +31,6 @@ def pick_next_book(books_data, history_data):
 
 def generate_hinglish_script(book, brand):
     api_key = os.environ["GEMINI_API_KEY"]
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent?key={api_key}"
 
     part_num = book.get("parts_done", 0) + 1
     parts_total = book.get("parts_total", 1)
@@ -92,20 +91,33 @@ Return ONLY valid JSON matching this schema:
         "generationConfig": {
             "temperature": 0.75,
             "responseMimeType": "application/json",
+            "thinkingConfig": {"thinkingLevel": "low"},
         },
     }).encode("utf-8")
 
-    req = urllib.request.Request(
-        url,
-        data=body,
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    with urllib.request.urlopen(req, timeout=120) as resp:
-        raw_resp = json.loads(resp.read().decode("utf-8"))
+    models_to_try = [GEMINI_MODEL, "gemini-4-carbon"]
+    last_err = None
+    for attempt in range(3):
+        model_name = models_to_try[min(attempt, len(models_to_try) - 1)]
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
+        try:
+            print(f"Generating script with {model_name} (attempt {attempt + 1}/3)...")
+            req = urllib.request.Request(
+                url,
+                data=body,
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=300) as resp:
+                raw_resp = json.loads(resp.read().decode("utf-8"))
+            text_out = raw_resp["candidates"][0]["content"]["parts"][0]["text"]
+            return json.loads(text_out)
+        except Exception as err:
+            last_err = err
+            print(f"[Warn] Script generation attempt {attempt + 1} failed on {model_name}: {err}")
+            time.sleep(5 * (attempt + 1))
 
-    text_out = raw_resp["candidates"][0]["content"]["parts"][0]["text"]
-    return json.loads(text_out)
+    raise RuntimeError(f"All Gemini script attempts failed: {last_err}")
 
 
 def make_noir_fallback(seed_idx, width=1280, height=720):
