@@ -150,13 +150,15 @@ def generate_hinglish_script(book, brand):
     )
     disclaimer = "Include a brief spoken educational-only finance disclaimer in Scene 1." if book.get("requires_disclaimer") else ""
     common = f"""
-Write a FolioCase Hinglish episode for "{book['title']}" by {book['author']}, category {book['category']}.
+Write a thriller-documentary Hinglish episode for FolioCase, covering "{book['title']}" by {book['author']},
+category {book['category']}.
 Part {part_num} of {part_total}. Channel tagline: {brand['tagline']}.
 In all spoken copy write Hindi words in Devanagari and English words in Roman letters.
 Example of spoken style: लेकिन असली twist अभी बाकी था...
-Write for the ear, with short sentences and deliberate pauses. {editorial_rule}
-Use 4–7 meaningful chapter headings across the full episode. Reuse the exact heading for
-consecutive scenes in a chapter. Chapter headings and visual prompts should be in English.
+Write for the ear with punchy 8–16-word sentences, dramatic ellipses, rhetorical questions and relatable
+Indian examples. {editorial_rule}
+Use 6–8 chapters across the full episode with crisp, 2–4-word, uppercase English headings. Reuse the
+exact heading for consecutive scenes in a chapter. Write visual prompts in English.
 Return only JSON. Scene fields: scene_id (int), chapter, narration, visual_prompt, character_ids (array).
 Give concrete visual directions with contrast and a focal subject. Include no typography in the image.
 Identify recurring characters via their IDs in the character_ids array. Use [] for abstract scenes.
@@ -189,12 +191,13 @@ Identify recurring characters via their IDs in the character_ids array. Use [] f
     print("Generating metadata and scenes 1–12.")
     first = ask_gemini(f"""{common}
 Generate ONLY scenes 1–12 and metadata. Aim for 950–1,050 words across these 12 scenes.
-Scene 1 is a self-contained 65–80 word cold open for a Short. Scene 2 continues the hook
-and must make sense immediately after a 3.2-second intro bumper. {disclaimer}
+Scene 1 is a self-contained 65–80 word cold open. Start with a shocking paradox or high-stakes dilemma
+that works on its own as a Short. Scene 2 escalates the mystery and introduces the book as the case file.
+It should work immediately after the hook in the Short and after a title bumper in the long video. {disclaimer}
 Return these top-level keys:
 youtube_title (under 68 chars), short_title (under 65 chars), youtube_description, tags,
 thumbnail_prompt (strong metaphor), thumbnail_hook (3–4 separate English words, uppercase),
-short_cta (one sentence directing viewers to the related video link),
+short_cta (12–18 words directing viewers to the related video link above the title),
 short_visuals (three objects with visual_prompt and character_ids, composed vertically),
 characters (0–3 objects with id and appearance; use char_1, char_2 and char_3 in that order,
 only for figures that recur. Include body type, face, hair and wardrobe in appearance),
