@@ -19,6 +19,9 @@ from drive_utils import get_drive_service, get_or_create_folder, read_json, upse
 GEMINI_MODELS = ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite")
 GEMINI_RETRYABLE_STATUS = {408, 500, 502, 503, 504}
 GEMINI_PASS_TIMEOUT = 300
+NARRATION_REPAIR_TIMEOUT = 120
+DEVANAGARI_LETTER = re.compile(r"[\u0904-\u0939]")
+SCRIPT_WORD_RANGE = (1800, 2200)
 EPISODE_PATTERN = re.compile(r"ep_(.+)_p([1-9]\d*)")
 CHARACTER_IDS = ("char_1", "char_2", "char_3")
 ASSET_STYLE = "noir graphic novel, charcoal shadows, crimson accents, no text or watermarks"
@@ -100,13 +103,13 @@ def pick_next_book(books_data, history_data, archived=()):
     return next((book for book in candidates if book.get("category") != last_category), candidates[0] if candidates else None)
 
 
-def ask_gemini(prompt, validator):
+def ask_gemini(prompt, validator, *, timeout=GEMINI_PASS_TIMEOUT):
     body = json.dumps({
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {"responseMimeType": "application/json", "maxOutputTokens": 16384},
     }).encode()
     headers = {"Content-Type": "application/json", "x-goog-api-key": os.environ["GEMINI_API_KEY"]}
-    deadline = time.monotonic() + GEMINI_PASS_TIMEOUT
+    deadline = time.monotonic() + timeout
     models = GEMINI_MODELS
     failures = {}
     last_error = None
@@ -151,7 +154,7 @@ def narration_word_count(narration):
     return sum(any(character.isalnum() for character in word) for word in narration.split())
 
 
-def scene_list(result, start, end, character_ids):
+def scene_list(result, start, end, character_ids, *, require_devanagari=True):
     scenes = result["scenes"]
     if [scene["scene_id"] for scene in scenes] != list(range(start, end + 1)):
         raise ValueError(f"Expected scenes {start}–{end} in order")
@@ -159,12 +162,55 @@ def scene_list(result, start, end, character_ids):
         for field in ("chapter", "narration", "visual_prompt"):
             if not scene[field].strip():
                 raise ValueError(f"Scene {scene['scene_id']} is missing {field}")
-        if not re.search(r"[\u0904-\u0939]", scene["narration"]):
+        if require_devanagari and not DEVANAGARI_LETTER.search(scene["narration"]):
             raise ValueError(f"Scene {scene['scene_id']} needs Devanagari narration")
         ids = scene["character_ids"]
         if not isinstance(ids, list) or not set(ids).issubset(character_ids):
             raise ValueError(f"Scene {scene['scene_id']} uses undefined characters")
     return scenes
+
+
+def repair_narration_language(scenes, book_title, *, word_range=None):
+    affected = [scene for scene in scenes if not DEVANAGARI_LETTER.search(scene["narration"])]
+    if not affected:
+        return
+
+    scene_ids = [scene["scene_id"] for scene in affected]
+    sources = [{key: scene[key] for key in ("scene_id", "chapter", "narration")} for scene in affected]
+    length_instruction = "Keep each scene close to its original spoken length."
+    if word_range is not None:
+        kept_words = sum(
+            narration_word_count(scene["narration"]) for scene in scenes if scene["scene_id"] not in scene_ids
+        )
+        min_words = max(len(affected), word_range[0] - kept_words)
+        max_words = word_range[1] - kept_words
+        length_instruction += f" All rewritten narrations together must contain {min_words}–{max_words} words."
+
+    def validate_repair(result):
+        revisions = result["scenes"]
+        if [scene["scene_id"] for scene in revisions] != scene_ids:
+            raise ValueError(f"Expected repaired narration for scenes {scene_ids} in order")
+        for revision in revisions:
+            if not DEVANAGARI_LETTER.search(revision["narration"]):
+                raise ValueError(f"Repaired scene {revision['scene_id']} needs Devanagari narration")
+        if word_range is not None:
+            words = sum(narration_word_count(scene["narration"]) for scene in revisions)
+            if not min_words <= words <= max_words:
+                raise ValueError(f"Expected {min_words}–{max_words} rewritten words, received {words}")
+
+    print(f"Repairing Devanagari narration for scenes {scene_ids}.")
+    repaired = ask_gemini(f"""
+Rewrite the narration of the following scenes for a Hinglish episode about {book_title!r}.
+Write the spoken sentences in natural Hindi, using Devanagari for every Hindi word. Retain intentional
+English terms and names in Roman letters. Translate an English-only sentence into spoken Hindi.
+Example: 'Lekin asli twist abhi baaki tha' becomes 'लेकिन असली twist अभी बाकी था।'
+Preserve each scene's meaning, hook, sequence of ideas and any spoken disclaimer. {length_instruction}
+Return only JSON of the form {{"scenes":[{{"scene_id":1,"narration":"लेकिन असली twist अभी बाकी था।"}}]}}.
+Use the input scene IDs in exactly the same order.
+Input scenes: {json.dumps(sources, ensure_ascii=False)}
+""".strip(), validate_repair, timeout=NARRATION_REPAIR_TIMEOUT)
+    for scene, revision in zip(affected, repaired["scenes"]):
+        scene["narration"] = revision["narration"]
 
 
 def normalize_thumbnail_hook(value):
@@ -191,8 +237,10 @@ def generate_hinglish_script(book, brand):
 Write a thriller-documentary Hinglish episode for FolioCase, covering "{book['title']}" by {book['author']},
 category {book['category']}.
 Part {part_num} of {part_total}. Channel tagline: {brand['tagline']}.
-In all spoken copy write Hindi words in Devanagari and English words in Roman letters.
-Example of spoken style: लेकिन असली twist अभी बाकी था...
+For every scene, begin the narration field with a Hindi phrase in Devanagari. Use Devanagari for all Hindi words
+throughout the spoken narration. Keep English terms and names in Roman letters.
+Example JSON field: {{"narration":"लेकिन असली twist अभी बाकी था। अब कहानी बदलने वाली थी।"}}
+Check each narration field before returning JSON. The cold open in Scene 1 must follow the same rule.
 Write for the ear with punchy 8–16-word sentences, dramatic ellipses, rhetorical questions and relatable
 Indian examples. {editorial_rule}
 Use 6–8 chapters across the full episode with crisp, 2–4-word, uppercase English headings. Reuse the
@@ -218,7 +266,7 @@ Identify recurring characters via their IDs in the character_ids array. Use [] f
                 raise ValueError(f"Missing metadata: {field}")
         if not isinstance(result["tags"], list) or not all(isinstance(tag, str) for tag in result["tags"]):
             raise ValueError("Expected a list of tags")
-        scene_list(result, 1, 12, ids)
+        scene_list(result, 1, 12, ids, require_devanagari=False)
 
     print("Generating metadata and scenes 1–12.")
     first = ask_gemini(f"""{common}
@@ -236,9 +284,10 @@ characters (0–3 objects with id and appearance; use char_1, char_2 and char_3 
 only for figures that recur. Include body type, face, hair and wardrobe in appearance),
 scenes (array).
 """, validate_first)
+    repair_narration_language(first["scenes"], book["title"])
     first["thumbnail_hook"] = normalize_thumbnail_hook(first.get("thumbnail_hook"))
     short_cta = first.get("short_cta")
-    if not isinstance(short_cta, str) or not re.search(r"[\u0904-\u0939]", short_cta):
+    if not isinstance(short_cta, str) or not DEVANAGARI_LETTER.search(short_cta):
         print("Using the default Devanagari Short CTA.")
         first["short_cta"] = DEFAULT_SHORT_CTA
     character_ids = {char["id"] for char in first["characters"]}
@@ -249,23 +298,24 @@ Continue the first half. Return only {{"scenes":[...]}} for scenes 13–24.
 Aim for 950–1,100 spoken words in this half. Close with a clear takeaway and a viewer question.
 Only use the locked characters from this list: {json.dumps(first['characters'], ensure_ascii=False)}.
 First-half script for continuity: {json.dumps(context, ensure_ascii=False)}
-""", lambda result: scene_list(result, 13, 24, character_ids))
+""", lambda result: scene_list(result, 13, 24, character_ids, require_devanagari=False))
     scenes = first["scenes"] + second["scenes"]
+    min_words, max_words = SCRIPT_WORD_RANGE
     word_count = sum(narration_word_count(scene["narration"]) for scene in scenes)
-    if not 1800 <= word_count <= 2200:
+    if not min_words <= word_count <= max_words:
         print(f"Adjusting script length in pass 3 ({word_count} words).")
         fixed_words = sum(narration_word_count(scene["narration"]) for scene in scenes[:2])
         target = 2000 - fixed_words
 
         def validate_revision(result):
             revisions = result["scenes"]
-            words = sum(narration_word_count(scene["narration"]) for scene in revisions)
             if [scene["scene_id"] for scene in revisions] != list(range(3, 25)):
                 raise ValueError("Expected narration revisions for scenes 3–24")
-            if not 1800 <= words + fixed_words <= 2200:
+            if any(not scene["narration"].strip() for scene in revisions):
+                raise ValueError("Narration revisions must contain spoken text")
+            words = sum(narration_word_count(scene["narration"]) for scene in revisions)
+            if not min_words <= words + fixed_words <= max_words:
                 raise ValueError(f"Revised script length is {words + fixed_words} words")
-            if any(not re.search(r"[\u0904-\u0939]", scene["narration"]) for scene in revisions):
-                raise ValueError("Revised narration must contain Devanagari")
 
         revision = ask_gemini(f"""{common}
 Rewrite ONLY narration for scenes 3–24 to total about {target} words across those scenes
@@ -278,6 +328,8 @@ Current script: {json.dumps(scenes, ensure_ascii=False)}
             scene["narration"] = revised["narration"]
 
     first["scenes"] = scenes
+    repair_narration_language(scenes, book["title"], word_range=SCRIPT_WORD_RANGE)
+    scene_list(first, 1, 24, character_ids)
     first["short_visual_prompts"] = [visual["visual_prompt"] for visual in first["short_visuals"]]
     return first
 
