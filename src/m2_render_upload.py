@@ -1,27 +1,54 @@
 import asyncio
+import base64
 import json
+import math
 import os
-import shutil
+import random
+import re
 import subprocess
+import sys
 import tempfile
 import textwrap
+import urllib.request
+import wave
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
+from pathlib import Path
+
 import edge_tts
 from googleapiclient.http import MediaFileUpload
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 from drive_utils import (
     download_file,
     get_drive_service,
     get_or_create_folder,
     get_youtube_service,
     list_files_in_folder,
-    list_subfolders,
     move_folder,
     read_json,
     upsert_json,
 )
 
+from m1_write_buffer import archive_records, episode_matches, list_episode_folders, normalize_title
+
+
 FONT_BOLD_PATH = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+INDIC_MODEL = "ai4bharat/indic-parler-tts"
+NARRATOR = (
+    "Bikram speaks in a deep, calm, suspenseful storytelling tone with clear Indian "
+    "pronunciation and dramatic pauses. The recording has very clear audio and no background noise."
+)
+INTRO_DURATION = 3.2
+FRAME_RATE = 25
+PCM_RATE = 44100
+SCENE_PAD = .16
+VOICE_MASTER = (
+    "highpass=f=65,equalizer=f=145:t=o:w=1.4:g=2.5,"
+    "equalizer=f=3200:t=o:w=1:g=-3,"
+    "acompressor=threshold=0.125:ratio=2.2:attack=12:release=140:makeup=1.8,"
+    "alimiter=limit=0.86:level=false:latency=true"
+)
+DEFAULT_SHORT_CTA = "पूरी कहानी और असली twist के लिए, title के ऊपर related video link पर tap करें।"
 
 
 def format_srt_time(seconds):
@@ -49,88 +76,321 @@ def format_chapter_time(seconds):
     return f"{mins:02d}:{secs:02d}"
 
 
-def get_audio_duration(mp3_path):
+def media_duration(path):
     out = subprocess.check_output(
-        [
-            "ffprobe",
-            "-v",
-            "error",
-            "-show_entries",
-            "format=duration",
-            "-of",
-            "default=noprint_wrappers=1:nokey=1",
-            mp3_path,
-        ],
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+         "-of", "default=noprint_wrappers=1:nokey=1", path],
         text=True,
     )
-    return max(1.0, float(out.strip()))
+    return float(out.strip())
 
 
-async def synthesize_text(text, mp3_path, voice_cfg):
-    voice_id = voice_cfg.get("voice_id", "hi-IN-MadhurNeural")
-    rate = voice_cfg.get("rate", "+4%")
-    pitch = voice_cfg.get("pitch", "-2Hz")
-    clean_text = text.strip() or "..."
-    comm = edge_tts.Communicate(text=clean_text, voice=voice_id, rate=rate, pitch=pitch)
-    await comm.save(mp3_path)
+def ffmpeg(*args, cwd=None):
+    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *args], cwd=cwd, check=True)
 
 
-async def synthesize_all_scenes(scenes, voice_cfg, work_dir):
-    audio_paths = []
-    for idx, scene in enumerate(scenes, start=1):
-        mp3_path = os.path.join(work_dir, f"scene_{idx:03d}.mp3")
-        await synthesize_text(scene.get("narration", ""), mp3_path, voice_cfg)
-        audio_paths.append(mp3_path)
-        print(f"Synthesized TTS {idx}/{len(scenes)}")
-    return audio_paths
+def speech_chunks(text):
+    sentences = re.findall(r".+?(?:\.{3,}|…+|[।!?]+|\.(?=\s|$)|$)", " ".join(text.split()))
+    chunks = []
+    for sentence in sentences:
+        sentence = sentence.strip()
+        if not any(character.isalnum() for character in sentence):
+            continue
+        if re.search(r"(?:\.{3,}|…+)$", sentence):
+            pause = 500
+        elif sentence.endswith(("?", "!")):
+            pause = 380
+        else:
+            pause = 280
+        while len(sentence.split()) > 32:
+            words = sentence.split(maxsplit=27)
+            chunks.append((" ".join(words[:-1]), 0))
+            sentence = words[-1]
+        chunks.append((sentence, pause))
+    if not chunks:
+        raise ValueError("Narration is empty")
+    return chunks
 
 
-def render_scene_clip(img_path, mp3_path, clip_path, duration, zoom_in=True):
-    fps = 24
-    total_frames = max(24, int(round(duration * fps)))
-    zoom_expr = "min(zoom+0.0005,1.12)" if zoom_in else "max(1.12-0.0005*on,1.0)"
+@lru_cache(maxsize=1)
+def load_indic_model(description):
+    import torch
+    from parler_tts import ParlerTTSForConditionalGeneration
+    from transformers import AutoTokenizer
 
-    vf = (
-        f"scale=1920:1080,"
-        f"zoompan=z='{zoom_expr}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
-        f"d={total_frames}:s=1280x720:fps={fps},"
-        f"format=yuv420p"
+    cpu_count = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 1
+    torch.set_num_threads(min(4, cpu_count))
+    model = ParlerTTSForConditionalGeneration.from_pretrained(
+        INDIC_MODEL, attn_implementation="sdpa", low_cpu_mem_usage=True, use_safetensors=True,
+    ).eval()
+    tokenizer = AutoTokenizer.from_pretrained(INDIC_MODEL)
+    description_tokenizer = AutoTokenizer.from_pretrained(model.config.text_encoder._name_or_path)
+    return model, tokenizer, description_tokenizer(description, return_tensors="pt")
+
+
+def synthesize_indic(text, path, description):
+    import soundfile
+    import torch
+
+    model, tokenizer, description_inputs = load_indic_model(description)
+    prompt = tokenizer(text, return_tensors="pt")
+    with torch.inference_mode():
+        audio = model.generate(
+            input_ids=description_inputs.input_ids,
+            attention_mask=description_inputs.attention_mask,
+            prompt_input_ids=prompt.input_ids,
+            prompt_attention_mask=prompt.attention_mask,
+        )
+    soundfile.write(path, audio.float().cpu().numpy().reshape(-1), model.config.sampling_rate)
+
+
+def synthesize_sarvam(text, path, voice_cfg):
+    request = urllib.request.Request(
+        "https://api.sarvam.ai/text-to-speech",
+        data=json.dumps({
+            "text": text,
+            "language_code": "hi-IN",
+            "model": "bulbul:v3",
+            "speaker": voice_cfg.get("sarvam_speaker", "shubh"),
+            "output_audio_codec": "wav",
+        }).encode(),
+        headers={"Content-Type": "application/json", "api-subscription-key": os.environ["SARVAM_API_KEY"]},
+        method="POST",
+    )
+    with urllib.request.urlopen(request, timeout=25) as response:
+        audio = json.load(response)["audios"][0]
+    Path(path).write_bytes(base64.b64decode(audio, validate=True))
+
+
+async def synthesize_text(text, audio_path, voice_cfg, provider="indic"):
+    chunks = speech_chunks(text)
+    with tempfile.TemporaryDirectory(prefix="speech_", dir=Path(audio_path).parent) as scratch:
+        scratch = Path(scratch)
+        concurrency = asyncio.Semaphore(1 if provider == "indic" else 3)
+
+        async def synthesize_chunk(index, sentence):
+            # Replace ellipsis in the model input. The explicit pause below carries its timing.
+            sentence = re.sub(r"(?:\.{3,}|…+)$", "।", sentence)
+            raw = scratch / f"raw_{index}"
+            pcm = scratch / f"chunk_{index}.pcm"
+            async with concurrency:
+                if provider == "indic":
+                    raw = raw.with_suffix(".wav")
+                    synthesize_indic(sentence, raw, voice_cfg.get("indic_description") or NARRATOR)
+                elif provider == "sarvam":
+                    await asyncio.to_thread(synthesize_sarvam, sentence, raw, voice_cfg)
+                elif provider == "edge":
+                    communicator = edge_tts.Communicate(
+                        sentence,
+                        voice_cfg.get("voice_id", "hi-IN-MadhurNeural"),
+                        rate=voice_cfg.get("rate", "+4%"),
+                        pitch=voice_cfg.get("pitch", "-2Hz"),
+                        connect_timeout=10,
+                        receive_timeout=20,
+                    )
+                    await asyncio.wait_for(communicator.save(str(raw)), timeout=35)
+                else:
+                    from gtts import gTTS
+                    await asyncio.to_thread(gTTS(sentence, lang="hi", timeout=(8, 18)).save, str(raw))
+                ffmpeg("-i", str(raw), "-ac", "1", "-ar", str(PCM_RATE), "-f", "s16le", str(pcm))
+            data = pcm.read_bytes()
+            if len(data) < PCM_RATE // 5 or not any(data):
+                raise ValueError(f"{provider} returned empty or silent speech")
+            return data
+
+        # Let pending requests finish before releasing the scratch directory on a provider failure.
+        audio = await asyncio.gather(
+            *(synthesize_chunk(index, sentence) for index, (sentence, _) in enumerate(chunks)),
+            return_exceptions=True,
+        )
+        joined = scratch / "joined.wav"
+        with wave.open(str(joined), "wb") as writer:
+            writer.setparams((1, 2, PCM_RATE, 0, "NONE", "not compressed"))
+            for frames, (_, pause) in zip(audio, chunks):
+                if isinstance(frames, BaseException):
+                    raise frames
+                writer.writeframes(frames)
+                if pause:
+                    writer.writeframes(b"\0" * (PCM_RATE * pause // 1000) * 2)
+        ffmpeg("-i", str(joined), "-af", VOICE_MASTER, "-c:a", "pcm_s16le", audio_path)
+
+
+async def synthesize_batch(narrations, voice_cfg, work_dir, provider):
+    paths = []
+    for idx, narration in enumerate(narrations, start=1):
+        audio_path = os.path.join(work_dir, f"voice_{idx:03d}.wav")
+        await synthesize_text(narration, audio_path, voice_cfg, provider)
+        paths.append(audio_path)
+        print(f"{provider} TTS {idx}/{len(narrations)}", flush=True)
+    return paths
+
+
+def log_provider_failure(provider, error):
+    print(f"[Warn] {provider} narration failed ({type(error).__name__}); switching voice provider.", flush=True)
+
+
+def narration_pace(durations, word_count):
+    if word_count < 1800:
+        return 1.0  # Leave earlier buffered scripts at their recorded pace.
+    speech_seconds = sum(durations)
+    overhead = len(durations) * SCENE_PAD + INTRO_DURATION
+    target = min(895.0, max(785.0, speech_seconds + overhead))
+    pace = speech_seconds / (target - overhead)
+    if not .78 <= pace <= 1.22:
+        raise ValueError(f"Narration length {speech_seconds:.1f}s is outside the usable range for a 13–15 minute episode")
+    return pace
+
+
+def synthesize_episode(scenes, short_cta, voice_cfg, work_dir, word_count=0):
+    # Keep the same narrator for all scenes and the Short. Retry the entire episode on provider failure.
+    narrations = [scene["narration"] for scene in scenes] + [short_cta]
+    request_path = os.path.join(work_dir, "indic_request.json")
+    Path(request_path).write_text(json.dumps({"texts": narrations, "voice": voice_cfg}, ensure_ascii=False), encoding="utf-8")
+    timeout = int(os.environ.get("FOLIOCASE_INDIC_TIMEOUT_SECONDS", "1200"))
+    try:
+        subprocess.run(
+            [sys.executable, __file__, "--indic-worker", request_path], timeout=timeout, check=True,
+        )
+        paths = [os.path.join(work_dir, f"voice_{index:03d}.wav") for index in range(1, len(narrations) + 1)]
+        narration_pace([media_duration(path) for path in paths[:-1]], word_count)
+        return paths[:-1], paths[-1]
+    except (subprocess.SubprocessError, OSError, ValueError) as error:
+        log_provider_failure("Indic Parler", error)
+
+    providers = ["edge", "gtts"]
+    if os.environ.get("SARVAM_API_KEY"):
+        providers.insert(0, "sarvam")
+    for provider in providers:
+        try:
+            paths = asyncio.run(synthesize_batch(narrations, voice_cfg, work_dir, provider))
+            narration_pace([media_duration(path) for path in paths[:-1]], word_count)
+            return paths[:-1], paths[-1]
+        except Exception as error:
+            log_provider_failure(provider, error)
+            last_error = error
+    raise RuntimeError("No TTS provider could synthesize the episode") from last_error
+
+
+def ass_text(text):
+    return " ".join(text.split()).replace("\\", "／").replace("{", "(").replace("}", ")")
+
+
+def write_chapter_card(path, chapter, duration):
+    end = format_ass_time(min(3.5, duration))
+    Path(path).write_text(
+        "[Script Info]\nScriptType: v4.00+\nPlayResX: 1280\nPlayResY: 720\nWrapStyle: 2\n\n"
+        "[V4+ Styles]\n"
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
+        "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, "
+        "Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
+        "Style: Chapter,DejaVu Sans,32,&H00EFF5FA,&H00EFF5FA,&H20241B19,&H00000000,"
+        "-1,0,0,0,100,100,0,0,3,12,0,1,0,0,0,1\n\n"
+        "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+        f"Dialogue: 0,0:00:00.00,{end},Chapter,,0,0,0,,"
+        r"{\move(-1200,648,76,648,0,380)\fad(0,250)}"
+        + r"{\1c&H4444EF&}▌ {\1c&HEFF5FA&}" + ass_text(chapter)[:52] + "\n",
+        encoding="utf-8",
     )
 
-    cmd = [
-        "ffmpeg",
-        "-y",
-        "-loop",
-        "1",
-        "-t",
-        f"{duration:.3f}",
-        "-i",
-        img_path,
-        "-i",
-        mp3_path,
-        "-vf",
-        vf,
-        "-af",
-        "apad=pad_dur=0.35",
-        "-t",
-        f"{duration:.3f}",
-        "-c:v",
-        "libx264",
-        "-preset",
-        "veryfast",
-        "-crf",
-        "22",
-        "-c:a",
-        "aac",
-        "-b:a",
-        "128k",
-        "-ar",
-        "44100",
-        "-ac",
-        "2",
-        clip_path,
-    ]
-    subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+def render_scene_clip(img_path, audio_path, clip_path, duration, zoom_in=True, chapter=None, pace=1.0):
+    frames = round(duration * FRAME_RATE)
+    zoom = "min(zoom+0.0004,1.11)" if zoom_in else "max(1.11-0.0004*on,1.0)"
+    picture = (
+        f"[0:v]scale=1600:900,zoompan=z='{zoom}':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':"
+        f"d={frames}:s=1280x720:fps={FRAME_RATE},setsar=1"
+    )
+    work_dir = os.path.dirname(os.path.abspath(clip_path))
+    if chapter:
+        write_chapter_card(os.path.join(work_dir, "chapter.ass"), chapter, duration)
+        picture += ",ass=chapter.ass"
+    audio = f"[1:a]atempo={pace:.6f},aresample={PCM_RATE},aformat=channel_layouts=stereo"
+    audio += ",apad"
+    graph = (
+        f"{picture}[picture];{audio},asplit[voice][scope];"
+        "[scope]pan=stereo|c0=c0|c1=-0.68*c0,"
+        f"showwaves=s=232x62:mode=line:rate={FRAME_RATE}:colors=0xef4444|0xfaf5ef:scale=sqrt,"
+        "format=rgba,colorkey=black:0.02:0,colorchannelmixer=aa=0.38[wave];"
+        "[picture][wave]overlay=x=W-w-52:y=H-h-46:format=auto,format=yuv420p[video]"
+    )
+    ffmpeg(
+        "-i", os.path.abspath(img_path), "-i", os.path.abspath(audio_path),
+        "-filter_complex_threads", "2", "-filter_complex", graph, "-map", "[video]", "-map", "[voice]",
+        "-t", f"{duration:.2f}", "-c:v", "libx264", "-threads:v", "2", "-preset", "veryfast", "-crf", "22",
+        "-c:a", "aac", "-b:a", "160k", "-ar", str(PCM_RATE), "-ac", "2", os.path.abspath(clip_path), cwd=work_dir,
+    )
+
+
+def render_intro(clip_path):
+    title_path = Path(clip_path).with_suffix(".png")
+    title = Image.new("RGBA", (600, 140))
+    ImageDraw.Draw(title).text(
+        (300, 70), "FolioCase", font=ImageFont.truetype(FONT_BOLD_PATH, 88),
+        anchor="mm", fill="#faf5ef",
+    )
+    title.save(title_path)
+    lower_line = f"color=c=0xef4444:s=270x4:r={FRAME_RATE}:d={INTRO_DURATION}"
+    pulse = (
+        "aevalsrc=0.54*sin(2*PI*(64*t-9*t*t))*exp(-2.4*t)*"
+        r"min(1\,t/0.035)*max(0\,min(1\,(1.5-t)/0.15)):s=44100:d=3.2"
+    )
+    graph = (
+        "[1:v]format=rgba,fade=t=in:st=0.30:d=0.45:alpha=1[title];"
+        "[0:v][title]overlay=x=(W-w)/2:y=264[card];"
+        "[card][2:v]overlay=x='(W-w)/2-780*max(0,1-t/0.55)':y=418:"
+        "enable='gte(t,0.1)',fade=t=in:st=0:d=0.24,fade=t=out:st=2.70:d=0.50,format=yuv420p[v]"
+    )
+    ffmpeg(
+        "-f", "lavfi", "-i", f"color=c=0x111016:s=1280x720:r={FRAME_RATE}:d={INTRO_DURATION}",
+        "-loop", "1", "-framerate", str(FRAME_RATE), "-i", str(title_path),
+        "-f", "lavfi", "-i", lower_line, "-f", "lavfi", "-i", pulse,
+        "-filter_complex_threads", "2", "-filter_complex", graph, "-map", "[v]", "-map", "3:a",
+        "-t", str(INTRO_DURATION), "-c:v", "libx264", "-threads:v", "2", "-preset", "veryfast",
+        "-crf", "22", "-c:a", "aac", "-b:a", "160k", "-ar", str(PCM_RATE), "-ac", "2", clip_path,
+    )
+
+
+def ambient_source(category, episode_id):
+    category = category.casefold()
+    if any(word in category for word in ("fiction", "novel", "literature")):
+        root, intervals, motion = 51.91, (0, 3, 7, 12), .051
+    elif any(word in category for word in ("business", "finance", "entrepreneur", "invest", "econom")):
+        root, intervals, motion = 65.41, (0, 7, 14, 19), .084
+    elif any(word in category for word in ("psychology", "thinking", "behavior", "behaviour", "self-help")):
+        root, intervals, motion = 55.0, (0, 7, 10, 15), .037
+    else:
+        root, intervals, motion = 58.27, (0, 5, 12, 17), .063
+    rng = random.Random(f"FolioCase:{episode_id}")
+    pitch = rng.randint(-3, 3)
+    tones = [root * 2**((pitch+interval)/12) for interval in intervals]
+    phases = [rng.uniform(0, math.tau) for _ in tones]
+    channels = []
+    for side in (-1, 1):
+        waves = [
+            f"{gain}*sin(2*PI*{freq*(1+side*.0017):.4f}*t+{phases[index]:.4f})"
+            f"*(0.58+0.42*sin(2*PI*{motion*(1+index*.28):.5f}*t+{side*.37:.3f}))"
+            for index, (gain, freq) in enumerate(zip((.036, .016, .010, .006), tones))
+        ]
+        channels.append("+".join(waves))
+    return f"aevalsrc={'|'.join(channels)}:s={PCM_RATE}:c=stereo"
+
+
+def assemble_long_video(clip_paths, episode, duration, out_path):
+    filelist = os.path.join(os.path.dirname(out_path), "long_concat.txt")
+    Path(filelist).write_text("".join(f"file '{path}'\n" for path in clip_paths), encoding="utf-8")
+    graph = (
+        "[0:a]asplit=2[voice][key];"
+        f"[1:a]afade=t=in:d=1.25,afade=t=out:st={max(0, duration-2):.3f}:d=2[bed];"
+        "[bed][key]sidechaincompress=threshold=0.038:ratio=10:attack=22:release=360:detection=rms[ducked];"
+        "[voice][ducked]amix=inputs=2:duration=first:normalize=0,"
+        "alimiter=limit=0.95:level=false:latency=true[mix]"
+    )
+    ffmpeg(
+        "-f", "concat", "-safe", "0", "-i", filelist, "-f", "lavfi", "-i",
+        ambient_source(episode["category"], episode["episode_id"]), "-filter_complex", graph,
+        "-map", "0:v", "-map", "[mix]", "-c:v", "copy", "-c:a", "aac", "-b:a", "160k",
+        "-movflags", "+faststart", out_path,
+    )
 
 
 def render_vertical_silent_clip(img_path, clip_path, duration, zoom_in=True):
@@ -188,14 +448,14 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
     events = []
     total_end = sum(seg["duration"] for seg in segments)
-    safe_badge = f"FOLIOCASE | {book_title.upper()[:22]}".replace("{", "(").replace("}", ")")
+    safe_badge = ass_text(f"FOLIOCASE | {book_title.upper()[:22]}")
     events.append(
         f"Dialogue: 1,0:00:00.00,{format_ass_time(total_end)},BrandPill,,0,0,0,,{safe_badge}"
     )
 
     cursor = 0.0
     for seg in segments:
-        words = seg["text"].replace("{", "(").replace("}", ")").split()
+        words = ass_text(seg["text"]).split()
         seg_dur = seg["duration"]
         if not words:
             cursor += seg_dur
@@ -218,62 +478,35 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         fh.write(header + "\n".join(events) + "\n")
 
 
-def build_vertical_short(episode, files_map, drive, audio_paths, voice_cfg, work_dir):
+def build_vertical_short(episode, files_map, drive, audio_paths, cta_path, work_dir):
     """Builds a <=58s 720x1280 vertical Short with burned-in captions from the episode hook."""
     scenes = episode["script"]["scenes"]
-    short_cta = episode["script"].get(
-        "short_cta",
-        "Poora case aur asli twist samajhne ke liye neeche title ke upar wale link par tap karo.",
-    )
+    short_cta = episode["script"].get("short_cta") or DEFAULT_SHORT_CTA
+    dur_1 = media_duration(audio_paths[0])
+    dur_cta = media_duration(cta_path)
 
-    cta_mp3 = os.path.join(work_dir, "short_cta.mp3")
-    asyncio.run(synthesize_text(short_cta, cta_mp3, voice_cfg))
-
-    dur_1 = get_audio_duration(audio_paths[0])
-    dur_cta = get_audio_duration(cta_mp3)
-
-    segments = [{"text": scenes[0].get("narration", ""), "mp3": audio_paths[0], "duration": dur_1}]
+    segments = [{"text": scenes[0]["narration"], "audio": audio_paths[0], "duration": dur_1}]
     if len(scenes) > 1 and len(audio_paths) > 1:
-        dur_2 = get_audio_duration(audio_paths[1])
-        if (dur_1 + dur_2 + dur_cta) <= 57.5:
-            segments.append(
-                {"text": scenes[1].get("narration", ""), "mp3": audio_paths[1], "duration": dur_2}
-            )
-
-    segments.append({"text": short_cta, "mp3": cta_mp3, "duration": dur_cta})
+        dur_2 = media_duration(audio_paths[1])
+        if dur_1 + dur_2 + dur_cta <= 57.5:
+            segments.append({"text": scenes[1]["narration"], "audio": audio_paths[1], "duration": dur_2})
+    segments.append({"text": short_cta, "audio": cta_path, "duration": dur_cta})
     total_dur = sum(s["duration"] for s in segments)
 
-    # Concatenate Short audio tracks
-    audio_list_txt = os.path.join(work_dir, "short_audio_list.txt")
-    with open(audio_list_txt, "w", encoding="utf-8") as fh:
-        for s in segments:
-            fh.write(f"file '{s['mp3']}'\n")
-
-    short_audio_mp3 = os.path.join(work_dir, "short_full_audio.mp3")
-    subprocess.run(
-        [
-            "ffmpeg", "-y", "-f", "concat", "-safe", "0",
-            "-i", audio_list_txt, "-c:a", "libmp3lame", "-q:a", "4", short_audio_mp3,
-        ],
-        check=True,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-
-    # If still > 58.0s, speed up slightly so YouTube strictly classifies as a Short (<60s)
-    if total_dur > 58.0:
-        speed = min(1.25, total_dur / 57.0)
-        fast_mp3 = os.path.join(work_dir, "short_fast_audio.mp3")
-        subprocess.run(
-            ["ffmpeg", "-y", "-i", short_audio_mp3, "-filter:a", f"atempo={speed:.3f}", fast_mp3],
-            check=True,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        short_audio_mp3 = fast_mp3
-        for s in segments:
-            s["duration"] = s["duration"] / speed
-        total_dur = sum(s["duration"] for s in segments)
+    audio_list = os.path.join(work_dir, "short_audio_list.txt")
+    Path(audio_list).write_text("".join(f"file '{seg['audio']}'\n" for seg in segments), encoding="utf-8")
+    short_audio = os.path.join(work_dir, "short_full_audio.wav")
+    speed = max(1.0, total_dur / 57.0)
+    tempo_stages = []
+    remaining_speed = speed
+    while remaining_speed > 2:
+        tempo_stages.append("atempo=2")
+        remaining_speed /= 2
+    tempo_stages.append(f"atempo={remaining_speed:.6f}")
+    ffmpeg("-f", "concat", "-safe", "0", "-i", audio_list, "-af", ",".join(tempo_stages), short_audio)
+    for segment in segments:
+        segment["duration"] /= speed
+    total_dur = sum(segment["duration"] for segment in segments)
 
     # Download or prepare 3 vertical 720x1280 images
     vertical_imgs = []
@@ -285,9 +518,8 @@ def build_vertical_short(episode, files_map, drive, audio_paths, voice_cfg, work
         else:
             # Backward compatibility if buffer predates vertical images
             fallback_src = os.path.join(work_dir, f"scene_{min(idx, len(scenes)):03d}.jpg")
-            im = Image.open(fallback_src).convert("RGB")
-            im = im.resize((720, 1280), Image.Resampling.LANCZOS)
-            im.save(v_path, format="JPEG", quality=90)
+            with Image.open(fallback_src) as image:
+                ImageOps.fit(image.convert("RGB"), (720, 1280)).save(v_path, format="JPEG", quality=90)
         vertical_imgs.append(v_path)
 
     per_clip_dur = total_dur / len(vertical_imgs)
@@ -322,7 +554,7 @@ def build_vertical_short(episode, files_map, drive, audio_paths, voice_cfg, work
             "-i",
             "short_raw.mp4",
             "-i",
-            os.path.basename(short_audio_mp3),
+            os.path.basename(short_audio),
             "-vf",
             f"ass={ass_filename}",
             "-c:v",
@@ -347,7 +579,7 @@ def build_vertical_short(episode, files_map, drive, audio_paths, voice_cfg, work
     return final_short_mp4
 
 
-def build_noir_thumbnail(base_path, out_path, book_title, category):
+def build_noir_thumbnail(base_path, out_path, book_title, category, thumbnail_hook=None):
     img = Image.open(base_path).convert("RGBA").resize((1280, 720), Image.Resampling.LANCZOS)
 
     overlay = Image.new("RGBA", (1280, 720), (0, 0, 0, 0))
@@ -366,8 +598,11 @@ def build_noir_thumbnail(base_path, out_path, book_title, category):
         badge_font = ImageFont.load_default()
 
     draw.rectangle([64, 415, 76, 650], fill=(239, 68, 68, 255))
-    draw.rectangle([96, 415, 420, 455], fill=(239, 68, 68, 255))
-    draw.text((110, 421), f"FOLIOCASE | {category.upper()[:18]}", font=badge_font, fill=(250, 245, 239, 255))
+    badge = (thumbnail_hook or f"FOLIOCASE | {category[:18]}").upper()
+    badge = badge[:55]
+    badge_width = round(draw.textlength(badge, font=badge_font)) + 32
+    draw.rectangle([96, 415, 96 + badge_width, 455], fill=(159, 26, 47, 255))
+    draw.text((112, 422), badge, font=badge_font, fill=(250, 245, 239, 255))
 
     wrapped = textwrap.fill(book_title.upper(), width=24)
     lines = wrapped.split("\n")[:2]
@@ -398,244 +633,240 @@ def get_or_create_playlist(youtube, title):
     return created["id"]
 
 
+def select_buffered_episode(drive, buffer_id, archive_id, books_data, history_data):
+    queue = books_data.get("queue", [])
+    uploaded = history_data.get("uploaded", [])
+    archived = archive_records(drive, archive_id, queue)
+    published = [book for book in queue if book.get("status") == "published"]
+    for folder in list_episode_folders(drive, buffer_id):
+        try:
+            episode = read_json(drive, "episode.json", folder["id"])
+        except FileNotFoundError:
+            print(f"Skipping incomplete buffer {folder['name']}.")
+            continue
+        title = episode["book_title"]
+        book_id = episode["book_id"]
+        part = episode.get("part", 1)
+        duplicate = any(episode_matches(record, book_id, title, part) for record in [*uploaded, *archived])
+        duplicate |= any(book["id"] == book_id or normalize_title(book["title"]) == normalize_title(title)
+                         for book in published)
+        if episode.get("youtube_upload", {}).get("youtube_video_id"):
+            # Resume this upload even if the final state write succeeded before the archive move failed.
+            if not any(episode_matches(record, book_id, title, part) for record in archived):
+                return folder["id"], episode
+        if duplicate:
+            print(f"Skipping previously published buffer {folder['name']}.")
+            continue
+        return folder["id"], episode
+    return None
+
+
+def render_long_video(episode, audio_paths, work_dir):
+    scenes = episode["script"]["scenes"]
+    clip_paths = []
+    srt_blocks = []
+    chapter_lines = []
+    previous_chapter = None
+    cursor = 0.0
+    durations = [media_duration(path) for path in audio_paths]
+    pace = narration_pace(durations, episode.get("word_count", 0))
+
+    for idx, (scene, audio_path, raw_duration) in enumerate(zip(scenes, audio_paths, durations), start=1):
+        audio_duration = raw_duration / pace
+        frames = math.ceil((audio_duration + SCENE_PAD) * FRAME_RATE)
+        clip_duration = frames / FRAME_RATE
+        chapter = scene.get("chapter", f"Part {idx}").strip()
+        new_chapter = chapter != previous_chapter
+        if new_chapter:
+            chapter_lines.append(f"{format_chapter_time(cursor)} {chapter}")
+            previous_chapter = chapter
+        srt_blocks.append(
+            f"{idx}\n{format_srt_time(cursor)} --> {format_srt_time(cursor + audio_duration)}\n"
+            f"{scene['narration'].strip()}\n"
+        )
+
+        image_name = scene.get("image_file", f"scene_{idx:03d}.jpg")
+        clip_path = os.path.join(work_dir, f"clip_{idx:03d}.mp4")
+        render_scene_clip(os.path.join(work_dir, image_name), audio_path, clip_path, clip_duration,
+                          zoom_in=idx % 2 == 1, chapter=chapter if new_chapter else None, pace=pace)
+        clip_paths.append(clip_path)
+        cursor += media_duration(clip_path)
+        print(f"Rendered scene {idx}/{len(scenes)}.")
+
+        if idx == 1:
+            intro_path = os.path.join(work_dir, "intro.mp4")
+            render_intro(intro_path)
+            clip_paths.append(intro_path)
+            cursor += media_duration(intro_path)
+
+    srt_path = os.path.join(work_dir, "captions.srt")
+    Path(srt_path).write_text("\n".join(srt_blocks), encoding="utf-8")
+    final_mp4 = os.path.join(work_dir, "final_video.mp4")
+    assemble_long_video(clip_paths, episode, cursor, final_mp4)
+    final_duration = media_duration(final_mp4)
+    if episode.get("word_count", 0) >= 1800 and not 780 <= final_duration <= 900:
+        raise RuntimeError(f"Rendered video is {final_duration / 60:.1f} minutes. Expected 13–15 minutes.")
+    print(f"Final long video assembled ({final_duration / 60:.1f} mins).")
+    return final_mp4, srt_path, chapter_lines
+
+
+def upload_video(youtube, path, title, description, tags, publish_at):
+    body = {
+        "snippet": {
+            "title": title[:98], "description": description[:4900], "tags": tags[:15],
+            "categoryId": "27", "defaultLanguage": "hi",
+        },
+        "status": {
+            "privacyStatus": "private", "publishAt": publish_at, "selfDeclaredMadeForKids": False,
+        },
+    }
+    media = MediaFileUpload(path, mimetype="video/mp4", chunksize=8 * 1024 * 1024, resumable=True)
+    request = youtube.videos().insert(part="snippet,status", body=body, media_body=media)
+    response = None
+    while response is None:
+        _, response = request.next_chunk(num_retries=3)
+    return response["id"]
+
+
+def add_long_video_details(youtube, video_id, thumbnail, srt, category):
+    try:
+        youtube.thumbnails().set(
+            videoId=video_id, media_body=MediaFileUpload(thumbnail, mimetype="image/jpeg"),
+        ).execute()
+    except Exception as error:
+        print(f"[Warn] Custom thumbnail skipped: {error}")
+    try:
+        youtube.captions().insert(
+            part="snippet",
+            body={"snippet": {"videoId": video_id, "language": "hi", "name": "Hinglish", "isDraft": False}},
+            media_body=MediaFileUpload(srt, mimetype="application/octet-stream"),
+        ).execute()
+    except Exception as error:
+        print(f"[Warn] Captions upload skipped: {error}")
+    try:
+        playlist = get_or_create_playlist(youtube, f"FolioCase — {category}")
+        youtube.playlistItems().insert(
+            part="snippet",
+            body={"snippet": {"playlistId": playlist, "resourceId": {"kind": "youtube#video", "videoId": video_id}}},
+        ).execute()
+    except Exception as error:
+        print(f"[Warn] Playlist insert skipped: {error}")
+
+
+def finalize_episode(drive, state_id, episode, folder_id, buffer_id, archive_id):
+    history_data = read_json(drive, "history.json", state_id)
+    uploaded = history_data.setdefault("uploaded", [])
+    if not any(record.get("episode_id") == episode["episode_id"] for record in uploaded):
+        uploaded.append({
+            "episode_id": episode["episode_id"], "book_id": episode["book_id"], "book_title": episode["book_title"],
+            "part": episode.get("part", 1), "category": episode["category"], **episode["youtube_upload"],
+        })
+        upsert_json(drive, "history.json", history_data, state_id)
+
+    books_data = read_json(drive, "books.json", state_id)
+    for book in books_data.get("queue", []):
+        if book["id"] == episode["book_id"]:
+            parts_total = book.get("parts_total", 1)
+            book["parts_done"] = max(book.get("parts_done", 0), episode.get("part", 1))
+            if book.get("status") != "published":
+                uploaded_all = all(
+                    any(episode_matches(record, book["id"], book["title"], part) for record in uploaded)
+                    for part in range(1, parts_total + 1)
+                )
+                if uploaded_all:
+                    book["status"] = "published"
+                else:
+                    book["status"] = "buffered" if book["parts_done"] >= parts_total else "pending"
+            upsert_json(drive, "books.json", books_data, state_id)
+            break
+    move_folder(drive, folder_id, buffer_id, archive_id)
+    print(f"Archived {episode['episode_id']} and updated Drive state.")
+
+
 def main():
     drive = get_drive_service()
     root_id = get_or_create_folder(drive, "FolioCase")
     state_id = get_or_create_folder(drive, "state", root_id)
     buffer_id = get_or_create_folder(drive, "buffer", root_id)
     archive_id = get_or_create_folder(drive, "archive", root_id)
-
-    buffered_folders = list_subfolders(drive, buffer_id)
-    if not buffered_folders:
-        print("No buffered episodes found in FolioCase/buffer. Render skipped.")
-        return
-
-    target_folder = buffered_folders[0]
-    ep_folder_id = target_folder["id"]
-    ep_folder_name = target_folder["name"]
-    print(f"Processing buffered episode: {ep_folder_name}")
-
     brand = read_json(drive, "brand.json", state_id)
     books_data = read_json(drive, "books.json", state_id)
     history_data = read_json(drive, "history.json", state_id)
+    target = select_buffered_episode(drive, buffer_id, archive_id, books_data, history_data)
+    if not target:
+        print("No eligible buffered episode. Render skipped.")
+        return
+
+    ep_folder_id, episode = target
+    receipt = episode.setdefault("youtube_upload", {})
+    print(f"Processing {episode['episode_id']}.")
+    if receipt.get("short_status") in {"uploaded", "failed"}:
+        finalize_episode(drive, state_id, episode, ep_folder_id, buffer_id, archive_id)
+        return
+
     voice_cfg = brand.get("voice", {})
-
-    work_dir = tempfile.mkdtemp(prefix="foliocase_")
-    try:
+    script = episode["script"]
+    short_cta = script.get("short_cta") or DEFAULT_SHORT_CTA
+    with tempfile.TemporaryDirectory(prefix="foliocase_") as work_dir:
         files_map = list_files_in_folder(drive, ep_folder_id)
-        ep_json_path = os.path.join(work_dir, "episode.json")
-        download_file(drive, files_map["episode.json"], ep_json_path)
-        with open(ep_json_path, "r", encoding="utf-8") as fh:
-            episode = json.load(fh)
-
-        thumb_base_path = os.path.join(work_dir, "thumbnail_base.jpg")
-        download_file(drive, files_map["thumbnail_base.jpg"], thumb_base_path)
-
-        scenes = episode["script"]["scenes"]
+        scenes = script["scenes"]
         for idx, scene in enumerate(scenes, start=1):
-            img_name = scene.get("image_file", f"scene_{idx:03d}.jpg")
-            download_file(drive, files_map[img_name], os.path.join(work_dir, img_name))
+            image_name = scene.get("image_file", f"scene_{idx:03d}.jpg")
+            download_file(drive, files_map[image_name], os.path.join(work_dir, image_name))
 
-        # 1. Generate Hinglish TTS for all 24 scenes
-        audio_paths = asyncio.run(synthesize_all_scenes(scenes, voice_cfg, work_dir))
-
-        # 2. Render 16:9 Ken Burns clips + build SRT & chapter list
-        clip_paths = []
-        srt_blocks = []
-        chapter_lines = []
-        seen_chapters = set()
-        cursor = 0.0
-
-        for idx, (scene, mp3_path) in enumerate(zip(scenes, audio_paths), start=1):
-            audio_dur = get_audio_duration(mp3_path)
-            clip_dur = round(audio_dur + 0.30, 3)
-
-            chap = scene.get("chapter", f"Part {idx}").strip()
-            if chap not in seen_chapters:
-                seen_chapters.add(chap)
-                chapter_lines.append(f"{format_chapter_time(cursor)} {chap}")
-
-            srt_blocks.append(
-                f"{idx}\n"
-                f"{format_srt_time(cursor)} --> {format_srt_time(cursor + audio_dur)}\n"
-                f"{scene.get('narration', '').strip()}\n"
-            )
-
-            img_name = scene.get("image_file", f"scene_{idx:03d}.jpg")
-            clip_path = os.path.join(work_dir, f"clip_{idx:03d}.mp4")
-            render_scene_clip(
-                os.path.join(work_dir, img_name),
-                mp3_path,
-                clip_path,
-                duration=clip_dur,
-                zoom_in=(idx % 2 == 1),
-            )
-            clip_paths.append(clip_path)
-            cursor += clip_dur
-            print(f"Rendered clip {idx}/{len(scenes)} ({clip_dur:.1f}s)")
-
-        srt_path = os.path.join(work_dir, "captions.srt")
-        with open(srt_path, "w", encoding="utf-8") as fh:
-            fh.write("\n".join(srt_blocks))
-
-        concat_txt = os.path.join(work_dir, "concat.txt")
-        with open(concat_txt, "w", encoding="utf-8") as fh:
-            for cp in clip_paths:
-                fh.write(f"file '{cp}'\n")
-
-        final_mp4 = os.path.join(work_dir, "final_video.mp4")
-        subprocess.run(
-            ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_txt, "-c", "copy", final_mp4],
-            check=True,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        print(f"Final long video assembled: {cursor / 60:.1f} mins")
-
-        # 3. Build Recap Noir branded thumbnail
-        final_thumb = os.path.join(work_dir, "thumbnail.jpg")
-        build_noir_thumbnail(thumb_base_path, final_thumb, episode["book_title"], episode["category"])
-
-        # 4. Upload Long Video scheduled +48h as Private
+        audio_paths, cta_path = synthesize_episode(scenes, short_cta, voice_cfg, work_dir, episode.get("word_count", 0))
         youtube = get_youtube_service()
-        now_utc = datetime.now(timezone.utc)
-        publish_dt = now_utc + timedelta(hours=48)
-        publish_iso = publish_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+        video_id = receipt.get("youtube_video_id")
+        if not video_id:
+            final_mp4, srt_path, chapter_lines = render_long_video(episode, audio_paths, work_dir)
+            thumbnail_base = os.path.join(work_dir, "thumbnail_base.jpg")
+            download_file(drive, files_map["thumbnail_base.jpg"], thumbnail_base)
+            thumbnail = os.path.join(work_dir, "thumbnail.jpg")
+            build_noir_thumbnail(thumbnail_base, thumbnail, episode["book_title"], episode["category"],
+                                 script.get("thumbnail_hook"))
+            description = (
+                f"{script.get('youtube_description', '')}\n\nChapters:\n"
+                + "\n".join(chapter_lines)
+                + f"\n\nBook: {episode['book_title']} by {episode['author']}\n"
+                f"Channel: {brand['channel_name']} — {brand['tagline']}"
+            ).strip()
+            now = datetime.now(timezone.utc)
+            publish_at = (now + timedelta(hours=48)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            video_id = upload_video(youtube, final_mp4, script["youtube_title"], description,
+                                    script.get("tags", ["FolioCase", "Book Summary Hindi"]), publish_at)
+            receipt.update(youtube_video_id=video_id, publish_at=publish_at)
+            upsert_json(drive, "episode.json", episode, ep_folder_id)
+            print(f"Uploaded long video {video_id}. Scheduled for {publish_at}.")
+            add_long_video_details(youtube, video_id, thumbnail, srt_path, episode["category"])
 
-        script_meta = episode["script"]
-        chapters_block = "\n".join(chapter_lines)
-        full_description = (
-            f"{script_meta.get('youtube_description', '')}\n\n"
-            f"Chapters:\n{chapters_block}\n\n"
-            f"Book: {episode['book_title']} by {episode['author']}\n"
-            f"Channel: {brand['channel_name']} — {brand['tagline']}"
-        ).strip()
-
-        video_body = {
-            "snippet": {
-                "title": script_meta["youtube_title"][:95],
-                "description": full_description[:4900],
-                "tags": script_meta.get("tags", ["FolioCase", "Book Summary Hindi"])[:15],
-                "categoryId": "27",
-                "defaultLanguage": "hi",
-            },
-            "status": {
-                "privacyStatus": "private",
-                "publishAt": publish_iso,
-                "selfDeclaredMadeForKids": False,
-            },
-        }
-
-        media = MediaFileUpload(final_mp4, mimetype="video/mp4", chunksize=8 * 1024 * 1024, resumable=True)
-        insert_req = youtube.videos().insert(part="snippet,status", body=video_body, media_body=media)
-        response = None
-        while response is None:
-            _, response = insert_req.next_chunk()
-
-        video_id = response["id"]
-        print(f"Uploaded Long Video! ID: {video_id} | Scheduled: {publish_iso}")
-
+        long_date = datetime.fromisoformat(receipt["publish_at"].replace("Z", "+00:00"))
+        short_date = max(long_date + timedelta(hours=12), datetime.now(timezone.utc) + timedelta(minutes=10))
+        short_publish_at = short_date.strftime("%Y-%m-%dT%H:%M:%SZ")
         try:
-            youtube.thumbnails().set(
-                videoId=video_id,
-                media_body=MediaFileUpload(final_thumb, mimetype="image/jpeg"),
-            ).execute()
-            print("Custom thumbnail uploaded.")
-        except Exception as thumb_err:
-            print(f"[Warn] Custom thumbnail skipped: {thumb_err}")
-
-        try:
-            youtube.captions().insert(
-                part="snippet",
-                body={
-                    "snippet": {
-                        "videoId": video_id,
-                        "language": "hi",
-                        "name": "Hinglish",
-                        "isDraft": False,
-                    }
-                },
-                media_body=MediaFileUpload(srt_path, mimetype="application/octet-stream"),
-            ).execute()
-            print("Captions (.srt) uploaded.")
-        except Exception as cap_err:
-            print(f"[Warn] Captions upload skipped: {cap_err}")
-
-        try:
-            pl_id = get_or_create_playlist(youtube, f"FolioCase — {episode['category']}")
-            youtube.playlistItems().insert(
-                part="snippet",
-                body={
-                    "snippet": {
-                        "playlistId": pl_id,
-                        "resourceId": {"kind": "youtube#video", "videoId": video_id},
-                    }
-                },
-            ).execute()
-            print(f"Added to playlist: FolioCase — {episode['category']}")
-        except Exception as pl_err:
-            print(f"[Warn] Playlist insert skipped: {pl_err}")
-
-        # 5. Render & Upload 9:16 Vertical Short scheduled +60h (12h after long video goes live)
-        short_video_id = None
-        short_publish_iso = (now_utc + timedelta(hours=60)).strftime("%Y-%m-%dT%H:%M:%SZ")
-        try:
-            final_short_mp4 = build_vertical_short(
-                episode, files_map, drive, audio_paths, voice_cfg, work_dir
-            )
-            raw_short_title = script_meta.get("short_title") or script_meta["youtube_title"]
-            short_title = f"{raw_short_title[:84]} #Shorts"
-            short_desc = (
-                f"{script_meta.get('short_cta', '')}\n"
-                f"Full Breakdown: https://youtu.be/{video_id}\n\n"
+            final_short = build_vertical_short(episode, files_map, drive, audio_paths, cta_path, work_dir)
+            short_title = f"{(script.get('short_title') or script['youtube_title'])[:84]} #Shorts"
+            short_description = (
+                f"{short_cta}\nFull Breakdown: https://youtu.be/{video_id}\n\n"
                 f"Book: {episode['book_title']} by {episode['author']}\n"
                 f"#Shorts #FolioCase #BookSummaryHindi #{episode['category'].replace(' ', '')}"
             )
+            short_id = upload_video(youtube, final_short, short_title, short_description,
+                                    script.get("tags", []) + ["Shorts", "FolioCase"], short_publish_at)
+        except Exception as error:
+            print(f"[Warn] Short render/upload failed: {error}")
+            receipt.update(short_video_id=None, short_publish_at=None, short_status="failed")
+        else:
+            receipt.update(short_video_id=short_id, short_publish_at=short_publish_at, short_status="uploaded")
+            print(f"Uploaded Short {short_id}. Scheduled for {short_publish_at}.")
+        episode["status"] = "uploaded"
+        upsert_json(drive, "episode.json", episode, ep_folder_id)
+        finalize_episode(drive, state_id, episode, ep_folder_id, buffer_id, archive_id)
 
-            short_body = {
-                "snippet": {
-                    "title": short_title[:98],
-                    "description": short_desc[:4900],
-                    "tags": (script_meta.get("tags", []) + ["Shorts", "FolioCase"])[:15],
-                    "categoryId": "27",
-                    "defaultLanguage": "hi",
-                },
-                "status": {
-                    "privacyStatus": "private",
-                    "publishAt": short_publish_iso,
-                    "selfDeclaredMadeForKids": False,
-                },
-            }
-            s_media = MediaFileUpload(
-                final_short_mp4, mimetype="video/mp4", chunksize=4 * 1024 * 1024, resumable=True
-            )
-            s_req = youtube.videos().insert(part="snippet,status", body=short_body, media_body=s_media)
-            s_resp = None
-            while s_resp is None:
-                _, s_resp = s_req.next_chunk()
 
-            short_video_id = s_resp["id"]
-            print(f"Uploaded Short! ID: {short_video_id} | Scheduled: {short_publish_iso}")
-        except Exception as short_err:
-            print(f"[Warn] Short render/upload failed (main video unaffected): {short_err}")
-
-        # 6. Move buffered folder to archive/ and update state JSONs
-        move_folder(drive, ep_folder_id, buffer_id, archive_id)
-
-        for b in books_data.get("queue", []):
-            if b["id"] == episode["book_id"]:
-                if b.get("parts_done", 0) >= b.get("parts_total", 1):
-                    b["status"] = "published"
-                else:
-                    b["status"] = "pending"
-
-        history_data.setdefault("uploaded", []).append(
-            {
-                "episode_id": episode["episode_id"],
-                "book_id": episode["book_id"],
-                "book_title": episode["book_title"],
-                "category": episode["category"],
-                "youtube_video_id": video_id,
-                "publish_at": publish_iso,
-                "short_video_id": short_video_id,
-                "short_publish
+if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--indic-worker":
+        request_path = Path(sys.argv[2])
+        payload = json.loads(request_path.read_text(encoding="utf-8"))
+        asyncio.run(synthesize_batch(payload["texts"], payload["voice"], str(request_path.parent), "indic"))
+    else:
+        main()
