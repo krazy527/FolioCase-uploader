@@ -1,14 +1,16 @@
 import asyncio
+import base64
 import json
 import os
 import shutil
 import subprocess
 import tempfile
 import textwrap
+import urllib.request
 from datetime import datetime, timedelta, timezone
 import edge_tts
-from gtts import gTTS
 from googleapiclient.http import MediaFileUpload
+from gtts import gTTS
 from PIL import Image, ImageDraw, ImageFont
 from drive_utils import (
     download_file,
@@ -50,7 +52,7 @@ def format_chapter_time(seconds):
     return f"{mins:02d}:{secs:02d}"
 
 
-def get_audio_duration(mp3_path):
+def get_audio_duration(media_path):
     out = subprocess.check_output(
         [
             "ffprobe",
@@ -60,11 +62,82 @@ def get_audio_duration(mp3_path):
             "format=duration",
             "-of",
             "default=noprint_wrappers=1:nokey=1",
-            mp3_path,
+            media_path,
         ],
         text=True,
     )
     return max(1.0, float(out.strip()))
+
+
+def master_voice_mp3(raw_path, out_mp3_path, tempo=1.0):
+    """Applies warm broadcast EQ + gentle compression so TTS sounds rich and cinematic."""
+    filters = [
+        "highpass=f=85",
+        "equalizer=f=150:t=q:w=1.2:g=3.5",
+        "equalizer=f=3200:t=q:w=1.5:g=1.5",
+        "acompressor=threshold=-18dB:ratio=3:attack=15:release=180:makeup=2dB",
+    ]
+    if abs(tempo - 1.0) > 0.01:
+        filters.insert(0, f"atempo={tempo:.3f}")
+
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-i",
+            raw_path,
+            "-af",
+            ",".join(filters),
+            "-c:a",
+            "libmp3lame",
+            "-q:a",
+            "3",
+            "-ar",
+            "44100",
+            "-ac",
+            "2",
+            out_mp3_path,
+        ],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+
+def try_sarvam_tts(text, raw_wav_path):
+    """Optional Tier-1: Sarvam AI Bulbul native Hinglish TTS (uses free signup credits if key set)."""
+    api_key = os.environ.get("SARVAM_API_KEY", "").strip()
+    if not api_key:
+        return False
+
+    payload = json.dumps({
+        "inputs": [text[:1450]],
+        "target_language_code": "hi-IN",
+        "speaker": "anand",
+        "pace": 1.04,
+        "speech_sample_rate": 24000,
+        "enable_preprocessing": True,
+        "model": "bulbul:v3",
+    }).encode("utf-8")
+
+    req = urllib.request.Request(
+        "https://api.sarvam.ai/text-to-speech",
+        data=payload,
+        headers={
+            "Content-Type": "application/json",
+            "api-subscription-key": api_key,
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=45) as resp:
+        res = json.loads(resp.read().decode("utf-8"))
+
+    audios = res.get("audios", [])
+    if not audios:
+        return False
+    with open(raw_wav_path, "wb") as fh:
+        fh.write(base64.b64decode(audios[0]))
+    return True
 
 
 async def synthesize_text(text, mp3_path, voice_cfg):
@@ -72,39 +145,33 @@ async def synthesize_text(text, mp3_path, voice_cfg):
     rate = voice_cfg.get("rate", "+4%")
     pitch = voice_cfg.get("pitch", "-2Hz")
     clean_text = text.strip() or "..."
+    raw_tmp = mp3_path + ".raw"
 
-    # Primary: Microsoft Edge Neural TTS
+    # Tier 1: Optional Sarvam AI (native Hinglish, if SARVAM_API_KEY secret is set)
+    try:
+        if try_sarvam_tts(clean_text, raw_tmp + ".wav"):
+            master_voice_mp3(raw_tmp + ".wav", mp3_path, tempo=1.0)
+            os.remove(raw_tmp + ".wav")
+            return
+    except Exception as sarvam_err:
+        print(f"[Info] Sarvam TTS skipped/exhausted ({type(sarvam_err).__name__}), using free Edge-TTS...")
+
+    # Tier 2: 100% Free Microsoft Edge Neural TTS (v7.3.0+ with Sec-MS-GEC v2 support)
     try:
         comm = edge_tts.Communicate(text=clean_text, voice=voice_id, rate=rate, pitch=pitch)
-        await comm.save(mp3_path)
+        await comm.save(raw_tmp + ".mp3")
+        master_voice_mp3(raw_tmp + ".mp3", mp3_path, tempo=1.0)
+        os.remove(raw_tmp + ".mp3")
         return
     except Exception as edge_err:
-        print(f"[Warn] edge-tts blocked/failed ({type(edge_err).__name__}), switching to gTTS fallback...")
+        print(f"[Warn] edge-tts failed ({type(edge_err).__name__}), switching to gTTS fallback...")
 
-    # Fallback: Google TTS (Indian Hinglish) + slight pacing boost
-    raw_gtts = mp3_path + ".raw.mp3"
+    # Tier 3: Zero-fail Google TTS fallback
     tts = gTTS(text=clean_text, lang="hi", tld="co.in", slow=False)
-    tts.save(raw_gtts)
-    subprocess.run(
-        [
-            "ffmpeg",
-            "-y",
-            "-i",
-            raw_gtts,
-            "-af",
-            "atempo=1.06",
-            "-c:a",
-            "libmp3lame",
-            "-q:a",
-            "4",
-            mp3_path,
-        ],
-        check=True,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    if os.path.exists(raw_gtts):
-        os.remove(raw_gtts)
+    tts.save(raw_tmp + ".mp3")
+    master_voice_mp3(raw_tmp + ".mp3", mp3_path, tempo=1.06)
+    if os.path.exists(raw_tmp + ".mp3"):
+        os.remove(raw_tmp + ".mp3")
 
 
 async def synthesize_all_scenes(scenes, voice_cfg, work_dir):
@@ -117,16 +184,143 @@ async def synthesize_all_scenes(scenes, voice_cfg, work_dir):
     return audio_paths
 
 
-def render_scene_clip(img_path, mp3_path, clip_path, duration, zoom_in=True):
+def build_noir_intro_clip(work_dir, brand):
+    """Generates a 3.2s animated Recap Noir intro bumper with sub-bass hit."""
+    intro_ass = os.path.join(work_dir, "intro.ass")
+    channel_name = brand.get("channel_name", "FolioCase").upper()
+    tagline = brand.get("tagline", "Every Book is an Investigation.").upper()
+
+    ass_content = f"""[Script Info]
+ScriptType: v4.00+
+PlayResX: 1280
+PlayResY: 720
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: BrandTitle,DejaVu Sans,78,&H00EFF5FA,&H004444EF,&H00121212,&H00121212,-1,0,0,0,100,100,6,0,1,0,0,5,40,40,40,1
+Style: Tagline,DejaVu Sans,26,&H004444EF,&H00EFF5FA,&H00121212,&H00121212,-1,0,0,0,100,100,4,0,1,0,0,5,40,40,40,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.20,0:00:03.00,BrandTitle,,0,0,0,,{{\\fad(350,350)\\pos(640,325)}}{channel_name}
+Dialogue: 0,0:00:00.55,0:00:03.00,Tagline,,0,0,0,,{{\\fad(350,350)\\pos(640,405)}}{tagline}
+"""
+    with open(intro_ass, "w", encoding="utf-8") as fh:
+        fh.write(ass_content)
+
+    intro_mp4 = os.path.join(work_dir, "intro_bumper.mp4")
+    # Dark #121212 frame + crimson #EF4444 accent bar + synthesized cinematic low sub-bass drop
+    vf = (
+        "drawbox=x=460:y=368:w=360:h=4:color=0xEF4444:t=fill,"
+        "ass=intro.ass,vignette=PI/5,format=yuv420p"
+    )
+    af = (
+        "aevalsrc=0.35*sin(2*PI*55*t)*exp(-1.1*t)+0.20*sin(2*PI*82.4*t)*exp(-1.4*t):"
+        "s=44100:d=3.2,lowpass=f=220,afade=t=in:ss=0:d=0.08,afade=t=out:st=2.5:d=0.7"
+    )
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=0x121212:s=1280x720:d=3.2:r=24",
+            "-f",
+            "lavfi",
+            "-i",
+            af,
+            "-vf",
+            vf,
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "20",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "128k",
+            "-ar",
+            "44100",
+            "-ac",
+            "2",
+            "intro_bumper.mp4",
+        ],
+        cwd=work_dir,
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    return intro_mp4
+
+
+def generate_ambient_noir_bgm(work_dir):
+    """Synthesizes a subtle, warm dark-noir ambient drone bed if no custom bgm.mp3 is on Drive."""
+    bgm_path = os.path.join(work_dir, "ambient_noir_bgm.mp3")
+    # 30-second seamless minor-ninth sub-pad loop
+    expr = (
+        "0.22*sin(2*PI*55*t) + 0.14*sin(2*PI*65.41*t) + "
+        "0.10*sin(2*PI*82.41*t) + 0.08*sin(2*PI*98*t)"
+    )
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            f"aevalsrc={expr}:s=44100:d=30",
+            "-af",
+            "lowpass=f=185,tremolo=f=0.25:d=0.35,afade=t=in:ss=0:d=2,afade=t=out:st=28:d=2",
+            "-c:a",
+            "libmp3lame",
+            "-q:a",
+            "4",
+            "-ac",
+            "2",
+            bgm_path,
+        ],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    return bgm_path
+
+
+def render_scene_clip(img_path, mp3_path, clip_path, duration, zoom_in=True, chapter_label=None):
     fps = 24
     total_frames = max(24, int(round(duration * fps)))
     zoom_expr = "min(zoom+0.0005,1.12)" if zoom_in else "max(1.12-0.0005*on,1.0)"
+
+    work_dir = os.path.dirname(clip_path)
+    ass_part = ""
+    if chapter_label:
+        card_ass = f"card_{os.path.basename(clip_path)}.ass"
+        safe_chap = chapter_label.upper()[:34].replace("{", "(").replace("}", ")")
+        ass_body = f"""[Script Info]
+ScriptType: v4.00+
+PlayResX: 1280
+PlayResY: 720
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: ChapterCard,DejaVu Sans,28,&H00EFF5FA,&H004444EF,&H004444EF,&HD8121212,-1,0,0,0,100,100,2,0,3,12,0,1,48,48,44,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.25,0:00:03.75,ChapterCard,,0,0,0,,{{\\fad(250,350)}}|  {safe_chap}
+"""
+        with open(os.path.join(work_dir, card_ass), "w", encoding="utf-8") as fh:
+            fh.write(ass_body)
+        ass_part = f",ass={card_ass}"
 
     vf = (
         f"scale=1920:1080,"
         f"zoompan=z='{zoom_expr}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
         f"d={total_frames}:s=1280x720:fps={fps},"
-        f"format=yuv420p"
+        f"vignette=PI/5{ass_part},format=yuv420p"
     )
 
     cmd = [
@@ -137,9 +331,9 @@ def render_scene_clip(img_path, mp3_path, clip_path, duration, zoom_in=True):
         "-t",
         f"{duration:.3f}",
         "-i",
-        img_path,
+        os.path.basename(img_path),
         "-i",
-        mp3_path,
+        os.path.basename(mp3_path),
         "-vf",
         vf,
         "-af",
@@ -160,9 +354,55 @@ def render_scene_clip(img_path, mp3_path, clip_path, duration, zoom_in=True):
         "44100",
         "-ac",
         "2",
-        clip_path,
+        os.path.basename(clip_path),
     ]
-    subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.run(cmd, cwd=work_dir, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def finish_long_video_with_bgm_and_wave(raw_video_path, bgm_path, final_mp4_path):
+    """Mixes looped BGM with voice sidechain-ducking + subtle bottom-right live audio waveform."""
+    filter_complex = (
+        "[0:a]asplit=3[v_main][v_sc][v_wave];"
+        "[1:a]volume=0.26[bgm_lvl];"
+        "[bgm_lvl][v_sc]sidechaincompress=threshold=0.018:ratio=9:attack=35:release=420[bgm_ducked];"
+        "[v_main][bgm_ducked]amix=inputs=2:duration=first:dropout_transition=2[a_out];"
+        "[v_wave]showwaves=s=210x42:mode=cline:rate=24:colors=0xEF4444|0xFAF5EF,"
+        "format=rgba,colorchannelmixer=aa=0.38[wave];"
+        "[0:v][wave]overlay=W-w-36:H-h-28:shortest=1[v_out]"
+    )
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-i",
+            raw_video_path,
+            "-stream_loop",
+            "-1",
+            "-i",
+            bgm_path,
+            "-filter_complex",
+            filter_complex,
+            "-map",
+            "[v_out]",
+            "-map",
+            "[a_out]",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "21",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "160k",
+            "-shortest",
+            final_mp4_path,
+        ],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
 
 
 def render_vertical_silent_clip(img_path, clip_path, duration, zoom_in=True):
@@ -174,7 +414,7 @@ def render_vertical_silent_clip(img_path, clip_path, duration, zoom_in=True):
         f"scale=1080:1920,"
         f"zoompan=z='{zoom_expr}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
         f"d={total_frames}:s=720x1280:fps={fps},"
-        f"format=yuv420p"
+        f"vignette=PI/5,format=yuv420p"
     )
 
     cmd = [
@@ -203,7 +443,6 @@ def render_vertical_silent_clip(img_path, clip_path, duration, zoom_in=True):
 
 
 def build_short_ass_captions(segments, ass_path, book_title):
-    """Generates Recap Noir 3-word punchy captions in ASS format for 720x1280."""
     header = """[Script Info]
 ScriptType: v4.00+
 PlayResX: 720
@@ -250,8 +489,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         fh.write(header + "\n".join(events) + "\n")
 
 
-def build_vertical_short(episode, files_map, drive, audio_paths, voice_cfg, work_dir):
-    """Builds a <=58s 720x1280 vertical Short with burned-in captions from the episode hook."""
+def build_vertical_short(episode, files_map, drive, audio_paths, voice_cfg, bgm_path, work_dir):
     scenes = episode["script"]["scenes"]
     short_cta = episode["script"].get(
         "short_cta",
@@ -343,6 +581,16 @@ def build_vertical_short(episode, files_map, drive, audio_paths, voice_cfg, work
     build_short_ass_captions(segments, ass_path, episode["book_title"])
 
     final_short_mp4 = os.path.join(work_dir, "final_short.mp4")
+    short_filter = (
+        "[1:a]asplit=3[v_main][v_sc][v_wave];"
+        "[2:a]volume=0.24[bgm_lvl];"
+        "[bgm_lvl][v_sc]sidechaincompress=threshold=0.018:ratio=9:attack=35:release=420[bgm_ducked];"
+        "[v_main][bgm_ducked]amix=inputs=2:duration=first:dropout_transition=2[a_out];"
+        f"[0:v]ass={ass_filename}[v_sub];"
+        "[v_wave]showwaves=s=180x36:mode=cline:rate=24:colors=0xEF4444|0xFAF5EF,"
+        "format=rgba,colorchannelmixer=aa=0.40[wave];"
+        "[v_sub][wave]overlay=(W-w)/2:H-h-180:shortest=1[v_out]"
+    )
     subprocess.run(
         [
             "ffmpeg",
@@ -351,8 +599,16 @@ def build_vertical_short(episode, files_map, drive, audio_paths, voice_cfg, work
             "short_raw.mp4",
             "-i",
             os.path.basename(short_audio_mp3),
-            "-vf",
-            f"ass={ass_filename}",
+            "-stream_loop",
+            "-1",
+            "-i",
+            os.path.basename(bgm_path),
+            "-filter_complex",
+            short_filter,
+            "-map",
+            "[v_out]",
+            "-map",
+            "[a_out]",
             "-c:v",
             "libx264",
             "-preset",
@@ -371,7 +627,7 @@ def build_vertical_short(episode, files_map, drive, audio_paths, voice_cfg, work
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
-    print(f"Vertical Short rendered: {total_dur:.1f}s (720x1280 with burned-in captions)")
+    print(f"Vertical Short rendered: {total_dur:.1f}s (720x1280 with captions, BGM ducking & wave)")
     return final_short_mp4
 
 
@@ -450,7 +706,9 @@ def main():
 
     work_dir = tempfile.mkdtemp(prefix="foliocase_")
     try:
+        state_files = list_files_in_folder(drive, state_id)
         files_map = list_files_in_folder(drive, ep_folder_id)
+
         ep_json_path = os.path.join(work_dir, "episode.json")
         download_file(drive, files_map["episode.json"], ep_json_path)
         with open(ep_json_path, "r", encoding="utf-8") as fh:
@@ -464,8 +722,28 @@ def main():
             img_name = scene.get("image_file", f"scene_{idx:03d}.jpg")
             download_file(drive, files_map[img_name], os.path.join(work_dir, img_name))
 
+        # Load custom bgm.mp3 & intro.mp4 from FolioCase/state/ if uploaded, else auto-synthesize
+        bgm_path = os.path.join(work_dir, "bgm.mp3")
+        if "bgm.mp3" in state_files:
+            download_file(drive, state_files["bgm.mp3"], bgm_path)
+            print("Loaded custom bgm.mp3 from Drive state/")
+        else:
+            bgm_path = generate_ambient_noir_bgm(work_dir)
+            print("Generated ambient Recap Noir BGM track.")
+
+        intro_path = os.path.join(work_dir, "intro.mp4")
+        if "intro.mp4" in state_files:
+            download_file(drive, state_files["intro.mp4"], intro_path)
+            print("Loaded custom intro.mp4 from Drive state/")
+        else:
+            intro_path = build_noir_intro_clip(work_dir, brand)
+            print("Generated 3.2s animated Recap Noir intro bumper.")
+        intro_dur = get_audio_duration(intro_path)
+
+        # 1. Synthesize mastered Hinglish TTS for all scenes
         audio_paths = asyncio.run(synthesize_all_scenes(scenes, voice_cfg, work_dir))
 
+        # 2. Render 16:9 Ken Burns clips + Lower-Third Chapter Cards + Cold-Open Intro Stitch
         clip_paths = []
         srt_blocks = []
         chapter_lines = []
@@ -477,7 +755,8 @@ def main():
             clip_dur = round(audio_dur + 0.30, 3)
 
             chap = scene.get("chapter", f"Part {idx}").strip()
-            if chap not in seen_chapters:
+            is_new_chapter = chap not in seen_chapters
+            if is_new_chapter:
                 seen_chapters.add(chap)
                 chapter_lines.append(f"{format_chapter_time(cursor)} {chap}")
 
@@ -495,10 +774,16 @@ def main():
                 clip_path,
                 duration=clip_dur,
                 zoom_in=(idx % 2 == 1),
+                chapter_label=chap if (is_new_chapter and idx > 1) else None,
             )
             clip_paths.append(clip_path)
             cursor += clip_dur
             print(f"Rendered clip {idx}/{len(scenes)} ({clip_dur:.1f}s)")
+
+            # Stitch 3.2s animated intro right after Scene 1 (Cold-Open Hook)
+            if idx == 1:
+                clip_paths.append(intro_path)
+                cursor += intro_dur
 
         srt_path = os.path.join(work_dir, "captions.srt")
         with open(srt_path, "w", encoding="utf-8") as fh:
@@ -509,18 +794,24 @@ def main():
             for cp in clip_paths:
                 fh.write(f"file '{cp}'\n")
 
-        final_mp4 = os.path.join(work_dir, "final_video.mp4")
+        raw_concat_mp4 = os.path.join(work_dir, "raw_concat.mp4")
         subprocess.run(
-            ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_txt, "-c", "copy", final_mp4],
+            ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_txt, "-c", "copy", raw_concat_mp4],
             check=True,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
-        print(f"Final long video assembled: {cursor / 60:.1f} mins")
 
+        # 3. Mix BGM (auto-ducked) + subtle bottom-right live audio waveform
+        final_mp4 = os.path.join(work_dir, "final_video.mp4")
+        finish_long_video_with_bgm_and_wave(raw_concat_mp4, bgm_path, final_mp4)
+        print(f"Final mastered long video assembled: {cursor / 60:.1f} mins")
+
+        # 4. Build Recap Noir branded thumbnail
         final_thumb = os.path.join(work_dir, "thumbnail.jpg")
         build_noir_thumbnail(thumb_base_path, final_thumb, episode["book_title"], episode["category"])
 
+        # 5. Upload Long Video scheduled +48h as Private
         youtube = get_youtube_service()
         now_utc = datetime.now(timezone.utc)
         publish_dt = now_utc + timedelta(hours=48)
@@ -600,11 +891,12 @@ def main():
         except Exception as pl_err:
             print(f"[Warn] Playlist insert skipped: {pl_err}")
 
+        # 6. Render & Upload 9:16 Vertical Short scheduled +60h
         short_video_id = None
         short_publish_iso = (now_utc + timedelta(hours=60)).strftime("%Y-%m-%dT%H:%M:%SZ")
         try:
             final_short_mp4 = build_vertical_short(
-                episode, files_map, drive, audio_paths, voice_cfg, work_dir
+                episode, files_map, drive, audio_paths, voice_cfg, bgm_path, work_dir
             )
             raw_short_title = script_meta.get("short_title") or script_meta["youtube_title"]
             short_title = f"{raw_short_title[:84]} #Shorts"
@@ -642,6 +934,7 @@ def main():
         except Exception as short_err:
             print(f"[Warn] Short render/upload failed (main video unaffected): {short_err}")
 
+        # 7. Move buffered folder to archive/ and update state JSONs
         move_folder(drive, ep_folder_id, buffer_id, archive_id)
 
         for b in books_data.get("queue", []):
