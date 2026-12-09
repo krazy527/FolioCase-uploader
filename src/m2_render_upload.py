@@ -243,7 +243,6 @@ def build_vertical_short(episode, files_map, drive, audio_paths, voice_cfg, work
     segments.append({"text": short_cta, "mp3": cta_mp3, "duration": dur_cta})
     total_dur = sum(s["duration"] for s in segments)
 
-    # Concatenate Short audio tracks
     audio_list_txt = os.path.join(work_dir, "short_audio_list.txt")
     with open(audio_list_txt, "w", encoding="utf-8") as fh:
         for s in segments:
@@ -260,7 +259,6 @@ def build_vertical_short(episode, files_map, drive, audio_paths, voice_cfg, work
         stderr=subprocess.DEVNULL,
     )
 
-    # If still > 58.0s, speed up slightly so YouTube strictly classifies as a Short (<60s)
     if total_dur > 58.0:
         speed = min(1.25, total_dur / 57.0)
         fast_mp3 = os.path.join(work_dir, "short_fast_audio.mp3")
@@ -275,7 +273,6 @@ def build_vertical_short(episode, files_map, drive, audio_paths, voice_cfg, work
             s["duration"] = s["duration"] / speed
         total_dur = sum(s["duration"] for s in segments)
 
-    # Download or prepare 3 vertical 720x1280 images
     vertical_imgs = []
     for idx in range(1, 4):
         v_name = f"short_{idx:03d}.jpg"
@@ -283,7 +280,6 @@ def build_vertical_short(episode, files_map, drive, audio_paths, voice_cfg, work
         if v_name in files_map:
             download_file(drive, files_map[v_name], v_path)
         else:
-            # Backward compatibility if buffer predates vertical images
             fallback_src = os.path.join(work_dir, f"scene_{min(idx, len(scenes)):03d}.jpg")
             im = Image.open(fallback_src).convert("RGB")
             im = im.resize((720, 1280), Image.Resampling.LANCZOS)
@@ -436,10 +432,8 @@ def main():
             img_name = scene.get("image_file", f"scene_{idx:03d}.jpg")
             download_file(drive, files_map[img_name], os.path.join(work_dir, img_name))
 
-        # 1. Generate Hinglish TTS for all 24 scenes
         audio_paths = asyncio.run(synthesize_all_scenes(scenes, voice_cfg, work_dir))
 
-        # 2. Render 16:9 Ken Burns clips + build SRT & chapter list
         clip_paths = []
         srt_blocks = []
         chapter_lines = []
@@ -492,11 +486,9 @@ def main():
         )
         print(f"Final long video assembled: {cursor / 60:.1f} mins")
 
-        # 3. Build Recap Noir branded thumbnail
         final_thumb = os.path.join(work_dir, "thumbnail.jpg")
         build_noir_thumbnail(thumb_base_path, final_thumb, episode["book_title"], episode["category"])
 
-        # 4. Upload Long Video scheduled +48h as Private
         youtube = get_youtube_service()
         now_utc = datetime.now(timezone.utc)
         publish_dt = now_utc + timedelta(hours=48)
@@ -576,7 +568,6 @@ def main():
         except Exception as pl_err:
             print(f"[Warn] Playlist insert skipped: {pl_err}")
 
-        # 5. Render & Upload 9:16 Vertical Short scheduled +60h (12h after long video goes live)
         short_video_id = None
         short_publish_iso = (now_utc + timedelta(hours=60)).strftime("%Y-%m-%dT%H:%M:%SZ")
         try:
@@ -619,7 +610,6 @@ def main():
         except Exception as short_err:
             print(f"[Warn] Short render/upload failed (main video unaffected): {short_err}")
 
-        # 6. Move buffered folder to archive/ and update state JSONs
         move_folder(drive, ep_folder_id, buffer_id, archive_id)
 
         for b in books_data.get("queue", []):
@@ -638,4 +628,17 @@ def main():
                 "youtube_video_id": video_id,
                 "publish_at": publish_iso,
                 "short_video_id": short_video_id,
-                "short_publish
+                "short_publish_at": short_publish_iso if short_video_id else None,
+            }
+        )
+
+        upsert_json(drive, "books.json", books_data, state_id)
+        upsert_json(drive, "history.json", history_data, state_id)
+        print(f"M2 Complete! {ep_folder_name} archived and state updated.")
+
+    finally:
+        shutil.rmtree(work_dir, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    main()
