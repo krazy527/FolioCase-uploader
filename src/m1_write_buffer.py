@@ -22,6 +22,7 @@ GEMINI_PASS_TIMEOUT = 300
 EPISODE_PATTERN = re.compile(r"ep_(.+)_p([1-9]\d*)")
 CHARACTER_IDS = ("char_1", "char_2", "char_3")
 ASSET_STYLE = "noir graphic novel, charcoal shadows, crimson accents, no text or watermarks"
+DEFAULT_THUMBNAIL_HOOK = "THE HIDDEN LESSON"
 DEFAULT_SHORT_CTA = "पूरी कहानी और असली twist के लिए, title के ऊपर related video link पर tap करें।"
 
 
@@ -107,6 +108,7 @@ def ask_gemini(prompt, validator):
     headers = {"Content-Type": "application/json", "x-goog-api-key": os.environ["GEMINI_API_KEY"]}
     deadline = time.monotonic() + GEMINI_PASS_TIMEOUT
     models = GEMINI_MODELS
+    failures = {}
     last_error = None
     for attempt in range(2):
         retry_models = []
@@ -133,6 +135,7 @@ def ask_gemini(prompt, validator):
                 elif isinstance(error, (TimeoutError, ConnectionError, urllib.error.URLError)):
                     retry_models.append(model)
                 print(f"[Warn] {model} script pass failed: {error}")
+                failures[model] = str(error)
                 last_error = error
         if attempt == 0 and retry_models and deadline - time.monotonic() > 5:
             print("Retrying Gemini models that reported a temporary failure in 5 seconds.")
@@ -140,7 +143,8 @@ def ask_gemini(prompt, validator):
             models = retry_models
         else:
             break
-    raise RuntimeError("Gemini could not produce a valid script pass") from last_error
+    details = " | ".join(f"{model}: {error}" for model, error in failures.items())
+    raise RuntimeError(f"Gemini could not produce a valid script pass ({details})") from last_error
 
 
 def narration_word_count(narration):
@@ -161,6 +165,17 @@ def scene_list(result, start, end, character_ids):
         if not isinstance(ids, list) or not set(ids).issubset(character_ids):
             raise ValueError(f"Scene {scene['scene_id']} uses undefined characters")
     return scenes
+
+
+def normalize_thumbnail_hook(value):
+    if isinstance(value, str):
+        text = unicodedata.normalize("NFKC", value).replace("’", "'")
+        if all(char.isascii() or not char.isalnum() for char in text):
+            words = re.findall(r"[A-Za-z0-9]+(?:['-][A-Za-z0-9]+)*", text)
+            if 3 <= len(words) <= 4 and any(char.isalpha() for word in words for char in word):
+                return " ".join(words).upper()
+    print("Using the default thumbnail hook.")
+    return DEFAULT_THUMBNAIL_HOOK
 
 
 def generate_hinglish_script(book, brand):
@@ -192,10 +207,6 @@ Identify recurring characters via their IDs in the character_ids array. Use [] f
         ids = [char["id"] for char in characters]
         if ids != list(CHARACTER_IDS[:len(ids)]) or any(not char["appearance"].strip() for char in characters):
             raise ValueError("Use at most three named character IDs in order")
-        hook_words = result["thumbnail_hook"].split()
-        if not 3 <= len(hook_words) <= 4 or any(not re.fullmatch(r"[A-Za-z0-9]+(?:['-][A-Za-z0-9]+)*", word)
-                                               for word in hook_words):
-            raise ValueError("Thumbnail hook must contain 3–4 Roman-script words")
         if len(result["short_visuals"]) != 3:
             raise ValueError("Expected three vertical visuals")
         for visual in result["short_visuals"]:
@@ -217,7 +228,7 @@ that works on its own as a Short. Scene 2 escalates the mystery and introduces t
 It should work immediately after the hook in the Short and after a title bumper in the long video. {disclaimer}
 Return these top-level keys:
 youtube_title (under 68 chars), short_title (under 65 chars), youtube_description, tags,
-thumbnail_prompt (strong metaphor), thumbnail_hook (3–4 separate English words, uppercase),
+thumbnail_prompt (strong metaphor), thumbnail_hook (3–4 uppercase English words, e.g. "TIME RUNS OUT"),
 short_cta (12–18 words directing viewers to the related video link above the title.
 Use Devanagari for Hindi words, as in "{DEFAULT_SHORT_CTA}"),
 short_visuals (three objects with visual_prompt and character_ids, composed vertically),
@@ -225,6 +236,7 @@ characters (0–3 objects with id and appearance; use char_1, char_2 and char_3 
 only for figures that recur. Include body type, face, hair and wardrobe in appearance),
 scenes (array).
 """, validate_first)
+    first["thumbnail_hook"] = normalize_thumbnail_hook(first.get("thumbnail_hook"))
     short_cta = first.get("short_cta")
     if not isinstance(short_cta, str) or not re.search(r"[\u0904-\u0939]", short_cta):
         print("Using the default Devanagari Short CTA.")
@@ -266,7 +278,6 @@ Current script: {json.dumps(scenes, ensure_ascii=False)}
             scene["narration"] = revised["narration"]
 
     first["scenes"] = scenes
-    first["thumbnail_hook"] = first["thumbnail_hook"].strip().upper()
     first["short_visual_prompts"] = [visual["visual_prompt"] for visual in first["short_visuals"]]
     return first
 
