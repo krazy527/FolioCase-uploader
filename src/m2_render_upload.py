@@ -479,13 +479,13 @@ def normalize_intro(source, out_path):
 def ambient_source(category, episode_id):
     category = category.casefold()
     if any(word in category for word in ("fiction", "novel", "literature", "biography", "history", "thriller")):
-        root, intervals, motion = 51.91, (0, 3, 7, 12), .051
+        root, intervals, motion = 51.91, (0, 3, 7, 12, 19), .051
     elif any(word in category for word in ("business", "finance", "entrepreneur", "invest", "econom", "wealth", "money")):
-        root, intervals, motion = 65.41, (0, 7, 14, 19), .084
+        root, intervals, motion = 65.41, (0, 7, 14, 19, 24), .084
     elif any(word in category for word in ("psychology", "thinking", "behavior", "behaviour", "self-help", "mind", "habit")):
-        root, intervals, motion = 55.0, (0, 7, 10, 15), .037
+        root, intervals, motion = 55.0, (0, 7, 10, 15, 22), .037
     else:
-        root, intervals, motion = 58.27, (0, 5, 12, 17), .063
+        root, intervals, motion = 58.27, (0, 5, 12, 17, 24), .063
     rng = random.Random(f"FolioCase:{episode_id}")
     pitch = rng.randint(-3, 3)
     tones = [root * 2**((pitch+interval)/12) for interval in intervals]
@@ -494,8 +494,8 @@ def ambient_source(category, episode_id):
     for side in (-1, 1):
         waves = [
             f"{gain}*sin(2*PI*{freq*(1+side*.0017):.4f}*t+{phases[index]:.4f})"
-            f"*(0.58+0.42*sin(2*PI*{motion*(1+index*.28):.5f}*t+{side*.37:.3f}))"
-            for index, (gain, freq) in enumerate(zip((.036, .016, .010, .006), tones))
+            f"*(0.54+0.46*sin(2*PI*{motion*(1+index*.28):.5f}*t+{side*.37:.3f}))"
+            for index, (gain, freq) in enumerate(zip((.042, .019, .012, .008, .004), tones))
         ]
         channels.append("+".join(waves))
     return f"aevalsrc={'|'.join(channels)}:s={PCM_RATE}:c=stereo"
@@ -508,12 +508,14 @@ def music_input(episode, bgm_path):
 
 
 def ducked_mix(voice_input, music_label, duration, custom_music):
-    volume = .20 if custom_music else 1.0
+    volume = .24 if custom_music else .82
     return (
         f"{voice_input}asplit=2[voice][key];"
-        f"{music_label}aresample={PCM_RATE},aformat=channel_layouts=stereo,volume={volume},"
+        f"{music_label}aresample={PCM_RATE},aformat=channel_layouts=stereo,"
+        f"highpass=f=45,lowpass=f=9000,acompressor=threshold=0.16:ratio=2:attack=20:release=280:makeup=1,"
+        f"volume={volume},"
         f"afade=t=in:d=1.25,afade=t=out:st={max(0, duration-2):.3f}:d=2[bed];"
-        "[bed][key]sidechaincompress=threshold=0.038:ratio=10:attack=22:release=360:detection=rms[ducked];"
+        "[bed][key]sidechaincompress=threshold=0.035:ratio=8:attack=20:release=420:detection=rms[ducked];"
         "[voice][ducked]amix=inputs=2:duration=first:normalize=0,"
         "alimiter=limit=0.95:level=false:latency=true[mix]"
     )
