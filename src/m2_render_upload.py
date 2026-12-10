@@ -1,6 +1,8 @@
 import argparse
 import asyncio
+import base64
 import hashlib
+import http.client
 import json
 import math
 import os
@@ -9,12 +11,16 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
+import urllib.error
+import urllib.request
 import wave
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from pathlib import Path
 
 import edge_tts
+from googleapiclient.errors import HttpError
 from googleapiclient.http import MediaFileUpload
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 from drive_utils import (
@@ -43,6 +49,7 @@ from m1_write_buffer import (
 
 FONT_BOLD_PATH = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 INDIC_MODEL = "ai4bharat/indic-parler-tts"
+GEMINI_TTS_MODEL = "gemini-3.8-flash-lite-tts"
 HF_VOICE_SHARDS = 8
 HF_AUDIO_CACHE_VERSION = 1
 NARRATOR = (
@@ -154,21 +161,73 @@ def synthesize_indic(text, path, description):
     soundfile.write(path, audio.float().cpu().numpy().reshape(-1), model.config.sampling_rate)
 
 
+def synthesize_gemini(text, path):
+    key = os.environ["GEMINI_TTS_FREE_API_KEY"].strip()
+    body = json.dumps({
+        "model": GEMINI_TTS_MODEL,
+        "store": False,
+        "input": [{"type": "user_input", "content": [{
+            "type": "text",
+            "text": text,
+            "annotations": [{
+                "type": "speech_metadata",
+                "style": "Calm, suspenseful Hindi storytelling with clear Indian pronunciation and measured pauses.",
+            }],
+        }]}],
+        "response_format": {"type": "audio", "mime_type": "audio/wav"},
+        "generation_config": {"speech_config": [{"voice": "Charon"}]},
+    }).encode()
+    request = urllib.request.Request(
+        "https://generativelanguage.googleapis.com/v1beta/interactions",
+        data=body,
+        headers={"Content-Type": "application/json", "x-goog-api-key": key},
+    )
+    for attempt in range(2):
+        try:
+            with urllib.request.urlopen(request, timeout=75) as response:
+                result = json.load(response)
+            break
+        except urllib.error.HTTPError as error:
+            retry_after = error.headers.get("Retry-After", "") if error.headers else ""
+            error.close()
+            if attempt or error.code not in {429, 500, 502, 503, 504}:
+                raise
+            delay = int(retry_after) if retry_after.isdecimal() else (60 if error.code == 429 else 5)
+            if delay > 60:
+                raise
+            print(f"[Warn] Gemini TTS returned HTTP {error.code}. Retrying in {delay}s.", flush=True)
+            time.sleep(delay)
+
+    audio = next((
+        part["data"]
+        for step in reversed(result.get("steps", [])) if step["type"] == "model_output"
+        for part in reversed(step.get("content", [])) if part["type"] == "audio"
+    ), None)
+    if result.get("status") != "completed" or not audio:
+        raise ValueError("Gemini TTS returned no complete audio")
+    path.write_bytes(base64.b64decode(audio, validate=True))
+
+
 async def synthesize_text(text, audio_path, voice_cfg, provider="indic"):
-    chunks = speech_chunks(text)
+    # Use one Gemini request per scene to conserve quota.
+    chunks = [(text, 0)] if provider == "gemini" else speech_chunks(text)
     with tempfile.TemporaryDirectory(prefix="speech_", dir=Path(audio_path).parent) as scratch:
         scratch = Path(scratch)
         concurrency = asyncio.Semaphore(1 if provider == "indic" else 3)
 
         async def synthesize_chunk(index, sentence):
             # Replace ellipsis in the model input. The explicit pause below carries its timing.
-            sentence = re.sub(r"(?:\.{3,}|…+)$", "।", sentence)
+            if provider != "gemini":
+                sentence = re.sub(r"(?:\.{3,}|…+)$", "।", sentence)
             raw = scratch / f"raw_{index}"
             pcm = scratch / f"chunk_{index}.pcm"
             async with concurrency:
                 if provider == "indic":
                     raw = raw.with_suffix(".wav")
                     synthesize_indic(sentence, raw, voice_cfg.get("indic_description") or NARRATOR)
+                elif provider == "gemini":
+                    raw = raw.with_suffix(".wav")
+                    synthesize_gemini(sentence, raw)
                 elif provider == "edge":
                     communicator = edge_tts.Communicate(
                         sentence,
@@ -216,7 +275,8 @@ async def synthesize_batch(narrations, voice_cfg, work_dir, provider):
 
 
 def log_provider_failure(provider, error):
-    print(f"[Warn] {provider} narration failed ({type(error).__name__}).", flush=True)
+    reason = f"HTTP {error.code}" if isinstance(error, urllib.error.HTTPError) else type(error).__name__
+    print(f"[Warn] {provider} narration failed ({reason}).", flush=True)
 
 
 def narration_pace(durations, word_count, intro_duration=INTRO_DURATION):
@@ -233,16 +293,13 @@ def narration_pace(durations, word_count, intro_duration=INTRO_DURATION):
     return pace
 
 
-def synthesize_episode(scenes, short_cta, voice_cfg, work_dir, word_count=0, intro_duration=INTRO_DURATION):
+def synthesize_episode(scenes, short_cta, voice_cfg, work_dir, word_count, intro_duration, preference):
     # Keep the same narrator for all scenes and the Short. Retry the entire episode on provider failure.
     narrations = [scene["narration"] for scene in scenes] + [short_cta]
-    preference = os.environ.get("FOLIOCASE_TTS_PROVIDER", "auto")
     missing_actions_token = os.environ.get("GITHUB_ACTIONS") == "true" and not os.environ.get("HF_TOKEN", "").strip()
     if preference == "edge-tts":
-        print("Edge TTS selected for this run.")
-    elif missing_actions_token:
-        print("[Warn] HF_TOKEN is missing. Trying Edge TTS first.", flush=True)
-    else:
+        print("Edge TTS selected for this run.", flush=True)
+    elif preference == "hf-indic-parler" and not missing_actions_token:
         print(f"Starting local Indic Parler TTS ({INDIC_MODEL}).", flush=True)
         try:
             request_path = Path(work_dir) / "indic_request.json"
@@ -255,8 +312,17 @@ def synthesize_episode(scenes, short_cta, voice_cfg, work_dir, word_count=0, int
             return paths[:-1], paths[-1]
         except (subprocess.SubprocessError, OSError, ValueError) as error:
             log_provider_failure("Indic Parler", error)
+    elif preference == "hf-indic-parler":
+        print("[Warn] HF_TOKEN is missing. Trying Edge TTS first.", flush=True)
 
-    for provider, name in (("edge", "Edge TTS"), ("gtts", "gTTS")):
+    providers = [("edge", "Edge TTS"), ("gtts", "gTTS")]
+    if preference == "auto":
+        if os.environ.get("GEMINI_TTS_FREE_API_KEY", "").strip():
+            providers.insert(0, ("gemini", "Gemini Flash-Lite TTS"))
+        else:
+            print("[Warn] GEMINI_TTS_FREE_API_KEY is missing. Trying Edge TTS.", flush=True)
+
+    for provider, name in providers:
         try:
             print(f"Trying {name} narration.", flush=True)
             paths = asyncio.run(synthesize_batch(narrations, voice_cfg, work_dir, provider))
@@ -808,14 +874,35 @@ async def build_hf_voice_shard(shard):
             print(f"Saved {filename} to Drive.", flush=True)
 
 
-def combine_hf_voice(drive, files, script, voice_cfg, work_dir):
+def combine_hf_voice(drive, files, script, voice_cfg, work_dir, word_count, intro_duration):
     tracks = hf_audio_tracks(script, voice_cfg)
     missing = [name for name in tracks if name not in files]
     if missing:
-        raise RuntimeError(f"{len(missing)} HF tracks are missing for this episode. Rerun hf-parallel to finish them.")
+        raise ValueError(f"{len(missing)} HF tracks are missing for this episode.")
     paths = [restore_hf_track(drive, files[name], name, work_dir) for name in tracks]
+    narration_pace([media_duration(path) for path in paths[:-1]], word_count, intro_duration)
     print(f"Voice provider used: Indic Parler TTS, {len(paths)} tracks assembled from Drive.", flush=True)
     return paths[:-1], paths[-1]
+
+
+def prepare_episode_voice(drive, files, script, voice_cfg, work_dir, word_count, intro_duration):
+    preference = os.environ.get("FOLIOCASE_TTS_PROVIDER", "auto")
+    hf_result = os.environ.get("FOLIOCASE_HF_VOICE_RESULT")
+    if preference in {"auto", "hf-parallel"}:
+        if preference == "auto" and hf_result not in (None, "success"):
+            print(f"[Warn] Parallel Indic Parler jobs finished with status {hf_result}.", flush=True)
+        else:
+            try:
+                return combine_hf_voice(drive, files, script, voice_cfg, work_dir, word_count, intro_duration)
+            except (HttpError, http.client.HTTPException, OSError, subprocess.SubprocessError, ValueError) as error:
+                if preference == "hf-parallel":
+                    raise
+                print(f"[Warn] Could not use parallel Indic Parler tracks: {error}", flush=True)
+
+    return synthesize_episode(
+        script["scenes"], script.get("short_cta") or DEFAULT_SHORT_CTA,
+        voice_cfg, work_dir, word_count, intro_duration, preference,
+    )
 
 
 def render_long_video(episode, audio_paths, work_dir, intro_path=None, bgm_path=None):
@@ -1000,14 +1087,11 @@ def main():
 
         video_id = receipt.get("youtube_video_id")
         intro_path, bgm_path = prepare_render_assets(drive, state_id, work_dir, brand, needs_intro=not video_id)
-        if os.environ.get("FOLIOCASE_TTS_PROVIDER") == "hf-parallel":
-            audio_paths, cta_path = combine_hf_voice(drive, files_map, script, voice_cfg, work_dir)
-        else:
-            audio_paths, cta_path = synthesize_episode(
-                scenes, short_cta, voice_cfg, work_dir,
-                word_count=episode.get("word_count", 0) if not video_id else 0,
-                intro_duration=media_duration(intro_path) if intro_path else INTRO_DURATION,
-            )
+        audio_paths, cta_path = prepare_episode_voice(
+            drive, files_map, script, voice_cfg, work_dir,
+            word_count=episode.get("word_count", 0) if not video_id else 0,
+            intro_duration=media_duration(intro_path) if intro_path else INTRO_DURATION,
+        )
         youtube = get_youtube_service()
         if not video_id:
             final_mp4, srt_path, chapter_lines = render_long_video(episode, audio_paths, work_dir, intro_path, bgm_path)
