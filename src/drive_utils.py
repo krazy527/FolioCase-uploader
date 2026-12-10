@@ -29,17 +29,20 @@ def get_youtube_service():
     return build("youtube", "v3", credentials=creds)
 
 
-def get_or_create_folder(service, name, parent_id=None):
+def find_folder(service, name, parent_id=None):
     parent_filter = f"'{parent_id}' in parents" if parent_id else "'root' in parents"
     query = (
         f"name = '{name}' and mimeType = 'application/vnd.google-apps.folder' "
         f"and {parent_filter} and trashed = false"
     )
     res = service.files().list(q=query, fields="files(id, name)").execute()
-    files = res.get("files", [])
-    if files:
-        return files[0]["id"]
+    return next((item["id"] for item in res.get("files", [])), None)
 
+
+def get_or_create_folder(service, name, parent_id=None):
+    folder_id = find_folder(service, name, parent_id)
+    if folder_id:
+        return folder_id
     meta = {"name": name, "mimeType": "application/vnd.google-apps.folder"}
     if parent_id:
         meta["parents"] = [parent_id]
@@ -62,8 +65,16 @@ def list_subfolders(service, parent_id):
 
 def list_files_in_folder(service, parent_id):
     query = f"'{parent_id}' in parents and trashed = false"
-    res = service.files().list(q=query, pageSize=100, fields="files(id, name)").execute()
-    return {f["name"]: f["id"] for f in res.get("files", [])}
+    files = {}
+    page_token = None
+    while True:
+        res = service.files().list(
+            q=query, pageSize=100, pageToken=page_token, fields="nextPageToken,files(id, name)",
+        ).execute()
+        files.update((item["name"], item["id"]) for item in res.get("files", []))
+        page_token = res.get("nextPageToken")
+        if not page_token:
+            return files
 
 
 def download_file(service, file_id, dest_path):

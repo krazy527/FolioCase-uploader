@@ -4,10 +4,11 @@ on:
   workflow_dispatch:
     inputs:
       voice_provider:
-        description: 'Voice provider preference. Auto and hf-indic-parler try HF first, then Edge TTS and gTTS.'
+        description: 'Voice provider preference. hf-parallel uses 8 jobs for Indic Parler narration.'
         type: choice
         options:
           - auto
+          - hf-parallel
           - hf-indic-parler
           - edge-tts
         default: auto
@@ -19,7 +20,53 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  hf-voice:
+    if: inputs.voice_provider == 'hf-parallel'
+    name: HF voice ${{ matrix.shard }}/8
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install FFmpeg and libsndfile
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg libsndfile1
+
+      - name: Install Python dependencies
+        run: pip install -r requirements.txt
+
+      - name: Cache Indic Parler TTS weights
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: ${{ runner.os }}-${{ runner.arch }}-hf-indic-parler-tts-v1
+
+      - name: Generate and save HF voice tracks
+        env:
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          GOOGLE_DRIVE_REFRESH_TOKEN: ${{ secrets.GOOGLE_DRIVE_REFRESH_TOKEN }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_HUB_DISABLE_XET: '1'
+          HF_HUB_DOWNLOAD_TIMEOUT: '120'
+          HF_VOICE_SHARD: ${{ matrix.shard }}
+        run: python src/m2_render_upload.py --hf-voice-shard "$HF_VOICE_SHARD"
+
   render-and-upload:
+    needs: hf-voice
+    if: ${{ !cancelled() && (inputs.voice_provider != 'hf-parallel' || needs.hf-voice.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -40,7 +87,7 @@ jobs:
         run: pip install -r requirements.txt
 
       - name: Cache Indic Parler TTS weights
-        if: inputs.voice_provider != 'edge-tts'
+        if: inputs.voice_provider != 'edge-tts' && inputs.voice_provider != 'hf-parallel'
         uses: actions/cache@v4
         with:
           path: ~/.cache/huggingface

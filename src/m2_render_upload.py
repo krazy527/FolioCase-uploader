@@ -1,4 +1,6 @@
+import argparse
 import asyncio
+import hashlib
 import json
 import math
 import os
@@ -17,12 +19,14 @@ from googleapiclient.http import MediaFileUpload
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 from drive_utils import (
     download_file,
+    find_folder,
     get_drive_service,
     get_or_create_folder,
     get_youtube_service,
     list_files_in_folder,
     move_folder,
     read_json,
+    upsert_bytes,
     upsert_json,
 )
 
@@ -39,6 +43,8 @@ from m1_write_buffer import (
 
 FONT_BOLD_PATH = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 INDIC_MODEL = "ai4bharat/indic-parler-tts"
+HF_VOICE_SHARDS = 8
+HF_AUDIO_CACHE_VERSION = 1
 NARRATOR = (
     "Bikram speaks in a deep, calm, suspenseful storytelling tone with clear Indian "
     "pronunciation and dramatic pauses. The recording has very clear audio and no background noise."
@@ -716,6 +722,102 @@ def select_buffered_episode(drive, buffer_id, archive_id, books_data, history_da
     return None
 
 
+def m2_input(drive, get_folder):
+    root_id = get_folder(drive, "FolioCase")
+    if not root_id:
+        return None
+    state_id = get_folder(drive, "state", root_id)
+    buffer_id = get_folder(drive, "buffer", root_id)
+    archive_id = get_folder(drive, "archive", root_id)
+    if not (state_id and buffer_id and archive_id):
+        return None
+    brand = read_json(drive, "brand.json", state_id)
+    books = read_json(drive, "books.json", state_id)
+    history = read_json(drive, "history.json", state_id)
+    target = select_buffered_episode(drive, buffer_id, archive_id, books, history)
+    if target:
+        return state_id, buffer_id, archive_id, brand, target
+    return None
+
+
+def hf_audio_tracks(script, voice_cfg):
+    description = voice_cfg.get("indic_description") or NARRATOR
+    narrations = [scene["narration"] for scene in script["scenes"]]
+    narrations.append(script.get("short_cta") or DEFAULT_SHORT_CTA)
+    tracks = {}
+    for index, narration in enumerate(narrations, start=1):
+        inputs = [HF_AUDIO_CACHE_VERSION, INDIC_MODEL, PCM_RATE, VOICE_MASTER, description, narration]
+        digest = hashlib.sha256(json.dumps(inputs, ensure_ascii=False).encode()).hexdigest()[:20]
+        tracks[f"hf_voice_{index:03d}_{digest}.flac"] = narration
+    return tracks
+
+
+def hf_voice_batches(tracks):
+    batches = [[] for _ in range(HF_VOICE_SHARDS)]
+    load = [0] * HF_VOICE_SHARDS
+    for filename in sorted(tracks, key=lambda name: len(tracks[name]), reverse=True):
+        shard = min(range(HF_VOICE_SHARDS), key=load.__getitem__)
+        batches[shard].append(filename)
+        load[shard] += len(tracks[filename])
+    return batches
+
+
+def restore_hf_track(drive, file_id, filename, work_dir):
+    flac_path = Path(work_dir) / filename
+    wav_path = flac_path.with_suffix(".wav")
+    download_file(drive, file_id, str(flac_path))
+    ffmpeg("-xerror", "-i", str(flac_path), "-c:a", "pcm_s16le", str(wav_path))
+    if media_duration(str(wav_path)) <= 0:
+        raise ValueError(f"HF audio has no duration: {filename}")
+    return str(wav_path)
+
+
+async def build_hf_voice_shard(shard):
+    drive = get_drive_service()
+    inputs = m2_input(drive, find_folder)
+    if not inputs:
+        print(f"No eligible buffered episode. HF voice job {shard} skipped.")
+        return
+    _, _, _, brand, (folder_id, episode) = inputs
+    if episode.get("youtube_upload", {}).get("short_status") in {"uploaded", "failed"}:
+        print(f"Episode {episode['episode_id']} is ready to archive. HF voice job {shard} skipped.")
+        return
+
+    voice_cfg = brand.get("voice", {})
+    tracks = hf_audio_tracks(episode["script"], voice_cfg)
+    batch = sorted(hf_voice_batches(tracks)[shard - 1])
+    files = list_files_in_folder(drive, folder_id)
+    print(f"HF voice job {shard}/{HF_VOICE_SHARDS}: {episode['episode_id']}, {len(batch)} tracks.", flush=True)
+    with tempfile.TemporaryDirectory(prefix="foliocase_hf_") as work_dir:
+        for filename in batch:
+            if filename in files:
+                try:
+                    restore_hf_track(drive, files[filename], filename, work_dir)
+                except (subprocess.CalledProcessError, ValueError):
+                    print(f"Saved track is unreadable. Regenerating {filename}.", flush=True)
+                else:
+                    print(f"Reused {filename}.", flush=True)
+                    continue
+            if os.environ.get("GITHUB_ACTIONS") == "true" and not os.environ.get("HF_TOKEN", "").strip():
+                raise RuntimeError("HF parallel synthesis requires the HF_TOKEN GitHub Actions secret.")
+            flac_path = Path(work_dir) / filename
+            wav_path = flac_path.with_suffix(".wav")
+            await synthesize_text(tracks[filename], str(wav_path), voice_cfg, "indic")
+            ffmpeg("-i", str(wav_path), "-c:a", "flac", str(flac_path))
+            upsert_bytes(drive, filename, flac_path.read_bytes(), "audio/flac", folder_id)
+            print(f"Saved {filename} to Drive.", flush=True)
+
+
+def combine_hf_voice(drive, files, script, voice_cfg, work_dir):
+    tracks = hf_audio_tracks(script, voice_cfg)
+    missing = [name for name in tracks if name not in files]
+    if missing:
+        raise RuntimeError(f"{len(missing)} HF tracks are missing for this episode. Rerun hf-parallel to finish them.")
+    paths = [restore_hf_track(drive, files[name], name, work_dir) for name in tracks]
+    print(f"Voice provider used: Indic Parler TTS, {len(paths)} tracks assembled from Drive.", flush=True)
+    return paths[:-1], paths[-1]
+
+
 def render_long_video(episode, audio_paths, work_dir, intro_path=None, bgm_path=None):
     scenes = episode["script"]["scenes"]
     clip_paths = []
@@ -874,19 +976,12 @@ def prepare_render_assets(drive, state_id, work_dir, brand, needs_intro):
 
 def main():
     drive = get_drive_service()
-    root_id = get_or_create_folder(drive, "FolioCase")
-    state_id = get_or_create_folder(drive, "state", root_id)
-    buffer_id = get_or_create_folder(drive, "buffer", root_id)
-    archive_id = get_or_create_folder(drive, "archive", root_id)
-    brand = read_json(drive, "brand.json", state_id)
-    books_data = read_json(drive, "books.json", state_id)
-    history_data = read_json(drive, "history.json", state_id)
-    target = select_buffered_episode(drive, buffer_id, archive_id, books_data, history_data)
-    if not target:
+    inputs = m2_input(drive, get_or_create_folder)
+    if not inputs:
         print("No eligible buffered episode. Render skipped.")
         return
 
-    ep_folder_id, episode = target
+    state_id, buffer_id, archive_id, brand, (ep_folder_id, episode) = inputs
     receipt = episode.setdefault("youtube_upload", {})
     print(f"Processing {episode['episode_id']}.")
     if receipt.get("short_status") in {"uploaded", "failed"}:
@@ -905,11 +1000,14 @@ def main():
 
         video_id = receipt.get("youtube_video_id")
         intro_path, bgm_path = prepare_render_assets(drive, state_id, work_dir, brand, needs_intro=not video_id)
-        audio_paths, cta_path = synthesize_episode(
-            scenes, short_cta, voice_cfg, work_dir,
-            word_count=episode.get("word_count", 0) if not video_id else 0,
-            intro_duration=media_duration(intro_path) if intro_path else INTRO_DURATION,
-        )
+        if os.environ.get("FOLIOCASE_TTS_PROVIDER") == "hf-parallel":
+            audio_paths, cta_path = combine_hf_voice(drive, files_map, script, voice_cfg, work_dir)
+        else:
+            audio_paths, cta_path = synthesize_episode(
+                scenes, short_cta, voice_cfg, work_dir,
+                word_count=episode.get("word_count", 0) if not video_id else 0,
+                intro_duration=media_duration(intro_path) if intro_path else INTRO_DURATION,
+            )
         youtube = get_youtube_service()
         if not video_id:
             final_mp4, srt_path, chapter_lines = render_long_video(episode, audio_paths, work_dir, intro_path, bgm_path)
@@ -959,9 +1057,16 @@ def main():
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 3 and sys.argv[1] == "--indic-worker":
-        request_path = Path(sys.argv[2])
+    parser = argparse.ArgumentParser()
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--indic-worker", type=Path, help=argparse.SUPPRESS)
+    mode.add_argument("--hf-voice-shard", type=int, choices=range(1, HF_VOICE_SHARDS + 1))
+    args = parser.parse_args()
+    if args.indic_worker:
+        request_path = args.indic_worker
         payload = json.loads(request_path.read_text(encoding="utf-8"))
         asyncio.run(synthesize_batch(payload["texts"], payload["voice"], str(request_path.parent), "indic"))
+    elif args.hf_voice_shard is not None:
+        asyncio.run(build_hf_voice_shard(args.hf_voice_shard))
     else:
         main()
