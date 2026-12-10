@@ -7,26 +7,24 @@ from googleapiclient.discovery import build
 from googleapiclient.http import MediaIoBaseDownload, MediaIoBaseUpload
 
 
-def get_drive_service():
-    creds = Credentials(
+def google_credentials(refresh_token):
+    return Credentials(
         token=None,
-        refresh_token=os.environ["GOOGLE_DRIVE_REFRESH_TOKEN"],
+        refresh_token=refresh_token,
         token_uri="https://oauth2.googleapis.com/token",
         client_id=os.environ["GOOGLE_CLIENT_ID"],
         client_secret=os.environ["GOOGLE_CLIENT_SECRET"],
     )
+
+
+def get_drive_service():
+    creds = google_credentials(os.environ["GOOGLE_DRIVE_REFRESH_TOKEN"])
     creds.refresh(Request())
     return build("drive", "v3", credentials=creds)
 
 
 def get_youtube_service():
-    creds = Credentials(
-        token=None,
-        refresh_token=os.environ["GOOGLE_YT_REFRESH_TOKEN"],
-        token_uri="https://oauth2.googleapis.com/token",
-        client_id=os.environ["GOOGLE_CLIENT_ID"],
-        client_secret=os.environ["GOOGLE_CLIENT_SECRET"],
-    )
+    creds = google_credentials(os.environ["GOOGLE_YT_REFRESH_TOKEN"])
     creds.refresh(Request())
     return build("youtube", "v3", credentials=creds)
 

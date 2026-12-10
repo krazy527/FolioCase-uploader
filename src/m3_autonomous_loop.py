@@ -11,6 +11,7 @@ from drive_utils import (
     read_json,
     upsert_json,
 )
+from youtube_analytics import log_youtube_sync_failure, sync_optional_youtube_analytics
 
 GEMINI_MODEL = "gemini-3.5-flash-lite"
 MIN_PENDING_BOOKS = 3
@@ -159,7 +160,6 @@ def prune_old_archive_images(drive, archive_id):
 
 def main():
     drive = get_drive_service()
-    youtube = get_youtube_service()
 
     root_id = get_or_create_folder(drive, "FolioCase")
     state_id = get_or_create_folder(drive, "state", root_id)
@@ -170,9 +170,19 @@ def main():
     history_data = read_json(drive, "history.json", state_id)
 
     # 1. Sync YouTube performance metrics
-    cat_scores = sync_youtube_statistics(youtube, history_data)
+    cat_scores = {}
+    if history_data.get("uploaded"):
+        try:
+            cat_scores = sync_youtube_statistics(get_youtube_service(), history_data)
+        except Exception as error:
+            log_youtube_sync_failure("YouTube basic statistics", error)
+        try:
+            sync_optional_youtube_analytics(history_data)
+        except Exception as error:
+            log_youtube_sync_failure("YouTube analytics setup", error)
     top_categories = sorted(cat_scores, key=cat_scores.get, reverse=True)
-    print(f"Synced YouTube stats. Top categories: {top_categories or 'Not enough data yet'}")
+    print(f"Top categories: {top_categories or 'Not enough data yet'}")
+    upsert_json(drive, "history.json", history_data, state_id)
 
     # 2. Replenish books.json if pending queue is low
     queue = books_data.setdefault("queue", [])
@@ -193,7 +203,6 @@ def main():
     print(f"Archive cleanup complete: {deleted_imgs} old JPG files pruned.")
 
     upsert_json(drive, "books.json", books_data, state_id)
-    upsert_json(drive, "history.json", history_data, state_id)
     print("M3 Autonomous Loop finished successfully.")
 
 

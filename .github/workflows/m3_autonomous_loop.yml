@@ -5,6 +5,10 @@ on:
   schedule:
     - cron: "0 5 * * 0" # Every Sunday at 10:30 AM IST
 
+concurrency:
+  group: foliocase-render-upload
+  cancel-in-progress: false
+
 jobs:
   autonomous-loop:
     runs-on: ubuntu-latest
@@ -27,5 +31,6 @@ jobs:
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
           GOOGLE_DRIVE_REFRESH_TOKEN: ${{ secrets.GOOGLE_DRIVE_REFRESH_TOKEN }}
           GOOGLE_YT_REFRESH_TOKEN: ${{ secrets.GOOGLE_YT_REFRESH_TOKEN }}
+          GOOGLE_YT_ANALYTICS_REFRESH_TOKEN: ${{ secrets.GOOGLE_YT_ANALYTICS_REFRESH_TOKEN }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: python src/m3_autonomous_loop.py
