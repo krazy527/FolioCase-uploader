@@ -378,10 +378,14 @@ For every scene, begin the narration field with a Hindi phrase in Devanagari. Us
 throughout the spoken narration. Keep English terms and names in Roman letters.
 Example JSON field: {{"narration":"लेकिन असली twist अभी बाकी था। अब कहानी बदलने वाली थी।"}}
 Check each narration field before returning JSON. The cold open in Scene 1 must follow the same rule.
-Write for the ear with punchy 8–16-word sentences, dramatic ellipses, rhetorical questions and relatable
+Write conversational Hindi with varied sentence length. Use commas for breath, questions when genuine, and relatable
 Indian examples. {editorial_rule}
 Use 6–8 chapters across the full episode with crisp, 2–4-word, uppercase English headings. Reuse the
 exact heading for consecutive scenes in a chapter. Write visual prompts in English.
+Only when the first line naturally calls for a reaction, add an optional delivery field to the
+scene: "chuckle" for gentle amusement, "tearful" for grief, or "hmm" for hesitation. Use these
+sparingly; most scenes need none. Keep stage directions and vocal effects out of narration.
+Give each chapter one concrete answer or discovery before moving on.
 Return only JSON. Scene fields: scene_id (int), chapter, narration, visual_prompt, character_ids (array).
 Give concrete visual directions with contrast and a focal subject. Include no typography in the image.
 Identify recurring characters via their IDs in the character_ids array. Use [] for abstract scenes.
@@ -427,8 +431,24 @@ Return only JSON with opening_hook, viewer_question, thumbnail_angle and scenes
     first = progress.run("first_half", f"""{common}{outline_context}
 Generate ONLY scenes 1–12 and metadata. Aim for 950–1,050 words across these 12 scenes.
 Scene 1 is a self-contained 65–80 word cold open. Start with a shocking paradox or high-stakes dilemma
-that works on its own as a Short. Scene 2 escalates the mystery and introduces the book as the case file.
+that works on its own as a Short. In the first two lines put the viewer inside a specific moment
+from the book or a clearly framed example. Show the telling detail near the centre of the first
+image so a closer crop reveals it. Match the opening to the category and the title. Scene 2 escalates the mystery and introduces the book as the case file.
 It should work immediately after the hook in the Short and after a title bumper in the long video. {disclaimer}
+Write the titles and description in natural Hinglish. Consider three long titles: one led by the
+book name, one by the viewer's question, and one by a concrete dilemma. Return only the strongest
+as youtube_title. Choose a promise the cold open introduces and the episode can deliver.
+Let the category shape that choice. For fiction or biography, focus on a character's decision and
+what is at stake. For entrepreneurship or business, use a customer or founder decision. For
+productivity, show what gets sacrificed when two priorities compete. For personal finance, frame
+a real money trade-off without promising returns. For psychology or critical thinking, use a
+specific moment when someone might change their mind. For science, lead with an observation the
+episode explains. For other categories, draw the angle from the book's central example.
+Vary the phrasing to suit the episode. Give the Short its own title rooted in its opening scenes.
+Let the thumbnail hook add a second detail instead of repeating the title.
+Open youtube_description with two short lines: a specific situation from the episode, then what
+the viewer will understand by exploring it. Work the book title into the description naturally.
+Leave chapter timestamps, credits and channel information to the uploader.
 Return these top-level keys:
 youtube_title (under 68 chars), short_title (under 65 chars), youtube_description, tags,
 thumbnail_prompt (one striking subject or concrete visual metaphor that captures this episode's central dilemma),
@@ -453,7 +473,7 @@ scenes (array).
     print("Generating scenes 13–24.")
     second = progress.run("second_half", f"""{common}{outline_context}
 Continue the first half. Return only {{"scenes":[...]}} for scenes 13–24.
-Aim for 950–1,100 spoken words in this half. Close with a clear takeaway and a viewer question.
+Aim for 950–1,100 spoken words in this half. Return to the opening moment in the final scene and show how its meaning has changed. Close with a concrete takeaway and a viewer question.
 Only use the locked characters from this list: {json.dumps(first['characters'], ensure_ascii=False)}.
 First-half script for continuity: {json.dumps(context, ensure_ascii=False)}
 """, lambda result: scene_list(result, 13, 24, character_ids, require_devanagari=False))

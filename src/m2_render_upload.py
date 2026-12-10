@@ -53,9 +53,14 @@ GEMINI_TTS_MODEL = "gemini-3.8-flash-lite-tts"
 HF_VOICE_SHARDS = 8
 HF_AUDIO_CACHE_VERSION = 1
 NARRATOR = (
-    "Bikram speaks in a deep, calm, suspenseful storytelling tone with clear Indian "
-    "pronunciation and dramatic pauses. The recording has very clear audio and no background noise."
+    "Rohit speaks conversational Hindi with clear pronunciation and a warm, expressive voice. "
+    "His pitch lifts with curiosity, he stresses key words and slows at a revelation. Very clear audio."
 )
+DELIVERY_STYLES = {
+    "chuckle": "A brief soft chuckle colors the opening words.",
+    "tearful": "The opening words sound quietly tearful, with a catch in the voice.",
+    "hmm": "The opening is thoughtful and hesitant.",
+}
 INTRO_DURATION = 3.2
 FRAME_RATE = 25
 PCM_RATE = 44100
@@ -130,7 +135,7 @@ def speech_chunks(text):
 
 
 @lru_cache(maxsize=1)
-def load_indic_model(description):
+def load_indic_model():
     import torch
     from parler_tts import ParlerTTSForConditionalGeneration
     from transformers import AutoTokenizer
@@ -142,14 +147,15 @@ def load_indic_model(description):
     ).eval()
     tokenizer = AutoTokenizer.from_pretrained(INDIC_MODEL)
     description_tokenizer = AutoTokenizer.from_pretrained(model.config.text_encoder._name_or_path)
-    return model, tokenizer, description_tokenizer(description, return_tensors="pt")
+    return model, tokenizer, description_tokenizer
 
 
 def synthesize_indic(text, path, description):
     import soundfile
     import torch
 
-    model, tokenizer, description_inputs = load_indic_model(description)
+    model, tokenizer, description_tokenizer = load_indic_model()
+    description_inputs = description_tokenizer(description, return_tensors="pt")
     prompt = tokenizer(text, return_tensors="pt")
     with torch.inference_mode():
         audio = model.generate(
@@ -161,7 +167,7 @@ def synthesize_indic(text, path, description):
     soundfile.write(path, audio.float().cpu().numpy().reshape(-1), model.config.sampling_rate)
 
 
-def synthesize_gemini(text, path):
+def synthesize_gemini(text, path, style=""):
     key = os.environ["GEMINI_TTS_FREE_API_KEY"].strip()
     body = json.dumps({
         "model": GEMINI_TTS_MODEL,
@@ -171,7 +177,7 @@ def synthesize_gemini(text, path):
             "text": text,
             "annotations": [{
                 "type": "speech_metadata",
-                "style": "Calm, suspenseful Hindi storytelling with clear Indian pronunciation and measured pauses.",
+                "style": "Conversational Hindi, clear enunciation, warm and curious. Vary emphasis and pace with the meaning. " + style,
             }],
         }]}],
         "response_format": {"type": "audio", "mime_type": "audio/wav"},
@@ -208,7 +214,10 @@ def synthesize_gemini(text, path):
     path.write_bytes(base64.b64decode(audio, validate=True))
 
 
-async def synthesize_text(text, audio_path, voice_cfg, provider="indic"):
+async def synthesize_text(text, audio_path, voice_cfg, provider="indic", delivery=""):
+    style = DELIVERY_STYLES.get(delivery, "")
+    if delivery == "hmm":
+        text = "हम्म, " + text
     # Use one Gemini request per scene to conserve quota.
     chunks = [(text, 0)] if provider == "gemini" else speech_chunks(text)
     with tempfile.TemporaryDirectory(prefix="speech_", dir=Path(audio_path).parent) as scratch:
@@ -224,10 +233,13 @@ async def synthesize_text(text, audio_path, voice_cfg, provider="indic"):
             async with concurrency:
                 if provider == "indic":
                     raw = raw.with_suffix(".wav")
-                    synthesize_indic(sentence, raw, voice_cfg.get("indic_description") or NARRATOR)
+                    description = voice_cfg.get("indic_description") or NARRATOR
+                    if index == 0 and style:
+                        description += " " + style
+                    synthesize_indic(sentence, raw, description)
                 elif provider == "gemini":
                     raw = raw.with_suffix(".wav")
-                    synthesize_gemini(sentence, raw)
+                    synthesize_gemini(sentence, raw, style)
                 elif provider == "edge":
                     communicator = edge_tts.Communicate(
                         sentence,
@@ -264,11 +276,24 @@ async def synthesize_text(text, audio_path, voice_cfg, provider="indic"):
         ffmpeg("-i", str(joined), "-af", VOICE_MASTER, "-c:a", "pcm_s16le", audio_path)
 
 
+def narration_tracks(scenes, short_cta):
+    tracks = []
+    used = 0
+    for scene in scenes:
+        cue = scene.get("delivery")
+        if isinstance(cue, str) and cue in DELIVERY_STYLES and used < 3:
+            used += 1
+        else:
+            cue = ""
+        tracks.append((scene["narration"], cue))
+    return tracks + [(short_cta, "")]
+
+
 async def synthesize_batch(narrations, voice_cfg, work_dir, provider):
     paths = []
-    for idx, narration in enumerate(narrations, start=1):
+    for idx, (narration, cue) in enumerate(narrations, start=1):
         audio_path = os.path.join(work_dir, f"voice_{idx:03d}.wav")
-        await synthesize_text(narration, audio_path, voice_cfg, provider)
+        await synthesize_text(narration, audio_path, voice_cfg, provider, cue)
         paths.append(audio_path)
         print(f"{provider} TTS {idx}/{len(narrations)}", flush=True)
     return paths
@@ -295,7 +320,7 @@ def narration_pace(durations, word_count, intro_duration=INTRO_DURATION):
 
 def synthesize_episode(scenes, short_cta, voice_cfg, work_dir, word_count, intro_duration, preference):
     # Keep the same narrator for all scenes and the Short. Retry the entire episode on provider failure.
-    narrations = [scene["narration"] for scene in scenes] + [short_cta]
+    narrations = narration_tracks(scenes, short_cta)
     missing_actions_token = os.environ.get("GITHUB_ACTIONS") == "true" and not os.environ.get("HF_TOKEN", "").strip()
     if preference == "edge-tts":
         print("Edge TTS selected for this run.", flush=True)
@@ -357,17 +382,21 @@ def write_chapter_card(path, chapter, duration):
     )
 
 
-def voice_waveform(size, fps, opacity=.38):
+def voice_waveform(width, height, fps):
+    # Render one frequency column per bar, then enlarge without smoothing its edges.
     return (
-        "[scope]pan=stereo|c0=c0|c1=-0.68*c0,"
-        f"showwaves=s={size}:mode=line:rate={fps}:colors=0xef4444|0xfaf5ef:scale=sqrt,"
-        f"format=rgba,colorkey=black:0.02:0,colorchannelmixer=aa={opacity}[wave]"
+        f"[scope]aformat=channel_layouts=mono,showfreqs=s={width // 8}x{height}:"
+        f"mode=bar:fscale=log:ascale=sqrt:rate={fps}:colors=0xef4444,"
+        f"scale={width}:{height}:flags=neighbor,format=rgba,"
+        "drawgrid=w=8:h=ih:t=1:c=black,colorkey=black:0.02:0,colorchannelmixer=aa=0.78[wave]"
     )
 
 
-def render_scene_clip(img_path, audio_path, clip_path, duration, zoom_in=True, chapter=None, pace=1.0):
+def render_scene_clip(img_path, audio_path, clip_path, duration, zoom_in=True, chapter=None, pace=1.0, opening=False):
     frames = round(duration * FRAME_RATE)
     zoom = "min(zoom+0.0004,1.11)" if zoom_in else "max(1.11-0.0004*on,1.0)"
+    if opening:
+        zoom = f"if(lt(on,{frames // 2}),1.0,min(1.18+0.0002*(on-{frames // 2}),1.23))"
     picture = (
         f"[0:v]scale=1600:900,zoompan=z='{zoom}':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':"
         f"d={frames}:s=1280x720:fps={FRAME_RATE},setsar=1,vignette=PI/5"
@@ -380,8 +409,8 @@ def render_scene_clip(img_path, audio_path, clip_path, duration, zoom_in=True, c
     audio += ",apad"
     graph = (
         f"{picture}[picture];{audio},asplit[voice][scope];"
-        f"{voice_waveform('232x62', FRAME_RATE)};"
-        "[picture][wave]overlay=x=W-w-52:y=H-h-46:format=auto,format=yuv420p[video]"
+        f"{voice_waveform(464, 76, FRAME_RATE)};"
+        "[picture][wave]overlay=x=(W-w)/2:y=H-h-18:format=auto,format=yuv420p[video]"
     )
     ffmpeg(
         "-i", os.path.abspath(img_path), "-i", os.path.abspath(audio_path),
@@ -539,7 +568,7 @@ def render_vertical_silent_clip(img_path, clip_path, duration, zoom_in=True):
 
 
 def build_short_ass_captions(segments, ass_path, book_title):
-    """Generates Recap Noir 3-word punchy captions in ASS format for 720x1280."""
+    """Generates short phrase captions in ASS format for 720x1280."""
     header = """[Script Info]
 ScriptType: v4.00+
 PlayResX: 720
@@ -569,7 +598,17 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             cursor += seg_dur
             continue
 
-        chunks = [" ".join(words[i : i + 3]) for i in range(0, len(words), 3)]
+        chunks = []
+        phrase = []
+        for index, word in enumerate(words):
+            phrase.append(word)
+            remaining = len(words) - index - 1
+            punctuation = r"[।.!?,;:…]$"
+            near_pause = remaining and re.search(punctuation, words[index + 1])
+            at_limit = len(phrase) >= 4 and remaining > 1 and not near_pause
+            if re.search(punctuation, word) or at_limit or not remaining:
+                chunks.append(" ".join(phrase))
+                phrase = []
         total_chars = sum(max(1, len(c)) for c in chunks)
 
         for chunk in chunks:
@@ -661,7 +700,7 @@ def build_vertical_short(episode, files_map, drive, audio_paths, cta_path, work_
     graph = (
         "[1:a]aformat=channel_layouts=stereo,asplit[narration][scope];"
         f"{ducked_mix('[narration]', '[2:a]', total_dur, bool(bgm_path))};"
-        f"{voice_waveform('180x36', 24, .40)};"
+        f"{voice_waveform(336, 66, 24)};"
         f"[0:v]ass={ass_filename}[captions];"
         "[captions][wave]overlay=x=(W-w)/2:y=H-h-180:format=auto,format=yuv420p[video]"
     )
@@ -808,23 +847,24 @@ def m2_input(drive, get_folder):
 
 def hf_audio_tracks(script, voice_cfg):
     description = voice_cfg.get("indic_description") or NARRATOR
-    narrations = [scene["narration"] for scene in script["scenes"]]
-    narrations.append(script.get("short_cta") or DEFAULT_SHORT_CTA)
+    narrations = narration_tracks(script["scenes"], script.get("short_cta") or DEFAULT_SHORT_CTA)
     tracks = {}
-    for index, narration in enumerate(narrations, start=1):
+    for index, (narration, cue) in enumerate(narrations, start=1):
         inputs = [HF_AUDIO_CACHE_VERSION, INDIC_MODEL, PCM_RATE, VOICE_MASTER, description, narration]
+        if cue:
+            inputs.extend((cue, DELIVERY_STYLES[cue]))
         digest = hashlib.sha256(json.dumps(inputs, ensure_ascii=False).encode()).hexdigest()[:20]
-        tracks[f"hf_voice_{index:03d}_{digest}.flac"] = narration
+        tracks[f"hf_voice_{index:03d}_{digest}.flac"] = (narration, cue)
     return tracks
 
 
 def hf_voice_batches(tracks):
     batches = [[] for _ in range(HF_VOICE_SHARDS)]
     load = [0] * HF_VOICE_SHARDS
-    for filename in sorted(tracks, key=lambda name: len(tracks[name]), reverse=True):
+    for filename in sorted(tracks, key=lambda name: len(tracks[name][0]), reverse=True):
         shard = min(range(HF_VOICE_SHARDS), key=load.__getitem__)
         batches[shard].append(filename)
-        load[shard] += len(tracks[filename])
+        load[shard] += len(tracks[filename][0])
     return batches
 
 
@@ -868,7 +908,8 @@ async def build_hf_voice_shard(shard):
                 raise RuntimeError("HF parallel synthesis requires the HF_TOKEN GitHub Actions secret.")
             flac_path = Path(work_dir) / filename
             wav_path = flac_path.with_suffix(".wav")
-            await synthesize_text(tracks[filename], str(wav_path), voice_cfg, "indic")
+            narration, cue = tracks[filename]
+            await synthesize_text(narration, str(wav_path), voice_cfg, "indic", cue)
             ffmpeg("-i", str(wav_path), "-c:a", "flac", str(flac_path))
             upsert_bytes(drive, filename, flac_path.read_bytes(), "audio/flac", folder_id)
             print(f"Saved {filename} to Drive.", flush=True)
@@ -936,7 +977,7 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, bgm_path=
         image_name = scene.get("image_file", f"scene_{idx:03d}.jpg")
         clip_path = os.path.join(work_dir, f"clip_{idx:03d}.mp4")
         render_scene_clip(os.path.join(work_dir, image_name), audio_path, clip_path, clip_duration,
-                          zoom_in=idx % 2 == 1, chapter=chapter if new_chapter else None, pace=pace)
+                          zoom_in=idx % 2 == 1, chapter=chapter if new_chapter else None, pace=pace, opening=idx == 1)
         clip_paths.append(clip_path)
         cursor += media_duration(clip_path)
         print(f"Rendered scene {idx}/{len(scenes)}.")
