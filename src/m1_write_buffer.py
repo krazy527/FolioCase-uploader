@@ -327,6 +327,8 @@ def repair_narration_language(scenes, book_title, *, word_range=None, progress=N
         kept = sum(narration_word_count(scene["narration"]) for scene in scenes
                    if DEVANAGARI_LETTER.search(scene["narration"]))
         word_range = max(len(affected), word_range[0] - kept), word_range[1] - kept
+        if word_range[0] > word_range[1]:
+            word_range = None
     for batch, budget in narration_batches(affected, word_range):
         repair_narration_batch(batch, book_title, budget, progress, stage)
 
@@ -346,10 +348,6 @@ def repair_narration_batch(affected, book_title, word_range, progress, stage):
         for revision in revisions:
             if not DEVANAGARI_LETTER.search(revision["narration"]):
                 raise ValueError(f"Repaired scene {revision['scene_id']} needs Devanagari narration")
-        if word_range is not None:
-            words = sum(narration_word_count(scene["narration"]) for scene in revisions)
-            if not min_words <= words <= max_words:
-                raise ValueError(f"Expected {min_words}–{max_words} rewritten words, received {words}")
 
     print(f"Repairing Devanagari narration for scenes {scene_ids}.")
     prompt = f"""
@@ -369,6 +367,94 @@ Input scenes: {json.dumps(sources, ensure_ascii=False)}
         repaired = ask_gemini(prompt, validate_repair, timeout=NARRATION_REPAIR_TIMEOUT)
     for scene, revision in zip(affected, repaired["scenes"]):
         scene["narration"] = revision["narration"]
+
+
+def revise_narration_length(batch, budget, book_title, editorial_rule, progress, stage, *, check_words=None):
+    scene_ids = [scene["scene_id"] for scene in batch]
+    batch_min, batch_max = budget
+    target = round((batch_min + batch_max) / (2 * len(batch)))
+    adjustment = ""
+    if check_words:
+        current_words = sum(narration_word_count(scene["narration"]) for scene in batch)
+        target_words = (batch_min + batch_max) // 2
+        action = "Add" if target_words > current_words else "Remove"
+        adjustment = f"\nThe input batch has {current_words} words. {action} about {abs(target_words - current_words)} words."
+
+    def validate_revision(result):
+        revisions = result["scenes"]
+        if [scene["scene_id"] for scene in revisions] != scene_ids:
+            raise ValueError(f"Expected narration revisions for scenes {scene_ids}")
+        for scene in revisions:
+            if not DEVANAGARI_LETTER.search(scene["narration"]):
+                raise ValueError(f"Revised scene {scene['scene_id']} needs Devanagari narration")
+        if check_words:
+            check_words(sum(narration_word_count(scene["narration"]) for scene in revisions))
+
+    sources = [{key: scene[key] for key in ("scene_id", "chapter", "narration")} for scene in batch]
+    revision = progress.run(stage, f"""
+Expand or trim the spoken Hindi narration for these scenes about {book_title!r}.
+Keep {batch_min}–{batch_max} words total across the group (about {target} words per scene).{adjustment}
+Start every narration in Devanagari and write every Hindi word in Devanagari. English names
+and selected English terms may stay in Roman script. Translate any English-only lines into Hindi.
+Example narration: "लेकिन असली twist अभी बाकी था। अब कहानी बदलने वाली थी।"
+Preserve each scene's purpose and order. Add concrete examples and consequences where useful.
+Preserve the final scene's callback to the opening if this group includes it. {editorial_rule}
+Return only JSON with a "scenes" array containing scene_id and narration in input order.
+Input scenes: {json.dumps(sources, ensure_ascii=False)}
+""".strip(), validate_revision, timeout=NARRATION_REPAIR_TIMEOUT)
+    for scene, revised in zip(batch, revision["scenes"]):
+        scene["narration"] = revised["narration"]
+
+
+def fit_episode_word_count(scenes, book_title, editorial_rule, progress):
+    min_words, max_words = SCRIPT_WORD_RANGE
+
+    def gap(words):
+        return max(min_words - words, words - max_words, 0)
+
+    def count(batch):
+        return sum(narration_word_count(scene["narration"]) for scene in batch)
+
+    total = count(scenes)
+    if not gap(total):
+        return
+
+    print(f"Fine-tuning episode length from {total} words.")
+    # Keep the cold open and introduction whenever the remaining scenes can fit around them.
+    editable = scenes[2:] if count(scenes[:2]) + len(scenes[2:]) < max_words else scenes
+    candidates = sorted(editable, key=lambda scene: narration_word_count(scene["narration"]),
+                        reverse=total > max_words)
+    batches = list(narration_batches(candidates))
+    for index, (group, _) in enumerate(batches, start=1):
+        batch = sorted(group, key=lambda scene: scene["scene_id"])
+        other_words = total - count(batch)
+        budget = max(len(batch), min_words - other_words), max_words - other_words
+        if budget[0] > budget[1]:
+            # If this batch alone cannot get a long script under the limit, trim its share first.
+            budget = tuple(limit * len(batch) // len(scenes) for limit in SCRIPT_WORD_RANGE)
+        elif total < min_words:
+            budget = budget[0], min(budget[1], budget[0] + 160)
+        else:
+            budget = max(budget[0], budget[1] - 160), budget[1]
+
+        def check_words(words):
+            revised_total = other_words + words
+            if not gap(revised_total):
+                return
+            if index == len(batches) or gap(revised_total) >= gap(total):
+                raise ValueError(
+                    f"Revision would leave the episode at {revised_total} words. "
+                    f"Aim for {budget[0]}–{budget[1]} words in this batch to bring the episode to "
+                    f"{min_words}–{max_words} words."
+                )
+
+        revise_narration_length(batch, budget, book_title, editorial_rule, progress,
+                                f"length_balance_{index}", check_words=check_words)
+        total = other_words + count(batch)
+        if not gap(total):
+            print(f"Episode narration is within target at {total} words.")
+            return
+    raise ValueError(f"Episode narration has {total} words. Expected {min_words}–{max_words}.")
 
 
 def normalize_thumbnail_hook(value):
@@ -515,40 +601,16 @@ First-half script for continuity: {json.dumps(context, ensure_ascii=False)}
     if not min_words <= word_count <= max_words:
         print(f"Adjusting script length in pass 3 ({word_count} words).")
         fixed_words = sum(narration_word_count(scene["narration"]) for scene in scenes[:2])
-        for batch, budget in narration_batches(scenes[2:], (min_words - fixed_words, max_words - fixed_words)):
-            scene_ids = [scene["scene_id"] for scene in batch]
-            batch_min, batch_max = budget
-            target = round((batch_min + batch_max) / (2 * len(batch)))
-
-            def validate_revision(result):
-                revisions = result["scenes"]
-                if [scene["scene_id"] for scene in revisions] != scene_ids:
-                    raise ValueError(f"Expected narration revisions for scenes {scene_ids}")
-                for scene in revisions:
-                    if not DEVANAGARI_LETTER.search(scene["narration"]):
-                        raise ValueError(f"Revised scene {scene['scene_id']} needs Devanagari narration")
-                words = sum(narration_word_count(scene["narration"]) for scene in revisions)
-                if not batch_min <= words <= batch_max:
-                    raise ValueError(f"Expected {batch_min}–{batch_max} revised words, received {words}")
-
-            sources = [{key: scene[key] for key in ("scene_id", "chapter", "narration")} for scene in batch]
-            revision = progress.run(f"length_revision_{scene_ids[0]}", f"""
-Expand or trim the spoken Hindi narration for these scenes about {book['title']!r}.
-Keep {batch_min}–{batch_max} words total across the group (about {target} words per scene).
-Start every narration in Devanagari and write every Hindi word in Devanagari. English names
-and selected English terms may stay in Roman script. Translate any English-only lines into Hindi.
-Example narration: "लेकिन असली twist अभी बाकी था। अब कहानी बदलने वाली थी।"
-Preserve each scene's purpose and order. Add concrete examples and consequences where useful.
-Preserve the final scene's callback to the opening if this group includes it. {editorial_rule}
-Return only JSON with a "scenes" array containing scene_id and narration in input order.
-Input scenes: {json.dumps(sources, ensure_ascii=False)}
-""".strip(), validate_revision, timeout=NARRATION_REPAIR_TIMEOUT)
-            for scene, revised in zip(batch, revision["scenes"]):
-                scene["narration"] = revised["narration"]
+        if fixed_words < max_words - len(scenes[2:]):
+            budget = max(len(scenes[2:]), min_words - fixed_words), max_words - fixed_words
+            for batch, batch_budget in narration_batches(scenes[2:], budget):
+                revise_narration_length(batch, batch_budget, book["title"], editorial_rule, progress,
+                                        f"length_revision_{batch[0]['scene_id']}")
 
     first["scenes"] = scenes
     repair_narration_language(scenes, book["title"], word_range=SCRIPT_WORD_RANGE,
                               progress=progress, stage="final_language")
+    fit_episode_word_count(scenes, book["title"], editorial_rule, progress)
     scene_list(first, 1, 24, character_ids)
     first["short_visual_prompts"] = [visual["visual_prompt"] for visual in first["short_visuals"]]
     return first
