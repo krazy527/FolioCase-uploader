@@ -12,6 +12,10 @@ on:
           - hf-indic-parler
           - edge-tts
         default: auto
+      hf_voice_only_episode:
+        description: 'Episode ID for HF audio only (buffer or archive). Leave empty to render and upload.'
+        type: string
+        required: false
   schedule:
     - cron: "0 4 */2 * *" # 09:30 AM IST every 2 days (after M1 buffer runs)
 
@@ -21,11 +25,11 @@ concurrency:
 
 jobs:
   hf-voice:
-    if: inputs.voice_provider == 'hf-parallel' || (inputs.voice_provider || 'auto') == 'auto'
+    if: inputs.hf_voice_only_episode || inputs.voice_provider == 'hf-parallel' || (inputs.voice_provider || 'auto') == 'auto'
     name: HF voice ${{ matrix.shard }}/8
     runs-on: ubuntu-latest
     timeout-minutes: 65
-    continue-on-error: ${{ (inputs.voice_provider || 'auto') == 'auto' }}
+    continue-on-error: ${{ !inputs.hf_voice_only_episode && (inputs.voice_provider || 'auto') == 'auto' }}
     strategy:
       fail-fast: false
       max-parallel: 8
@@ -63,11 +67,12 @@ jobs:
           HF_HUB_DISABLE_XET: '1'
           HF_HUB_DOWNLOAD_TIMEOUT: '120'
           HF_VOICE_SHARD: ${{ matrix.shard }}
-        run: python src/m2_render_upload.py --hf-voice-shard "$HF_VOICE_SHARD"
+          HF_VOICE_ONLY_EPISODE: ${{ inputs.hf_voice_only_episode }}
+        run: python src/m2_render_upload.py --hf-voice-shard "$HF_VOICE_SHARD" --hf-voice-episode "$HF_VOICE_ONLY_EPISODE"
 
   render-and-upload:
     needs: hf-voice
-    if: ${{ !cancelled() && (inputs.voice_provider != 'hf-parallel' || needs.hf-voice.result == 'success') }}
+    if: ${{ !cancelled() && !inputs.hf_voice_only_episode && (inputs.voice_provider != 'hf-parallel' || needs.hf-voice.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:

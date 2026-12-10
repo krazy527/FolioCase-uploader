@@ -974,6 +974,26 @@ def m2_input(drive, get_folder):
     return None
 
 
+def find_episode_for_hf_audio(drive, episode_id):
+    episode_id = episode_id.strip()
+    if not re.fullmatch(r"ep_[A-Za-z0-9_-]+_p[1-9][0-9]*", episode_id):
+        raise ValueError("Enter a FolioCase episode ID such as ep_book_002_p1.")
+    root_id = find_folder(drive, "FolioCase")
+    state_id = find_folder(drive, "state", root_id) if root_id else None
+    if not state_id:
+        raise FileNotFoundError("FolioCase/state was not found on Drive.")
+    for location in ("buffer", "archive"):
+        parent_id = find_folder(drive, location, root_id)
+        folder_id = find_folder(drive, episode_id, parent_id) if parent_id else None
+        if folder_id:
+            episode = read_json(drive, "episode.json", folder_id)
+            if episode.get("episode_id") != episode_id:
+                raise ValueError(f"Drive folder {episode_id} has a mismatched episode.json.")
+            brand = read_json(drive, "brand.json", state_id)
+            return brand, (folder_id, episode)
+    raise FileNotFoundError(f"{episode_id} was not found in FolioCase buffer or archive.")
+
+
 def hf_audio_tracks(script, voice_cfg):
     description = voice_cfg.get("indic_description") or NARRATOR
     narrations = narration_tracks(script["scenes"], script.get("short_cta") or DEFAULT_SHORT_CTA)
@@ -1005,16 +1025,19 @@ def restore_hf_track(drive, file_id, filename, work_dir):
     return str(wav_path)
 
 
-async def build_hf_voice_shard(shard):
+async def build_hf_voice_shard(shard, *, episode_id=""):
     drive = get_drive_service()
-    inputs = m2_input(drive, find_folder)
-    if not inputs:
-        print(f"No eligible buffered episode. HF voice job {shard} skipped.")
-        return
-    _, _, _, brand, (folder_id, episode) = inputs
-    if episode.get("youtube_upload", {}).get("short_status") in {"uploaded", "failed"}:
-        print(f"Episode {episode['episode_id']} is ready to archive. HF voice job {shard} skipped.")
-        return
+    if episode_id:
+        brand, (folder_id, episode) = find_episode_for_hf_audio(drive, episode_id)
+    else:
+        inputs = m2_input(drive, find_folder)
+        if not inputs:
+            print(f"No eligible buffered episode. HF voice job {shard} skipped.")
+            return
+        _, _, _, brand, (folder_id, episode) = inputs
+        if episode.get("youtube_upload", {}).get("short_status") in {"uploaded", "failed"}:
+            print(f"Episode {episode['episode_id']} is ready to archive. HF voice job {shard} skipped.")
+            return
 
     voice_cfg = brand.get("voice", {})
     tracks = hf_audio_tracks(episode["script"], voice_cfg)
@@ -1377,12 +1400,15 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--indic-worker", type=Path, help=argparse.SUPPRESS)
     mode.add_argument("--hf-voice-shard", type=int, choices=range(1, HF_VOICE_SHARDS + 1))
+    parser.add_argument("--hf-voice-episode", default="", help="Generate missing HF tracks for this episode ID.")
     args = parser.parse_args()
+    if args.hf_voice_episode and args.hf_voice_shard is None:
+        parser.error("--hf-voice-episode requires --hf-voice-shard")
     if args.indic_worker:
         request_path = args.indic_worker
         payload = json.loads(request_path.read_text(encoding="utf-8"))
         asyncio.run(synthesize_batch(payload["texts"], payload["voice"], str(request_path.parent), "indic"))
     elif args.hf_voice_shard is not None:
-        asyncio.run(build_hf_voice_shard(args.hf_voice_shard))
+        asyncio.run(build_hf_voice_shard(args.hf_voice_shard, episode_id=args.hf_voice_episode))
     else:
         main()
