@@ -12,6 +12,7 @@ import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
+from copy import deepcopy
 
 from PIL import Image, ImageOps
 
@@ -22,6 +23,10 @@ GEMINI_MODELS = ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite")
 GEMINI_RETRYABLE_STATUS = {408, 500, 502, 503, 504}
 GEMINI_PASS_TIMEOUT = 300
 NARRATION_REPAIR_TIMEOUT = 120
+OPENAI_OUTLINE_MODEL = "gpt-6.2-astra"
+OPENAI_SCRIPT_MODEL = "gpt-6.2-sol"
+SCRIPT_PROGRESS_FILE = "script_progress.json"
+SCRIPT_PASS_ERRORS = (ValueError, TypeError, KeyError, IndexError, AttributeError)
 DEVANAGARI_LETTER = re.compile(r"[\u0904-\u0939]")
 SCRIPT_WORD_RANGE = (1800, 2200)
 EPISODE_PATTERN = re.compile(r"ep_(.+)_p([1-9]\d*)")
@@ -108,11 +113,14 @@ def pick_next_book(books_data, history_data, archived=()):
 
 
 def ask_gemini(prompt, validator, *, timeout=GEMINI_PASS_TIMEOUT):
+    key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not key:
+        raise RuntimeError("Set GEMINI_API_KEY to run Gemini script generation.")
     body = json.dumps({
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {"responseMimeType": "application/json", "maxOutputTokens": 16384},
     }).encode()
-    headers = {"Content-Type": "application/json", "x-goog-api-key": os.environ["GEMINI_API_KEY"]}
+    headers = {"Content-Type": "application/json", "x-goog-api-key": key}
     deadline = time.monotonic() + timeout
     models = GEMINI_MODELS
     failures = {}
@@ -134,7 +142,7 @@ def ask_gemini(prompt, validator, *, timeout=GEMINI_PASS_TIMEOUT):
                 result = json.loads(answer)
                 validator(result)
                 return result
-            except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError) as error:
+            except (OSError, http.client.HTTPException, *SCRIPT_PASS_ERRORS) as error:
                 if isinstance(error, urllib.error.HTTPError):
                     if error.code in GEMINI_RETRYABLE_STATUS:
                         retry_models.append(model)
@@ -152,6 +160,116 @@ def ask_gemini(prompt, validator, *, timeout=GEMINI_PASS_TIMEOUT):
             break
     details = " | ".join(f"{model}: {error}" for model, error in failures.items())
     raise RuntimeError(f"Gemini could not produce a valid script pass ({details})") from last_error
+
+
+class OpenAIScriptError(RuntimeError):
+    pass
+
+
+def ask_openai(key, model, prompt, validator, *, timeout, max_output_tokens):
+    request = urllib.request.Request(
+        "https://api.openai.com/v1/responses",
+        data=json.dumps({
+            "model": model,
+            "input": prompt,
+            "reasoning": {"effort": "low"},
+            "text": {"format": {"type": "json_object"}},
+            "max_output_tokens": max_output_tokens,
+            "store": False,
+        }).encode(),
+        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=min(120, timeout)) as response:
+            payload = json.load(response)
+        usage = payload.get("usage") or {}
+        print(f"{model} tokens: {usage.get('input_tokens', 0)} input, {usage.get('output_tokens', 0)} output.")
+        if payload["status"] != "completed":
+            raise ValueError("OpenAI did not complete the response")
+        answer = "".join(
+            part["text"]
+            for item in payload["output"] if item["type"] == "message"
+            for part in item["content"] if part["type"] == "output_text"
+        )
+        result = json.loads(answer)
+        validator(result)
+        return result
+    except urllib.error.HTTPError as error:
+        reason = f"HTTP {error.code}"
+        with error:
+            try:
+                code = json.load(error)["error"]["code"]
+                if isinstance(code, str) and re.fullmatch(r"[a-zA-Z0-9_]{1,80}", code):
+                    reason += f" ({code})"
+            except (OSError, http.client.HTTPException, *SCRIPT_PASS_ERRORS):
+                pass
+        raise OpenAIScriptError(reason) from None
+    except (OSError, http.client.HTTPException, *SCRIPT_PASS_ERRORS) as error:
+        raise OpenAIScriptError(f"request or response validation failed ({type(error).__name__})") from None
+
+
+class ScriptProgress:
+    def __init__(self, service, folder_id):
+        self.service = service
+        self.folder_id = folder_id
+        self.key = os.environ.get("OPENAI_API_KEY", "").strip()
+        try:
+            self.state = read_json(service, SCRIPT_PROGRESS_FILE, folder_id) if folder_id else {"passes": {}}
+        except FileNotFoundError:
+            self.state = {"passes": {}}
+        if self.state.get("openai_pending"):
+            print("[Warn] A previous OpenAI pass did not reach Drive. Using Gemini for unfinished passes.")
+            self.use_gemini()
+
+    def save(self):
+        if self.folder_id:
+            upsert_json(self.service, SCRIPT_PROGRESS_FILE, self.state, self.folder_id)
+
+    def use_gemini(self):
+        self.state["gemini_only"] = True
+        self.state.pop("openai_pending", None)
+        self.save()
+
+    def run(self, stage, prompt, validator, *, model=OPENAI_SCRIPT_MODEL, timeout=GEMINI_PASS_TIMEOUT,
+            max_output_tokens=9500):
+        fingerprint = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
+        cached = self.state["passes"].get(stage)
+        if cached and cached["prompt_sha256"] == fingerprint:
+            try:
+                result = deepcopy(cached["result"])
+                validator(result)
+            except SCRIPT_PASS_ERRORS as error:
+                print(f"[Warn] Saved script pass {stage} is invalid ({type(error).__name__}). Using Gemini.")
+                self.use_gemini()
+            else:
+                print(f"Reusing saved script pass: {stage}.")
+                return result
+
+        if self.key and not self.state.get("gemini_only"):
+            # Persist the attempt before calling OpenAI in case the process dies before saving its answer.
+            self.state["openai_pending"] = stage
+            self.save()
+            try:
+                result = ask_openai(self.key, model, prompt, validator, timeout=timeout,
+                                    max_output_tokens=max_output_tokens)
+            except OpenAIScriptError as error:
+                print(f"[Warn] {model} could not complete {stage}: {error}. Continuing with Gemini.")
+                self.use_gemini()
+            else:
+                self.state.pop("openai_pending")
+                return self.record(stage, fingerprint, result)
+
+        if model == OPENAI_OUTLINE_MODEL:
+            return None
+        result = ask_gemini(prompt, validator, timeout=timeout)
+        self.state["gemini_only"] = True
+        return self.record(stage, fingerprint, result)
+
+    def record(self, stage, fingerprint, result):
+        self.state["passes"][stage] = {"prompt_sha256": fingerprint, "result": deepcopy(result)}
+        self.save()
+        return result
 
 
 def narration_word_count(narration):
@@ -174,7 +292,7 @@ def scene_list(result, start, end, character_ids, *, require_devanagari=True):
     return scenes
 
 
-def repair_narration_language(scenes, book_title, *, word_range=None):
+def repair_narration_language(scenes, book_title, *, word_range=None, progress=None, stage="language_repair"):
     affected = [scene for scene in scenes if not DEVANAGARI_LETTER.search(scene["narration"])]
     if not affected:
         return
@@ -203,7 +321,7 @@ def repair_narration_language(scenes, book_title, *, word_range=None):
                 raise ValueError(f"Expected {min_words}–{max_words} rewritten words, received {words}")
 
     print(f"Repairing Devanagari narration for scenes {scene_ids}.")
-    repaired = ask_gemini(f"""
+    prompt = f"""
 Rewrite the narration of the following scenes for a Hinglish episode about {book_title!r}.
 Write the spoken sentences in natural Hindi, using Devanagari for every Hindi word. Retain intentional
 English terms and names in Roman letters. Translate an English-only sentence into spoken Hindi.
@@ -212,7 +330,11 @@ Preserve each scene's meaning, hook, sequence of ideas and any spoken disclaimer
 Return only JSON of the form {{"scenes":[{{"scene_id":1,"narration":"लेकिन असली twist अभी बाकी था।"}}]}}.
 Use the input scene IDs in exactly the same order.
 Input scenes: {json.dumps(sources, ensure_ascii=False)}
-""".strip(), validate_repair, timeout=NARRATION_REPAIR_TIMEOUT)
+""".strip()
+    if progress is not None:
+        repaired = progress.run(stage, prompt, validate_repair, timeout=NARRATION_REPAIR_TIMEOUT)
+    else:
+        repaired = ask_gemini(prompt, validate_repair, timeout=NARRATION_REPAIR_TIMEOUT)
     for scene, revision in zip(affected, repaired["scenes"]):
         scene["narration"] = revision["narration"]
 
@@ -228,7 +350,18 @@ def normalize_thumbnail_hook(value):
     return DEFAULT_THUMBNAIL_HOOK
 
 
-def generate_hinglish_script(book, brand):
+def validate_outline(result):
+    for field in ("opening_hook", "viewer_question", "thumbnail_angle"):
+        if not result[field].strip():
+            raise ValueError(f"Episode outline is missing {field}")
+    scenes = result["scenes"]
+    if [scene["scene_id"] for scene in scenes] != list(range(1, 25)):
+        raise ValueError("Expected outline beats for scenes 1–24 in order")
+    if any(not scene["chapter"].strip() or not scene["beat"].strip() for scene in scenes):
+        raise ValueError("Each outline scene needs a chapter and a beat")
+
+
+def generate_hinglish_script(book, brand, *, service=None, folder_id=None):
     part_num = book.get("parts_done", 0) + 1
     part_total = book.get("parts_total", 1)
     editorial_rule = (
@@ -253,6 +386,24 @@ Return only JSON. Scene fields: scene_id (int), chapter, narration, visual_promp
 Give concrete visual directions with contrast and a focal subject. Include no typography in the image.
 Identify recurring characters via their IDs in the character_ids array. Use [] for abstract scenes.
 """.strip()
+    progress = ScriptProgress(service, folder_id)
+    outline = progress.run("outline", f"""
+Plan a FolioCase thriller-documentary episode about "{book['title']}" by {book['author']},
+category {book['category']}, part {part_num} of {part_total}. Channel tagline: {brand['tagline']}.
+{editorial_rule} {disclaimer}
+Design a cold-open dilemma, escalating chapter beats and a payoff that answers the opening question.
+Anchor the outline in the book's actual ideas and use original relatable Indian examples when suitable.
+Plan 24 scenes over 6–8 chapters with 2–4-word uppercase English headings.
+Keep each beat to one short sentence and leave full narration to the writer.
+Return only JSON with opening_hook, viewer_question, thumbnail_angle and scenes
+(an array of 24 objects with scene_id, chapter, beat).
+""".strip(), validate_outline, model=OPENAI_OUTLINE_MODEL, timeout=90, max_output_tokens=2400)
+    outline_context = ""
+    if outline:
+        outline_context = (
+            "\nFollow this episode outline and preserve its scene order and chapter headings.\n"
+            + json.dumps(outline, ensure_ascii=False)
+        )
 
     def validate_first(result):
         characters = result["characters"]
@@ -273,7 +424,7 @@ Identify recurring characters via their IDs in the character_ids array. Use [] f
         scene_list(result, 1, 12, ids, require_devanagari=False)
 
     print("Generating metadata and scenes 1–12.")
-    first = ask_gemini(f"""{common}
+    first = progress.run("first_half", f"""{common}{outline_context}
 Generate ONLY scenes 1–12 and metadata. Aim for 950–1,050 words across these 12 scenes.
 Scene 1 is a self-contained 65–80 word cold open. Start with a shocking paradox or high-stakes dilemma
 that works on its own as a Short. Scene 2 escalates the mystery and introduces the book as the case file.
@@ -291,7 +442,7 @@ only for figures that recur. Write a stable English appearance description inclu
 build, skin tone, face shape, hair, clothing and a distinguishing detail),
 scenes (array).
 """, validate_first)
-    repair_narration_language(first["scenes"], book["title"])
+    repair_narration_language(first["scenes"], book["title"], progress=progress, stage="first_half_language")
     first["thumbnail_hook"] = normalize_thumbnail_hook(first.get("thumbnail_hook"))
     short_cta = first.get("short_cta")
     if not isinstance(short_cta, str) or not DEVANAGARI_LETTER.search(short_cta):
@@ -300,7 +451,7 @@ scenes (array).
     character_ids = {char["id"] for char in first["characters"]}
     context = [{"chapter": scene["chapter"], "narration": scene["narration"]} for scene in first["scenes"]]
     print("Generating scenes 13–24.")
-    second = ask_gemini(f"""{common}
+    second = progress.run("second_half", f"""{common}{outline_context}
 Continue the first half. Return only {{"scenes":[...]}} for scenes 13–24.
 Aim for 950–1,100 spoken words in this half. Close with a clear takeaway and a viewer question.
 Only use the locked characters from this list: {json.dumps(first['characters'], ensure_ascii=False)}.
@@ -324,18 +475,19 @@ First-half script for continuity: {json.dumps(context, ensure_ascii=False)}
             if not min_words <= words + fixed_words <= max_words:
                 raise ValueError(f"Revised script length is {words + fixed_words} words")
 
-        revision = ask_gemini(f"""{common}
+        revision = progress.run("length_revision", f"""{common}
 Rewrite ONLY narration for scenes 3–24 to total about {target} words across those scenes
 (aim for {round(target / 22)} words in each). Add original concrete examples, mechanisms and
 consequences when expanding. Preserve the scene topics, visuals and ordering, and avoid
 repeating the hook. Return only {{"scenes":[{{"scene_id":3,"narration":"..."}}]}} with all 22 IDs.
 Current script: {json.dumps(scenes, ensure_ascii=False)}
-""", validate_revision)
+""", validate_revision, max_output_tokens=12500)
         for scene, revised in zip(scenes[2:], revision["scenes"]):
             scene["narration"] = revised["narration"]
 
     first["scenes"] = scenes
-    repair_narration_language(scenes, book["title"], word_range=SCRIPT_WORD_RANGE)
+    repair_narration_language(scenes, book["title"], word_range=SCRIPT_WORD_RANGE,
+                              progress=progress, stage="final_language")
     scene_list(first, 1, 24, character_ids)
     first["short_visual_prompts"] = [visual["visual_prompt"] for visual in first["short_visuals"]]
     return first
@@ -619,7 +771,7 @@ def main(refresh_episode=None):
         package = None
     resume_visuals = package is not None
     if package is None:
-        script = generate_hinglish_script(book, brand)
+        script = generate_hinglish_script(book, brand, service=service, folder_id=ep_folder_id)
         package = {
             "episode_id": episode_id, "book_id": book["id"], "book_title": book["title"],
             "author": book["author"], "category": book["category"], "part": part_num,
