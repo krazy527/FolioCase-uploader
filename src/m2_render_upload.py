@@ -74,10 +74,13 @@ SCENE_DELIVERY_STYLES = {
 }
 MAX_SPEECH_CHUNK_WORDS = 42
 INTRO_DURATION = 3.2
+OUTRO_DURATION = 4.0
 FRAME_RATE = 25
 PCM_RATE = 44100
 UPLOAD_TITLE_LIMIT = 98
 SCENE_PAD = .16
+CHAPTER_FADE_FRAMES = 3
+PAGE_TURN_SECONDS = .14
 VOICE_MASTER = (
     "highpass=f=65,equalizer=f=145:t=o:w=1.4:g=2.5,"
     "equalizer=f=3200:t=o:w=1:g=-3,"
@@ -356,21 +359,21 @@ def log_provider_failure(provider, error):
     print(f"[Warn] {provider} narration failed ({reason}).", flush=True)
 
 
-def narration_pace(durations, word_count, intro_duration=INTRO_DURATION):
+def narration_pace(durations, word_count, brand_clip_duration=INTRO_DURATION + OUTRO_DURATION):
     if word_count < 1800:
         return 1.0  # Leave earlier buffered scripts at their recorded pace.
     speech_seconds = sum(durations)
-    overhead = len(durations) * SCENE_PAD + intro_duration
+    overhead = len(durations) * SCENE_PAD + brand_clip_duration
     target = min(895.0, max(785.0, speech_seconds + overhead))
     if overhead >= target:
-        raise ValueError("The intro alone leaves no room for narration within 15 minutes")
+        raise ValueError("The intro and outro leave no room for narration within 15 minutes")
     pace = speech_seconds / (target - overhead)
     if not .78 <= pace <= 1.22:
         raise ValueError(f"Narration length {speech_seconds:.1f}s is outside the usable range for a 13–15 minute episode")
     return pace
 
 
-def synthesize_episode(scenes, short_cta, voice_cfg, work_dir, word_count, intro_duration, preference):
+def synthesize_episode(scenes, short_cta, voice_cfg, work_dir, word_count, brand_clip_duration, preference):
     # Keep the same narrator for all scenes and the Short. Retry the entire episode on provider failure.
     narrations = narration_tracks(scenes, short_cta)
     missing_actions_token = os.environ.get("GITHUB_ACTIONS") == "true" and not os.environ.get("HF_TOKEN", "").strip()
@@ -384,7 +387,7 @@ def synthesize_episode(scenes, short_cta, voice_cfg, work_dir, word_count, intro
             timeout = int(os.environ.get("FOLIOCASE_INDIC_TIMEOUT_SECONDS", "1200"))
             subprocess.run([sys.executable, __file__, "--indic-worker", request_path], timeout=timeout, check=True)
             paths = [os.path.join(work_dir, f"voice_{index:03d}.wav") for index in range(1, len(narrations) + 1)]
-            narration_pace([media_duration(path) for path in paths[:-1]], word_count, intro_duration)
+            narration_pace([media_duration(path) for path in paths[:-1]], word_count, brand_clip_duration)
             print("Voice provider used: Indic Parler TTS.", flush=True)
             return paths[:-1], paths[-1]
         except (subprocess.SubprocessError, OSError, ValueError) as error:
@@ -403,7 +406,7 @@ def synthesize_episode(scenes, short_cta, voice_cfg, work_dir, word_count, intro
         try:
             print(f"Trying {name} narration.", flush=True)
             paths = asyncio.run(synthesize_batch(narrations, voice_cfg, work_dir, provider))
-            narration_pace([media_duration(path) for path in paths[:-1]], word_count, intro_duration)
+            narration_pace([media_duration(path) for path in paths[:-1]], word_count, brand_clip_duration)
             print(f"Voice provider used: {name}.", flush=True)
             return paths[:-1], paths[-1]
         except Exception as error:
@@ -444,7 +447,8 @@ def voice_waveform(width, height, fps):
     )
 
 
-def render_scene_clip(img_path, audio_path, clip_path, duration, zoom_in=True, chapter=None, pace=1.0, opening=False):
+def render_scene_clip(img_path, audio_path, clip_path, duration, zoom_in=True, chapter=None, pace=1.0, opening=False,
+                      *, chapter_fade_in=False, chapter_fade_out=False):
     frames = round(duration * FRAME_RATE)
     zoom = "min(zoom+0.0004,1.11)" if zoom_in else "max(1.11-0.0004*on,1.0)"
     if opening:
@@ -459,51 +463,76 @@ def render_scene_clip(img_path, audio_path, clip_path, duration, zoom_in=True, c
         picture += ",ass=chapter.ass"
     audio = f"[1:a]atempo={pace:.6f},aresample={PCM_RATE},aformat=channel_layouts=stereo"
     audio += ",apad"
+    video = "[picture][wave]overlay=x=(W-w)/2:y=H-h-18:format=auto,format=yuv420p"
+    if chapter_fade_in:
+        video += f",fade=t=in:n={CHAPTER_FADE_FRAMES}"
+    if chapter_fade_out:
+        start_frame = frames - CHAPTER_FADE_FRAMES - 1
+        video += f",fade=t=out:s={start_frame}:n={CHAPTER_FADE_FRAMES}"
     graph = (
         f"{picture}[picture];{audio},asplit[voice][scope];"
-        f"{voice_waveform(464, 76, FRAME_RATE)};"
-        "[picture][wave]overlay=x=(W-w)/2:y=H-h-18:format=auto,format=yuv420p[video]"
+        f"{voice_waveform(464, 76, FRAME_RATE)};{video}[video]"
     )
+    voice_output = "[voice]"
+    effect_input = ()
+    if chapter_fade_out:
+        effect_input = (
+            "-f", "lavfi", "-i", f"anoisesrc=c=white:r={PCM_RATE}:d={PAGE_TURN_SECONDS}:seed=47",
+        )
+        # Use the tail already reserved after narration and keep the waveform driven by voice.
+        delay_ms = round((duration - PAGE_TURN_SECONDS) * 1000)
+        graph += (
+            ";[2:a]highpass=f=420,lowpass=f=4200,equalizer=f=1350:t=q:w=1.1:g=5,"
+            "tremolo=f=24:d=0.55,afade=t=in:d=0.025,afade=t=out:st=0.06:d=0.08,volume=0.13,"
+            f"aformat=channel_layouts=stereo,adelay={delay_ms}:all=1[page];"
+            "[voice][page]amix=inputs=2:duration=first:normalize=0[scene_audio]"
+        )
+        voice_output = "[scene_audio]"
     ffmpeg(
-        "-i", os.path.abspath(img_path), "-i", os.path.abspath(audio_path),
-        "-filter_complex_threads", "2", "-filter_complex", graph, "-map", "[video]", "-map", "[voice]",
+        "-i", os.path.abspath(img_path), "-i", os.path.abspath(audio_path), *effect_input,
+        "-filter_complex_threads", "2", "-filter_complex", graph, "-map", "[video]", "-map", voice_output,
         "-t", f"{duration:.2f}", "-c:v", "libx264", "-threads:v", "2", "-preset", "veryfast", "-crf", "22",
         "-c:a", "aac", "-b:a", "160k", "-ar", str(PCM_RATE), "-ac", "2", os.path.abspath(clip_path), cwd=work_dir,
     )
 
 
-def render_intro(clip_path, brand=None):
+def render_brand_clip(clip_path, brand=None, *, outro=False):
     title_path = Path(clip_path).with_suffix(".png")
     brand = brand or {}
+    duration = OUTRO_DURATION if outro else INTRO_DURATION
+    subtitle = "Subscribe for the next case." if outro else brand.get("tagline") or "Every Book is an Investigation."
     title = Image.new("RGBA", (1040, 228))
     lettering = ImageDraw.Draw(title)
-    for value, y, size, color in (
-        (brand.get("channel_name") or "FolioCase", 80, 88, "#faf5ef"),
-        (brand.get("tagline") or "Every Book is an Investigation.", 202, 24, "#faf5ef"),
+    for value, y, size in (
+        (brand.get("channel_name") or "FolioCase", 80, 88),
+        (subtitle, 202, 24),
     ):
         font = ImageFont.truetype(FONT_BOLD_PATH, size)
         width = lettering.textlength(value, font=font)
         if width > 1000:
             font = ImageFont.truetype(FONT_BOLD_PATH, max(1, int(size * 1000 / width)))
-        lettering.text((520, y), value, font=font, anchor="mm", fill=color)
+        lettering.text((520, y), value, font=font, anchor="mm", fill="#faf5ef")
     title.save(title_path)
-    lower_line = f"color=c=0xef4444:s=270x4:r={FRAME_RATE}:d={INTRO_DURATION}"
-    pulse = (
+    lower_line = f"color=c=0xef4444:s=270x4:r={FRAME_RATE}:d={duration}"
+    chime = (
+        "aevalsrc=(0.18*sin(2*PI*65.4*t)+0.06*sin(2*PI*130.8*t))*exp(-1.8*t)*"
+        rf"min(1\,t/0.06):s={PCM_RATE}:d={duration}"
+    ) if outro else (
         "aevalsrc=0.54*sin(2*PI*(64*t-9*t*t))*exp(-2.4*t)*"
-        r"min(1\,t/0.035)*max(0\,min(1\,(1.5-t)/0.15)):s=44100:d=3.2"
+        rf"min(1\,t/0.035)*max(0\,min(1\,(1.5-t)/0.15)):s={PCM_RATE}:d={duration}"
     )
     graph = (
         "[1:v]format=rgba,fade=t=in:st=0.30:d=0.45:alpha=1[title];"
         "[0:v][title]overlay=x=(W-w)/2:y=246[card];"
         "[card][2:v]overlay=x='(W-w)/2-780*max(0,1-t/0.55)':y=418:"
-        "enable='gte(t,0.1)',fade=t=in:st=0:d=0.24,fade=t=out:st=2.70:d=0.50,format=yuv420p[v]"
+        f"enable='gte(t,0.1)',fade=t=in:st=0:d=0.24,fade=t=out:st={duration - 0.5:.2f}:d=0.50,format=yuv420p[v]"
     )
     ffmpeg(
-        "-f", "lavfi", "-i", f"color=c=0x111016:s=1280x720:r={FRAME_RATE}:d={INTRO_DURATION}",
+        "-f", "lavfi", "-i", f"color=c=0x111016:s=1280x720:r={FRAME_RATE}:d={duration}",
         "-loop", "1", "-framerate", str(FRAME_RATE), "-i", str(title_path),
-        "-f", "lavfi", "-i", lower_line, "-f", "lavfi", "-i", pulse,
+        "-f", "lavfi", "-i", lower_line, "-f", "lavfi", "-i", chime,
         "-filter_complex_threads", "2", "-filter_complex", graph, "-map", "[v]", "-map", "3:a",
-        "-t", str(INTRO_DURATION), "-c:v", "libx264", "-threads:v", "2", "-preset", "veryfast",
+        "-t", str(duration), "-c:v", "libx264", "-threads:v", "2", "-preset", "veryfast",
         "-crf", "22", "-c:a", "aac", "-b:a", "160k", "-ar", str(PCM_RATE), "-ac", "2", clip_path,
     )
 
@@ -515,7 +544,7 @@ def media_has_audio(path):
     ).strip())
 
 
-def normalize_intro(source, out_path):
+def normalize_brand_clip(source, out_path):
     has_audio = media_has_audio(source)
     silent_input = () if has_audio else ("-f", "lavfi", "-i", f"anullsrc=r={PCM_RATE}:cl=stereo")
     ffmpeg(
@@ -967,18 +996,18 @@ async def build_hf_voice_shard(shard):
             print(f"Saved {filename} to Drive.", flush=True)
 
 
-def combine_hf_voice(drive, files, script, voice_cfg, work_dir, word_count, intro_duration):
+def combine_hf_voice(drive, files, script, voice_cfg, work_dir, word_count, brand_clip_duration):
     tracks = hf_audio_tracks(script, voice_cfg)
     missing = [name for name in tracks if name not in files]
     if missing:
         raise ValueError(f"{len(missing)} HF tracks are missing for this episode.")
     paths = [restore_hf_track(drive, files[name], name, work_dir) for name in tracks]
-    narration_pace([media_duration(path) for path in paths[:-1]], word_count, intro_duration)
+    narration_pace([media_duration(path) for path in paths[:-1]], word_count, brand_clip_duration)
     print(f"Voice provider used: Indic Parler TTS, {len(paths)} tracks assembled from Drive.", flush=True)
     return paths[:-1], paths[-1]
 
 
-def prepare_episode_voice(drive, files, script, voice_cfg, work_dir, word_count, intro_duration):
+def prepare_episode_voice(drive, files, script, voice_cfg, work_dir, word_count, brand_clip_duration):
     preference = os.environ.get("FOLIOCASE_TTS_PROVIDER", "auto")
     hf_result = os.environ.get("FOLIOCASE_HF_VOICE_RESULT")
     if preference in {"auto", "hf-parallel"}:
@@ -986,7 +1015,7 @@ def prepare_episode_voice(drive, files, script, voice_cfg, work_dir, word_count,
             print(f"[Warn] Parallel Indic Parler jobs finished with status {hf_result}.", flush=True)
         else:
             try:
-                return combine_hf_voice(drive, files, script, voice_cfg, work_dir, word_count, intro_duration)
+                return combine_hf_voice(drive, files, script, voice_cfg, work_dir, word_count, brand_clip_duration)
             except (HttpError, http.client.HTTPException, OSError, subprocess.SubprocessError, ValueError) as error:
                 if preference == "hf-parallel":
                     raise
@@ -994,12 +1023,24 @@ def prepare_episode_voice(drive, files, script, voice_cfg, work_dir, word_count,
 
     return synthesize_episode(
         script["scenes"], script.get("short_cta") or DEFAULT_SHORT_CTA,
-        voice_cfg, work_dir, word_count, intro_duration, preference,
+        voice_cfg, work_dir, word_count, brand_clip_duration, preference,
     )
 
 
-def render_long_video(episode, audio_paths, work_dir, intro_path=None, bgm_path=None):
+def chapter_page_turns(chapters):
+    # Scene 2 already follows the intro. Spread the effects over later chapter boundaries.
+    boundaries = [
+        index for index, (before, after) in enumerate(zip(chapters, chapters[1:]), start=2)
+        if index > 2 and before != after
+    ]
+    count = min(len(boundaries), 3 if len(boundaries) >= 6 else 2)
+    return {boundaries[step * len(boundaries) // (count + 1)] for step in range(1, count + 1)}
+
+
+def render_long_video(episode, audio_paths, work_dir, intro_path=None, bgm_path=None, *, outro_path=None):
     scenes = episode["script"]["scenes"]
+    chapters = [scene.get("chapter", f"Part {idx}").strip() for idx, scene in enumerate(scenes, start=1)]
+    page_turns = chapter_page_turns(chapters)
     clip_paths = []
     srt_blocks = []
     chapter_lines = []
@@ -1008,15 +1049,18 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, bgm_path=
     durations = [media_duration(path) for path in audio_paths]
     if intro_path is None:
         intro_path = os.path.join(work_dir, "intro.mp4")
-        render_intro(intro_path)
+        render_brand_clip(intro_path)
+    if outro_path is None:
+        outro_path = os.path.join(work_dir, "outro.mp4")
+        render_brand_clip(outro_path, outro=True)
     intro_duration = media_duration(intro_path)
-    pace = narration_pace(durations, episode.get("word_count", 0), intro_duration)
+    outro_duration = media_duration(outro_path)
+    pace = narration_pace(durations, episode.get("word_count", 0), intro_duration + outro_duration)
 
-    for idx, (scene, audio_path, raw_duration) in enumerate(zip(scenes, audio_paths, durations), start=1):
+    for idx, (scene, chapter, audio_path, raw_duration) in enumerate(zip(scenes, chapters, audio_paths, durations), start=1):
         audio_duration = raw_duration / pace
         frames = math.ceil((audio_duration + SCENE_PAD) * FRAME_RATE)
         clip_duration = frames / FRAME_RATE
-        chapter = scene.get("chapter", f"Part {idx}").strip()
         new_chapter = chapter != previous_chapter
         if new_chapter:
             chapter_lines.append(f"{format_chapter_time(cursor)} {chapter}")
@@ -1028,8 +1072,11 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, bgm_path=
 
         image_name = scene.get("image_file", f"scene_{idx:03d}.jpg")
         clip_path = os.path.join(work_dir, f"clip_{idx:03d}.mp4")
-        render_scene_clip(os.path.join(work_dir, image_name), audio_path, clip_path, clip_duration,
-                          zoom_in=idx % 2 == 1, chapter=chapter if new_chapter else None, pace=pace, opening=idx == 1)
+        render_scene_clip(
+            os.path.join(work_dir, image_name), audio_path, clip_path, clip_duration,
+            zoom_in=idx % 2 == 1, chapter=chapter if new_chapter else None, pace=pace, opening=idx == 1,
+            chapter_fade_in=idx in page_turns, chapter_fade_out=idx + 1 in page_turns,
+        )
         clip_paths.append(clip_path)
         cursor += media_duration(clip_path)
         print(f"Rendered scene {idx}/{len(scenes)}.")
@@ -1038,6 +1085,8 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, bgm_path=
             clip_paths.append(intro_path)
             cursor += intro_duration
 
+    clip_paths.append(outro_path)
+    cursor += outro_duration
     srt_path = os.path.join(work_dir, "captions.srt")
     Path(srt_path).write_text("\n".join(srt_blocks), encoding="utf-8")
     final_mp4 = os.path.join(work_dir, "final_video.mp4")
@@ -1155,7 +1204,27 @@ def finalize_episode(drive, state_id, episode, folder_id, buffer_id, archive_id)
     print(f"Archived {episode['episode_id']} and updated Drive state.")
 
 
-def prepare_render_assets(drive, state_id, work_dir, brand, needs_intro):
+def prepare_brand_clip(drive, state_files, work_dir, brand, kind):
+    filename = f"{kind}.mp4"
+    clip_path = os.path.join(work_dir, filename)
+    if filename in state_files:
+        source = os.path.join(work_dir, f"drive_{filename}")
+        try:
+            download_file(drive, state_files[filename], source)
+            normalize_brand_clip(source, clip_path)
+            if media_duration(clip_path) <= 0:
+                raise ValueError("Empty video clip")
+        except (HttpError, http.client.HTTPException, OSError, subprocess.CalledProcessError, ValueError):
+            print(f"[Warn] Custom {kind} is unreadable. Using generated {kind}.")
+        else:
+            print(f"Loaded custom {filename} from Drive state/.")
+            return clip_path
+    render_brand_clip(clip_path, brand, outro=kind == "outro")
+    print(f"Rendered generated {kind}.")
+    return clip_path
+
+
+def prepare_render_assets(drive, state_id, work_dir, brand, needs_brand_clips):
     state_files = list_files_in_folder(drive, state_id)
     bgm_path = None
     if "bgm.mp3" in state_files:
@@ -1170,20 +1239,11 @@ def prepare_render_assets(drive, state_id, work_dir, brand, needs_intro):
         if bgm_path is None:
             print("[Warn] Custom BGM is unreadable. Using generated music.")
 
-    intro_path = None
-    if needs_intro:
-        intro_path = os.path.join(work_dir, "intro.mp4")
-        if "intro.mp4" in state_files:
-            source = os.path.join(work_dir, "drive_intro.mp4")
-            download_file(drive, state_files["intro.mp4"], source)
-            try:
-                normalize_intro(source, intro_path)
-                print("Loaded custom intro.mp4 from Drive state/.")
-                return intro_path, bgm_path
-            except subprocess.CalledProcessError:
-                print("[Warn] Custom intro is unreadable. Using generated intro.")
-        render_intro(intro_path, brand)
-    return intro_path, bgm_path
+    intro_path = outro_path = None
+    if needs_brand_clips:
+        intro_path = prepare_brand_clip(drive, state_files, work_dir, brand, "intro")
+        outro_path = prepare_brand_clip(drive, state_files, work_dir, brand, "outro")
+    return intro_path, outro_path, bgm_path
 
 
 def main():
@@ -1211,15 +1271,20 @@ def main():
             download_file(drive, files_map[image_name], os.path.join(work_dir, image_name))
 
         video_id = receipt.get("youtube_video_id")
-        intro_path, bgm_path = prepare_render_assets(drive, state_id, work_dir, brand, needs_intro=not video_id)
+        intro_path, outro_path, bgm_path = prepare_render_assets(
+            drive, state_id, work_dir, brand, needs_brand_clips=not video_id,
+        )
+        brand_clip_duration = sum(media_duration(path) for path in (intro_path, outro_path) if path)
         audio_paths, cta_path = prepare_episode_voice(
             drive, files_map, script, voice_cfg, work_dir,
             word_count=episode.get("word_count", 0) if not video_id else 0,
-            intro_duration=media_duration(intro_path) if intro_path else INTRO_DURATION,
+            brand_clip_duration=brand_clip_duration,
         )
         youtube = get_youtube_service()
         if not video_id:
-            final_mp4, srt_path, chapter_lines = render_long_video(episode, audio_paths, work_dir, intro_path, bgm_path)
+            final_mp4, srt_path, chapter_lines = render_long_video(
+                episode, audio_paths, work_dir, intro_path, bgm_path, outro_path=outro_path,
+            )
             thumbnail_name = script.get("thumbnail_image_file") or "thumbnail_base.jpg"
             thumbnail_base = os.path.join(work_dir, thumbnail_name)
             download_file(drive, files_map[thumbnail_name], thumbnail_base)
