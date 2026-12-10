@@ -116,22 +116,30 @@ def ask_gemini(prompt, validator, *, timeout=GEMINI_PASS_TIMEOUT):
     key = os.environ.get("GEMINI_API_KEY", "").strip()
     if not key:
         raise RuntimeError("Set GEMINI_API_KEY to run Gemini script generation.")
-    body = json.dumps({
-        "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"responseMimeType": "application/json", "maxOutputTokens": 16384},
-    }).encode()
     headers = {"Content-Type": "application/json", "x-goog-api-key": key}
     deadline = time.monotonic() + timeout
     models = GEMINI_MODELS
     failures = {}
     last_error = None
+    validation_feedback = ""
     for attempt in range(2):
         retry_models = []
+        delayed_retry = False
         for model in models:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 break
             try:
+                request_prompt = prompt
+                if validation_feedback:
+                    request_prompt += (
+                        "\n\nA previous answer was rejected by the validator. Correct this issue "
+                        f"while fulfilling the original request: {validation_feedback}"
+                    )
+                body = json.dumps({
+                    "contents": [{"parts": [{"text": request_prompt}]}],
+                    "generationConfig": {"responseMimeType": "application/json", "maxOutputTokens": 16384},
+                }, ensure_ascii=False).encode("utf-8")
                 url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
                 request = urllib.request.Request(url, data=body, headers=headers, method="POST")
                 with urllib.request.urlopen(request, timeout=min(150, remaining)) as response:
@@ -146,18 +154,24 @@ def ask_gemini(prompt, validator, *, timeout=GEMINI_PASS_TIMEOUT):
                 if isinstance(error, urllib.error.HTTPError):
                     if error.code in GEMINI_RETRYABLE_STATUS:
                         retry_models.append(model)
+                        delayed_retry = True
                     error.close()
                 elif isinstance(error, (TimeoutError, ConnectionError, urllib.error.URLError)):
+                    retry_models.append(model)
+                    delayed_retry = True
+                elif isinstance(error, SCRIPT_PASS_ERRORS):
+                    validation_feedback = str(error)[:300]
                     retry_models.append(model)
                 print(f"[Warn] {model} script pass failed: {error}")
                 failures[model] = str(error)
                 last_error = error
-        if attempt == 0 and retry_models and deadline - time.monotonic() > 5:
-            print("Retrying Gemini models that reported a temporary failure in 5 seconds.")
-            time.sleep(5)
-            models = retry_models
-        else:
+        retry_delay = 5 if delayed_retry else 0
+        if attempt or not retry_models or deadline - time.monotonic() <= retry_delay:
             break
+        print("Retrying Gemini after a temporary failure or invalid response.", flush=True)
+        if retry_delay:
+            time.sleep(retry_delay)
+        models = retry_models
     details = " | ".join(f"{model}: {error}" for model, error in failures.items())
     raise RuntimeError(f"Gemini could not produce a valid script pass ({details})") from last_error
 
@@ -339,10 +353,11 @@ def repair_narration_batch(affected, book_title, word_range, progress, stage):
 
     print(f"Repairing Devanagari narration for scenes {scene_ids}.")
     prompt = f"""
-Rewrite the narration of the following scenes for a Hinglish episode about {book_title!r}.
-Write the spoken sentences in natural Hindi, using Devanagari for every Hindi word. Retain intentional
-English terms and names in Roman letters. Translate an English-only sentence into spoken Hindi.
-Example: 'Lekin asli twist abhi baaki tha' becomes 'लेकिन असली twist अभी बाकी था।'
+Rewrite the narration of the following scenes in Hindi (हिन्दी), for an episode about {book_title!r}.
+Every narration must start with a Devanagari phrase and use Devanagari for all Hindi words.
+Convert Romanized Hindi to Devanagari. Translate English sentences into Hindi, keeping only
+proper names and occasional English terms in Roman letters. Check each scene before returning it.
+Example: 'The real twist was still to come.' becomes 'लेकिन असली मोड़ अभी बाकी था।'
 Preserve each scene's meaning, hook, sequence of ideas and any spoken disclaimer. {length_instruction}
 Return only JSON of the form {{"scenes":[{{"scene_id":1,"narration":"लेकिन असली twist अभी बाकी था।"}}]}}.
 Use the input scene IDs in exactly the same order.
