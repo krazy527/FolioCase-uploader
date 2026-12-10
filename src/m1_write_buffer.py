@@ -292,20 +292,37 @@ def scene_list(result, start, end, character_ids, *, require_devanagari=True):
     return scenes
 
 
+def narration_batches(scenes, word_range=None):
+    # Allocate the word budget across requests so all accepted batches fit the total.
+    start = 0
+    while start < len(scenes):
+        end = min(start + 6, len(scenes))
+        budget = None
+        if word_range is not None:
+            budget = tuple(limit * end // len(scenes) - limit * start // len(scenes) for limit in word_range)
+        yield scenes[start:end], budget
+        start = end
+
+
 def repair_narration_language(scenes, book_title, *, word_range=None, progress=None, stage="language_repair"):
     affected = [scene for scene in scenes if not DEVANAGARI_LETTER.search(scene["narration"])]
     if not affected:
         return
 
+    if word_range is not None:
+        kept = sum(narration_word_count(scene["narration"]) for scene in scenes
+                   if DEVANAGARI_LETTER.search(scene["narration"]))
+        word_range = max(len(affected), word_range[0] - kept), word_range[1] - kept
+    for batch, budget in narration_batches(affected, word_range):
+        repair_narration_batch(batch, book_title, budget, progress, stage)
+
+
+def repair_narration_batch(affected, book_title, word_range, progress, stage):
     scene_ids = [scene["scene_id"] for scene in affected]
     sources = [{key: scene[key] for key in ("scene_id", "chapter", "narration")} for scene in affected]
     length_instruction = "Keep each scene close to its original spoken length."
     if word_range is not None:
-        kept_words = sum(
-            narration_word_count(scene["narration"]) for scene in scenes if scene["scene_id"] not in scene_ids
-        )
-        min_words = max(len(affected), word_range[0] - kept_words)
-        max_words = word_range[1] - kept_words
+        min_words, max_words = word_range
         length_instruction += f" All rewritten narrations together must contain {min_words}–{max_words} words."
 
     def validate_repair(result):
@@ -332,7 +349,7 @@ Use the input scene IDs in exactly the same order.
 Input scenes: {json.dumps(sources, ensure_ascii=False)}
 """.strip()
     if progress is not None:
-        repaired = progress.run(stage, prompt, validate_repair, timeout=NARRATION_REPAIR_TIMEOUT)
+        repaired = progress.run(f"{stage}_{scene_ids[0]}", prompt, validate_repair, timeout=NARRATION_REPAIR_TIMEOUT)
     else:
         repaired = ask_gemini(prompt, validate_repair, timeout=NARRATION_REPAIR_TIMEOUT)
     for scene, revision in zip(affected, repaired["scenes"]):
@@ -483,27 +500,36 @@ First-half script for continuity: {json.dumps(context, ensure_ascii=False)}
     if not min_words <= word_count <= max_words:
         print(f"Adjusting script length in pass 3 ({word_count} words).")
         fixed_words = sum(narration_word_count(scene["narration"]) for scene in scenes[:2])
-        target = 2000 - fixed_words
+        for batch, budget in narration_batches(scenes[2:], (min_words - fixed_words, max_words - fixed_words)):
+            scene_ids = [scene["scene_id"] for scene in batch]
+            batch_min, batch_max = budget
+            target = round((batch_min + batch_max) / (2 * len(batch)))
 
-        def validate_revision(result):
-            revisions = result["scenes"]
-            if [scene["scene_id"] for scene in revisions] != list(range(3, 25)):
-                raise ValueError("Expected narration revisions for scenes 3–24")
-            if any(not scene["narration"].strip() for scene in revisions):
-                raise ValueError("Narration revisions must contain spoken text")
-            words = sum(narration_word_count(scene["narration"]) for scene in revisions)
-            if not min_words <= words + fixed_words <= max_words:
-                raise ValueError(f"Revised script length is {words + fixed_words} words")
+            def validate_revision(result):
+                revisions = result["scenes"]
+                if [scene["scene_id"] for scene in revisions] != scene_ids:
+                    raise ValueError(f"Expected narration revisions for scenes {scene_ids}")
+                for scene in revisions:
+                    if not DEVANAGARI_LETTER.search(scene["narration"]):
+                        raise ValueError(f"Revised scene {scene['scene_id']} needs Devanagari narration")
+                words = sum(narration_word_count(scene["narration"]) for scene in revisions)
+                if not batch_min <= words <= batch_max:
+                    raise ValueError(f"Expected {batch_min}–{batch_max} revised words, received {words}")
 
-        revision = progress.run("length_revision", f"""{common}
-Rewrite ONLY narration for scenes 3–24 to total about {target} words across those scenes
-(aim for {round(target / 22)} words in each). Add original concrete examples, mechanisms and
-consequences when expanding. Preserve the scene topics, visuals and ordering, and avoid
-repeating the hook. Return only {{"scenes":[{{"scene_id":3,"narration":"..."}}]}} with all 22 IDs.
-Current script: {json.dumps(scenes, ensure_ascii=False)}
-""", validate_revision, max_output_tokens=12500)
-        for scene, revised in zip(scenes[2:], revision["scenes"]):
-            scene["narration"] = revised["narration"]
+            sources = [{key: scene[key] for key in ("scene_id", "chapter", "narration")} for scene in batch]
+            revision = progress.run(f"length_revision_{scene_ids[0]}", f"""
+Expand or trim the spoken Hindi narration for these scenes about {book['title']!r}.
+Keep {batch_min}–{batch_max} words total across the group (about {target} words per scene).
+Start every narration in Devanagari and write every Hindi word in Devanagari. English names
+and selected English terms may stay in Roman script. Translate any English-only lines into Hindi.
+Example narration: "लेकिन असली twist अभी बाकी था। अब कहानी बदलने वाली थी।"
+Preserve each scene's purpose and order. Add concrete examples and consequences where useful.
+Preserve the final scene's callback to the opening if this group includes it. {editorial_rule}
+Return only JSON with a "scenes" array containing scene_id and narration in input order.
+Input scenes: {json.dumps(sources, ensure_ascii=False)}
+""".strip(), validate_revision, timeout=NARRATION_REPAIR_TIMEOUT)
+            for scene, revised in zip(batch, revision["scenes"]):
+                scene["narration"] = revised["narration"]
 
     first["scenes"] = scenes
     repair_narration_language(scenes, book["title"], word_range=SCRIPT_WORD_RANGE,
