@@ -87,6 +87,20 @@ VOICE_MASTER = (
     "acompressor=threshold=0.125:ratio=2.2:attack=12:release=140:makeup=1.8,"
     "alimiter=limit=0.86:level=false:latency=true"
 )
+GTTS_PITCH_RATE = 42600
+GTTS_VOICE_MASTER = (
+    "highpass=f=70,afftdn=nr=6:nf=-52:gs=4,"
+    # The resample lowers pitch. The reciprocal tempo change keeps the original cadence.
+    f"asetrate={GTTS_PITCH_RATE},aresample={PCM_RATE},atempo={PCM_RATE / GTTS_PITCH_RATE:.6f},"
+    "equalizer=f=185:t=o:w=1.3:g=2.5,equalizer=f=3200:t=o:w=1.15:g=-3.5,"
+    "deesser=i=0.22:m=0.35:f=0.5,treble=f=6500:t=q:w=0.7:g=-2,"
+    "acompressor=threshold=0.13:ratio=2:attack=12:release=130:makeup=1.8,"
+    "alimiter=limit=0.86:level=false:latency=true"
+)
+
+
+class InvalidSpeechError(ValueError):
+    """The provider completed synthesis but returned unusable audio."""
 
 
 def format_srt_time(seconds):
@@ -135,21 +149,21 @@ def speech_sentences(text):
     return [sentence.strip() for sentence in sentences if any(char.isalnum() for char in sentence)]
 
 
-def speech_chunks(text):
+def speech_chunks(text, max_words=MAX_SPEECH_CHUNK_WORDS):
     chunks = []
     current = []
     pause = 0
     for sentence in speech_sentences(text):
         words = sentence.split()
-        if current and len(current) + len(words) > MAX_SPEECH_CHUNK_WORDS:
+        if current and len(current) + len(words) > max_words:
             chunks.append((" ".join(current), pause))
             current = []
-        while len(words) > MAX_SPEECH_CHUNK_WORDS:
+        while len(words) > max_words:
             # Give the model a clause boundary when a sentence needs to span two requests.
             cut = next((
-                end for end in range(MAX_SPEECH_CHUNK_WORDS, MAX_SPEECH_CHUNK_WORDS - 9, -1)
+                end for end in range(max_words, max(0, max_words - 9), -1)
                 if words[end - 1].endswith((",", ":", "—", "–"))
-            ), MAX_SPEECH_CHUNK_WORDS)
+            ), max_words)
             chunks.append((" ".join(words[:cut]), 65))
             words = words[cut:]
         current.extend(words)
@@ -175,7 +189,7 @@ def trim_speech_edges(data):
     margin = PCM_RATE * 25 // 1000
     start = next((i for i, sample in enumerate(samples) if abs(sample) > 24), None)
     if start is None:
-        raise ValueError("Silent speech")
+        raise InvalidSpeechError("Silent speech")
     trailing = next(i for i, sample in enumerate(reversed(samples)) if abs(sample) > 24)
     leading_trim = max(0, start - margin)
     trailing_trim = max(0, trailing - margin)
@@ -213,6 +227,8 @@ def synthesize_indic(text, path, description):
             prompt_input_ids=prompt.input_ids,
             prompt_attention_mask=prompt.attention_mask,
         )
+    if audio.numel() < model.config.sampling_rate // 10:
+        raise InvalidSpeechError("Indic Parler returned empty speech")
     soundfile.write(path, audio.float().cpu().numpy().reshape(-1), model.config.sampling_rate)
 
 
@@ -270,11 +286,11 @@ async def synthesize_text(text, audio_path, voice_cfg, provider="indic", deliver
         scratch = Path(scratch)
         concurrency = asyncio.Semaphore(1 if provider == "indic" else 3)
 
-        async def synthesize_chunk(index, spoken_text):
+        async def synthesize_chunk(index, spoken_text, *, opening):
             style = " ".join(filter(None, (
                 STORYTELLING_STYLE,
                 SCENE_DELIVERY_STYLES.get(delivery),
-                OPENING_DELIVERY_STYLES.get(delivery) if index == 0 else "",
+                OPENING_DELIVERY_STYLES.get(delivery) if opening else "",
                 QUESTION_STYLE if "?" in spoken_text else "",
             )))
             raw = scratch / f"raw_{index}"
@@ -303,30 +319,60 @@ async def synthesize_text(text, audio_path, voice_cfg, provider="indic", deliver
                 ffmpeg("-i", str(raw), "-ac", "1", "-ar", str(PCM_RATE), "-f", "s16le", str(pcm))
             data = pcm.read_bytes()
             if len(data) < PCM_RATE // 5:
-                raise ValueError(f"{provider} returned empty speech")
+                raise InvalidSpeechError(f"{provider} returned empty speech")
             return trim_speech_edges(data)
+
+        async def synthesize_group(index, spoken_text, pause):
+            opening = index == 0
+            try:
+                return [(await synthesize_chunk(index, spoken_text, opening=opening), pause)]
+            except InvalidSpeechError:
+                if provider != "indic":
+                    raise
+                print(f"[Warn] Indic Parler chunk {index + 1}/{len(chunks)} was empty or silent. Retrying.", flush=True)
+            try:
+                return [(await synthesize_chunk(index, spoken_text, opening=opening), pause)]
+            except InvalidSpeechError as error:
+                word_count = len(spoken_text.split())
+                if word_count < 2:
+                    raise InvalidSpeechError(f"Indic Parler chunk {index + 1}/{len(chunks)} still has no speech") from error
+
+            pieces = speech_chunks(spoken_text, max_words=(word_count + 1) // 2)
+            print(f"[Warn] Regenerating Indic Parler chunk {index + 1}/{len(chunks)} in {len(pieces)} shorter parts.",
+                  flush=True)
+            recovered = []
+            for part, (phrase, part_pause) in enumerate(pieces, start=1):
+                try:
+                    frames = await synthesize_chunk(index, phrase, opening=opening and part == 1)
+                except InvalidSpeechError as error:
+                    raise InvalidSpeechError(
+                        f"Indic Parler chunk {index + 1}/{len(chunks)}, part {part}/{len(pieces)} has no speech"
+                    ) from error
+                recovered.append((frames, pause if part == len(pieces) else part_pause))
+            return recovered
 
         # Let pending requests finish before releasing the scratch directory on a provider failure.
         audio = await asyncio.gather(
-            *(synthesize_chunk(index, sentence) for index, (sentence, _) in enumerate(chunks)),
+            *(synthesize_group(index, sentence, pause) for index, (sentence, pause) in enumerate(chunks)),
             return_exceptions=True,
         )
         joined = scratch / "joined.wav"
         with wave.open(str(joined), "wb") as writer:
             writer.setparams((1, 2, PCM_RATE, 0, "NONE", "not compressed"))
             previous_pause = previous_trailing = 0
-            for result, (_, pause) in zip(audio, chunks):
-                if isinstance(result, BaseException):
-                    raise result
-                frames, leading, trailing = result
-                # The two chunks already carry some of the intended pause.
-                silence = previous_pause - previous_trailing - leading
-                if silence > 0:
-                    writer.writeframes(b"\0" * (2 * silence))
-                writer.writeframes(frames)
-                previous_pause = PCM_RATE * pause // 1000
-                previous_trailing = trailing
-        ffmpeg("-i", str(joined), "-af", VOICE_MASTER, "-c:a", "pcm_s16le", audio_path)
+            for group in audio:
+                if isinstance(group, BaseException):
+                    raise group
+                for (frames, leading, trailing), pause in group:
+                    # The two chunks already carry some of the intended pause.
+                    silence = previous_pause - previous_trailing - leading
+                    if silence > 0:
+                        writer.writeframes(b"\0" * (2 * silence))
+                    writer.writeframes(frames)
+                    previous_pause = PCM_RATE * pause // 1000
+                    previous_trailing = trailing
+        master = GTTS_VOICE_MASTER if provider == "gtts" else VOICE_MASTER
+        ffmpeg("-i", str(joined), "-af", master, "-c:a", "pcm_s16le", audio_path)
 
 
 def narration_tracks(scenes, short_cta):
@@ -990,6 +1036,7 @@ async def build_hf_voice_shard(shard):
             flac_path = Path(work_dir) / filename
             wav_path = flac_path.with_suffix(".wav")
             narration, cue = tracks[filename]
+            print(f"Generating {filename}.", flush=True)
             await synthesize_text(narration, str(wav_path), voice_cfg, "indic", cue)
             ffmpeg("-i", str(wav_path), "-c:a", "flac", str(flac_path))
             upsert_bytes(drive, filename, flac_path.read_bytes(), "audio/flac", folder_id)
