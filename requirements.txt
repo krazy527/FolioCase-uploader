@@ -8,5 +8,7 @@ gTTS>=2.5,<3
 torch==2.7.1+cpu
 torchaudio==2.7.1+cpu
 git+https://github.com/huggingface/parler-tts.git
+# Parler's audio dependency requires protobuf <5. SentencePiece 0.2.3 requires protobuf 7.
+sentencepiece==0.2.2
 accelerate>=0.34,<2
 soundfile>=0.13,<1
