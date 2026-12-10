@@ -775,6 +775,7 @@ def upload_video(youtube, path, title, description, tags, publish_at):
         },
         "status": {
             "privacyStatus": "private", "publishAt": publish_at, "selfDeclaredMadeForKids": False,
+            "containsSyntheticMedia": True,
         },
     }
     media = MediaFileUpload(path, mimetype="video/mp4", chunksize=8 * 1024 * 1024, resumable=True)
