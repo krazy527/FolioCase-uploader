@@ -230,22 +230,28 @@ def narration_pace(durations, word_count, intro_duration=INTRO_DURATION):
 def synthesize_episode(scenes, short_cta, voice_cfg, work_dir, word_count=0, intro_duration=INTRO_DURATION):
     # Keep the same narrator for all scenes and the Short. Retry the entire episode on provider failure.
     narrations = [scene["narration"] for scene in scenes] + [short_cta]
-    edge_first = os.environ.get("FOLIOCASE_TTS_PROVIDER") == "edge-tts"
-    token_available = bool(os.environ.get("HF_TOKEN", "").strip())
-    if edge_first:
+    preference = os.environ.get("FOLIOCASE_TTS_PROVIDER", "auto")
+    require_indic = preference == "hf-indic-parler"
+    missing_actions_token = os.environ.get("GITHUB_ACTIONS") == "true" and not os.environ.get("HF_TOKEN", "").strip()
+    if preference == "edge-tts":
         print("Edge TTS selected for this run.")
-    elif os.environ.get("GITHUB_ACTIONS") == "true" and not token_available:
+    elif missing_actions_token:
+        if require_indic:
+            raise RuntimeError("hf-indic-parler requires the HF_TOKEN GitHub Actions secret with access to " + INDIC_MODEL)
         print("HF_TOKEN is missing. Starting with the available TTS fallbacks.")
     else:
-        request_path = os.path.join(work_dir, "indic_request.json")
-        Path(request_path).write_text(json.dumps({"texts": narrations, "voice": voice_cfg}, ensure_ascii=False), encoding="utf-8")
-        timeout = int(os.environ.get("FOLIOCASE_INDIC_TIMEOUT_SECONDS", "1200"))
+        print(f"Starting local Indic Parler TTS ({INDIC_MODEL}).", flush=True)
         try:
+            request_path = Path(work_dir) / "indic_request.json"
+            request_path.write_text(json.dumps({"texts": narrations, "voice": voice_cfg}, ensure_ascii=False), encoding="utf-8")
+            timeout = int(os.environ.get("FOLIOCASE_INDIC_TIMEOUT_SECONDS", "1200"))
             subprocess.run([sys.executable, __file__, "--indic-worker", request_path], timeout=timeout, check=True)
             paths = [os.path.join(work_dir, f"voice_{index:03d}.wav") for index in range(1, len(narrations) + 1)]
             narration_pace([media_duration(path) for path in paths[:-1]], word_count, intro_duration)
             return paths[:-1], paths[-1]
         except (subprocess.SubprocessError, OSError, ValueError) as error:
+            if require_indic:
+                raise RuntimeError(f"Indic Parler TTS failed ({type(error).__name__}). See the worker output above.") from error
             log_provider_failure("Indic Parler", error)
 
     for provider in ("edge", "gtts"):

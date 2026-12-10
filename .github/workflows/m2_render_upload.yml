@@ -8,6 +8,7 @@ on:
         type: choice
         options:
           - auto
+          - hf-indic-parler
           - edge-tts
         default: auto
   schedule:
