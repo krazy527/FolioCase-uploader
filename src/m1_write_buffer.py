@@ -25,6 +25,7 @@ GEMINI_PASS_TIMEOUT = 300
 NARRATION_REPAIR_TIMEOUT = 120
 OPENAI_OUTLINE_MODEL = "gpt-6.2-astra"
 OPENAI_SCRIPT_MODEL = "gpt-6.2-sol"
+OPENAI_REQUEST_TIMEOUT = 180
 SCRIPT_PROGRESS_FILE = "script_progress.json"
 SCRIPT_PASS_ERRORS = (ValueError, TypeError, KeyError, IndexError, AttributeError)
 DEVANAGARI_LETTER = re.compile(r"[\u0904-\u0939]")
@@ -181,6 +182,7 @@ class OpenAIScriptError(RuntimeError):
 
 
 def ask_openai(key, model, prompt, validator, *, timeout, max_output_tokens):
+    request_timeout = min(OPENAI_REQUEST_TIMEOUT, timeout)
     request = urllib.request.Request(
         "https://api.openai.com/v1/responses",
         data=json.dumps({
@@ -195,7 +197,7 @@ def ask_openai(key, model, prompt, validator, *, timeout, max_output_tokens):
         method="POST",
     )
     try:
-        with urllib.request.urlopen(request, timeout=min(120, timeout)) as response:
+        with urllib.request.urlopen(request, timeout=request_timeout) as response:
             payload = json.load(response)
         usage = payload.get("usage") or {}
         print(f"{model} tokens: {usage.get('input_tokens', 0)} input, {usage.get('output_tokens', 0)} output.")
@@ -209,6 +211,8 @@ def ask_openai(key, model, prompt, validator, *, timeout, max_output_tokens):
         result = json.loads(answer)
         validator(result)
         return result
+    except TimeoutError:
+        raise OpenAIScriptError(f"request timed out (limit: {request_timeout}s)") from None
     except urllib.error.HTTPError as error:
         reason = f"HTTP {error.code}"
         with error:
