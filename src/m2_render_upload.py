@@ -15,6 +15,7 @@ import time
 import urllib.error
 import urllib.request
 import wave
+from array import array
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from pathlib import Path
@@ -51,19 +52,31 @@ FONT_BOLD_PATH = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 INDIC_MODEL = "ai4bharat/indic-parler-tts"
 GEMINI_TTS_MODEL = "gemini-3.8-flash-lite-tts"
 HF_VOICE_SHARDS = 8
-HF_AUDIO_CACHE_VERSION = 1
+HF_AUDIO_CACHE_VERSION = 2
 NARRATOR = (
     "Rohit speaks conversational Hindi with clear pronunciation and a warm, expressive voice. "
     "His pitch lifts with curiosity, he stresses key words and slows at a revelation. Very clear audio."
 )
-DELIVERY_STYLES = {
+STORYTELLING_STYLE = (
+    "Speak to one listener as if sharing a story. Let connected thoughts flow at a natural pace. "
+    "Give turning points a change of pace and stress the words that matter."
+)
+QUESTION_STYLE = "Ask each question as if you want the listener to think about the answer."
+OPENING_DELIVERY_STYLES = {
     "chuckle": "A brief soft chuckle colors the opening words.",
     "tearful": "The opening words sound quietly tearful, with a catch in the voice.",
     "hmm": "The opening is thoughtful and hesitant.",
 }
+SCENE_DELIVERY_STYLES = {
+    "curious": "Sound genuinely curious, as if noticing a clue in this moment.",
+    "tense": "Sound quietly tense, with controlled energy and clear emphasis.",
+    "reflective": "Sound thoughtful and intimate, giving the realization room to land.",
+}
+MAX_SPEECH_CHUNK_WORDS = 42
 INTRO_DURATION = 3.2
 FRAME_RATE = 25
 PCM_RATE = 44100
+UPLOAD_TITLE_LIMIT = 98
 SCENE_PAD = .16
 VOICE_MASTER = (
     "highpass=f=65,equalizer=f=145:t=o:w=1.4:g=2.5,"
@@ -111,27 +124,60 @@ def ffmpeg(*args, cwd=None):
     subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *args], cwd=cwd, check=True)
 
 
+def speech_sentences(text):
+    sentences = re.findall(
+        r""".+?(?:(?:\.{3,}|…+|[।!?]+|\.(?=\s|[”’"')]|$))[”’"')]*|$)""",
+        " ".join(text.split()),
+    )
+    return [sentence.strip() for sentence in sentences if any(char.isalnum() for char in sentence)]
+
+
 def speech_chunks(text):
-    sentences = re.findall(r".+?(?:\.{3,}|…+|[।!?]+|\.(?=\s|$)|$)", " ".join(text.split()))
     chunks = []
-    for sentence in sentences:
-        sentence = sentence.strip()
-        if not any(character.isalnum() for character in sentence):
-            continue
-        if re.search(r"(?:\.{3,}|…+)$", sentence):
-            pause = 500
-        elif sentence.endswith(("?", "!")):
-            pause = 380
+    current = []
+    pause = 0
+    for sentence in speech_sentences(text):
+        words = sentence.split()
+        if current and len(current) + len(words) > MAX_SPEECH_CHUNK_WORDS:
+            chunks.append((" ".join(current), pause))
+            current = []
+        while len(words) > MAX_SPEECH_CHUNK_WORDS:
+            # Give the model a clause boundary when a sentence needs to span two requests.
+            cut = next((
+                end for end in range(MAX_SPEECH_CHUNK_WORDS, MAX_SPEECH_CHUNK_WORDS - 9, -1)
+                if words[end - 1].endswith((",", ":", "—", "–"))
+            ), MAX_SPEECH_CHUNK_WORDS)
+            chunks.append((" ".join(words[:cut]), 65))
+            words = words[cut:]
+        current.extend(words)
+        ending = sentence.rstrip("""”’"')""")
+        if ending.endswith(("...", "…")):
+            pause = 270
+        elif re.search(r"\?[!?]*$", ending):
+            pause = 210
         else:
-            pause = 280
-        while len(sentence.split()) > 32:
-            words = sentence.split(maxsplit=27)
-            chunks.append((" ".join(words[:-1]), 0))
-            sentence = words[-1]
-        chunks.append((sentence, pause))
+            pause = 125
+    if current:
+        chunks.append((" ".join(current), 0))
     if not chunks:
         raise ValueError("Narration is empty")
     return chunks
+
+
+def trim_speech_edges(data):
+    samples = array("h", data)
+    if sys.byteorder != "little":
+        samples.byteswap()
+    # Leave a cushion around the voice so quiet consonants and breaths can carry through.
+    margin = PCM_RATE * 25 // 1000
+    start = next((i for i, sample in enumerate(samples) if abs(sample) > 24), None)
+    if start is None:
+        raise ValueError("Silent speech")
+    trailing = next(i for i, sample in enumerate(reversed(samples)) if abs(sample) > 24)
+    leading_trim = max(0, start - margin)
+    trailing_trim = max(0, trailing - margin)
+    trimmed = data[2 * leading_trim:len(data) - 2 * trailing_trim]
+    return trimmed, start - leading_trim, trailing - trailing_trim
 
 
 @lru_cache(maxsize=1)
@@ -177,7 +223,7 @@ def synthesize_gemini(text, path, style=""):
             "text": text,
             "annotations": [{
                 "type": "speech_metadata",
-                "style": "Conversational Hindi, clear enunciation, warm and curious. Vary emphasis and pace with the meaning. " + style,
+                "style": "Warm conversational Hindi with clear pronunciation. " + style,
             }],
         }]}],
         "response_format": {"type": "audio", "mime_type": "audio/wav"},
@@ -215,34 +261,32 @@ def synthesize_gemini(text, path, style=""):
 
 
 async def synthesize_text(text, audio_path, voice_cfg, provider="indic", delivery=""):
-    style = DELIVERY_STYLES.get(delivery, "")
-    if delivery == "hmm":
-        text = "हम्म, " + text
     # Use one Gemini request per scene to conserve quota.
     chunks = [(text, 0)] if provider == "gemini" else speech_chunks(text)
     with tempfile.TemporaryDirectory(prefix="speech_", dir=Path(audio_path).parent) as scratch:
         scratch = Path(scratch)
         concurrency = asyncio.Semaphore(1 if provider == "indic" else 3)
 
-        async def synthesize_chunk(index, sentence):
-            # Replace ellipsis in the model input. The explicit pause below carries its timing.
-            if provider != "gemini":
-                sentence = re.sub(r"(?:\.{3,}|…+)$", "।", sentence)
+        async def synthesize_chunk(index, spoken_text):
+            style = " ".join(filter(None, (
+                STORYTELLING_STYLE,
+                SCENE_DELIVERY_STYLES.get(delivery),
+                OPENING_DELIVERY_STYLES.get(delivery) if index == 0 else "",
+                QUESTION_STYLE if "?" in spoken_text else "",
+            )))
             raw = scratch / f"raw_{index}"
             pcm = scratch / f"chunk_{index}.pcm"
             async with concurrency:
                 if provider == "indic":
                     raw = raw.with_suffix(".wav")
                     description = voice_cfg.get("indic_description") or NARRATOR
-                    if index == 0 and style:
-                        description += " " + style
-                    synthesize_indic(sentence, raw, description)
+                    synthesize_indic(spoken_text, raw, f"{description} {style}")
                 elif provider == "gemini":
                     raw = raw.with_suffix(".wav")
-                    synthesize_gemini(sentence, raw, style)
+                    synthesize_gemini(spoken_text, raw, style)
                 elif provider == "edge":
                     communicator = edge_tts.Communicate(
-                        sentence,
+                        spoken_text,
                         voice_cfg.get("voice_id", "hi-IN-MadhurNeural"),
                         rate=voice_cfg.get("rate", "+4%"),
                         pitch=voice_cfg.get("pitch", "-2Hz"),
@@ -252,12 +296,12 @@ async def synthesize_text(text, audio_path, voice_cfg, provider="indic", deliver
                     await asyncio.wait_for(communicator.save(str(raw)), timeout=35)
                 else:
                     from gtts import gTTS
-                    await asyncio.to_thread(gTTS(sentence, lang="hi", timeout=(8, 18)).save, str(raw))
+                    await asyncio.to_thread(gTTS(spoken_text, lang="hi", timeout=(8, 18)).save, str(raw))
                 ffmpeg("-i", str(raw), "-ac", "1", "-ar", str(PCM_RATE), "-f", "s16le", str(pcm))
             data = pcm.read_bytes()
-            if len(data) < PCM_RATE // 5 or not any(data):
-                raise ValueError(f"{provider} returned empty or silent speech")
-            return data
+            if len(data) < PCM_RATE // 5:
+                raise ValueError(f"{provider} returned empty speech")
+            return trim_speech_edges(data)
 
         # Let pending requests finish before releasing the scratch directory on a provider failure.
         audio = await asyncio.gather(
@@ -267,12 +311,18 @@ async def synthesize_text(text, audio_path, voice_cfg, provider="indic", deliver
         joined = scratch / "joined.wav"
         with wave.open(str(joined), "wb") as writer:
             writer.setparams((1, 2, PCM_RATE, 0, "NONE", "not compressed"))
-            for frames, (_, pause) in zip(audio, chunks):
-                if isinstance(frames, BaseException):
-                    raise frames
+            previous_pause = previous_trailing = 0
+            for result, (_, pause) in zip(audio, chunks):
+                if isinstance(result, BaseException):
+                    raise result
+                frames, leading, trailing = result
+                # The two chunks already carry some of the intended pause.
+                silence = previous_pause - previous_trailing - leading
+                if silence > 0:
+                    writer.writeframes(b"\0" * (2 * silence))
                 writer.writeframes(frames)
-                if pause:
-                    writer.writeframes(b"\0" * (PCM_RATE * pause // 1000) * 2)
+                previous_pause = PCM_RATE * pause // 1000
+                previous_trailing = trailing
         ffmpeg("-i", str(joined), "-af", VOICE_MASTER, "-c:a", "pcm_s16le", audio_path)
 
 
@@ -281,9 +331,11 @@ def narration_tracks(scenes, short_cta):
     used = 0
     for scene in scenes:
         cue = scene.get("delivery")
-        if isinstance(cue, str) and cue in DELIVERY_STYLES and used < 3:
+        if not isinstance(cue, str):
+            cue = ""
+        if cue in OPENING_DELIVERY_STYLES and used < 3:
             used += 1
-        else:
+        elif cue not in SCENE_DELIVERY_STYLES:
             cue = ""
         tracks.append((scene["narration"], cue))
     return tracks + [(short_cta, "")]
@@ -852,9 +904,7 @@ def hf_audio_tracks(script, voice_cfg):
     narrations = narration_tracks(script["scenes"], script.get("short_cta") or DEFAULT_SHORT_CTA)
     tracks = {}
     for index, (narration, cue) in enumerate(narrations, start=1):
-        inputs = [HF_AUDIO_CACHE_VERSION, INDIC_MODEL, PCM_RATE, VOICE_MASTER, description, narration]
-        if cue:
-            inputs.extend((cue, DELIVERY_STYLES[cue]))
+        inputs = [HF_AUDIO_CACHE_VERSION, INDIC_MODEL, PCM_RATE, VOICE_MASTER, description, narration, cue]
         digest = hashlib.sha256(json.dumps(inputs, ensure_ascii=False).encode()).hexdigest()[:20]
         tracks[f"hf_voice_{index:03d}_{digest}.flac"] = (narration, cue)
     return tracks
@@ -999,10 +1049,42 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, bgm_path=
     return final_mp4, srt_path, chapter_lines
 
 
+def long_upload_metadata(episode, brand, chapter_lines):
+    script = episode["script"]
+    channel_name = brand["channel_name"]
+    channel_suffix = f" | {channel_name}"
+    title_room = UPLOAD_TITLE_LIMIT - len(channel_suffix)
+    base_title = " ".join((script.get("youtube_title") or episode["book_title"]).split())
+    base_title = re.sub(rf"(?:\s*\|\s*{re.escape(channel_name)})+$", "", base_title, flags=re.IGNORECASE).strip()
+    base_title = base_title or episode["book_title"]
+    raw_hook = script.get("youtube_title_hindi_hook")
+    hook = " ".join(raw_hook.split()) if isinstance(raw_hook, str) else ""
+    if not DEVANAGARI_LETTER.search(hook) or len(hook) > 30 or any(char in hook for char in "|()"):
+        hook = "" if DEVANAGARI_LETTER.search(base_title[:title_room]) else "हिंदी में"
+    hindi_suffix = f" ({hook})" if hook else ""
+    if hindi_suffix and base_title.endswith(hindi_suffix):
+        base_title = base_title[:-len(hindi_suffix)].rstrip()
+    title = base_title[:title_room - len(hindi_suffix)].rstrip(" :–—|-") + hindi_suffix + channel_suffix
+
+    intro = (script.get("youtube_description") or "").strip()
+    if not DEVANAGARI_LETTER.search(intro.split("\n\n", 1)[0]):
+        cold_open = script["scenes"][0]["narration"] if script.get("scenes") else ""
+        hindi_intro = next((text for text in speech_sentences(cold_open) if DEVANAGARI_LETTER.search(text)), "")
+        hindi_intro = hindi_intro or f"{episode['author']} की {episode['book_title']} का Hinglish breakdown।"
+        intro = f"{hindi_intro}\n\n{intro}".strip()
+    description = (
+        f"{intro}\n\nChapters:\n"
+        + "\n".join(chapter_lines)
+        + f"\n\nBook: {episode['book_title']} by {episode['author']}\n"
+        f"Channel: {channel_name} — {brand['tagline']}"
+    )
+    return title, description
+
+
 def upload_video(youtube, path, title, description, tags, publish_at):
     body = {
         "snippet": {
-            "title": title[:98], "description": description[:4900], "tags": tags[:15],
+            "title": title[:UPLOAD_TITLE_LIMIT], "description": description[:4900], "tags": tags[:15],
             "categoryId": "27", "defaultLanguage": "hi",
         },
         "status": {
@@ -1144,15 +1226,10 @@ def main():
             thumbnail = os.path.join(work_dir, "thumbnail.jpg")
             build_noir_thumbnail(thumbnail_base, thumbnail, episode["book_title"], episode["category"],
                                  script.get("thumbnail_hook"))
-            description = (
-                f"{script.get('youtube_description', '')}\n\nChapters:\n"
-                + "\n".join(chapter_lines)
-                + f"\n\nBook: {episode['book_title']} by {episode['author']}\n"
-                f"Channel: {brand['channel_name']} — {brand['tagline']}"
-            ).strip()
+            title, description = long_upload_metadata(episode, brand, chapter_lines)
             now = datetime.now(timezone.utc)
             publish_at = (now + timedelta(hours=48)).strftime("%Y-%m-%dT%H:%M:%SZ")
-            video_id = upload_video(youtube, final_mp4, script["youtube_title"], description,
+            video_id = upload_video(youtube, final_mp4, title, description,
                                     script.get("tags", ["FolioCase", "Book Summary Hindi"]), publish_at)
             receipt.update(youtube_video_id=video_id, publish_at=publish_at)
             upsert_json(drive, "episode.json", episode, ep_folder_id)

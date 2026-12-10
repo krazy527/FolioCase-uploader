@@ -37,6 +37,19 @@ CLOUDFLARE_FLUX_MODEL = "@cf/black-forest-labs/flux-1-schnell"
 ASSET_STYLE = "noir graphic novel, charcoal shadows, crimson accents, no text or watermarks"
 DEFAULT_THUMBNAIL_HOOK = "THE HIDDEN LESSON"
 DEFAULT_SHORT_CTA = "पूरी कहानी और असली twist के लिए, title के ऊपर related video link पर tap करें।"
+SPOKEN_STORY_GUIDANCE = """
+Write for the ear, as if telling the story to one listener in the room. Let the listener notice a
+concrete moment, wonder what it means, then hear what changed. Use direct address where it fits.
+Use occasional grounded questions and let the story answer them. For example: "सोचिए, डॉक्टर
+रिपोर्ट बंद कर दे और आपसे नज़रें चुराने लगे। उस पल आप उससे क्या पूछेंगे?"
+Keep related thoughts flowing. Prefer one clear thought per phrase, with natural punctuation
+and varied sentence lengths. Save ellipses for a real hesitation rather than using them for breath.
+Keep all stage directions out of the spoken text.
+""".strip()
+SCENE_DELIVERY_GUIDANCE = """
+For a scene with one clear emotional beat, its optional delivery can also be "curious" for a discovery,
+"tense" for a dilemma, or "reflective" for a realization. Set at most one delivery per scene.
+""".strip()
 
 
 def normalize_title(title):
@@ -250,10 +263,16 @@ class ScriptProgress:
         self.save()
 
     def run(self, stage, prompt, validator, *, model=OPENAI_SCRIPT_MODEL, timeout=GEMINI_PASS_TIMEOUT,
-            max_output_tokens=9500):
+            max_output_tokens=9500, prompt_additions=()):
         fingerprint = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
+        compatible_fingerprints = {fingerprint}
+        # New editorial guidance can reuse responses already paid for and validated.
+        for addition in prompt_additions:
+            prompt += "\n" + addition
+            fingerprint = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
+            compatible_fingerprints.add(fingerprint)
         cached = self.state["passes"].get(stage)
-        if cached and cached["prompt_sha256"] == fingerprint:
+        if cached and cached["prompt_sha256"] in compatible_fingerprints:
             try:
                 result = deepcopy(cached["result"])
                 validator(result)
@@ -366,9 +385,12 @@ Use the input scene IDs in exactly the same order.
 Input scenes: {json.dumps(sources, ensure_ascii=False)}
 """.strip()
     if progress is not None:
-        repaired = progress.run(f"{stage}_{scene_ids[0]}", prompt, validate_repair, timeout=NARRATION_REPAIR_TIMEOUT)
+        repaired = progress.run(
+            f"{stage}_{scene_ids[0]}", prompt, validate_repair, timeout=NARRATION_REPAIR_TIMEOUT,
+            prompt_additions=(SPOKEN_STORY_GUIDANCE,),
+        )
     else:
-        repaired = ask_gemini(prompt, validate_repair, timeout=NARRATION_REPAIR_TIMEOUT)
+        repaired = ask_gemini(f"{prompt}\n{SPOKEN_STORY_GUIDANCE}", validate_repair, timeout=NARRATION_REPAIR_TIMEOUT)
     for scene, revision in zip(affected, repaired["scenes"]):
         scene["narration"] = revision["narration"]
 
@@ -405,7 +427,7 @@ Preserve each scene's purpose and order. Add concrete examples and consequences 
 Preserve the final scene's callback to the opening if this group includes it. {editorial_rule}
 Return only JSON with a "scenes" array containing scene_id and narration in input order.
 Input scenes: {json.dumps(sources, ensure_ascii=False)}
-""".strip(), validate_revision, timeout=NARRATION_REPAIR_TIMEOUT)
+""".strip(), validate_revision, timeout=NARRATION_REPAIR_TIMEOUT, prompt_additions=(SPOKEN_STORY_GUIDANCE,))
     for scene, revised in zip(batch, revision["scenes"]):
         scene["narration"] = revised["narration"]
 
@@ -583,7 +605,14 @@ characters (0–3 objects with id and appearance; use char_1, char_2 and char_3 
 only for figures that recur. Write a stable English appearance description including approximate age,
 build, skin tone, face shape, hair, clothing and a distinguishing detail),
 scenes (array).
-""", validate_first)
+""", validate_first, prompt_additions=("""
+For the long-video upload, start youtube_title with the book name and use a short English subtitle
+if it helps explain the episode. Also return youtube_title_hindi_hook as 2–4 Hindi words in
+Devanagari that describe this episode's dilemma (for example, "आख़िरी सवाल"). Keep the Hindi hook
+in that separate field. The uploader will add the hook and channel name to the title.
+Write both opening lines of youtube_description in natural Hinglish, with Hindi in Devanagari
+and English names and terms in Roman letters. Keep the exact book title where it appears.
+""".strip(), SPOKEN_STORY_GUIDANCE, SCENE_DELIVERY_GUIDANCE))
     repair_narration_language(first["scenes"], book["title"], progress=progress, stage="first_half_language")
     first["thumbnail_hook"] = normalize_thumbnail_hook(first.get("thumbnail_hook"))
     short_cta = first.get("short_cta")
@@ -598,7 +627,8 @@ Continue the first half. Return only {{"scenes":[...]}} for scenes 13–24.
 Aim for 950–1,100 spoken words in this half. Return to the opening moment in the final scene and show how its meaning has changed. Close with a concrete takeaway and a viewer question.
 Only use the locked characters from this list: {json.dumps(first['characters'], ensure_ascii=False)}.
 First-half script for continuity: {json.dumps(context, ensure_ascii=False)}
-""", lambda result: scene_list(result, 13, 24, character_ids, require_devanagari=False))
+""", lambda result: scene_list(result, 13, 24, character_ids, require_devanagari=False),
+        prompt_additions=(SPOKEN_STORY_GUIDANCE, SCENE_DELIVERY_GUIDANCE))
     scenes = first["scenes"] + second["scenes"]
     min_words, max_words = SCRIPT_WORD_RANGE
     word_count = sum(narration_word_count(scene["narration"]) for scene in scenes)
