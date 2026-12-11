@@ -4,7 +4,7 @@ import os
 from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
-from googleapiclient.http import MediaIoBaseDownload, MediaIoBaseUpload
+from googleapiclient.http import MediaFileUpload, MediaIoBaseDownload, MediaIoBaseUpload
 
 
 def google_credentials(refresh_token):
@@ -63,18 +63,22 @@ def list_subfolders(service, parent_id):
     return res.get("files", [])
 
 
-def list_files_in_folder(service, parent_id):
+def list_file_metadata(service, parent_id):
     query = f"'{parent_id}' in parents and trashed = false"
     files = {}
     page_token = None
     while True:
         res = service.files().list(
-            q=query, pageSize=100, pageToken=page_token, fields="nextPageToken,files(id, name)",
+            q=query, pageSize=100, pageToken=page_token, fields="nextPageToken,files(id,name,md5Checksum,version)",
         ).execute()
-        files.update((item["name"], item["id"]) for item in res.get("files", []))
+        files.update((item["name"], item) for item in res.get("files", []))
         page_token = res.get("nextPageToken")
         if not page_token:
             return files
+
+
+def list_files_in_folder(service, parent_id):
+    return {name: item["id"] for name, item in list_file_metadata(service, parent_id).items()}
 
 
 def download_file(service, file_id, dest_path):
@@ -83,7 +87,7 @@ def download_file(service, file_id, dest_path):
         downloader = MediaIoBaseDownload(fh, request)
         done = False
         while not done:
-            _, done = downloader.next_chunk()
+            _, done = downloader.next_chunk(num_retries=3)
 
 
 def move_folder(service, folder_id, old_parent_id, new_parent_id):
@@ -124,3 +128,16 @@ def upsert_bytes(service, filename, raw_bytes, mimetype, parent_id):
 def upsert_json(service, filename, payload, parent_id):
     raw = json.dumps(payload, indent=2, ensure_ascii=False).encode("utf-8")
     return upsert_bytes(service, filename, raw, "application/json", parent_id)
+
+
+def upload_review_asset(service, name, path, mime, folder_id, existing_id=None):
+    media = MediaFileUpload(str(path), mimetype=mime, chunksize=8 * 1024 * 1024, resumable=True)
+    if existing_id:
+        request = service.files().update(fileId=existing_id, media_body=media, fields="id,md5Checksum")
+    else:
+        request = service.files().create(body={"name": name, "parents": [folder_id]}, media_body=media,
+                                         fields="id,md5Checksum")
+    response = None
+    while response is None:
+        _, response = request.next_chunk(num_retries=3)
+    return response

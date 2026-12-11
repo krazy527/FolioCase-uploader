@@ -7,6 +7,10 @@ on:
         description: 'Buffered episode ID whose visuals should be regenerated'
         type: string
         required: false
+      refresh_scene:
+        description: 'Optional scene number (1–24) for refresh_episode. Blank refreshes all visuals.'
+        type: string
+        required: false
       editorial_review:
         description: 'Report only, revise selected scenes, or revise and hold drafts with blockers'
         type: choice
@@ -53,16 +57,28 @@ jobs:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           FOLIOCASE_REFRESH_EPISODE: ${{ inputs.refresh_episode }}
+          FOLIOCASE_REFRESH_SCENE: ${{ inputs.refresh_scene }}
+          FOLIOCASE_REVIEW_REQUIRED: ${{ vars.FOLIOCASE_REVIEW_REQUIRED }}
           FOLIOCASE_EDITORIAL_REVIEW: ${{ inputs.editorial_review || vars.FOLIOCASE_EDITORIAL_REVIEW || 'report' }}
           FOLIOCASE_SELECTION_ONLY: ${{ inputs.selection_only && 'true' || 'false' }}
         run: |
-          if [ "$FOLIOCASE_SELECTION_ONLY" = 'true' ] && [ -n "$FOLIOCASE_REFRESH_EPISODE" ]; then
+          if [ -n "$FOLIOCASE_REFRESH_SCENE" ] && [ -z "$FOLIOCASE_REFRESH_EPISODE" ]; then
+            echo 'A scene refresh requires an episode ID.'
+            exit 1
+          elif [ "$FOLIOCASE_SELECTION_ONLY" = 'true' ] && [ -n "$FOLIOCASE_REFRESH_EPISODE" ]; then
             echo 'Choose either selection only or refresh visuals.'
             exit 1
           elif [ "$FOLIOCASE_SELECTION_ONLY" = 'true' ]; then
             python src/m1_write_buffer.py --selection-only
           elif [ -n "$FOLIOCASE_REFRESH_EPISODE" ]; then
-            python src/m1_write_buffer.py --refresh-visuals "$FOLIOCASE_REFRESH_EPISODE"
+            args=(--refresh-visuals "$FOLIOCASE_REFRESH_EPISODE")
+            if [ -n "$FOLIOCASE_REFRESH_SCENE" ]; then
+              args+=(--refresh-scene="$FOLIOCASE_REFRESH_SCENE")
+            fi
+            python src/m1_write_buffer.py "${args[@]}"
           else
+            if [ "${FOLIOCASE_REVIEW_REQUIRED,,}" = 'true' ]; then
+              FOLIOCASE_EDITORIAL_REVIEW=enforce
+            fi
             python src/m1_write_buffer.py --review-mode "$FOLIOCASE_EDITORIAL_REVIEW"
           fi

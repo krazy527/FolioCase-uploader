@@ -40,7 +40,7 @@ def review_input(package, book):
                       (("id", 60), ("reference", 300), ("excerpt", 1000))}
             if source["id"] and source["reference"] and all(item["id"] != source["id"] for item in excerpts):
                 excerpts.append(source)
-    return {
+    payload = {
         "book": {
             "title": package["book_title"],
             "author": package["author"],
@@ -51,6 +51,9 @@ def review_input(package, book):
         },
         "script": script,
     }
+    if book.get("pilot_format"):
+        payload["book"]["pilot_format"] = book["pilot_format"]
+    return payload
 
 
 def review_fingerprint(payload):
@@ -121,8 +124,14 @@ def normalize_issues(result, sources):
 
 def editor_prompt(payload, boundaries):
     # Keep the full spoken structure and visual anchors available to the reviewer.
+    pilot_guidance = {
+        "book_idea": "Review only the one chosen book idea. Check that the tiffin story is clearly labeled "
+                     "as a fictional illustration, and its events are never attributed to the book.\n",
+        "original_mystery": "Review this as original fiction. Check that it is clearly labeled as fiction "
+                            "and the resolution follows from the clues. Fictional plot events need no sourcing.\n",
+    }.get(payload["book"].get("pilot_format"), "")
     return f"""Independently review this complete 24-scene FolioCase draft before it is recorded.
-Check whether the cold open gives a concrete stake, the post-intro lines orient the listener,
+{pilot_guidance}Check whether the cold open gives a concrete stake, the post-intro lines orient the listener,
 each scene adds a decision/example/consequence, chapters connect causally, and the ending answers
 the opening question. Flag repetition, confusing names or jargon, and Hindi that sounds written.
 For every listed chapter change, read the last spoken line before it and the first two sentences

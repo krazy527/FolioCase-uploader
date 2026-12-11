@@ -65,33 +65,44 @@ For an editorial experiment, record one main change per episode (for example, ho
 1. **Write the spoken beat.** [M1](src/m1_write_buffer.py) adds `emotion`, `tension` (1–5), `visual_anchor`, `shot_type`, and optional `music_mood` in the existing script pass. The anchor is a unique phrase copied from the final narration. Language and length repairs preserve it where possible. Editorial revisions flag conflicting visual or music cues for review.
 2. **Render the shot and performance.** [M2](src/m2_render_upload.py) uses a slow pan for wide shots, a small push for interactions, and a steady frame for close-ups. Up to four longer scenes can use a central detail crop. The crop requires an unambiguous narration anchor at the start of a sentence and a matching measured pause. Explicit delivery still leads the voice, and emotion fills in sparingly. The same shot presets can frame Short visuals.
 3. **Mix around the story.** When matching BGM is available, chapter opening cues can select a track from the requested mood group. The existing crossfade works at chapter boundaries. At a quiet beat or an earned reveal, M2 can briefly lower the bed under the narration. Voice ducking stays active, and SFX retain their existing cap and timing checks.
-4. **Keep a safe fallback.** Missing or stale anchors leave the shot playable without a timed crop. Episodes without new cues use their previous behavior. The saved character portraits remain reusable Drive assets. Both configured FLUX Schnell providers consume the appearance text for scene generation. Image references require a compatible provider and are not sent to the current text-to-image routes.
+4. **Keep a safe fallback.** Missing or stale anchors leave the shot playable without a timed crop. Episodes without new cues use their previous behavior. Cloudflare Klein takes the saved portrait as an image reference when that character appears in a shot. Text descriptions carry through to the fallback models.
+
+M1 uses Cloudflare FLUX.2 Klein 4B for scenes, Shorts, and portraits, and Klein 9B for the thumbnail. It checks the Workers Free plan as before. A failed 9B thumbnail can use 4B, then Cloudflare Schnell. The existing Pollinations Quest-only fallback is available when Cloudflare fails. Saved images still get reused on retry.
+
+When a long-video scene has `reuse_previous_frame: true` and continues the same named setting and chapter, Klein can also use the preceding shot as a layout reference. Character portraits control identity, and the current prompt controls the new action and framing. M1 sends at most three portraits and one resized preceding frame. It reads the images from Drive without creating public links.
+
+## Production review before scheduling
+
+Under **GitHub → Settings → Secrets and variables → Actions → Variables**, set the repository variable `FOLIOCASE_REVIEW_REQUIRED`.
+
+| Value | M1 and M2 behavior |
+| --- | --- |
+| `false` or unset | The scheduled M2 flow automatically renders and schedules as before. M1 uses its configured editorial review mode. |
+| `true` | M1 enforces script review. M2 automatically renders the long video and Short to `FolioCase/buffer/<episode_id>/production_review/` and waits for approval. Scheduled runs reuse a current preview. |
+
+1. Run M2 with `approve_preview` blank, or let its schedule build the preview. Open the linked Drive folder from the run summary. It contains the rendered videos, voice sample, storyboard, thumbnail, captions, script with production cues, metadata and any saved outline or editorial findings.
+2. Check the videos and title. The summary reports extended silence and black frames outside the intro and outro, with timestamps for inspection. If you want a different image, run M1 with `refresh_episode` and `refresh_scene` (1–24), then run M2 again with the approval field blank. To edit narration, update the scene in the episode's `episode.json`; the new preview uses the edited script. Unchanged cached tracks and untouched images can be reused.
+3. Copy the latest approval code from the M2 summary and dispatch M2 with it in `approve_preview`. The code covers the exact rendered package. Changes to the source script or referenced media before release require a new preview. Once approved, M2 schedules those files using the regular publish offsets and saves each upload receipt before moving on.
 
 ## Open enhancement backlog
 
-Work through these in order, one deliverable at a time. Remove an entry from this list only after its acceptance criteria are met. Keep the pipeline summary and durable decisions up to date. Git history records completed work.
-
-### 3. Human preview and approval before scheduling
-
-Start in Drive and expose actions through workflow dispatch. Use an opt-in review mode for normal episodes during rollout. Require review for unresolved blockers and for the first pilot episodes before scheduling.
-
-1. **Script review.** Show the outline, hook and context bridge, full numbered script, and editor findings. Support editing or regenerating a selected scene.
-2. **Production preview.** Show a reusable sample of the actual selected narrator when available, a storyboard with scene IDs, music and SFX cues, and the final title and thumbnail. Provide **Approve all** and **Regenerate selected scene** controls.
-3. **Schedule.** Bind approval to the script and assets reviewed. Changes invalidate the approval that covers them. Keep untouched assets and cached voice tracks. Reuse the existing YouTube receipt if a job resumes after upload.
-
-Before scheduling, validate the final MP4 for playability, audio presence, expected duration, extended silence and unexpected black frames. Account for deliberate intro and chapter fades. Spot-check the first 30 seconds, one transition and the last 15 seconds on a phone, including the time viewers have to act after the outro line.
-
-Suggested states: `script_ready → script_review_required → script_approved → preview_ready → approved_to_schedule → scheduled`. Map existing buffered episodes to the review mode without requiring them to be rebuilt.
-
-**Done when:** An unapproved episode in review mode can generate previews but cannot schedule. An approved version resumes successfully, and regenerating one scene leaves the rest of the episode reusable.
+Remove an entry after its acceptance criteria are met. Keep the pipeline summary and durable decisions up to date.
 
 ### 5. Compare two editorial pilots with existing book episodes
 
-Run these one at a time after the review flow is ready:
+Use [Actions → FolioCase - Editorial Pilots](.github/workflows/editorial_pilots.yml) to run these one at a time.
 
-1. **Book idea + original example.** Explain one concept through an original, relatable situation, clearly identified as an example.
-2. **Original short fiction.** Use one mystery or moral dilemma with a clear conflict and payoff.
+1. **`book_idea` · किसने सच में टिफ़िन मँगाया?** An original tiffin-business example illustrates one customer-interview idea from *The Mom Test*.
+2. **`original_mystery` · नीली रसीद.** A missing cash envelope tests whether the audience follows the clues through to the reveal.
 
-Track early retention, average percentage viewed, and watch duration for comparable formats and video ages. Use CTR and impressions to interpret packaging. Record at least one concrete editorial observation from each pilot, even if the sample is too small for a performance conclusion.
+| Action | What to do |
+| --- | --- |
+| `draft` | Start with `book_idea`. The workflow saves the script and enforced editorial review in `FolioCase/pilots/<pilot>/`. For a held draft, resolve the issue or use the exact-version approval file described above. Reruns reuse the saved draft and script passes. |
+| `preview` | Download the MP4, captions, thumbnail and metadata from the run's artifact. Review the opening, chapter handoffs, disclosure and payoff. Check the full audio and visuals before uploading the approved long video in YouTube Studio. |
+| `compare` | Enter the public pilot video ID and a previously published long book video ID from Drive history, within 25% of the pilot's runtime. The workflow saves `pilot_comparison.json`. After reading it, rerun with an editorial observation and `repeat`, `revise` or `retire`. The second pilot opens after that first decision. |
+
+Pilot files live under `FolioCase/pilots/`, outside the scheduled upload queue. Drafts use the configured Gemini API. Previews use the existing free-plan artwork routes and Edge TTS with gTTS fallback. Pilot comparisons use the existing YouTube Analytics credentials and any thumbnail reports already available for those dates.
+
+The comparison uses the first seven complete Pacific-time calendar days after each video went public, with two extra processing days before reporting. It records retention around 5% of runtime, average percentage viewed, average view duration, total watch minutes, impressions and impression-weighted CTR. Watch deltas require 100 views on each video. CTR deltas require seven days of reach reports and 100 impressions with CTR on each video. Missing or small samples still support a human editorial observation. Two similarly aged videos can guide another experiment, while differences in the topic, thumbnail and audience can affect the result.
 
 **Done when:** Both pilots have a short comparison report and a decision to repeat, revise, or retire the format. Keep folklore, “what if?” stories, documentaries, and viewer-choice episodes deferred until these two pilots teach us something useful.

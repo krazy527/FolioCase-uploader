@@ -1,0 +1,196 @@
+"""Store a rendered review package and bind release to its exact inputs and media."""
+
+import hashlib
+import json
+import os
+import re
+import subprocess
+from contextlib import suppress
+from pathlib import Path
+
+from PIL import Image, ImageDraw, ImageOps
+
+from drive_utils import (
+    download_file,
+    find_folder,
+    get_or_create_folder,
+    list_file_metadata,
+    read_json,
+    upload_review_asset,
+    upsert_json,
+)
+from editorial_review import REVIEW_FILE
+
+
+REVIEW_FOLDER = "production_review"
+MANIFEST_FILE = "preview.json"
+REVIEW_VERSION = 1
+MEDIA_TYPES = {
+    "episode.mp4": "video/mp4",
+    "short.mp4": "video/mp4",
+    "thumbnail.jpg": "image/jpeg",
+    "captions.srt": "application/octet-stream",
+    "voice_sample.mp3": "audio/mpeg",
+    "storyboard.jpg": "image/jpeg",
+}
+
+
+def review_required():
+    return os.environ.get("FOLIOCASE_REVIEW_REQUIRED", "").strip().casefold() == "true"
+
+
+def digest(payload):
+    raw = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()
+    return hashlib.sha256(raw).hexdigest()
+
+
+def file_digest(path):
+    with open(path, "rb") as file:
+        return hashlib.file_digest(file, "md5").hexdigest()
+
+
+def preview_source(drive, episode_folder, state_id, episode, brand):
+    script = episode["script"]
+    names = [
+        *(scene.get("image_file", f"scene_{index:03d}.jpg") for index, scene in enumerate(script["scenes"], 1)),
+        *(script.get("short_image_files") or ["short_001.jpg", "short_002.jpg", "short_003.jpg"]),
+        script.get("thumbnail_image_file") or "thumbnail_base.jpg",
+    ]
+    # Compare source content rather than Drive metadata such as folder descriptions or permissions.
+    def versions(folder_id, names=None):
+        return {
+            name: [file["id"], file.get("md5Checksum") or file.get("version")]
+            for name, file in list_file_metadata(drive, folder_id).items()
+            if names is None or name in names
+        }
+
+    library_id = find_folder(drive, "bgm_library", state_id)
+    return digest({
+        "version": REVIEW_VERSION,
+        "episode": {key: value for key, value in episode.items() if key not in ("status", "youtube_upload")},
+        "brand": brand,
+        "episode_images": versions(episode_folder, names),
+        "brand_media": versions(state_id, {"intro.mp4", "outro.mp4", "bgm.mp3"}),
+        "bgm_library": versions(library_id) if library_id else {},
+    })
+
+
+def existing_preview(drive, episode_folder):
+    folder = find_folder(drive, REVIEW_FOLDER, episode_folder)
+    if not folder:
+        return None, None
+    try:
+        preview = read_json(drive, MANIFEST_FILE, folder)
+    except FileNotFoundError:
+        return folder, None
+    preview_sha = preview.get("preview_sha256")
+    if preview_sha != digest({key: value for key, value in preview.items() if key != "preview_sha256"}):
+        return folder, None
+    files = list_file_metadata(drive, folder)
+    if any(
+        not files.get(name)
+        or files[name]["id"] != asset["id"]
+        or files[name].get("md5Checksum") != asset["md5Checksum"]
+        for name, asset in preview["assets"].items()
+    ):
+        return folder, None
+    return folder, preview
+
+
+def check_media(path, *, short=False, brand_ranges=()):
+    report = json.loads(subprocess.check_output([
+        "ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type", "-of", "json", str(path),
+    ], text=True, timeout=30))
+    if not {"video", "audio"}.issubset({stream["codec_type"] for stream in report["streams"]}):
+        raise ValueError(f"{Path(path).name} needs playable video and audio streams.")
+    duration = float(report["format"]["duration"])
+    minimum, maximum = (5, 180) if short else (9 * 60, 20 * 60)
+    if not minimum <= duration <= maximum:
+        raise ValueError(f"{Path(path).name} duration {duration:.1f}s is outside {minimum}–{maximum}s.")
+    decoded = subprocess.run([
+        "ffmpeg", "-nostdin", "-hide_banner", "-xerror", "-i", str(path),
+        "-vf", "blackdetect=d=2.5:pix_th=0.045", "-af", "silencedetect=n=-48dB:d=5",
+        "-f", "null", "-",
+    ], capture_output=True, text=True, check=True, timeout=600)
+    black = [(float(a), float(b)) for a, b in re.findall(r"black_start:([\d.]+) black_end:([\d.]+)", decoded.stderr)]
+    silence_starts = re.findall(r"silence_start: ([\d.]+)", decoded.stderr)
+    silence_ends = re.findall(r"silence_end: ([\d.]+)", decoded.stderr)
+    silence = [
+        (float(start), float(silence_ends[i]) if i < len(silence_ends) else duration)
+        for i, start in enumerate(silence_starts)
+    ]
+
+    def unexpected(intervals):
+        return [
+            (round(start, 2), round(end, 2)) for start, end in intervals
+            if not any(start >= left - .5 and end <= right + .5 for left, right in brand_ranges)
+        ]
+
+    return {"duration_seconds": round(duration, 2), "black_intervals_seconds": unexpected(black),
+            "silence_intervals_seconds": unexpected(silence)}
+
+
+def build_storyboard(scenes, directory):
+    columns, tile_width, tile_height = 4, 320, 210
+    board = Image.new("RGB", (columns * tile_width, ((len(scenes) + columns - 1) // columns) * tile_height),
+                      color="#15131a")
+    draw = ImageDraw.Draw(board)
+    for index, scene in enumerate(scenes):
+        x, y = (index % columns) * tile_width, (index // columns) * tile_height
+        name = scene.get("image_file", f"scene_{index + 1:03d}.jpg")
+        with Image.open(Path(directory) / name) as picture:
+            board.paste(ImageOps.fit(picture.convert("RGB"), (304, 171)), (x + 8, y + 8))
+        draw.text((x + 8, y + 187), f"{scene['scene_id']:02d}  {scene['chapter'][:36]}", fill="white")
+    output = Path(directory) / "storyboard.jpg"
+    board.save(output, quality=86)
+    return output
+
+
+def save_preview(drive, episode_folder, episode, source, media, metadata, qa):
+    folder = get_or_create_folder(drive, REVIEW_FOLDER, episode_folder)
+    files = list_file_metadata(drive, folder)
+    assets = {}
+    for name, path in media.items():
+        checksum = file_digest(path)
+        cached = files.get(name, {})
+        asset = cached if cached.get("md5Checksum") == checksum else upload_review_asset(
+            drive, name, path, MEDIA_TYPES[name], folder, cached.get("id"),
+        )
+        if asset.get("md5Checksum") != checksum:
+            raise ValueError(f"Drive checksum mismatch for {name}.")
+        assets[name] = {key: asset[key] for key in ("id", "md5Checksum")}
+    preview = {"episode_id": episode["episode_id"], "source_sha256": source, "assets": assets,
+               "metadata": metadata, "media_checks": qa}
+    preview["preview_sha256"] = digest(preview)
+    upsert_json(drive, "script.json", episode["script"], folder)
+    with suppress(FileNotFoundError):
+        plan = read_json(drive, "script_progress.json", episode_folder).get("passes", {}).get("outline", {}).get("result")
+        if plan:
+            upsert_json(drive, "outline.json", plan, folder)
+    with suppress(FileNotFoundError):
+        upsert_json(drive, REVIEW_FILE, read_json(drive, REVIEW_FILE, episode_folder), folder)
+    upsert_json(drive, MANIFEST_FILE, preview, folder)
+    announce_preview(folder, preview)
+
+
+def announce_preview(folder, preview):
+    url = f"https://drive.google.com/drive/folders/{folder}"
+    preview_sha = preview["preview_sha256"]
+    print(f"Preview ready for {preview['episode_id']}. Review {url} and use approval code {preview_sha}.", flush=True)
+    if os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+            print(f"### Review {preview['episode_id']}\n\n[Open the preview package in Drive]({url})", file=summary)
+            print(f"\nApproval code\n\n`{preview_sha}`", file=summary)
+            for name, checks in preview["media_checks"].items():
+                print(f"\n- {name} · {checks['duration_seconds']} seconds · "
+                      f"black {checks['black_intervals_seconds']} · silence {checks['silence_intervals_seconds']}",
+                      file=summary)
+
+
+def download_preview_asset(drive, preview, name, directory):
+    asset = preview["assets"][name]
+    path = str(Path(directory) / name)
+    download_file(drive, asset["id"], path)
+    if file_digest(path) != asset["md5Checksum"]:
+        raise ValueError(f"Reviewed asset {name} changed. Create a new preview.")
+    return path

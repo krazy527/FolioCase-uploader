@@ -63,7 +63,7 @@ def reporting_pages(request, url, collection, **params):
         params["pageToken"] = page_token
 
 
-def sync_thumbnail_reach(request, daily_reports, video_ids, start, end):
+def sync_thumbnail_reach(request, daily_reports, video_ids, start, end, *, create_job=True):
     now = datetime.now(REPORT_TIMEZONE)
     job = next((
         job for job in reporting_pages(request, REPORTING_JOBS_URL, "jobs")
@@ -71,6 +71,8 @@ def sync_thumbnail_reach(request, daily_reports, video_ids, start, end):
         and (not job.get("expireTime") or datetime.fromisoformat(job["expireTime"]) > now)
     ), None)
     if job is None:
+        if not create_job:
+            return
         request("POST", REPORTING_JOBS_URL, json={
             "reportTypeId": REACH_REPORT_TYPE,
             "name": "FolioCase thumbnail reach",

@@ -52,6 +52,7 @@ from m1_write_buffer import (
     normalize_title,
 )
 from narrator_avatar import AVATAR_NAMES, EXPRESSION_MOTION, NarratorAvatar, Shot
+import production_review as review
 from scene_direction import EMOTIONS, MUSIC_MOODS, SHOT_FRAMING, anchor_offset, cue_value, emotion_delivery, scene_anchor, scene_tension
 from scene_sfx import CACHE_ERRORS, MAX_SCENE_EFFECTS, RECORDINGS, SceneSoundCache, leading_silence, silence_ranges
 
@@ -595,13 +596,28 @@ def narration_tracks(scenes, *, include_outro=True):
     return tracks
 
 
-async def synthesize_batch(narrations, voice_cfg, work_dir, provider):
+async def synthesize_batch(narrations, voice_cfg, work_dir, provider, *, cache=None):
     paths = []
     for idx, (narration, cue, chapter_style, line_styles) in enumerate(narrations, start=1):
         audio_path = os.path.join(work_dir, f"voice_{idx:03d}.wav")
+        if cache:
+            drive, files, folder_id = cache
+            track = review.digest([review.REVIEW_VERSION, provider, voice_cfg, VOICE_MASTER, narration, cue,
+                                   chapter_style, line_styles])[:20]
+            filename = f"review_{provider}_{idx:03d}_{track}.flac"
+            if filename in files:
+                try:
+                    paths.append(restore_voice_track(drive, files[filename], filename, work_dir))
+                except (HttpError, http.client.HTTPException, OSError, subprocess.SubprocessError, ValueError) as error:
+                    log_provider_failure(f"Cached {provider} track", error)
+                else:
+                    print(f"Reused {filename}.", flush=True)
+                    continue
         await synthesize_text(
             narration, audio_path, voice_cfg, provider, cue, chapter_style=chapter_style, line_styles=line_styles,
         )
+        if cache:
+            save_voice_track(drive, folder_id, work_dir, filename, audio_path)
         paths.append(audio_path)
         print(f"{provider} TTS {idx}/{len(narrations)}", flush=True)
     return paths
@@ -627,7 +643,7 @@ def narration_pace(durations, word_count, brand_clip_duration=INTRO_DURATION + O
 
 
 def synthesize_episode(scenes, voice_cfg, work_dir, word_count, brand_clip_duration, preference,
-                       *, try_local_indic=False, include_outro=True):
+                       *, try_local_indic=False, include_outro=True, cache=None):
     # Keep the same narrator for all scenes and the Short. Retry the entire episode on provider failure.
     narrations = narration_tracks(scenes, include_outro=include_outro)
     scene_count = len(scenes)
@@ -660,7 +676,7 @@ def synthesize_episode(scenes, voice_cfg, work_dir, word_count, brand_clip_durat
     for provider, name in providers:
         try:
             print(f"Trying {name} narration.", flush=True)
-            paths = asyncio.run(synthesize_batch(narrations, voice_cfg, work_dir, provider))
+            paths = asyncio.run(synthesize_batch(narrations, voice_cfg, work_dir, provider, cache=cache))
             narration_pace([media_duration(path) for path in paths[:scene_count]], word_count, brand_clip_duration)
             print(f"Voice provider used: {name}.", flush=True)
             return paths, provider
@@ -1620,7 +1636,7 @@ def combine_voice_tracks(drive, files, tracks, work_dir, word_count, brand_clip_
 
 
 def prepare_episode_voice(drive, files, episode, voice_cfg, work_dir, word_count, brand_clip_duration,
-                          *, episode_folder_id, include_outro=True):
+                          *, episode_folder_id, include_outro=True, cache_preview=False):
     script = episode["script"]
     scene_count = len(script["scenes"])
     preference = os.environ.get("FOLIOCASE_TTS_PROVIDER", "auto")
@@ -1655,6 +1671,7 @@ def prepare_episode_voice(drive, files, episode, voice_cfg, work_dir, word_count
     paths, provider = synthesize_episode(
         script["scenes"], voice_cfg, work_dir, word_count, brand_clip_duration, preference,
         try_local_indic=preference == "auto" and bool(elevenlabs_folder), include_outro=include_outro,
+        cache=(drive, files, episode_folder_id) if cache_preview else None,
     )
     return paths, provider, None
 
@@ -1847,7 +1864,7 @@ def timed_visual_beat(scene, audio_path, duration, pace):
 
 
 def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=(), *, outro_path=None, narrator=None,
-                      sound_cache=None, outro_voice=None):
+                      sound_cache=None, outro_voice=None, brand_ranges=None):
     scenes = episode["script"]["scenes"]
     chapters = [scene.get("chapter", f"Part {idx}").strip() for idx, scene in enumerate(scenes, start=1)]
     page_turns = chapter_page_turns(chapters)
@@ -1960,6 +1977,8 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
             add_caption(hook_break[1], cursor, cursor + before_duration)
             add_caption(hook_break[2], resumed, resumed + max(.1, audio_duration - cut))
             clip_paths.extend((before, intro_path, after))
+            if brand_ranges is not None:
+                brand_ranges.append((resumed - intro_duration, resumed))
             cursor = resumed + media_duration(after)
         else:
             if lower_music and beat is not None:
@@ -1969,6 +1988,8 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
             cursor += rendered_duration
             if idx == 1:
                 clip_paths.append(intro_path)
+                if brand_ranges is not None:
+                    brand_ranges.append((cursor, cursor + intro_duration))
                 cursor += intro_duration
         print(f"Rendered scene {idx}/{len(scenes)}.")
 
@@ -1976,6 +1997,8 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
         add_caption(OUTRO_NARRATION, cursor + OUTRO_VOICE_DELAY,
                     cursor + OUTRO_VOICE_DELAY + media_duration(outro_voice))
     clip_paths.append(outro_path)
+    if brand_ranges is not None:
+        brand_ranges.append((cursor, cursor + outro_duration))
     cursor += outro_duration
     srt_path = os.path.join(work_dir, "captions.srt")
     Path(srt_path).write_text("\n".join(srt_blocks), encoding="utf-8")
@@ -2330,6 +2353,94 @@ def prepare_render_assets(drive, state_id, work_dir, brand, needs_brand_clips, *
     return intro_path, outro_path, tracks
 
 
+def release_preview(drive, inputs, preview):
+    state_id, buffer_id, archive_id, _, (episode_folder, episode) = inputs
+    receipt = episode.setdefault("youtube_upload", {})
+    with tempfile.TemporaryDirectory(prefix="foliocase_release_") as directory:
+        paths = {
+            name: review.download_preview_asset(drive, preview, name, directory)
+            for name in ("episode.mp4", "thumbnail.jpg", "captions.srt", "short.mp4")
+            if name in preview["assets"] and (name == "short.mp4" or not receipt.get("youtube_video_id"))
+        }
+        youtube = get_youtube_service()
+        # Persist the approval before uploading so a later run can retry the same package.
+        receipt["approved_preview_sha256"] = preview["preview_sha256"]
+        if not receipt.get("youtube_video_id"):
+            receipt["background_music"] = preview["metadata"].get("background_music")
+            receipt["voice_provider"] = preview["metadata"]["voice_provider"]
+            if preview["metadata"].get("elevenlabs_voice_id"):
+                receipt["elevenlabs_voice_id"] = preview["metadata"]["elevenlabs_voice_id"]
+        upsert_json(drive, "episode.json", episode, episode_folder)
+        now = datetime.now(timezone.utc)
+        if not receipt.get("youtube_video_id"):
+            publish_at = (now + timedelta(hours=48)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            video_id = upload_video(youtube, paths["episode.mp4"], publish_at=publish_at, **preview["metadata"]["long"])
+            receipt.update(youtube_video_id=video_id, publish_at=publish_at)
+            upsert_json(drive, "episode.json", episode, episode_folder)
+            print(f"Uploaded approved long video {video_id}. Scheduled for {publish_at}.", flush=True)
+            add_long_video_details(youtube, video_id, paths["thumbnail.jpg"], paths["captions.srt"], episode["category"])
+
+        long_date = datetime.fromisoformat(receipt["publish_at"].replace("Z", "+00:00"))
+        short_date = max(long_date + timedelta(hours=12), datetime.now(timezone.utc) + timedelta(minutes=10))
+        short_publish_at = short_date.strftime("%Y-%m-%dT%H:%M:%SZ")
+        short_id = upload_video(youtube, paths["short.mp4"], publish_at=short_publish_at, **preview["metadata"]["short"])
+        receipt.update(short_video_id=short_id, short_publish_at=short_publish_at, short_status="uploaded")
+        episode["status"] = "uploaded"
+        upsert_json(drive, "episode.json", episode, episode_folder)
+        finalize_episode(drive, state_id, episode, episode_folder, buffer_id, archive_id)
+
+
+def pending_review(drive, inputs, approval_code=""):
+    state_id, buffer_id, archive_id, brand, (episode_folder, episode) = inputs
+    receipt = episode.get("youtube_upload", {})
+    if receipt.get("short_status") in {"uploaded", "failed"}:
+        if approval_code:
+            raise ValueError("This episode has already finished uploading.")
+        finalize_episode(drive, state_id, episode, episode_folder, buffer_id, archive_id)
+        return False, None
+
+    folder, preview = review.existing_preview(drive, episode_folder)
+    approved = receipt.get("approved_preview_sha256")
+    source = review.preview_source(drive, episode_folder, state_id, episode, brand)
+    current = preview and preview["source_sha256"] == source
+    if approved:
+        uploaded_long = receipt.get("youtube_video_id")
+        if preview and preview["preview_sha256"] == approved and (current or uploaded_long):
+            if approval_code and approval_code != approved:
+                raise ValueError("Approval code differs from this episode's saved approval.")
+            release_preview(drive, inputs, preview)
+            return False, None
+        if uploaded_long:
+            raise ValueError("The approved Short changed after the long upload. Restore the reviewed files to resume.")
+        if approval_code:
+            raise ValueError("The approved preview changed. Run M2 with a blank approval code to rebuild it.")
+        del receipt["approved_preview_sha256"]
+        upsert_json(drive, "episode.json", episode, episode_folder)
+
+    if approval_code:
+        if not current or preview["preview_sha256"] != approval_code:
+            raise ValueError("Approval code is stale or belongs to another episode. Run M2 with a blank approval code.")
+        release_preview(drive, inputs, preview)
+        return False, None
+    if current:
+        review.announce_preview(folder, preview)
+        return False, None
+    return True, source
+
+
+def review_preflight(approval_code):
+    if approval_code and not review.review_required():
+        raise ValueError("Enable FOLIOCASE_REVIEW_REQUIRED to approve a preview.")
+    drive = get_drive_service()
+    inputs = m2_input(drive, find_folder)
+    if not inputs and approval_code:
+        raise ValueError("No eligible buffered episode for this approval code.")
+    render = pending_review(drive, inputs, approval_code)[0] if inputs else False
+    if os.environ.get("GITHUB_OUTPUT"):
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+            print(f"render={'true' if render else 'false'}", file=output)
+
+
 def main():
     drive = get_drive_service()
     inputs = m2_input(drive, get_or_create_folder)
@@ -2339,6 +2450,14 @@ def main():
 
     state_id, buffer_id, archive_id, brand, (ep_folder_id, episode) = inputs
     receipt = episode.setdefault("youtube_upload", {})
+    source = None
+    review_enabled = review.review_required()
+    if review_enabled or receipt.get("approved_preview_sha256"):
+        render, source = pending_review(drive, inputs)
+        if not render:
+            return
+        if not review_enabled:
+            source = None
     print(f"Processing {episode['episode_id']}.")
     if receipt.get("short_status") in {"uploaded", "failed"}:
         finalize_episode(drive, state_id, episode, ep_folder_id, buffer_id, archive_id)
@@ -2365,7 +2484,7 @@ def main():
             drive, files_map, episode, voice_cfg, work_dir,
             word_count=episode.get("word_count", 0) if not video_id else 0,
             brand_clip_duration=brand_clip_duration,
-            episode_folder_id=ep_folder_id, include_outro=not video_id,
+            episode_folder_id=ep_folder_id, include_outro=not video_id, cache_preview=bool(source),
         )
         audio_paths = voice_paths[:len(scenes)]
         cta_path = voice_paths[len(scenes)]
@@ -2375,11 +2494,13 @@ def main():
             print(f"Narrator avatar selected: {narrator.name} ({voice_provider}).", flush=True)
         elevenlabs_commercial = os.environ.get("FOLIOCASE_ELEVENLABS_COMMERCIAL") == "true"
         title_credit = ELEVENLABS_TITLE_CREDIT if elevenlabs_voice_id and not elevenlabs_commercial else ""
-        youtube = get_youtube_service()
+        youtube = None if source else get_youtube_service()
+        preview_media, preview_metadata, qa = {}, {}, {}
         if not video_id:
+            brand_ranges = [] if source else None
             final_mp4, srt_path, chapter_lines, long_music_credit = render_long_video(
                 episode, audio_paths, work_dir, intro_path, tracks, outro_path=outro_path, narrator=narrator,
-                sound_cache=SceneSoundCache(drive, state_id, work_dir), outro_voice=outro_voice,
+                sound_cache=SceneSoundCache(drive, state_id, work_dir), outro_voice=outro_voice, brand_ranges=brand_ranges,
             )
             thumbnail_name = script.get("thumbnail_image_file") or "thumbnail_base.jpg"
             thumbnail_base = os.path.join(work_dir, thumbnail_name)
@@ -2388,25 +2509,28 @@ def main():
             build_noir_thumbnail(thumbnail_base, thumbnail, episode["book_title"], episode["category"],
                                  script.get("thumbnail_hook"))
             title, description = long_upload_metadata(episode, brand, chapter_lines, title_credit=title_credit)
-            now = datetime.now(timezone.utc)
-            publish_at = (now + timedelta(hours=48)).strftime("%Y-%m-%dT%H:%M:%SZ")
-            video_id = upload_video(youtube, final_mp4, title, description,
-                                    script.get("tags", ["FolioCase", "Book Summary Hindi"]), publish_at,
-                                    music_credit=long_music_credit)
-            receipt.update(youtube_video_id=video_id, publish_at=publish_at)
-            receipt["background_music"] = (
-                {"file_id": bgm.file_id, "volume": bgm.volume, "credit": bgm.credit} if bgm else None
-            )
-            if elevenlabs_voice_id:
-                receipt["voice_provider"] = "elevenlabs"
-                receipt["elevenlabs_voice_id"] = elevenlabs_voice_id
-            upsert_json(drive, "episode.json", episode, ep_folder_id)
-            print(f"Uploaded long video {video_id}. Scheduled for {publish_at}.")
-            add_long_video_details(youtube, video_id, thumbnail, srt_path, episode["category"])
+            long_metadata = {"title": title, "description": description,
+                             "tags": script.get("tags", ["FolioCase", "Book Summary Hindi"]),
+                             "music_credit": long_music_credit}
+            if source:
+                qa["episode.mp4"] = review.check_media(final_mp4, brand_ranges=brand_ranges)
+                preview_media.update({"episode.mp4": final_mp4, "captions.srt": srt_path, "thumbnail.jpg": thumbnail})
+                preview_metadata["long"] = long_metadata
+            else:
+                now = datetime.now(timezone.utc)
+                publish_at = (now + timedelta(hours=48)).strftime("%Y-%m-%dT%H:%M:%SZ")
+                video_id = upload_video(youtube, final_mp4, publish_at=publish_at, **long_metadata)
+                receipt.update(youtube_video_id=video_id, publish_at=publish_at)
+                receipt["background_music"] = (
+                    {"file_id": bgm.file_id, "volume": bgm.volume, "credit": bgm.credit} if bgm else None
+                )
+                if elevenlabs_voice_id:
+                    receipt["voice_provider"] = "elevenlabs"
+                    receipt["elevenlabs_voice_id"] = elevenlabs_voice_id
+                upsert_json(drive, "episode.json", episode, ep_folder_id)
+                print(f"Uploaded long video {video_id}. Scheduled for {publish_at}.")
+                add_long_video_details(youtube, video_id, thumbnail, srt_path, episode["category"])
 
-        long_date = datetime.fromisoformat(receipt["publish_at"].replace("Z", "+00:00"))
-        short_date = max(long_date + timedelta(hours=12), datetime.now(timezone.utc) + timedelta(minutes=10))
-        short_publish_at = short_date.strftime("%Y-%m-%dT%H:%M:%SZ")
         try:
             final_short = build_vertical_short(
                 episode, files_map, drive, audio_paths, cta_path, work_dir, bgm, narrator=narrator,
@@ -2417,10 +2541,27 @@ def main():
                 f"Book: {episode['book_title']} by {episode['author']}\n"
                 f"#Shorts #FolioCase #BookSummaryHindi #{episode['category'].replace(' ', '')}"
             )
-            short_id = upload_video(youtube, final_short, short_title, short_description,
-                                    script.get("tags", []) + ["Shorts", "FolioCase"], short_publish_at,
-                                    music_credit=music_credit)
+            short_metadata = {"title": short_title, "description": short_description,
+                              "tags": script.get("tags", []) + ["Shorts", "FolioCase"], "music_credit": music_credit}
+            if source:
+                sample = str(Path(work_dir) / "voice_sample.mp3")
+                ffmpeg("-i", audio_paths[0], "-t", "25", "-codec:a", "libmp3lame", sample)
+                qa["short.mp4"] = review.check_media(final_short, short=True)
+                preview_media.update({"short.mp4": final_short, "voice_sample.mp3": sample,
+                                      "storyboard.jpg": review.build_storyboard(scenes, work_dir)})
+                preview_metadata.update(
+                    short=short_metadata, voice_provider=voice_provider, elevenlabs_voice_id=elevenlabs_voice_id,
+                    background_music={"file_id": bgm.file_id, "volume": bgm.volume, "credit": bgm.credit} if bgm else None,
+                )
+                review.save_preview(drive, ep_folder_id, episode, source, preview_media, preview_metadata, qa)
+                return
+            long_date = datetime.fromisoformat(receipt["publish_at"].replace("Z", "+00:00"))
+            short_date = max(long_date + timedelta(hours=12), datetime.now(timezone.utc) + timedelta(minutes=10))
+            short_publish_at = short_date.strftime("%Y-%m-%dT%H:%M:%SZ")
+            short_id = upload_video(youtube, final_short, publish_at=short_publish_at, **short_metadata)
         except Exception as error:
+            if source:
+                raise
             print(f"[Warn] Short render/upload failed: {error}")
             receipt.update(short_video_id=None, short_publish_at=None, short_status="failed")
         else:
@@ -2437,10 +2578,14 @@ if __name__ == "__main__":
     mode.add_argument("--indic-worker", type=Path, help=argparse.SUPPRESS)
     mode.add_argument("--elevenlabs-voice", action="store_true", help="Prepare the selected episode's ElevenLabs audio.")
     mode.add_argument("--hf-voice-shard", type=int, choices=range(1, HF_VOICE_SHARDS + 1))
+    mode.add_argument("--review-preflight", action="store_true", help="Determine whether M2 needs to render a preview.")
+    parser.add_argument("--approve-preview", default="", help="Schedule the exact preview matching this approval code.")
     parser.add_argument("--hf-voice-episode", default="", help="Generate missing HF tracks for this episode ID.")
     args = parser.parse_args()
     if args.hf_voice_episode and args.hf_voice_shard is None:
         parser.error("--hf-voice-episode requires --hf-voice-shard")
+    if args.approve_preview and not args.review_preflight:
+        parser.error("--approve-preview requires --review-preflight")
     if args.indic_worker:
         request_path = args.indic_worker
         payload = json.loads(request_path.read_text(encoding="utf-8"))
@@ -2466,5 +2611,7 @@ if __name__ == "__main__":
                 print(f"commercial={'true' if commercial else 'false'}", file=output)
     elif args.hf_voice_shard is not None:
         asyncio.run(build_hf_voice_shard(args.hf_voice_shard, episode_id=args.hf_voice_episode))
+    elif args.review_preflight:
+        review_preflight(args.approve_preview.strip())
     else:
         main()

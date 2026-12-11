@@ -18,6 +18,7 @@ DEFAULT_CINEMATOGRAPHY = "cinematic directional light, controlled contrast and s
 VISUAL_BASES = {
     "book_event": "Reconstruction of the scene as described in the book. Keep details appropriate to the time and place.",
     "book_case": "Illustrated reconstruction of a documented case discussed in the book.",
+    "fictional_scene": "Depict this scene from the original fictional story with its established cast and setting.",
     "illustrative": "Original illustrative example with an appropriate setting for this example.",
     "metaphor": "Conceptual illustration with a single clear visual metaphor.",
 }
@@ -48,6 +49,25 @@ Also return thumbnail_visual_basis and thumbnail_setting_id using the same rules
 to a recognizable story detail or a clearly symbolic object. Preserve the book's editorial analysis
 and any existing rules about how much of the story to retell.
 """.strip()
+PREVIOUS_FRAME_GUIDANCE = """
+Set reuse_previous_frame to true only if this long-video scene continues the immediately previous
+scene's physical action in the same named setting, chapter, and time. Use the same setting_id
+for both. This is useful for keeping a room, layout, or important object consistent while changing
+the camera angle. Omit it for the first scene, a new location or time, an illustrative example,
+a metaphor, or when an earlier composition would distract from the new action.
+""".strip()
+
+
+def continues_previous_frame(previous, current):
+    if previous is None or current.get("reuse_previous_frame") is not True:
+        return False
+    if previous["scene_id"] + 1 != current["scene_id"] or previous["chapter"].strip() != current["chapter"].strip():
+        return False
+    setting_id = current.get("setting_id")
+    basis = current.get("visual_basis")
+    return (isinstance(setting_id, str) and bool(setting_id.strip())
+            and setting_id == previous.get("setting_id")
+            and basis in ("book_event", "book_case", "fictional_scene") and basis == previous.get("visual_basis"))
 
 
 def compact_text(value, limit):
@@ -94,7 +114,7 @@ def scene_image_prompt(visual, bible, characters):
     basis = visual.get("visual_basis")
     if isinstance(basis, str) and basis in VISUAL_BASES:
         parts.append(VISUAL_BASES[basis])
-    if basis in ("book_event", "book_case"):
+    if basis in ("book_event", "book_case", "fictional_scene"):
         setting_id = visual.get("setting_id")
         settings = bible.get("settings", [])
         setting = next((row["description"] for row in settings if row["id"] == setting_id), "")

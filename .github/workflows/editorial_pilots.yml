@@ -1,0 +1,101 @@
+name: FolioCase - Editorial Pilots
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: 'Draft and review, render a downloadable preview, or compare published videos'
+        type: choice
+        options:
+          - draft
+          - preview
+          - compare
+        default: draft
+      pilot:
+        description: 'Finish the book_idea comparison before starting original_mystery'
+        type: choice
+        options:
+          - book_idea
+          - original_mystery
+        default: book_idea
+      pilot_video_id:
+        description: 'Compare only. Public pilot video ID, required for the first comparison.'
+        type: string
+      baseline_video_id:
+        description: 'Compare only. Public long book episode ID from Drive history.'
+        type: string
+      observation:
+        description: 'Compare only. One specific editorial observation about the pilot.'
+        type: string
+      decision:
+        description: 'Compare only. Leave as none to keep the current decision or leave it pending.'
+        type: choice
+        options:
+          - none
+          - repeat
+          - revise
+          - retire
+        default: none
+
+permissions:
+  contents: read
+
+concurrency:
+  group: foliocase-editorial-pilot-${{ inputs.pilot }}
+  cancel-in-progress: false
+
+jobs:
+  editorial-pilot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install google-api-python-client==2.154.0 google-auth==2.36.0 Pillow==11.0.0 requests 'edge-tts>=7.3.0' 'gTTS>=2.5,<3'
+
+      - name: Install video tools
+        if: inputs.action == 'preview'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-noto-core fonts-dejavu-core unzip
+          bash scripts/install_rhubarb.sh || echo 'Rhubarb unavailable. The preview can render without an avatar.'
+
+      - name: Run editorial pilot
+        env:
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          GOOGLE_DRIVE_REFRESH_TOKEN: ${{ secrets.GOOGLE_DRIVE_REFRESH_TOKEN }}
+          GOOGLE_YT_REFRESH_TOKEN: ${{ inputs.action == 'compare' && secrets.GOOGLE_YT_REFRESH_TOKEN || '' }}
+          GOOGLE_YT_ANALYTICS_REFRESH_TOKEN: ${{ inputs.action == 'compare' && secrets.GOOGLE_YT_ANALYTICS_REFRESH_TOKEN || '' }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          POLLINATIONS_API_KEY: ${{ secrets.POLLINATIONS_API_KEY }}
+          PILOT_ACTION: ${{ inputs.action }}
+          PILOT_ID: ${{ inputs.pilot }}
+          PILOT_VIDEO_ID: ${{ inputs.pilot_video_id }}
+          BASELINE_VIDEO_ID: ${{ inputs.baseline_video_id }}
+          PILOT_OBSERVATION: ${{ inputs.observation }}
+          PILOT_DECISION: ${{ inputs.decision }}
+        run: |
+          args=("$PILOT_ACTION" "$PILOT_ID" --output "$RUNNER_TEMP/pilot-preview")
+          if [ "$PILOT_ACTION" = 'compare' ]; then
+            args+=(--pilot-video-id="$PILOT_VIDEO_ID" --baseline-video-id="$BASELINE_VIDEO_ID" --observation="$PILOT_OBSERVATION")
+            if [ "$PILOT_DECISION" != 'none' ]; then
+              args+=(--decision="$PILOT_DECISION")
+            fi
+          fi
+          python src/editorial_pilots.py "${args[@]}"
+
+      - uses: actions/upload-artifact@v4
+        if: inputs.action == 'preview'
+        with:
+          name: foliocase-${{ inputs.pilot }}-preview
+          path: ${{ runner.temp }}/pilot-preview/
+          if-no-files-found: error
+          retention-days: 14

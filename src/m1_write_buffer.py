@@ -12,8 +12,11 @@ import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections import Counter
 from copy import deepcopy
+from uuid import uuid4
 
+from googleapiclient.errors import HttpError
 from PIL import Image, ImageOps
 
 import episode_selection as selection
@@ -33,9 +36,11 @@ from editorial_review import (
 from scene_sfx import sfx_prompt
 from scene_direction import PRESERVE_BEAT_GUIDANCE, SCENE_BEAT_GUIDANCE, clean_scene_direction, scene_anchor
 from visual_direction import (
+    PREVIOUS_FRAME_GUIDANCE,
     VISUAL_BIBLE_GUIDANCE,
     VISUAL_GROUNDING,
     category_cinematography,
+    continues_previous_frame,
     normalize_visual_bible,
     scene_image_prompt,
 )
@@ -56,7 +61,10 @@ VISUAL_PROMPT_VERSION = 2
 EPISODE_PATTERN = re.compile(r"ep_(.+)_p([1-9]\d*)")
 CHARACTER_IDS = ("char_1", "char_2", "char_3")
 FLUX_MODEL = "black-forest-labs/flux.1-schnell"
-CLOUDFLARE_FLUX_MODEL = "@cf/black-forest-labs/flux-1-schnell"
+CLOUDFLARE_FLUX_MODEL = "@cf/black-forest-labs/flux-2-klein-4b"
+CLOUDFLARE_THUMBNAIL_MODEL = "@cf/black-forest-labs/flux-2-klein-9b"
+CLOUDFLARE_FALLBACK_MODEL = "@cf/black-forest-labs/flux-1-schnell"
+CLOUDFLARE_PREVIOUS_FRAME_REF = "previous_frame"
 ASSET_STYLE = "noir graphic novel, charcoal shadows, crimson accents, no text or watermarks"
 DEFAULT_THUMBNAIL_HOOK = "THE HIDDEN LESSON"
 LEGACY_SHORT_CTA = "पूरी कहानी और असली twist के लिए, title के ऊपर related video link पर tap करें।"
@@ -459,7 +467,7 @@ class ScriptProgress:
         self.save()
 
     def run(self, stage, prompt, validator, *, model=OPENAI_SCRIPT_MODEL, timeout=GEMINI_PASS_TIMEOUT,
-            max_output_tokens=9500, prompt_additions=()):
+            max_output_tokens=9500, prompt_additions=(), gemini_outline=False):
         fingerprint = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
         compatible_fingerprints = {fingerprint}
         # New editorial guidance can reuse responses already paid for and validated.
@@ -493,9 +501,15 @@ class ScriptProgress:
                 self.state.pop("openai_pending")
                 return self.record(stage, fingerprint, result)
 
-        if model == OPENAI_OUTLINE_MODEL:
+        if model == OPENAI_OUTLINE_MODEL and not gemini_outline:
             return None
-        result = ask_gemini(prompt, validator, timeout=timeout)
+        try:
+            result = ask_gemini(prompt, validator, timeout=timeout)
+        except RuntimeError:
+            if model != OPENAI_OUTLINE_MODEL:
+                raise
+            print("[Warn] Gemini outline unavailable. Using the pilot brief for both script passes.", flush=True)
+            return None
         self.state["gemini_only"] = True
         return self.record(stage, fingerprint, result)
 
@@ -731,7 +745,7 @@ def merge_book_cast(characters, locked_cast):
     return [by_id[char_id] for char_id in CHARACTER_IDS if char_id in by_id]
 
 
-def generate_hinglish_script(book, brand, *, service=None, folder_id=None, selection_notes=None):
+def generate_hinglish_script(book, brand, *, service=None, folder_id=None, selection_notes=None, pilot=None):
     part_num = book.get("parts_done", 0) + 1
     part_total = book.get("parts_total", 1)
     locked_bible = normalize_visual_bible(book.get("visual_bible"))
@@ -761,6 +775,15 @@ def generate_hinglish_script(book, brand, *, service=None, folder_id=None, selec
             "Develop this selected episode angle from hook to payoff. Use the hook only if grounded "
             "in the book or clearly framed as an original example. Keep uncertainties explicit.\n"
             + json.dumps({key: selection_notes[key] for key in ("angle", "hook", "uncertainty")}, ensure_ascii=False),
+        )
+    if pilot:
+        editorial_rule = pilot["brief"]
+        angle_guidance += (
+            "Follow this pilot brief wherever the usual book-recap directions differ. " + editorial_rule,
+            "For literal scenes from this original story, including its thumbnail, use visual_basis "
+            "fictional_scene. Assign these scenes recurring setting and character IDs from the story's "
+            "Visual Bible. Use metaphor only for abstract explanation. Put this exact spoken label near "
+            "the beginning of Scene 2: " + pilot["label"],
         )
     common = f"""
 Write a thriller-documentary Hinglish episode for FolioCase, covering "{book['title']}" by {book['author']},
@@ -794,6 +817,7 @@ Keep each beat to one short sentence and leave full narration to the writer.
 Return only JSON with opening_hook, viewer_question, thumbnail_angle and scenes
 (an array of 24 objects with scene_id, chapter, beat).
 """.strip(), validate_outline, model=OPENAI_OUTLINE_MODEL, timeout=90, max_output_tokens=2400,
+        gemini_outline=bool(pilot),
         prompt_additions=(STORY_PROGRESSION, """
 Plan one concrete opening action and its immediate stake, then build a chain of decisions and consequences.
 Also return a story_spine object with three short strings: question (the one question from that hook),
@@ -873,7 +897,7 @@ and English names and terms in Roman letters. Keep the exact book title where it
 """.strip(), SPOKEN_STORY_GUIDANCE, SCENE_DELIVERY_GUIDANCE, CHAPTER_DELIVERY_GUIDANCE, LINE_DELIVERY_GUIDANCE,
             sfx_prompt(), UPLOAD_LANGUAGE_GUIDANCE, DELIVERY_REFINEMENT, HOOK_REFINEMENT, *visual_guidance,
             STORY_PROGRESSION, OPENING_AND_SPINE, POST_INTRO_CONTEXT, CHAPTER_BRIDGE_GUIDANCE, *angle_guidance,
-            SCENE_BEAT_GUIDANCE))
+            SCENE_BEAT_GUIDANCE, PREVIOUS_FRAME_GUIDANCE))
     spine = story_spine(first, outline)
     if spine:
         first["story_spine"] = spine
@@ -892,6 +916,9 @@ and English names and terms in Roman letters. Keep the exact book title where it
     first["visual_prompt_version"] = VISUAL_PROMPT_VERSION
     first["characters"] = merge_book_cast(first["characters"], locked_cast)
     repair_narration_language(first["scenes"], book["title"], progress=progress, stage="first_half_language")
+    if pilot and pilot["label"] not in first["scenes"][1]["narration"]:
+        context = first["scenes"][1]
+        context["narration"] = f'{pilot["label"]} {context["narration"]}'
     first["thumbnail_hook"] = normalize_thumbnail_hook(first.get("thumbnail_hook"))
     first["short_cta"] = DEFAULT_SHORT_CTA
     character_ids = {char["id"] for char in first["characters"]}
@@ -915,7 +942,10 @@ First-half script for continuity: {json.dumps(context, ensure_ascii=False)}
         prompt_additions=(SPOKEN_STORY_GUIDANCE, SCENE_DELIVERY_GUIDANCE, CHAPTER_DELIVERY_GUIDANCE,
                           LINE_DELIVERY_GUIDANCE, sfx_prompt(), DELIVERY_REFINEMENT, VISUAL_GROUNDING, world_context,
                           STORY_PROGRESSION, ENDING_AND_HANDOFF, story_context, CHAPTER_BRIDGE_GUIDANCE,
-                          *angle_guidance, SCENE_BEAT_GUIDANCE))
+                          *angle_guidance, SCENE_BEAT_GUIDANCE, PREVIOUS_FRAME_GUIDANCE,
+                          "Visual context immediately before Scene 13: " + json.dumps(
+                              {field: first["scenes"][-1].get(field) for field in
+                               ("chapter", "setting_id", "visual_basis", "visual_prompt")}, ensure_ascii=False)))
     scenes = first["scenes"] + second["scenes"]
     min_words, max_words = SCRIPT_WORD_RANGE
     word_count = sum(narration_word_count(scene["narration"]) for scene in scenes)
@@ -1015,15 +1045,49 @@ def check_cloudflare_subscriptions(account_url, headers):
         page += 1
 
 
-def fetch_cloudflare_flux_image(prompt, style, width, height, account_url, headers):
+def cloudflare_klein_body(prompt, width, height, seed, references):
+    boundary = uuid4().hex
+    separator = f"--{boundary}\r\n".encode("ascii")
+    # Keep model dimensions on its latent grid and fit the image to the final asset size afterward.
+    fields = {"prompt": prompt, "width": (width + 16) // 32 * 32,
+              "height": (height + 16) // 32 * 32, "seed": seed}
+    parts = []
+    for name, value in fields.items():
+        parts.extend((separator, f'Content-Disposition: form-data; name="{name}"\r\n\r\n'.encode("ascii"),
+                      str(value).encode("utf-8"), b"\r\n"))
+    for index, (_, image) in enumerate(references):
+        header = (f'Content-Disposition: form-data; name="input_image_{index}"; filename="portrait-{index}.jpg"\r\n'
+                  "Content-Type: image/jpeg\r\n\r\n")
+        parts.extend((separator, header.encode("ascii"), image, b"\r\n"))
+    parts.append(f"--{boundary}--\r\n".encode("ascii"))
+    return b"".join(parts), f"multipart/form-data; boundary={boundary}"
+
+
+def fetch_cloudflare_flux_image(prompt, style, width, height, account_url, headers, *, model, seed, references=()):
     full_prompt = flux_prompt(prompt, style, width, height)
-    if width != height:
-        safe_area = "center half of the image's width" if height > width else "middle half of the image's height"
-        full_prompt += f". Keep all important details inside the {safe_area} for cropping."
+    if model == CLOUDFLARE_FALLBACK_MODEL:
+        if width != height:
+            safe_area = "center half of the image's width" if height > width else "middle half of the image's height"
+            full_prompt += f". Keep all important details inside the {safe_area} for cropping."
+        body = json.dumps({"prompt": full_prompt, "steps": 4}).encode()
+        content_type = "application/json"
+    else:
+        if references:
+            identities = ", ".join(f"image {index} shows {label}" for index, (label, _) in enumerate(references)
+                                   if label != CLOUDFLARE_PREVIOUS_FRAME_REF)
+            if identities:
+                full_prompt += f". Character identity references: {identities}. Preserve their faces."
+            for index, (label, _) in enumerate(references):
+                if label == CLOUDFLARE_PREVIOUS_FRAME_REF:
+                    full_prompt += (f". Image {index} is the preceding shot. Keep its setting, layout and recurring props, "
+                                    "then show the new action from the requested viewpoint. Portraits control identity.")
+                    break
+            full_prompt += " Use the written scene for the current action, clothing and framing."
+        body, content_type = cloudflare_klein_body(full_prompt, width, height, seed, references)
     request = urllib.request.Request(
-        f"{account_url}/ai/run/{CLOUDFLARE_FLUX_MODEL}",
-        data=json.dumps({"prompt": full_prompt, "steps": 4}).encode(),
-        headers={**headers, "Content-Type": "application/json"},
+        f"{account_url}/ai/run/{model}",
+        data=body,
+        headers={**headers, "Content-Type": content_type},
     )
     with urllib.request.urlopen(request, timeout=28) as response:
         data = json.load(response)
@@ -1033,7 +1097,16 @@ def fetch_cloudflare_flux_image(prompt, style, width, height, account_url, heade
     return fitted_jpeg(base64.b64decode(result["image"], validate=True), width, height)
 
 
-def upload_visuals(service, folder_id, script, brand, episode_id, *, category="", prefix="", resume=False):
+def cloudflare_image_reference(service, file_id):
+    raw = service.files().get_media(fileId=file_id).execute()
+    # Klein reference inputs must be smaller than 512 by 512.
+    with Image.open(io.BytesIO(raw)) as source:
+        source.thumbnail((448, 448), Image.Resampling.LANCZOS)
+        return jpeg_bytes(source)
+
+
+def upload_visuals(service, folder_id, script, brand, episode_id, *, category="", prefix="", resume=False,
+                   include_short=True, scene_id=None):
     account_id = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
     token = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
     account_url = f"https://api.cloudflare.com/client/v4/accounts/{account_id}"
@@ -1041,7 +1114,8 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, category=""
     cloudflare_available = bool(re.fullmatch(r"[0-9a-fA-F]{32}", account_id) and token)
     cloudflare_checked = False
     pollinations_key = None
-    provider_counts = {CLOUDFLARE_FLUX_MODEL: 0, FLUX_MODEL: 0}
+    provider_counts = Counter()
+    unavailable_models = set()
     existing_files = list_files_in_folder(service, folder_id) if resume else {}
     reused = 0
     style = brand.get("visual_style_suffix", ASSET_STYLE)
@@ -1054,29 +1128,45 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, category=""
     deadline = time.monotonic() + 18 * 60
     cast = script.get("characters", [])
     characters = {character["id"]: character["appearance"] for character in cast}
+    portrait_images = {}
 
-    def generate_picture(filename, prompt, seed, width, height, render_style):
+    def generate_picture(filename, prompt, seed, width, height, render_style, *, thumbnail, references):
         nonlocal cloudflare_available, cloudflare_checked, pollinations_key
-        if cloudflare_available:
+        if cloudflare_available and not cloudflare_checked:
             try:
-                if not cloudflare_checked:
-                    check_cloudflare_subscriptions(account_url, headers)
-                    cloudflare_checked = True
-                    print("Generating Flux artwork on Cloudflare Workers AI.")
-                picture = fetch_cloudflare_flux_image(prompt, render_style, width, height, account_url, headers)
-                return picture, CLOUDFLARE_FLUX_MODEL
+                check_cloudflare_subscriptions(account_url, headers)
+                cloudflare_checked = True
+                print("Cloudflare Workers Free plan checked. Using Klein for artwork.", flush=True)
             except (OSError, ValueError, RuntimeError, http.client.HTTPException) as error:
                 cloudflare_available = False
-                reason = f"HTTP {error.code}" if isinstance(error, urllib.error.HTTPError) else type(error).__name__
-                if isinstance(error, RuntimeError):
-                    reason = str(error)
-                stage = "image generation" if cloudflare_checked else "subscription check"
-                print(f"[Warn] Cloudflare {stage} failed ({reason}). Trying Pollinations Quest credits.")
+                print(f"[Warn] Cloudflare subscription check failed ({error}). Trying Pollinations Quest credits.")
+        if cloudflare_available:
+            models = (CLOUDFLARE_FLUX_MODEL, CLOUDFLARE_FALLBACK_MODEL)
+            if thumbnail:
+                models = (CLOUDFLARE_THUMBNAIL_MODEL, *models)
+            for model in models:
+                if model in unavailable_models:
+                    continue
+                try:
+                    picture = fetch_cloudflare_flux_image(
+                        prompt, render_style, width, height, account_url, headers, model=model, seed=seed,
+                        references=references if model != CLOUDFLARE_FALLBACK_MODEL else (),
+                    )
+                    return picture, model
+                except (OSError, ValueError, http.client.HTTPException) as error:
+                    code = error.code if isinstance(error, urllib.error.HTTPError) else None
+                    reason = f"HTTP {code}" if code else type(error).__name__
+                    print(f"[Warn] Cloudflare {model} failed for {filename} ({reason}). Trying the next available model.")
+                    if code in (401, 402, 429):
+                        cloudflare_available = False
+                        break
+                    if code in (403, 404, 410):
+                        unavailable_models.add(model)
         if pollinations_key is None:
             key = os.environ.get("POLLINATIONS_API_KEY", "").strip()
             if not key or not pollinations_quest_key(key):
                 raise RuntimeError(
-                    "Cloudflare Flux is unavailable. Configure CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN "
+                    "Cloudflare image generation is unavailable. Configure CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN "
                     "for a Workers Free account with Billing Read, or set POLLINATIONS_API_KEY "
                     "to a valid Quest-balance-only Pollinations key."
                 )
@@ -1091,17 +1181,27 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, category=""
         except (OSError, ValueError, http.client.HTTPException) as error:
             raise RuntimeError(f"Flux did not return a usable image for {filename}.") from error
 
-    def save_picture(filename, prompt, seed, width, height, *, target_folder=folder_id, render_style=scene_style):
+    def save_picture(filename, prompt, seed, width, height, *, target_folder=folder_id, render_style=scene_style,
+                     thumbnail=False, references=()):
         nonlocal reused
         if target_folder == folder_id and filename in existing_files:
             reused += 1
-            return
+            return None, existing_files[filename]
         if time.monotonic() >= deadline:
             raise RuntimeError(f"Flux generation timed out before {filename}.")
-        picture, model = generate_picture(filename, prompt, seed, width, height, render_style)
-        upsert_bytes(service, filename, picture, "image/jpeg", target_folder)
+        picture, model = generate_picture(filename, prompt, seed, width, height, render_style,
+                                          thumbnail=thumbnail, references=references)
+        file_id = upsert_bytes(service, filename, picture, "image/jpeg", target_folder)
         provider_counts[model] += 1
-        return model
+        return model, file_id
+
+    def references_for(visual):
+        if visual.get("visual_basis") in ("illustrative", "metaphor"):
+            return ()
+        return tuple((char_id, portrait_images[char_id])
+                     for char_id in dict.fromkeys(char_id for char_id in (visual.get("character_ids") or [])
+                                                  if isinstance(char_id, str))
+                     if char_id in portrait_images)
 
     if cast:
         # The archive cleanup prunes JPGs in the episode folder and leaves this subfolder intact.
@@ -1122,9 +1222,15 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, category=""
             basename = f"ref_{char_id}_{identity}"
             image_name, details_name = f"{basename}.jpg", f"{basename}.json"
             model = None
-            if image_name not in files:
-                model = save_picture(image_name, prompt, seed, 640, 640, target_folder=ref_folder)
+            file_id = files.get(image_name)
+            if not file_id:
+                model, file_id = save_picture(image_name, prompt, seed, 640, 640, target_folder=ref_folder)
                 generated_portraits += 1
+            if cloudflare_available and file_id:
+                try:
+                    portrait_images[char_id] = cloudflare_image_reference(service, file_id)
+                except (HttpError, OSError, ValueError, http.client.HTTPException) as error:
+                    print(f"[Warn] Character portrait unavailable for {char_id} ({type(error).__name__}). Using text.")
             if details_name not in files:
                 details = {
                     "character_id": char_id, "appearance": appearance, "image_file": image_name,
@@ -1132,7 +1238,7 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, category=""
                 }
                 if model:
                     details["model"] = model
-                if model == FLUX_MODEL:
+                if model and model != CLOUDFLARE_FALLBACK_MODEL:
                     details["seed"] = seed
                 upsert_json(service, details_name, details, ref_folder)
             character["reference"] = {
@@ -1141,9 +1247,21 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, category=""
             }
         print(f"Character references saved: {len(cast)} ({generated_portraits} new portraits).")
 
-    def save_scene(visual, filename, seed, width, height):
+    def save_scene(visual, filename, seed, width, height, *, previous_frame=None):
         prompt = scene_image_prompt(visual, bible, characters)
-        save_picture(filename, prompt, seed, width, height)
+        references = references_for(visual)
+        if previous_frame:
+            references = (*references[:3], (CLOUDFLARE_PREVIOUS_FRAME_REF, previous_frame))
+        return save_picture(filename, prompt, seed, width, height, references=references)
+
+    if scene_id is not None:
+        scene = next(scene for scene in script["scenes"] if scene["scene_id"] == scene_id)
+        tag = uuid4().hex[:12]
+        filename = f"scene_{scene_id:03d}_{tag}.jpg"
+        seed = int(tag[:6], 16)
+        save_scene(scene, filename, seed, 1280, 720)
+        scene["image_file"] = filename
+        return
 
     thumbnail = {
         "visual_prompt": script["thumbnail_prompt"],
@@ -1159,29 +1277,43 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, category=""
         "Keep the subject away from the edge. No lettering, logos, borders, or watermarks."
     )
     script["thumbnail_image_file"] = f"{prefix}thumbnail_base.jpg"
-    save_picture(script["thumbnail_image_file"], thumb_prompt, seed_base + 900, 1280, 720, render_style=style)
+    save_picture(script["thumbnail_image_file"], thumb_prompt, seed_base + 900, 1280, 720, render_style=style,
+                 thumbnail=True, references=references_for(thumbnail))
 
+    previous_scene, previous_file = None, None
     for scene in script["scenes"]:
         index = scene["scene_id"]
         scene["image_file"] = f"{prefix}scene_{index:03d}.jpg"
-        save_scene(scene, scene["image_file"], seed_base + index, 1280, 720)
-    short_visuals = script.get("short_visuals")
-    if not short_visuals:
-        fallback = [{"visual_prompt": prompt} for prompt in script.get("short_visual_prompts") or []]
-        fallback = fallback or script["scenes"][:3]
-        short_visuals = [fallback[index % len(fallback)] for index in range(3)]
-    script["short_image_files"] = []
-    for index, visual in enumerate(short_visuals, start=1):
-        filename = f"{prefix}short_{index:03d}.jpg"
-        save_scene(visual, filename, seed_base + 100 + index, 720, 1280)
-        script["short_image_files"].append(filename)
+        previous_frame = None
+        if (cloudflare_available and CLOUDFLARE_FLUX_MODEL not in unavailable_models and previous_file
+                and scene["image_file"] not in existing_files and continues_previous_frame(previous_scene, scene)):
+            try:
+                previous_frame = cloudflare_image_reference(service, previous_file)
+            except (HttpError, OSError, ValueError, http.client.HTTPException) as error:
+                print(f"[Warn] Previous frame unavailable for scene {index} ({type(error).__name__}).", flush=True)
+        model, previous_file = save_scene(
+            scene, scene["image_file"], seed_base + index, 1280, 720, previous_frame=previous_frame,
+        )
+        if previous_frame and model == CLOUDFLARE_FLUX_MODEL:
+            print(f"Scene {index}: reused the preceding frame for setting continuity.", flush=True)
+        previous_scene = scene
+    if include_short:
+        short_visuals = script.get("short_visuals")
+        if not short_visuals:
+            fallback = [{"visual_prompt": prompt} for prompt in script.get("short_visual_prompts") or []]
+            fallback = fallback or script["scenes"][:3]
+            short_visuals = [fallback[index % len(fallback)] for index in range(3)]
+        script["short_image_files"] = []
+        for index, visual in enumerate(short_visuals, start=1):
+            filename = f"{prefix}short_{index:03d}.jpg"
+            save_scene(visual, filename, seed_base + 100 + index, 720, 1280)
+            script["short_image_files"].append(filename)
     print(
-        f"Visuals ready: {provider_counts[CLOUDFLARE_FLUX_MODEL]} Cloudflare, "
-        f"{provider_counts[FLUX_MODEL]} Pollinations Quest, {reused} existing episode images reused."
+        f"Visuals ready: {dict(provider_counts)}, {reused} existing episode images reused."
     )
 
 
-def refresh_buffered_visuals(service, buffer_id, episode_id, brand):
+def refresh_buffered_visuals(service, buffer_id, episode_id, brand, *, scene_id=None):
     folders = [folder for folder in list_episode_folders(service, buffer_id) if folder["name"] == episode_id]
     if len(folders) != 1:
         raise ValueError(f"Expected one buffered folder named {episode_id}, found {len(folders)}.")
@@ -1190,11 +1322,15 @@ def refresh_buffered_visuals(service, buffer_id, episode_id, brand):
     if package.get("episode_id") != episode_id or package.get("status") != "buffered" or package.get("youtube_upload"):
         raise ValueError(f"{episode_id} must be buffered and awaiting upload to replace its visuals.")
     script = package["script"]
+    if scene_id is not None and not any(scene["scene_id"] == scene_id for scene in script["scenes"]):
+        raise ValueError(f"No scene {scene_id} in {episode_id}.")
     # Write the replacement assets under unused names before switching the episode to them.
     prefix = "" if script.get("thumbnail_image_file") == "refresh_thumbnail_base.jpg" else "refresh_"
-    upload_visuals(service, folder_id, script, brand, episode_id, category=package.get("category", ""), prefix=prefix)
+    upload_visuals(service, folder_id, script, brand, episode_id, category=package.get("category", ""),
+                   prefix=prefix, scene_id=scene_id)
     upsert_json(service, "episode.json", package, folder_id)
-    print(f"Refreshed AI artwork for {episode_id} using the existing script.")
+    detail = f" scene {scene_id}" if scene_id is not None else " visuals"
+    print(f"Refreshed {episode_id}{detail} using the existing script.")
 
 
 def apply_editorial_review(service, folder_id, package, book, mode):
@@ -1245,14 +1381,14 @@ def apply_editorial_review(service, folder_id, package, book, mode):
     return not approval_needed
 
 
-def main(refresh_episode=None, *, review_mode="report", selection_only=False):
+def main(refresh_episode=None, *, review_mode="report", selection_only=False, refresh_scene=None):
     service = get_drive_service()
     root_id = get_or_create_folder(service, "FolioCase")
     state_id = get_or_create_folder(service, "state", root_id)
     buffer_id = get_or_create_folder(service, "buffer", root_id)
     brand = read_json(service, "brand.json", state_id)
     if refresh_episode:
-        refresh_buffered_visuals(service, buffer_id, refresh_episode, brand)
+        refresh_buffered_visuals(service, buffer_id, refresh_episode, brand, scene_id=refresh_scene)
         return
 
     archive_id = get_or_create_folder(service, "archive", root_id)
@@ -1323,9 +1459,13 @@ def main(refresh_episode=None, *, review_mode="report", selection_only=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--refresh-visuals", metavar="EPISODE_ID", help="Regenerate visuals for a buffered episode")
+    parser.add_argument("--refresh-scene", type=int, choices=range(1, 25), help="Refresh only the named scene.")
     parser.add_argument("--selection-only", action="store_true", help="Rank books and save a report without drafting")
     parser.add_argument("--review-mode", choices=REVIEW_MODES, default="report")
     args = parser.parse_args()
     if args.refresh_visuals and args.selection_only:
         parser.error("--refresh-visuals and --selection-only cannot be combined")
-    main(args.refresh_visuals, review_mode=args.review_mode, selection_only=args.selection_only)
+    if args.refresh_scene is not None and not args.refresh_visuals:
+        parser.error("--refresh-scene requires --refresh-visuals")
+    main(args.refresh_visuals, review_mode=args.review_mode, selection_only=args.selection_only,
+         refresh_scene=args.refresh_scene)

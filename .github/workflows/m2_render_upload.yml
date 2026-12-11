@@ -25,6 +25,10 @@ on:
         description: 'Episode ID for HF audio only (buffer or archive). Leave empty to render and upload.'
         type: string
         required: false
+      approve_preview:
+        description: 'Optional approval code from the M2 review summary. With review enabled, empty builds or shows a preview.'
+        type: string
+        required: false
   schedule:
     - cron: "0 4 */2 * *" # 09:30 AM IST every 2 days (after M1 buffer runs)
 
@@ -33,8 +37,39 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  production-review:
+    if: ${{ inputs.approve_preview != '' || (vars.FOLIOCASE_REVIEW_REQUIRED == 'true' && inputs.hf_voice_only_episode == '') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    outputs:
+      render: ${{ steps.preview.outputs.render }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install review dependencies
+        run: python -m pip install google-api-python-client==2.154.0 google-auth==2.36.0 Pillow==11.0.0 requests 'edge-tts>=7.3.0'
+      - name: Check or release the preview
+        id: preview
+        env:
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          GOOGLE_DRIVE_REFRESH_TOKEN: ${{ secrets.GOOGLE_DRIVE_REFRESH_TOKEN }}
+          GOOGLE_YT_REFRESH_TOKEN: ${{ secrets.GOOGLE_YT_REFRESH_TOKEN }}
+          FOLIOCASE_REVIEW_REQUIRED: ${{ vars.FOLIOCASE_REVIEW_REQUIRED }}
+          PREVIEW_APPROVAL: ${{ inputs.approve_preview }}
+          HF_AUDIO_EPISODE: ${{ inputs.hf_voice_only_episode }}
+        run: |
+          if [ -n "$PREVIEW_APPROVAL" ] && [ -n "$HF_AUDIO_EPISODE" ]; then
+            echo 'Choose either preview approval or HF audio only.'
+            exit 1
+          fi
+          python src/m2_render_upload.py --review-preflight --approve-preview "$PREVIEW_APPROVAL"
+
   elevenlabs-voice:
-    if: ${{ inputs.hf_voice_only_episode == '' && (inputs.voice_provider == 'auto' || inputs.voice_provider == '') }}
+    needs: production-review
+    if: ${{ !cancelled() && inputs.approve_preview == '' && inputs.hf_voice_only_episode == '' && (needs.production-review.result == 'skipped' || needs.production-review.outputs.render == 'true') && (inputs.voice_provider == 'auto' || inputs.voice_provider == '') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     outputs:
@@ -85,8 +120,8 @@ jobs:
         run: python src/m2_render_upload.py --elevenlabs-voice
 
   hf-voice:
-    needs: elevenlabs-voice
-    if: ${{ !cancelled() && (inputs.hf_voice_only_episode != '' || inputs.voice_provider == 'hf-parallel' || ((inputs.voice_provider == 'auto' || inputs.voice_provider == '') && needs.elevenlabs-voice.outputs.folder_id == '')) }}
+    needs: [production-review, elevenlabs-voice]
+    if: ${{ !cancelled() && inputs.approve_preview == '' && (needs.production-review.result == 'skipped' || needs.production-review.outputs.render == 'true') && (inputs.hf_voice_only_episode != '' || inputs.voice_provider == 'hf-parallel' || ((inputs.voice_provider == 'auto' || inputs.voice_provider == '') && needs.elevenlabs-voice.outputs.folder_id == '')) }}
     name: HF voice ${{ matrix.shard }}/8
     runs-on: ubuntu-latest
     timeout-minutes: 85
@@ -132,8 +167,8 @@ jobs:
         run: python src/m2_render_upload.py --hf-voice-shard "$HF_VOICE_SHARD" --hf-voice-episode "$HF_VOICE_ONLY_EPISODE"
 
   render-and-upload:
-    needs: [elevenlabs-voice, hf-voice]
-    if: ${{ !cancelled() && inputs.hf_voice_only_episode == '' && (inputs.voice_provider != 'hf-parallel' || needs.hf-voice.result == 'success') }}
+    needs: [production-review, elevenlabs-voice, hf-voice]
+    if: ${{ !cancelled() && inputs.approve_preview == '' && inputs.hf_voice_only_episode == '' && (needs.production-review.result == 'skipped' || needs.production-review.outputs.render == 'true') && (inputs.voice_provider != 'hf-parallel' || needs.hf-voice.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -183,4 +218,5 @@ jobs:
           FOLIOCASE_ELEVENLABS_COMMERCIAL: ${{ needs.elevenlabs-voice.outputs.commercial }}
           FOLIOCASE_HF_VOICE_RESULT: ${{ needs.hf-voice.result }}
           FOLIOCASE_INDIC_TIMEOUT_SECONDS: ${{ vars.FOLIOCASE_INDIC_TIMEOUT_SECONDS || '1500' }}
+          FOLIOCASE_REVIEW_REQUIRED: ${{ vars.FOLIOCASE_REVIEW_REQUIRED }}
         run: python src/m2_render_upload.py
