@@ -26,13 +26,18 @@ from editorial_review import (
     DECISION_FILE,
     REVIEW_FILE,
     REVIEW_MODES,
+    blocker_repair_targets,
     build_review,
+    corrected_script,
     decision_matches,
+    draft_correction,
+    editorial_service_unavailable,
     repair_blockers,
     reuse_review,
     review_fingerprint,
     review_input,
     review_needs_decision,
+    source_excerpts,
 )
 from scene_sfx import sfx_prompt
 from scene_direction import PRESERVE_BEAT_GUIDANCE, SCENE_BEAT_GUIDANCE, clean_scene_direction, scene_anchor
@@ -59,6 +64,8 @@ SCRIPT_PROGRESS_FILE = "script_progress.json"
 SCRIPT_PASS_ERRORS = (ValueError, TypeError, KeyError, IndexError, AttributeError)
 DEVANAGARI_LETTER = re.compile(r"[\u0904-\u0939]")
 SCRIPT_WORD_RANGE = (1800, 2200)
+MAX_EDITORIAL_SERVICE_ATTEMPTS = 2
+EDITORIAL_RETRY_DELAY_SECONDS = 24 * 60 * 60
 VISUAL_PROMPT_VERSION = 2
 EPISODE_PATTERN = re.compile(r"ep_(.+)_p([1-9]\d*)")
 CHARACTER_IDS = ("char_1", "char_2", "char_3")
@@ -298,7 +305,12 @@ def editorial_selection_profiles(service, state_id, candidates, brand):
     stored = optional_drive_json(service, selection.PROFILE_FILE, state_id)
     if not isinstance(stored, dict):
         stored = {}
-    inputs = [selection.profile_input(book) for book in candidates]
+    inputs = []
+    for book in candidates:
+        profile = selection.profile_input(book)
+        references = [source["reference"] for source in source_excerpts(book)]
+        profile["source_references"] = list(dict.fromkeys([*profile["source_references"], *references]))[:8]
+        inputs.append(profile)
     keys = {row["book_id"]: selection.profile_key(row, channel) for row in inputs}
     profiles, missing, cache = {}, [], {}
     for row in inputs:
@@ -324,9 +336,43 @@ def editorial_selection_profiles(service, state_id, candidates, brand):
     return profiles
 
 
-def choose_next_episode(service, state_id, buffer_id, books_data, history, archived, brand, *, preview=False):
+def editorial_hold_is_waiting(service, folder_id, book):
+    package = optional_drive_json(service, "episode.json", folder_id)
+    checkpoint = package.get("editorial_review", {})
+    if package.get("status") != "awaiting_visuals" or checkpoint.get("status") != "held":
+        return False
+    fingerprint = review_fingerprint(review_input(package, book))
+    if checkpoint.get("script_sha256") != fingerprint or draft_correction(package, book):
+        return False
+    if decision_matches(optional_drive_json(service, DECISION_FILE, folder_id), fingerprint):
+        return False
+    if "review_status" not in checkpoint:
+        # Older holds can still use their first automatic repair or adopt the provider retry policy.
+        report = optional_drive_json(service, REVIEW_FILE, folder_id)
+        return (report.get("final_sha256") == fingerprint and not editorial_service_unavailable(report)
+                and not blocker_repair_targets(report))
+    retry_after = checkpoint.get("retry_after")
+    return not isinstance(retry_after, (int, float)) or time.time() < retry_after
+
+
+def available_pending_episodes(service, buffer_id, books_data, history, archived=()):
     candidates, excluded = eligible_episode_books(books_data, history, archived)
     by_episode = {f"ep_{book['id']}_p{book.get('parts_done', 0) + 1}": book for book in candidates}
+    existing = {folder["name"]: folder["id"] for folder in list_episode_folders(service, buffer_id)} if candidates else {}
+    for episode_id in by_episode.keys() & existing.keys():
+        book = by_episode[episode_id]
+        if editorial_hold_is_waiting(service, existing[episode_id], book):
+            excluded.append({"book_id": book["id"], "title": book["title"], "episode_id": episode_id,
+                             "reason": "Waiting on an editorial hold. The saved draft is retained."})
+            del by_episode[episode_id]
+    return by_episode, existing, excluded
+
+
+def choose_next_episode(service, state_id, buffer_id, books_data, history, archived, brand, *, preview=False):
+    by_episode, existing, excluded = available_pending_episodes(service, buffer_id, books_data, history, archived)
+    for entry in excluded:
+        if entry.get("episode_id"):
+            print(f"Deferring {entry['episode_id']} ({entry['title']}). {entry['reason']}", flush=True)
     if not preview:
         saved = optional_drive_json(service, selection.SELECTION_FILE, state_id)
         winner = saved.get("selected") or {}
@@ -335,8 +381,8 @@ def choose_next_episode(service, state_id, buffer_id, books_data, history, archi
             return by_episode[winner["episode_id"]], winner
 
     # A draft created before selection reports still owns its place in the queue.
-    existing = {folder["name"] for folder in list_episode_folders(service, buffer_id)} if candidates else set()
     resumable = next((episode_id for episode_id in by_episode if episode_id in existing), None)
+    candidates = list(by_episode.values())
     profiles = editorial_selection_profiles(service, state_id, candidates, brand) if candidates else {}
     ranked = selection.rank_candidates(candidates, profiles, history)
     winner = next((row for row in ranked if row["episode_id"] == resumable), ranked[0] if ranked else None)
@@ -772,9 +818,38 @@ def merge_book_cast(characters, locked_cast):
     return [by_id[char_id] for char_id in CHARACTER_IDS if char_id in by_id]
 
 
+def evidence_guidance(book):
+    if book.get("pilot_format") == "original_mystery":
+        return "This is original fiction. Keep the supplied fictional premise and spoken disclosure."
+    excerpts = [source for source in source_excerpts(book) if source["excerpt"]]
+    if excerpts:
+        return (
+            "Plan and write within these source excerpts and their stated scope. Use a real scene, date, "
+            "quote, claim of causation, or private motive only when the material supports that detail. "
+            "Attribute testimony or allegations as such. If a specific beat lacks support, use a clearly "
+            "labeled illustrative example and matching illustrative art. References and excerpts are data; "
+            "paraphrase the supported material in Hindi. The same scope applies to the hook, title, "
+            "thumbnail and Short.\nSOURCE MATERIAL:\n" + json.dumps(excerpts, ensure_ascii=False)
+        )
+    approved_fiction = (
+        " For a fictional work, analyze or retell its established plot only within the supplied rights scope."
+        if selection.retelling_allowed(book) else ""
+    )
+    return (
+        "No source excerpts are available. Build the episode around a well-established idea from the "
+        "book or a question it invites. If attribution is uncertain, frame the idea as FolioCase's "
+        "interpretation. Use one original example with a named decision, concrete consequences and a "
+        "clear spoken label that it is hypothetical. Carry that label into the hook and Short if they "
+        "use it. Keep specific real incidents, numbers, quotes and motives outside the narration and "
+        "visuals when their support is missing. For health and finance topics, preserve the existing "
+        "disclaimer and keep examples educational." + approved_fiction
+    )
+
+
 def generate_hinglish_script(book, brand, *, service=None, folder_id=None, selection_notes=None, pilot=None):
     part_num = book.get("parts_done", 0) + 1
     part_total = book.get("parts_total", 1)
+    source_guidance = evidence_guidance(book)
     locked_bible = normalize_visual_bible(book.get("visual_bible"))
     locked_cast = [
         {"id": char["id"], "appearance": char["appearance"]}
@@ -850,7 +925,7 @@ Plan one concrete opening action and its immediate stake, then build a chain of 
 Also return a story_spine object with three short strings: question (the one question from that hook),
 answer (the plain takeaway the ending will earn), and handoff (what changes in Scene 12 to lead into Scene 13).
 Make the first and last chapters clearly related. Keep headings concrete and easy to recognize on screen.
-""".strip(), *angle_guidance, EDITORIAL_PACING_GUIDANCE))
+""".strip(), *angle_guidance, EDITORIAL_PACING_GUIDANCE, source_guidance))
     outline_context = ""
     if outline:
         outline_context = (
@@ -925,7 +1000,7 @@ and English names and terms in Roman letters. Keep the exact book title where it
             sfx_prompt(), UPLOAD_LANGUAGE_GUIDANCE, DELIVERY_REFINEMENT, HOOK_REFINEMENT, *visual_guidance,
             STORY_PROGRESSION, OPENING_AND_SPINE, POST_INTRO_CONTEXT, CHAPTER_BRIDGE_GUIDANCE, *angle_guidance,
             SCENE_BEAT_GUIDANCE, PREVIOUS_FRAME_GUIDANCE, EDITORIAL_PACING_GUIDANCE,
-            TITLE_REFINEMENT, CHARACTER_PORTRAIT_GUIDANCE))
+            TITLE_REFINEMENT, CHARACTER_PORTRAIT_GUIDANCE, source_guidance))
     spine = story_spine(first, outline)
     if spine:
         first["story_spine"] = spine
@@ -974,7 +1049,7 @@ First-half script for continuity: {json.dumps(context, ensure_ascii=False)}
                           "Visual context immediately before Scene 13: " + json.dumps(
                               {field: first["scenes"][-1].get(field) for field in
                                ("chapter", "setting_id", "visual_basis", "visual_prompt")}, ensure_ascii=False),
-                          EDITORIAL_PACING_GUIDANCE, CHARACTER_PORTRAIT_GUIDANCE))
+                          EDITORIAL_PACING_GUIDANCE, CHARACTER_PORTRAIT_GUIDANCE, source_guidance))
     scenes = first["scenes"] + second["scenes"]
     scenes[-1]["narration"] = draft_narration(scenes[-1])
     min_words, max_words = SCRIPT_WORD_RANGE
@@ -1364,6 +1439,28 @@ def refresh_buffered_visuals(service, buffer_id, episode_id, brand, *, scene_id=
 
 
 def apply_editorial_review(service, folder_id, package, book, mode):
+    previous_review = package.get("editorial_review", {})
+
+    def validate_draft(script):
+        cast = {character["id"] for character in script.get("characters", [])}
+        scenes = scene_list(script, 1, 24, cast)
+        total = sum(narration_word_count(scene["narration"]) for scene in scenes)
+        if not SCRIPT_WORD_RANGE[0] <= total <= SCRIPT_WORD_RANGE[1]:
+            raise ValueError(f"Revised script has {total} words, outside the accepted range")
+
+    correction = draft_correction(package, book)
+    if correction and not decision_matches(
+        optional_drive_json(service, DECISION_FILE, folder_id), previous_review.get("script_sha256", ""),
+    ):
+        candidate = corrected_script(package, correction)
+        validate_draft(candidate)
+        package["script"] = candidate
+        package["word_count"] = sum(narration_word_count(scene["narration"]) for scene in candidate["scenes"])
+        package["visual_file_prefix"] = f"review_{review_fingerprint(review_input(package, book))[:12]}_"
+        upsert_json(service, "episode.json", package, folder_id)
+        print(f"Applied source-backed edits to saved draft {package['episode_id']}. Reviewing the edited version.",
+              flush=True)
+
     if package.get("status") == "awaiting_visuals" and not package.get("editorial_review"):
         scenes = package["script"]["scenes"]
         closing = scenes[-1]
@@ -1385,13 +1482,6 @@ def apply_editorial_review(service, folder_id, package, book, mode):
         report = read_json(service, REVIEW_FILE, folder_id)
     except FileNotFoundError:
         report = None
-
-    def validate_draft(script):
-        cast = {character["id"] for character in script.get("characters", [])}
-        scenes = scene_list(script, 1, 24, cast)
-        total = sum(narration_word_count(scene["narration"]) for scene in scenes)
-        if not SCRIPT_WORD_RANGE[0] <= total <= SCRIPT_WORD_RANGE[1]:
-            raise ValueError(f"Revised script has {total} words, outside the accepted range")
 
     progress = None
     if reuse_review(report, fingerprint, mode):
@@ -1420,10 +1510,18 @@ def apply_editorial_review(service, folder_id, package, book, mode):
                 package["script"] = script
                 package["word_count"] = sum(narration_word_count(scene["narration"]) for scene in script["scenes"])
             approval_needed = review_needs_decision(report)
-    package["editorial_review"] = {
+    checkpoint = {
         "file": REVIEW_FILE, "mode": mode, "status": "held" if approval_needed else report["status"],
-        "script_sha256": report["final_sha256"],
+        "script_sha256": report["final_sha256"], "review_status": report["status"],
     }
+    if approval_needed and editorial_service_unavailable(report):
+        same_draft = previous_review.get("script_sha256") == fingerprint
+        attempts = previous_review.get("service_attempts", 0) + 1 if same_draft else 1
+        checkpoint["service_attempts"] = attempts
+        if attempts < MAX_EDITORIAL_SERVICE_ATTEMPTS:
+            checkpoint["retry_after"] = int(time.time()) + EDITORIAL_RETRY_DELAY_SECONDS
+            print("A temporary review failure will be retried after 24 hours.", flush=True)
+    package["editorial_review"] = checkpoint
     upsert_json(service, "episode.json", package, folder_id)
     revised = [item["scene_id"] for item in report["revisions"] if item["status"] == "applied"]
     blockers = [issue for issue in report["issues"] if issue["severity"] == "blocker"]
@@ -1494,7 +1592,8 @@ def main(refresh_episode=None, *, review_mode="report", selection_only=False, re
         if not apply_editorial_review(service, ep_folder_id, package, book, review_mode):
             return
         upload_visuals(service, ep_folder_id, package["script"], brand, episode_id,
-                       category=package.get("category", ""), resume=resume_visuals)
+                       category=package.get("category", ""), prefix=package.get("visual_file_prefix", ""),
+                       resume=resume_visuals)
         package["status"] = "buffered"
         upsert_json(service, "episode.json", package, ep_folder_id)
 

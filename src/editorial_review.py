@@ -3,6 +3,9 @@
 import hashlib
 import json
 from copy import deepcopy
+from functools import lru_cache
+from pathlib import Path
+
 from brand_copy import strip_outro_tagline
 from scene_direction import anchor_offset
 
@@ -22,7 +25,39 @@ def short_text(value, limit):
     return " ".join(value.split())[:limit] if isinstance(value, str) else ""
 
 
-def review_input(package, book):
+@lru_cache(maxsize=1)
+def bundled_sources():
+    return json.loads(Path(__file__).with_name("editorial_sources.json").read_text(encoding="utf-8"))
+
+
+def bundled_book_entry(book):
+    title = short_text(book.get("title"), 300).split(":", 1)[0].strip().casefold()
+    author = short_text(book.get("author"), 180).casefold()
+    entry = bundled_sources().get(title, {})
+    return entry if author and author == entry.get("author", "").casefold() else {}
+
+
+def source_excerpts(book):
+    bundled = bundled_book_entry(book).get("sources", [])
+    supplied = book.get("editorial_sources")
+    rows = supplied[:8] if isinstance(supplied, list) else []
+    excerpts = []
+    for row in [*rows, *bundled]:
+        if not isinstance(row, dict):
+            continue
+        source = {key: short_text(row.get(key), limit) for key, limit in
+                  (("id", 60), ("reference", 300), ("excerpt", 1000))}
+        scope = short_text(row.get("scope"), 450)
+        if scope:
+            source["scope"] = scope
+        if source["id"] and source["reference"] and all(item["id"] != source["id"] for item in excerpts):
+            excerpts.append(source)
+        if len(excerpts) == 8:
+            break
+    return excerpts
+
+
+def reviewable_script(package):
     script = deepcopy(package["script"])
     for key in ("thumbnail_image_file", "short_image_files"):
         script.pop(key, None)
@@ -30,17 +65,28 @@ def review_input(package, book):
         scene.pop("image_file", None)
     for character in script.get("characters", []):
         character.pop("reference", None)
+    return script
 
-    sources = book.get("editorial_sources")
-    excerpts = []
-    if isinstance(sources, list):
-        for row in sources[:8]:
-            if not isinstance(row, dict):
-                continue
-            source = {key: short_text(row.get(key), limit) for key, limit in
-                      (("id", 60), ("reference", 300), ("excerpt", 1000))}
-            if source["id"] and source["reference"] and all(item["id"] != source["id"] for item in excerpts):
-                excerpts.append(source)
+
+def draft_correction(package, book):
+    correction = bundled_book_entry(book).get("draft_correction")
+    if (not correction or package.get("episode_id") != correction["episode_id"]
+            or package.get("status") != "awaiting_visuals" or package.get("youtube_upload")):
+        return None
+    if review_fingerprint(reviewable_script(package)) != correction["script_sha256"]:
+        return None
+    return correction
+
+
+def corrected_script(package, correction):
+    script = deepcopy(package["script"])
+    for scene in script["scenes"]:
+        scene.update(correction["scenes"].get(str(scene["scene_id"]), {}))
+    script["story_spine"]["handoff"] = correction["handoff"]
+    return script
+
+
+def review_input(package, book):
     payload = {
         "book": {
             "title": package["book_title"],
@@ -48,12 +94,15 @@ def review_input(package, book):
             "category": package["category"],
             "public_domain_claim": bool(book.get("public_domain")),
             "needs_spoken_disclaimer": bool(book.get("requires_disclaimer")),
-            "sources": excerpts,
+            "sources": source_excerpts(book),
         },
-        "script": script,
+        "script": reviewable_script(package),
     }
     if book.get("pilot_format"):
         payload["book"]["pilot_format"] = book["pilot_format"]
+    reference = short_text(book.get("rights_reference"), 300)
+    if reference and book.get("rights_status") in {"verified_public_domain", "licensed"}:
+        payload["book"]["rights"] = {"status": book["rights_status"], "reference": reference}
     return payload
 
 
@@ -80,6 +129,11 @@ def validate_review(result, scene_ids, boundaries):
             raise ValueError("Invalid issue kind or severity")
         if scene_id is not None and (type(scene_id) is not int or scene_id not in scene_ids):
             raise ValueError("Issue must name a valid scene or use null for episode scope")
+        related = issue.get("related_scene_ids", [])
+        if (not isinstance(related, list) or len(related) >= MAX_REVISED_SCENES
+                or any(type(item) is not int or item not in scene_ids or item == scene_id for item in related)
+                or len(set(related)) != len(related) or (related and scene_id is None)):
+            raise ValueError("Related scenes must be distinct scene IDs with a primary scene")
         if not short_text(issue["issue"], 350) or not short_text(issue["suggested_fix"], 350):
             raise ValueError("Each issue needs an explanation and a suggested fix")
         evidence = issue["evidence"]
@@ -115,11 +169,14 @@ def normalize_issues(result, sources):
                 recorded = {"status": "unverified"}
         elif evidence["status"] == "unverified":
             recorded = {"status": "unverified"}
-        issues.append({
+        record = {
             "id": index, "scene_id": item["scene_id"], "kind": kind, "severity": item["severity"],
             "issue": short_text(item["issue"], 350), "suggested_fix": short_text(item["suggested_fix"], 350),
             "evidence": recorded,
-        })
+        }
+        if item.get("related_scene_ids"):
+            record["related_scene_ids"] = item["related_scene_ids"]
+        issues.append(record)
     return issues
 
 
@@ -147,12 +204,19 @@ Flag unmarked original examples or speculation, unsupported attributions/factual
 questions for detailed retellings. A public-domain flag is only a claim, not rights proof. Use
 blocker only for a material issue that should stop production, especially a factual or rights
 problem. Never claim to have researched the book; only use the supplied excerpts as evidence.
+Read each excerpt alongside its scope. Scope notes limit interpretation and do not supply new evidence.
+Court summaries, testimony and allegations have different scope. Preserve attribution, and require
+support for any added motive, timing, or causal link.
+When a scene openly presents an original example or an interpretation, assess its framing and
+distinguish it from a claim about what actually happened or what the author expressly said.
 Quote an exact excerpt with its source_id to mark a claim supported. Otherwise mark a material
 unsupported claim unverified. Use not_applicable for ordinary writing issues. Do not rewrite.
 Return JSON only with summary and at most {MAX_ISSUES} issues in priority order. Each issue has
 scene_id (integer, or null for whole-episode issues), kind ({', '.join(sorted(ISSUE_KINDS))}),
 severity (minor, major, or blocker), issue, suggested_fix, and evidence holding status
 (supported, unverified, or not_applicable), source_id and passage (or empty strings).
+If the same material claim continues in other scenes, add related_scene_ids with up to three
+other scene IDs that also need an edit to resolve that one claim.
 Also return chapter_transitions in the exact listed order (or [] if no chapter changes), each
 with scene_id (incoming scene), status (clear or needs_bridge), context (what carries through or
 what is missing), and suggested_bridge (one spoken Hindi line for needs_bridge; empty otherwise).
@@ -324,20 +388,32 @@ def build_review(package, book, progress, mode, validate_draft):
     return script, report
 
 
+def blocker_repair_targets(report):
+    if report.get("status") != "reviewed" or report.get("blocker_repair", {}).get("status") in {"reviewed", "unchanged"}:
+        return []
+    blockers = [issue for issue in report["issues"] if issue["severity"] == "blocker"]
+    rights_scenes = {scene_id for issue in blockers if issue["kind"] == "rights"
+                     for scene_id in [issue["scene_id"], *issue.get("related_scene_ids", [])]}
+    targets = []
+    for issue in blockers:
+        primary = issue["scene_id"]
+        related = issue.get("related_scene_ids", [])
+        if primary is None or rights_scenes.intersection([primary, *related]):
+            continue
+        group = list(dict.fromkeys([*targets, primary, *related]))
+        if len(group) <= MAX_REVISED_SCENES:
+            targets = group
+    return targets
+
+
 def repair_blockers(package, book, report, progress, validate_draft):
     """Try one targeted repair and require an explicit recheck of each edited blocker."""
     script = package["script"]
-    if report["status"] != "reviewed" or report.get("blocker_repair", {}).get("status") in {"reviewed", "unchanged"}:
-        return script, report
-    blockers = [issue for issue in report["issues"] if issue["severity"] == "blocker"]
-    rights_scenes = {issue["scene_id"] for issue in blockers if issue["kind"] == "rights"}
-    target_ids = list(dict.fromkeys(
-        issue["scene_id"] for issue in blockers
-        if issue["scene_id"] is not None and issue["scene_id"] not in rights_scenes
-    ))[:MAX_REVISED_SCENES]
+    target_ids = blocker_repair_targets(report)
     if not target_ids:
         return script, report
 
+    blockers = [issue for issue in report["issues"] if issue["severity"] == "blocker"]
     payload = review_input(package, book)
     attempt = {"input_sha256": report["final_sha256"], "target_scenes": target_ids}
     report = {**report, "blocker_repair": attempt}
@@ -367,7 +443,10 @@ def repair_blockers(package, book, report, progress, validate_draft):
 
     candidate_payload = review_input({**package, "script": candidate}, book)
     boundaries = chapter_boundaries(candidate_payload["script"]["scenes"])
-    checked = [issue for issue in blockers if issue["scene_id"] in changed_ids]
+    checked = [issue for issue in blockers
+               if issue["scene_id"] in target_ids
+               and set(issue.get("related_scene_ids", [])).issubset(target_ids)
+               and changed_ids.intersection([issue["scene_id"], *issue.get("related_scene_ids", [])])]
     expected_ids = [issue["id"] for issue in checked]
 
     def validate_recheck(result):
@@ -387,7 +466,8 @@ def repair_blockers(package, book, report, progress, validate_draft):
                 "Independently review the current script and also return blocker_checks with one object "
                 "per listed blocker in order, containing id, resolved (boolean), and a brief reason. "
                 "A blocker clears only when the new narration actually removes the problem or corrects it "
-                "with supplied evidence, and the visuals and story still fit. A qualified or attributed "
+                "with supplied evidence, and the visuals and story still fit. Check its primary and all "
+                "related scenes for the claim. A qualified or attributed "
                 "version of the same unsupported allegation remains a blocker. Check every listed issue, "
                 "even if you do not repeat it in issues. Also report newly introduced problems.\n"
                 + json.dumps(checked, ensure_ascii=False, sort_keys=True),
@@ -433,6 +513,12 @@ def reuse_review(report, fingerprint, mode):
 
 def review_needs_decision(report):
     return report["status"] != "reviewed" or any(issue["severity"] == "blocker" for issue in report["issues"])
+
+
+def editorial_service_unavailable(report):
+    return report.get("status") == "unavailable" or report.get("blocker_repair", {}).get("status") in {
+        "revision_unavailable", "verification_unavailable",
+    }
 
 
 def decision_matches(decision, script_sha256):

@@ -2,7 +2,7 @@ import json
 import os
 import urllib.request
 from datetime import datetime, timedelta, timezone
-from episode_selection import category_audience, suitability_issue
+from episode_selection import category_audience
 from drive_utils import (
     get_drive_service,
     get_or_create_folder,
@@ -12,6 +12,7 @@ from drive_utils import (
     read_json,
     upsert_json,
 )
+from m1_write_buffer import available_pending_episodes
 from youtube_analytics import log_youtube_sync_failure, sync_optional_youtube_analytics
 
 GEMINI_MODEL = "gemini-3.5-flash-lite"
@@ -163,6 +164,7 @@ def main():
 
     root_id = get_or_create_folder(drive, "FolioCase")
     state_id = get_or_create_folder(drive, "state", root_id)
+    buffer_id = get_or_create_folder(drive, "buffer", root_id)
     archive_id = get_or_create_folder(drive, "archive", root_id)
 
     brand = read_json(drive, "brand.json", state_id)
@@ -186,7 +188,8 @@ def main():
 
     # 2. Replenish books.json if pending queue is low
     queue = books_data.setdefault("queue", [])
-    pending_count = sum(1 for book in queue if book.get("status") == "pending" and not suitability_issue(book))
+    pending, _, _ = available_pending_episodes(drive, buffer_id, books_data, history_data)
+    pending_count = len(pending)
     if pending_count < MIN_PENDING_BOOKS:
         existing_titles = [b["title"] for b in queue]
         existing_ids = [book["id"] for book in queue] + [
@@ -201,7 +204,7 @@ def main():
         for b in added:
             print(f" + [{b['id']}] {b['title']} ({b['category']})")
     else:
-        print(f"Queue healthy ({pending_count} pending books). No replenishment needed.")
+        print(f"Queue healthy ({pending_count} eligible pending books). No replenishment needed.")
 
     # 3. Clean old JPG assets from archive/ while keeping episode.json
     deleted_imgs = prune_old_archive_images(drive, archive_id)

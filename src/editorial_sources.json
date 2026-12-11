@@ -1,0 +1,142 @@
+{
+  "bad blood": {
+    "author": "John Carreyrou",
+    "sources": [
+      {
+        "id": "theranos-device-comparison",
+        "reference": "Ninth Circuit, United States v. Holmes, p. 24 (2025) — https://www.govinfo.gov/content/pkg/USCOURTS-ca9-22-10338/pdf/USCOURTS-ca9-22-10338-0.pdf#page=24",
+        "excerpt": "when the same tests were run on Theranos devices and third-party devices, the significant differences in the results",
+        "scope": "The opinion recounts lab director Mark Pandori's testimony about results differing across devices. Describe that comparison with attribution. This passage does not establish repeat results on a single machine."
+      },
+      {
+        "id": "walgreens-delay",
+        "reference": "U.S. District Court for Arizona, In re Arizona Theranos Litigation, summary-judgment order, p. 3 — https://www.govinfo.gov/content/pkg/USCOURTS-azd-2_16-cv-02138/pdf/USCOURTS-azd-2_16-cv-02138-3.pdf#page=3",
+        "excerpt": "In June 2011, Walgreens postponed the launch of Theranos testing",
+        "scope": "The order describes postponement pending regulatory approval despite possible competition. It does not establish fear of losing the deal as the reason for the eventual rollout."
+      },
+      {
+        "id": "walgreens-pilot",
+        "reference": "U.S. District Court for Arizona, In re Arizona Theranos Litigation, summary-judgment order, p. 5 — https://www.govinfo.gov/content/pkg/USCOURTS-azd-2_16-cv-02138/pdf/USCOURTS-azd-2_16-cv-02138-3.pdf#page=5",
+        "excerpt": "In September 2013, the parties launched a pilot in a Palo Alto Walgreens store.",
+        "scope": "Keep the earlier postponement and later pilot distinct. The order recounts evidence at summary judgment rather than deciding what motivated the parties."
+      },
+      {
+        "id": "theranos-commercial-analyzers",
+        "reference": "U.S. Securities and Exchange Commission, summary of its 2018 complaint — https://www.sec.gov/newsroom/press-releases/2018-41",
+        "excerpt": "conducted the vast majority of patient tests on modified and industry-standard commercial analyzers manufactured by others.",
+        "scope": "Attribute this statement to the SEC complaint. It describes Theranos patient tests in general and does not establish how any one Walgreens sample was processed."
+      },
+      {
+        "id": "theranos-thyroid-retest",
+        "reference": "McGill University Office for Science and Society, Bad Blood book review, paragraph on the thyroid retest — https://www.mcgill.ca/oss/article/health-technology-reviews/book-review-bad-blood-secrets-and-lies-silicon-valley-startup",
+        "excerpt": "to have increased even higher than usual. […] her doctor had her retested by a trusted lab. Her hormone level was normal.",
+        "scope": "Attribute the episode to Carreyrou as described in the review. The retest challenged the original result. Avoid asserting the doctor's private reasoning or an actual medication change."
+      },
+      {
+        "id": "theranos-edison-results-voided",
+        "reference": "Ars Technica, May 19, 2016, reporting on voided Edison results — https://arstechnica.com/science/2016/05/theranos-corrects-tens-of-thousands-of-blood-tests-voids-2-years-of-edison-results/",
+        "excerpt": "voided all of the 2014 and 2015 results reported from its once-famed Edison blood testing machines",
+        "scope": "The dates refer to Edison machine results. Keep separate the broader corrections to other reports."
+      },
+      {
+        "id": "theranos-pitch",
+        "reference": "U.S. Securities and Exchange Commission, summary of the 2018 complaint — https://www.sec.gov/newsroom/press-releases/2018-41",
+        "excerpt": "conduct comprehensive blood tests from finger drops of blood",
+        "scope": "This was the capability presented to investors, as recounted in the SEC complaint. Describe it as the company’s pitch rather than as a proven capability."
+      },
+      {
+        "id": "carreyrou-reporting",
+        "reference": "John Carreyrou on Stay Tuned, interview transcript at 26:17 — https://cafe.com/stay-tuned/stay-tuned-exposing-theranos-with-john-carreyrou/",
+        "excerpt": "I had at least a half dozen patients’ test results, and I had a handful of doctors participating on the record",
+        "scope": "Supports his account of gathering results and hearing doctors on the record. It does not establish when each employee spoke or what prompted the disclosures."
+      }
+    ],
+    "draft_correction": {
+      "episode_id": "ep_book_005_p1",
+      "script_sha256": "a910817a8709e72e9550b96caa8b2916a85a68fefc9de7b0a9b9ccf23ec2dfff",
+      "handoff": "Walgreens ने शुरुआत टाली थी। जब कुछ दुकानों में सेवा आज़माई गई, तो सवाल था कि काउंटर पर आने वाला मरीज़ जाँच की विश्वसनीयता कैसे जाने।",
+      "scenes": {
+        "2": {
+          "narration": "अब इसी सवाल के साथ चलते हैं Theranos की कहानी में। खोजी पत्रकार John Carreyrou ने अपनी किताब Bad Blood में इस कंपनी की पड़ताल लिखी। कंपनी का वादा था कि उँगली से थोड़ा खून लेकर कई जाँचें की जा सकेंगी। सुनने में यह मरीज़ के लिए बड़ी राहत थी। डॉक्टर के सामने दूसरी मुश्किल थी। अगर नई रिपोर्ट पुराने नतीजे से अलग निकले, तो कैसे पता चलेगा कि बदलाव मरीज़ की हालत में है या जाँच के तरीके में?"
+        },
+        "3": {
+          "visual_basis": "character_portrait",
+          "narration": "अमेरिका की कंपनी Theranos की संस्थापक थीं Elizabeth Holmes। अमेरिका की निवेश बाज़ार की नियामक संस्था, SEC, की शिकायत के मुताबिक कंपनी ने निवेशकों के सामने उँगली से लिए खून की कुछ बूँदों में कई जाँचें करने की क्षमता का दावा किया था। अब ज़रा एक मरीज़ की तरफ़ से सोचिए। डॉक्टर ने साथ में कई जाँचें लिख दी हैं। अगर उँगली की हल्की चुभन से काम चल जाए, तो नस से खून देने का झंझट कम हो सकता है। इस वादे में उसी राहत की उम्मीद थी।"
+        },
+        "8": {
+          "narration": "अब लौटिए Theranos पर। अमेरिकी अपील अदालत के फैसले में दर्ज है कि पूर्व प्रयोगशाला निदेशक Mark Pandori ने दो तरह की मशीनों पर हुई जाँचों की तुलना का ज़िक्र किया। एक तरफ़ Theranos की मशीनें थीं, दूसरी तरफ़ बाज़ार में इस्तेमाल होने वाली मशीनें। उनके मुताबिक नतीजों में इतना फ़र्क दिखा कि कंपनी की मशीन की सटीकता पर उन्हें सवाल हुआ। दो तरीकों का अलग नतीजा तुलना की ज़रूरत दिखाता है। अगला सवाल है, फ़र्क जाँच के किस कदम पर आ रहा है?",
+          "visual_prompt": "Illustrative lab bench with two anonymous analyzers. A gloved worker sets paired sample containers between them. Keep the containers central and leave the instruments generic. No branding or readable text.",
+          "setting_id": null,
+          "line_delivery": [
+            {
+              "start": "उनके मुताबिक नतीजों में",
+              "tone": "reveal",
+              "sentences": 1
+            }
+          ]
+        },
+        "9": {
+          "narration": "जब दो तरीकों के नतीजे अलग आएँ, तो अगला सवाल है, फ़र्क कहाँ पैदा हुआ? एक मिसाल लीजिए। पहली टीम के पास मशीन का जवाब है। दूसरी के पास यह जानकारी है कि नमूने को मशीन तक पहुँचने से पहले कैसे सँभाला गया। दोनों साथ बैठें, तो उन्हें पता चल सकता है कि गड़बड़ी किस कदम के बाद दिखी। जानकारी अलग रहे, तो एक टीम जिस बात को मामूली समझकर छोड़ दे, वही दूसरी टीम के लिए ज़रूरी सुराग हो सकती है।"
+        },
+        "10": {
+          "narration": "किसी भी नई मशीन बनाने वाली कंपनी की एक चिंता समझिए। अगर आपने कोई तरीका बनाने में साल लगाए हैं, तो उसकी बारीकियाँ अपने पास रखना चाहेंगे। अब किसी दवा की दुकान की जगह खड़े होइए। उसे मशीन का नक्शा जानने की ज़रूरत नहीं है। उसे यह जानना है कि जिन जाँचों के लिए वह मरीज़ भेज रही है, उनके नतीजे किस भरोसेमंद तरीके से मिलाकर परखे गए। बनाने का तरीका गोपनीय रखते हुए भी यह तुलना दिखाई जा सकती है।"
+        },
+        "11": {
+          "setting_id": null,
+          "visual_basis": "metaphor",
+          "narration": "एक दरवाज़े के पीछे मशीन चल रही है। दूसरे दरवाज़े के पीछे उस मशीन के नतीजे रखे हैं। इसे एक रूपक समझिए। मशीन कैसे काम करती है, इस पर कंपनी का नियंत्रण रह सकता है। उसके नतीजों पर भरोसा करने से पहले बाहर का विशेषज्ञ फिर भी तुलना देख सकता है। और अगर ग्राहक तक पहुँचने का रास्ता किसी दूसरी कंपनी के हाथ में हो, तो सवाल उसके लिए भी है। जाँच शुरू करने से पहले वह खुद क्या देखना चाहेगी?"
+        },
+        "12": {
+          "narration": "यहीं अमेरिकी दवा दुकानों की कंपनी Walgreens कहानी में आती है। एरिज़ोना की अदालत के एक आदेश में दो अलग मौके दर्ज हैं। पहले, 2011 में Walgreens ने Theranos की सेवा शुरू करने की तारीख टाली। बाद में उसकी एक दुकान में जाँच की सेवा आज़माई गई। अब इस फैसले को ग्राहक के काउंटर से देखिए। कंपनी से पूछा जा सकता है कि सेवा कब शुरू होगी। काउंटर तक पहुँचने वाले मरीज़ का सवाल अलग है। इस जाँच पर भरोसा किस आधार पर किया जाए?"
+        },
+        "13": {
+          "narration": "उस काउंटर तक पहुँचने से पहले ज़रा दोनों फैसलों की क़ीमत सोचिए। यह हमारी अपनी मिसाल है। कोई दुकान नई सेवा शुरू करने में देर करे, तो कमाई का एक मौका उसके हाथ से निकल सकता है। अगर वह कम सबूत के साथ जाँच शुरू कर दे, तो किसी मरीज़ के डॉक्टर को ऐसी रिपोर्ट मिल सकती है जिस पर भरोसा करना कठिन हो। दुकान की देरी का ख़र्च दुकान उठाती है। जाँच की अनिश्चितता का असर उस मरीज़ पर भी पड़ता है।"
+        },
+        "14": {
+          "visual_basis": "illustrative",
+          "setting_id": null,
+          "narration": "अदालत के आदेश के मुताबिक, सितंबर 2013 में पालो आल्टो की एक Walgreens दुकान में सेवा आज़माने की शुरुआत हुई। वहाँ की वास्तविक व्यवस्था की जगह एक काल्पनिक ग्राहक की नज़र से देखिए। वह उसी दुकान से पहले दवा खरीद चुका है। आज उसे काउंटर से जाँच के लिए आगे भेजा जाता है। उसके पास न मशीन की जानकारी है, न उसका पिछला रिकॉर्ड। उसे सिर्फ़ जाना पहचाना काउंटर दिखता है। इस पहचान को वह जाँच की विश्वसनीयता का संकेत समझ सकता है।"
+        },
+        "15": {
+          "visual_basis": "illustrative",
+          "setting_id": null,
+          "narration": "काउंटर पर खड़े मरीज़ को मशीन दिखाई नहीं देती। बाद में अमेरिकी SEC ने अपनी शिकायत में कहा कि Theranos ने बहुत बड़ी संख्या में मरीज़ों की जाँच दूसरी कंपनियों की बनाई मशीनों पर की। शिकायत कंपनी की कुल जाँचों की बात करती है। हमारे काल्पनिक ग्राहक की रिपोर्ट का तरीका इससे तय नहीं होता। फिर भी सवाल वही है। जो मशीन रिपोर्ट का नतीजा देती है, क्या तुलना उसी मशीन और उसी जाँच की हुई है? दूसरी मशीन की सफलता इस जवाब की जगह नहीं ले सकती।",
+          "visual_prompt": "Illustrative clinical lab with a worker guiding a sample rack toward a generic commercial analyzer, framed from the side. Depict no specific Theranos facility, sample route, labels, or screen text.",
+          "line_delivery": [
+            {
+              "start": "बाद में अमेरिकी SEC ने",
+              "tone": "reveal",
+              "sentences": 1
+            }
+          ]
+        },
+        "17": {
+          "narration": "अब उस रिपोर्ट का रास्ता उल्टा सोचिए। डॉक्टर के हाथ में जो कागज़ पहुँचा है, उसकी शुरुआत कहीं प्रयोगशाला में हुई थी। मिसाल के लिए, कोई कर्मचारी कहता है कि उसे एक मशीन के नतीजों पर संदेह है। यह आपको देखने की एक जगह बताता है। रिपोर्ट पाने वाले डॉक्टर से आपको अलग जानकारी मिल सकती है, जैसे उनके सामने कौन सा नतीजा आया। दोनों बातों को अलग रखकर सुनिए। एक सुराग देता है, दूसरी बताती है कि बाहर वास्तव में कौन सी बात जाँची जा सकती है।"
+        },
+        "18": {
+          "narration": "खोजी पत्रकार John Carreyrou ने एक इंटरव्यू में बताया कि उनकी पड़ताल में कुछ मरीज़ों की जाँच के नतीजे और डॉक्टरों के सार्वजनिक बयान थे। उनका काम सिर्फ़ मशीन के वादे को सुनना भर नहीं था। किसी रिपोर्ट की तुलना दूसरी रिपोर्ट से की जा सकती थी। और डॉक्टर से समझा जा सकता था कि उनके सामने क्या सवाल उठा। छोटा नमूना पूरी कंपनी की हर जाँच का हाल नहीं बताता। फिर भी एक खास रिपोर्ट पर शक हो, तो उसे परखने के लिए यह एक ठोस शुरुआत है।"
+        },
+        "19": {
+          "visual_basis": "illustrative",
+          "narration": "Carreyrou की किताब में बताए एक मामले को McGill विश्वविद्यालय की समीक्षा ने भी समझाया है। एक मरीज़ की थायरॉइड रिपोर्ट में स्तर बढ़ा हुआ बताया गया। उनके डॉक्टर ने एक दूसरी भरोसेमंद प्रयोगशाला में दोबारा जाँच कराई। इस मामले को समझने के लिए बस ये दो बातें साथ रखिए, पहली रिपोर्ट में क्या आया और दूसरी रिपोर्ट में क्या निकला। किसी असामान्य नतीजे के कई कारण हो सकते हैं। दूसरी जाँच से यहाँ एक अलग जवाब सामने आया।",
+          "visual_prompt": "Illustration of two anonymous lab reports on a consultation desk with a closed notebook beside them. Focus on the report edges. Use no identifiable patient, specific clinic, readable values, or typography."
+        },
+        "20": {
+          "visual_basis": "illustrative",
+          "narration": "समीक्षा के अनुसार दूसरी जाँच में थायरॉइड का स्तर सामान्य आया। इससे सामने आए दो अलग नतीजे। सोचिए, अगर आपके पास उस वक़्त सिर्फ़ पहली रिपोर्ट होती, तो आपके पास तुलना करने के लिए दूसरा आधार भी नहीं होता। यह एक मरीज़ का मामला है। हमें इसमें जो बात देखने को मिलती है, वह है दो तरीकों के नतीजों का अंतर। अब सवाल उल्टा पूछिए। नई जाँच शुरू करने से पहले ही ऐसी तुलना करने का इंतज़ाम क्यों न हो?",
+          "visual_prompt": "Illustrative close shot of two blank lab reports laid side by side, with a capped pen kept to one side. Use no readable data or reenactment of a clinician changing a prescription.",
+          "line_delivery": [
+            {
+              "start": "समीक्षा के अनुसार दूसरी जाँच",
+              "tone": "reveal",
+              "sentences": 1
+            }
+          ]
+        },
+        "21": {
+          "narration": "अब पिछली दिल्ली वाली काल्पनिक मिसाल पर लौटिए। मान लीजिए, यहाँ रिपोर्ट में संख्या बस थोड़ी बदली है। वह देखने में बिल्कुल मुमकिन लगती है। डॉक्टर को फिर से जाँच लिखने का कोई साफ़ इशारा नहीं मिलता, और मरीज़ के पास दोबारा खून देने की वजह भी नहीं होती। इसी वजह से सिर्फ़ उस रिपोर्ट के अजीब दिखने पर निर्भर रहना कमज़ोर इंतज़ाम है। दो तरीकों की तुलना पहले हो, तो ज़िम्मेदारी उस अकेले डॉक्टर के शक पर नहीं टिकी रहती।"
+        }
+      }
+    }
+  }
+}

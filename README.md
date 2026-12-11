@@ -32,7 +32,9 @@ The report's `chapter_transitions` section checks each chapter change as spoken 
 | `revise` | Also attempts one patch covering up to four flagged scenes. Edits that require coordinated visual or audio changes are listed for review. |
 | `enforce` | Runs the same patch step, then attempts one focused repair of up to four scenes with blockers and independently checks the revised draft before visuals. |
 
-On rerun, `enforce` also tries the repair on an existing held draft with a saved review. It can remove unsupported details or correct a claim from supplied excerpts. It saves verified edits to `episode.json` and continues to visuals when all blockers clear. M1 keeps the hold for unresolved findings, episode-wide or rights blockers, and drafts it could not recheck. The `blocker_repair` section records the attempted scenes and the follow-up checks. Identical completed attempts are reused.
+On rerun, `enforce` can also try the repair on an existing draft with a saved review. It can remove unsupported details or correct a claim from supplied excerpts. It saves verified edits to `episode.json` and continues to visuals when all blockers clear. The `blocker_repair` section records the attempted scenes and follow-up checks.
+
+An unchanged editorial hold leaves the draft in Drive while M1 selects the next eligible book. The selection report records the deferral, and M3 counts eligible books when deciding whether to refill the queue. A script edit, newly supplied evidence, or approval for the exact script makes the held draft eligible again. Temporary provider failures get one automatic retry after at least 24 hours, while other eligible drafts can proceed.
 
 For scheduled M1 runs, set the optional repository variable `FOLIOCASE_EDITORIAL_REVIEW` to one of those modes. Already buffered episodes keep their existing script and assets. For an unresolved hold, update the affected draft or supply the missing evidence. A human can also record a decision with `editorial_decision.json` in the episode folder after checking the draft. Use the current `final_sha256` from the report as `script_sha256`.
 
@@ -40,7 +42,9 @@ For scheduled M1 runs, set the optional repository variable `FOLIOCASE_EDITORIAL
 {"approved": true, "script_sha256": "<final_sha256 from editorial_review.json>"}
 ```
 
-To give the editor evidence, add optional `editorial_sources` to the book's queue entry. Each item can provide an `id`, a useful `reference` such as an edition and page number, and the relevant `excerpt`. The reviewer checks claims against those excerpts. Even an excerpt that matches still needs human judgment where the claim is consequential.
+M1 uses the same source excerpts for the outline, both writing passes, and review. It matches [bundled sources](src/editorial_sources.json) by title and author, and also accepts optional `editorial_sources` from the book's queue entry. Each source has an `id`, a `reference` such as a page or URL, an `excerpt`, and an optional `scope` note. A book without excerpts starts from one idea or interpretation with a clearly labeled original example. If one unsupported claim crosses multiple scenes, the reviewer can group those scenes for a single bounded repair.
+
+The bundled *Bad Blood* excerpts cover the device comparison, Walgreens timeline, commercial analyzers, thyroid retest, and voided Edison results. The bundle also contains source-backed narration and art direction edits for the supplied held draft. M1 matches those edits to the exact episode and script fingerprint, saves the revised script, and runs editorial review before generating its visuals. A held draft also becomes eligible for review when its applicable source excerpts change.
 
 ## Choosing the next episode
 
