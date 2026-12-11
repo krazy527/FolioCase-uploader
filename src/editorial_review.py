@@ -3,6 +3,7 @@
 import hashlib
 import json
 from copy import deepcopy
+from brand_copy import strip_outro_tagline
 from scene_direction import anchor_offset
 
 
@@ -134,6 +135,8 @@ def editor_prompt(payload, boundaries):
 {pilot_guidance}Check whether the cold open gives a concrete stake, the post-intro lines orient the listener,
 each scene adds a decision/example/consequence, chapters connect causally, and the ending answers
 the opening question. Flag repetition, confusing names or jargon, and Hindi that sounds written.
+Flag any repeated illustration that spends another scene reaching the same conclusion. For a reported
+event, flag compressed chronology or a person's presumed motive when it is presented as settled fact.
 For every listed chapter change, read the last spoken line before it and the first two sentences
 after it. A viewer listening without seeing the chapter card should understand what just changed
 and why the next chapter follows. Where a new person, timeline, place, or example appears, check
@@ -247,6 +250,8 @@ def apply_revision(script, revisions, validate_draft):
         idx = scene_indices[scene_id]
         original = script["scenes"][idx]
         narration = entry["narration"].strip()
+        if scene_id == 24:
+            narration = strip_outro_tagline(narration)
         fields = sorted(set(entry["asset_review"]) | affected_assets(original, narration))
         reason = short_text(entry.get("reason"), 300)
         if fields:

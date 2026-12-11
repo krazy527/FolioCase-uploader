@@ -20,7 +20,7 @@ from googleapiclient.errors import HttpError
 from PIL import Image, ImageOps
 
 import episode_selection as selection
-from brand_copy import DEFAULT_SHORT_CTA
+from brand_copy import DEFAULT_SHORT_CTA, strip_outro_tagline
 from drive_utils import get_drive_service, get_or_create_folder, list_files_in_folder, read_json, upsert_bytes, upsert_json
 from editorial_review import (
     DECISION_FILE,
@@ -36,6 +36,7 @@ from editorial_review import (
 from scene_sfx import sfx_prompt
 from scene_direction import PRESERVE_BEAT_GUIDANCE, SCENE_BEAT_GUIDANCE, clean_scene_direction, scene_anchor
 from visual_direction import (
+    CHARACTER_PORTRAIT_GUIDANCE,
     PREVIOUS_FRAME_GUIDANCE,
     VISUAL_BIBLE_GUIDANCE,
     VISUAL_GROUNDING,
@@ -180,6 +181,26 @@ For youtube_description_hi use natural Hindi entirely in Devanagari, including n
 For youtube_description_en use natural English entirely in Roman script; no Romanized Hindi.
 Return short_title_en (under 65 characters) as a catchy all-English title rooted in the opening.
 Use the English version for short_title as well. Leave hashtags, timestamps and credits to the uploader.
+""".strip()
+
+EDITORIAL_PACING_GUIDANCE = """
+For a documented story, lead with one specific, supported incident or decision from that story
+when available. Name the central person, company or place by the brief context bridge right after
+the hook. When using a hypothetical opener, label it and move to the book's subject within that
+same bridge. For an idea-led episode, give the example a clear decision and consequence early.
+Give each next scene a different job. Once an example shows the point, move to a decision,
+obstacle, new evidence or payoff rather than explaining it again. Vary the visuals with a real
+place, person, or interaction when the scene supports one; save object close-ups for telling details.
+Keep emotion, tension, shot_type and the copied visual_anchor in the final scene JSON whenever they
+fit the narrated beat.
+Use familiar spoken Hindi and say what changed before explaining why. End the narration on the
+story payoff or one specific viewer question. The separate outro speaks the channel tagline.
+""".strip()
+
+TITLE_REFINEMENT = """
+For youtube_title, use the recognizable short book title and a brief, concrete promise or dilemma
+earned by the episode. Save the full bibliographic subtitle for the description. Keep the separate
+Hindi title hook concise and avoid repeating the same phrase in both fields.
 """.strip()
 
 
@@ -523,6 +544,11 @@ def narration_word_count(narration):
     return sum(any(character.isalnum() for character in word) for word in narration.split())
 
 
+def draft_narration(scene):
+    narration = scene["narration"]
+    return strip_outro_tagline(narration) if scene["scene_id"] == 24 else narration
+
+
 def scene_list(result, start, end, character_ids, *, require_devanagari=True):
     scenes = result["scenes"]
     if [scene["scene_id"] for scene in scenes] != list(range(start, end + 1)):
@@ -579,7 +605,7 @@ def repair_narration_batch(affected, book_title, word_range, progress, stage):
         if [scene["scene_id"] for scene in revisions] != scene_ids:
             raise ValueError(f"Expected repaired narration for scenes {scene_ids} in order")
         for revision in revisions:
-            if not DEVANAGARI_LETTER.search(revision["narration"]):
+            if not DEVANAGARI_LETTER.search(draft_narration(revision)):
                 raise ValueError(f"Repaired scene {revision['scene_id']} needs Devanagari narration")
 
     print(f"Repairing Devanagari narration for scenes {scene_ids}.")
@@ -607,7 +633,7 @@ Input scenes: {json.dumps(sources, ensure_ascii=False)}
             validate_repair, timeout=NARRATION_REPAIR_TIMEOUT,
         )
     for scene, revision in zip(affected, repaired["scenes"]):
-        scene["narration"] = revision["narration"]
+        scene["narration"] = draft_narration(revision)
 
 
 def revise_narration_length(batch, budget, book_title, editorial_rule, progress, stage, *, check_words=None):
@@ -626,10 +652,10 @@ def revise_narration_length(batch, budget, book_title, editorial_rule, progress,
         if [scene["scene_id"] for scene in revisions] != scene_ids:
             raise ValueError(f"Expected narration revisions for scenes {scene_ids}")
         for scene in revisions:
-            if not DEVANAGARI_LETTER.search(scene["narration"]):
+            if not DEVANAGARI_LETTER.search(draft_narration(scene)):
                 raise ValueError(f"Revised scene {scene['scene_id']} needs Devanagari narration")
         if check_words:
-            check_words(sum(narration_word_count(scene["narration"]) for scene in revisions))
+            check_words(sum(narration_word_count(draft_narration(scene)) for scene in revisions))
 
     sources = [{key: scene[key] for key in ("scene_id", "chapter", "narration")} for scene in batch]
     revision = progress.run(stage, f"""
@@ -646,7 +672,7 @@ Input scenes: {json.dumps(sources, ensure_ascii=False)}
         prompt_additions=(SPOKEN_STORY_GUIDANCE, PRESERVE_STORY_FLOW, PRESERVE_INTRO_BOUNDARY,
                           CHAPTER_BRIDGE_GUIDANCE, PRESERVE_BEAT_GUIDANCE))
     for scene, revised in zip(batch, revision["scenes"]):
-        scene["narration"] = revised["narration"]
+        scene["narration"] = draft_narration(revised)
 
 
 def fit_episode_word_count(scenes, book_title, editorial_rule, progress):
@@ -823,7 +849,7 @@ Plan one concrete opening action and its immediate stake, then build a chain of 
 Also return a story_spine object with three short strings: question (the one question from that hook),
 answer (the plain takeaway the ending will earn), and handoff (what changes in Scene 12 to lead into Scene 13).
 Make the first and last chapters clearly related. Keep headings concrete and easy to recognize on screen.
-""".strip(), *angle_guidance))
+""".strip(), *angle_guidance, EDITORIAL_PACING_GUIDANCE))
     outline_context = ""
     if outline:
         outline_context = (
@@ -897,7 +923,8 @@ and English names and terms in Roman letters. Keep the exact book title where it
 """.strip(), SPOKEN_STORY_GUIDANCE, SCENE_DELIVERY_GUIDANCE, CHAPTER_DELIVERY_GUIDANCE, LINE_DELIVERY_GUIDANCE,
             sfx_prompt(), UPLOAD_LANGUAGE_GUIDANCE, DELIVERY_REFINEMENT, HOOK_REFINEMENT, *visual_guidance,
             STORY_PROGRESSION, OPENING_AND_SPINE, POST_INTRO_CONTEXT, CHAPTER_BRIDGE_GUIDANCE, *angle_guidance,
-            SCENE_BEAT_GUIDANCE, PREVIOUS_FRAME_GUIDANCE))
+            SCENE_BEAT_GUIDANCE, PREVIOUS_FRAME_GUIDANCE, EDITORIAL_PACING_GUIDANCE,
+            TITLE_REFINEMENT, CHARACTER_PORTRAIT_GUIDANCE))
     spine = story_spine(first, outline)
     if spine:
         first["story_spine"] = spine
@@ -945,8 +972,10 @@ First-half script for continuity: {json.dumps(context, ensure_ascii=False)}
                           *angle_guidance, SCENE_BEAT_GUIDANCE, PREVIOUS_FRAME_GUIDANCE,
                           "Visual context immediately before Scene 13: " + json.dumps(
                               {field: first["scenes"][-1].get(field) for field in
-                               ("chapter", "setting_id", "visual_basis", "visual_prompt")}, ensure_ascii=False)))
+                               ("chapter", "setting_id", "visual_basis", "visual_prompt")}, ensure_ascii=False),
+                          EDITORIAL_PACING_GUIDANCE, CHARACTER_PORTRAIT_GUIDANCE))
     scenes = first["scenes"] + second["scenes"]
+    scenes[-1]["narration"] = draft_narration(scenes[-1])
     min_words, max_words = SCRIPT_WORD_RANGE
     word_count = sum(narration_word_count(scene["narration"]) for scene in scenes)
     if not min_words <= word_count <= max_words:
@@ -1334,6 +1363,16 @@ def refresh_buffered_visuals(service, buffer_id, episode_id, brand, *, scene_id=
 
 
 def apply_editorial_review(service, folder_id, package, book, mode):
+    if package.get("status") == "awaiting_visuals" and not package.get("editorial_review"):
+        scenes = package["script"]["scenes"]
+        closing = scenes[-1]
+        narration = draft_narration(closing)
+        if narration != closing["narration"]:
+            total = sum(narration_word_count(scene["narration"]) for scene in scenes[:-1])
+            total += narration_word_count(narration)
+            if SCRIPT_WORD_RANGE[0] <= total <= SCRIPT_WORD_RANGE[1] and DEVANAGARI_LETTER.search(narration):
+                closing["narration"] = narration
+                package["word_count"] = total
     # A held draft must not be released by a later scheduled run using report mode.
     if package.get("editorial_review", {}).get("mode") == "enforce":
         mode = "enforce"

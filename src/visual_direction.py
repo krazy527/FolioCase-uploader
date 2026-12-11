@@ -18,6 +18,7 @@ DEFAULT_CINEMATOGRAPHY = "cinematic directional light, controlled contrast and s
 VISUAL_BASES = {
     "book_event": "Reconstruction of the scene as described in the book. Keep details appropriate to the time and place.",
     "book_case": "Illustrated reconstruction of a documented case discussed in the book.",
+    "character_portrait": "Representative portrait on a neutral background, without depicting a specific event.",
     "fictional_scene": "Depict this scene from the original fictional story with its established cast and setting.",
     "illustrative": "Original illustrative example with an appropriate setting for this example.",
     "metaphor": "Conceptual illustration with a single clear visual metaphor.",
@@ -49,6 +50,15 @@ Also return thumbnail_visual_basis and thumbnail_setting_id using the same rules
 to a recognizable story detail or a clearly symbolic object. Preserve the book's editorial analysis
 and any existing rules about how much of the story to retell.
 """.strip()
+
+CHARACTER_PORTRAIT_GUIDANCE = """
+Use character_portrait as an additional visual_basis for a representative shot of one established
+cast member when the narration introduces or discusses them and no specific event is being shown.
+Give it exactly one character ID and a null setting_id. This applies to scene art, Short art and
+thumbnail art. Keep real people out of invented examples and metaphors. A neutral portrait of a
+person named by the narration belongs in character_portrait, with their locked appearance.
+""".strip()
+
 PREVIOUS_FRAME_GUIDANCE = """
 Set reuse_previous_frame to true only if this long-video scene continues the immediately previous
 scene's physical action in the same named setting, chapter, and time. Use the same setting_id
