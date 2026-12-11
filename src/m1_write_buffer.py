@@ -50,6 +50,21 @@ SCENE_DELIVERY_GUIDANCE = """
 For a scene with one clear emotional beat, its optional delivery can also be "curious" for a discovery,
 "tense" for a dilemma, or "reflective" for a realization. Set at most one delivery per scene.
 """.strip()
+CHAPTER_DELIVERY_GUIDANCE = """
+Include a chapter_delivery field in each scene. Read the chapter as a whole and choose its underlying
+delivery: "calm" for an explanation, "curious" for an investigation, "tense" for a developing dilemma,
+or "reflective" for a realization. Repeat the same chapter_delivery across consecutive scenes in that
+chapter, including across the two halves. Let individual delivery cues add a small lift for a question,
+a reveal, or an emotional moment. Keep connected lines close in energy, pace, and tone.
+""".strip()
+LINE_DELIVERY_GUIDANCE = """
+For a moment that needs a small change of expression within a scene, optionally add line_delivery
+as an array with up to two objects. Each object has "start" (copy the first 4–8 words of a complete
+sentence exactly from narration), "tone" ("curious", "reveal", "tense", "reflective", or "tender"),
+and "sentences" (1–3 consecutive sentences from that start). Use one sentence for a single line or
+up to three for a thought that spans a paragraph. Give each cue a unique starting phrase, and keep
+the spans separate. Leave most lines in the chapter's underlying mood. Keep all cues out of narration.
+""".strip()
 
 
 def normalize_title(title):
@@ -612,7 +627,7 @@ Devanagari that describe this episode's dilemma (for example, "आख़िर�
 in that separate field. The uploader will add the hook and channel name to the title.
 Write both opening lines of youtube_description in natural Hinglish, with Hindi in Devanagari
 and English names and terms in Roman letters. Keep the exact book title where it appears.
-""".strip(), SPOKEN_STORY_GUIDANCE, SCENE_DELIVERY_GUIDANCE))
+""".strip(), SPOKEN_STORY_GUIDANCE, SCENE_DELIVERY_GUIDANCE, CHAPTER_DELIVERY_GUIDANCE, LINE_DELIVERY_GUIDANCE))
     repair_narration_language(first["scenes"], book["title"], progress=progress, stage="first_half_language")
     first["thumbnail_hook"] = normalize_thumbnail_hook(first.get("thumbnail_hook"))
     short_cta = first.get("short_cta")
@@ -628,7 +643,8 @@ Aim for 950–1,100 spoken words in this half. Return to the opening moment in t
 Only use the locked characters from this list: {json.dumps(first['characters'], ensure_ascii=False)}.
 First-half script for continuity: {json.dumps(context, ensure_ascii=False)}
 """, lambda result: scene_list(result, 13, 24, character_ids, require_devanagari=False),
-        prompt_additions=(SPOKEN_STORY_GUIDANCE, SCENE_DELIVERY_GUIDANCE))
+        prompt_additions=(SPOKEN_STORY_GUIDANCE, SCENE_DELIVERY_GUIDANCE, CHAPTER_DELIVERY_GUIDANCE,
+                          LINE_DELIVERY_GUIDANCE))
     scenes = first["scenes"] + second["scenes"]
     min_words, max_words = SCRIPT_WORD_RANGE
     word_count = sum(narration_word_count(scene["narration"]) for scene in scenes)
