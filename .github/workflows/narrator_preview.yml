@@ -1,0 +1,64 @@
+name: M2 - Narrator Avatar Preview
+
+on:
+  workflow_dispatch:
+    inputs:
+      audio_file_id:
+        description: 'Optional Drive file ID of an existing voice track. Leave blank for the demo.'
+        type: string
+      avatar:
+        description: 'Choose male or female for an existing audio file. Both plays the demo conversation.'
+        type: choice
+        options:
+          - both
+          - male
+          - female
+        default: both
+      side:
+        description: 'Avatar corner'
+        type: choice
+        options:
+          - right
+          - left
+        default: right
+
+permissions:
+  contents: read
+
+jobs:
+  avatar-preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install preview tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg espeak-ng unzip
+          python -m pip install Pillow google-api-python-client
+          bash scripts/install_rhubarb.sh
+
+      - name: Render 30-second avatar preview
+        env:
+          AUDIO_FILE_ID: ${{ inputs.audio_file_id }}
+          AVATAR: ${{ inputs.avatar }}
+          SIDE: ${{ inputs.side }}
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          GOOGLE_DRIVE_REFRESH_TOKEN: ${{ secrets.GOOGLE_DRIVE_REFRESH_TOKEN }}
+        run: |
+          args=(--avatar "$AVATAR" --side "$SIDE" --output "$RUNNER_TEMP/narrator-preview.mp4")
+          if [ -n "$AUDIO_FILE_ID" ]; then
+            args+=(--drive-audio-id "$AUDIO_FILE_ID")
+          fi
+          python src/narrator_preview.py "${args[@]}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: foliocase-narrator-preview
+          path: ${{ runner.temp }}/narrator-preview.mp4
+          if-no-files-found: error

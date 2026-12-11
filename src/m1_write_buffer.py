@@ -16,7 +16,9 @@ from copy import deepcopy
 
 from PIL import Image, ImageOps
 
+from brand_copy import DEFAULT_SHORT_CTA
 from drive_utils import get_drive_service, get_or_create_folder, list_files_in_folder, read_json, upsert_bytes, upsert_json
+from scene_sfx import sfx_prompt
 
 
 GEMINI_MODELS = ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite")
@@ -36,7 +38,7 @@ FLUX_MODEL = "black-forest-labs/flux.1-schnell"
 CLOUDFLARE_FLUX_MODEL = "@cf/black-forest-labs/flux-1-schnell"
 ASSET_STYLE = "noir graphic novel, charcoal shadows, crimson accents, no text or watermarks"
 DEFAULT_THUMBNAIL_HOOK = "THE HIDDEN LESSON"
-DEFAULT_SHORT_CTA = "पूरी कहानी और असली twist के लिए, title के ऊपर related video link पर tap करें।"
+LEGACY_SHORT_CTA = "पूरी कहानी और असली twist के लिए, title के ऊपर related video link पर tap करें।"
 SPOKEN_STORY_GUIDANCE = """
 Write for the ear, as if telling the story to one listener in the room. Let the listener notice a
 concrete moment, wonder what it means, then hear what changed. Use direct address where it fits.
@@ -64,6 +66,24 @@ sentence exactly from narration), "tone" ("curious", "reveal", "tense", "reflect
 and "sentences" (1–3 consecutive sentences from that start). Use one sentence for a single line or
 up to three for a thought that spans a paragraph. Give each cue a unique starting phrase, and keep
 the spans separate. Leave most lines in the chapter's underlying mood. Keep all cues out of narration.
+""".strip()
+DELIVERY_REFINEMENT = """
+Keep the delivery stable within a paragraph. Use line_delivery for one important reveal or question per scene at most.
+Apply a subtle lift over a complete thought instead of switching mood between adjacent phrases.
+""".strip()
+HOOK_REFINEMENT = """
+Make the first one or two sentences of Scene 1 a complete spoken hook totaling about 18–23 words.
+End that hook at a natural sentence boundary so the intro can play in the pause.
+The uploader will use a fixed spoken CTA that points to the FolioCase channel.
+""".strip()
+UPLOAD_LANGUAGE_GUIDANCE = """
+Also return youtube_description_hi and youtube_description_en as two separate strings.
+Each must contain the same two short sentences, on separate lines: first the episode's concrete
+situation, then what the viewer will learn. Keep each block below 300 characters.
+For youtube_description_hi use natural Hindi entirely in Devanagari, including names if used.
+For youtube_description_en use natural English entirely in Roman script; no Romanized Hindi.
+Return short_title_en (under 65 characters) as a catchy all-English title rooted in the opening.
+Use the English version for short_title as well. Leave hashtags, timestamps and credits to the uploader.
 """.strip()
 
 
@@ -614,7 +634,7 @@ thumbnail_prompt (one striking subject or concrete visual metaphor that captures
 thumbnail_character_id (a recurring character ID when that character is the focal subject, otherwise null),
 thumbnail_hook (3–4 uppercase English words, e.g. "TIME RUNS OUT". Make it specific to the central dilemma),
 short_cta (12–18 words directing viewers to the related video link above the title.
-Use Devanagari for Hindi words, as in "{DEFAULT_SHORT_CTA}"),
+Use Devanagari for Hindi words, as in "{LEGACY_SHORT_CTA}"),
 short_visuals (three objects with visual_prompt and character_ids, composed vertically),
 characters (0–3 objects with id and appearance; use char_1, char_2 and char_3 in that order,
 only for figures that recur. Write a stable English appearance description including approximate age,
@@ -627,13 +647,11 @@ Devanagari that describe this episode's dilemma (for example, "आख़िर�
 in that separate field. The uploader will add the hook and channel name to the title.
 Write both opening lines of youtube_description in natural Hinglish, with Hindi in Devanagari
 and English names and terms in Roman letters. Keep the exact book title where it appears.
-""".strip(), SPOKEN_STORY_GUIDANCE, SCENE_DELIVERY_GUIDANCE, CHAPTER_DELIVERY_GUIDANCE, LINE_DELIVERY_GUIDANCE))
+""".strip(), SPOKEN_STORY_GUIDANCE, SCENE_DELIVERY_GUIDANCE, CHAPTER_DELIVERY_GUIDANCE, LINE_DELIVERY_GUIDANCE,
+            sfx_prompt(), UPLOAD_LANGUAGE_GUIDANCE, DELIVERY_REFINEMENT, HOOK_REFINEMENT))
     repair_narration_language(first["scenes"], book["title"], progress=progress, stage="first_half_language")
     first["thumbnail_hook"] = normalize_thumbnail_hook(first.get("thumbnail_hook"))
-    short_cta = first.get("short_cta")
-    if not isinstance(short_cta, str) or not DEVANAGARI_LETTER.search(short_cta):
-        print("Using the default Devanagari Short CTA.")
-        first["short_cta"] = DEFAULT_SHORT_CTA
+    first["short_cta"] = DEFAULT_SHORT_CTA
     character_ids = {char["id"] for char in first["characters"]}
     context = [{"chapter": scene["chapter"], "narration": scene["narration"]} for scene in first["scenes"]]
     print("Generating scenes 13–24.")
@@ -644,7 +662,7 @@ Only use the locked characters from this list: {json.dumps(first['characters'], 
 First-half script for continuity: {json.dumps(context, ensure_ascii=False)}
 """, lambda result: scene_list(result, 13, 24, character_ids, require_devanagari=False),
         prompt_additions=(SPOKEN_STORY_GUIDANCE, SCENE_DELIVERY_GUIDANCE, CHAPTER_DELIVERY_GUIDANCE,
-                          LINE_DELIVERY_GUIDANCE))
+                          LINE_DELIVERY_GUIDANCE, sfx_prompt(), DELIVERY_REFINEMENT))
     scenes = first["scenes"] + second["scenes"]
     min_words, max_words = SCRIPT_WORD_RANGE
     word_count = sum(narration_word_count(scene["narration"]) for scene in scenes)
@@ -771,7 +789,8 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, prefix="", 
     reused = 0
     style = brand.get("visual_style_suffix", ASSET_STYLE)
     seed_base = int.from_bytes(hashlib.sha256(episode_id.encode()).digest()[:3], "big")
-    deadline = time.monotonic() + 360
+    # Up to 31 assets, each with its own request timeout, plus Drive uploads.
+    deadline = time.monotonic() + 18 * 60
     cast = script.get("characters", [])
     characters = {character["id"]: character["appearance"] for character in cast}
 

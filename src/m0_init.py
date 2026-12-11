@@ -6,9 +6,13 @@ from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaIoBaseUpload
 
+from brand_copy import HINDI_TAGLINE
+
+
 BRAND_CONFIG = {
     "channel_name": "FolioCase",
     "tagline": "Every Book is an Investigation.",
+    "tagline_hi": HINDI_TAGLINE,
     "language": "Hinglish",
     "palette": {
         "background": "#121212",

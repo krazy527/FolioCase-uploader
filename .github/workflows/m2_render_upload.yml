@@ -12,6 +12,15 @@ on:
           - hf-indic-parler
           - edge-tts
         default: auto
+      narrator_avatar:
+        description: 'Narrator avatar for the long video and Short. The voice match takes priority.'
+        type: choice
+        options:
+          - auto
+          - male
+          - female
+          - 'off'
+        default: auto
       hf_voice_only_episode:
         description: 'Episode ID for HF audio only (buffer or archive). Leave empty to render and upload.'
         type: string
@@ -80,7 +89,7 @@ jobs:
     if: ${{ !cancelled() && (inputs.hf_voice_only_episode != '' || inputs.voice_provider == 'hf-parallel' || ((inputs.voice_provider == 'auto' || inputs.voice_provider == '') && needs.elevenlabs-voice.outputs.folder_id == '')) }}
     name: HF voice ${{ matrix.shard }}/8
     runs-on: ubuntu-latest
-    timeout-minutes: 65
+    timeout-minutes: 85
     continue-on-error: ${{ inputs.hf_voice_only_episode == '' && (inputs.voice_provider == 'auto' || inputs.voice_provider == '') }}
     strategy:
       fail-fast: false
@@ -126,7 +135,7 @@ jobs:
     needs: [elevenlabs-voice, hf-voice]
     if: ${{ !cancelled() && inputs.hf_voice_only_episode == '' && (inputs.voice_provider != 'hf-parallel' || needs.hf-voice.result == 'success') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -139,7 +148,12 @@ jobs:
       - name: Install system FFmpeg and fonts
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg fonts-dejavu-core fonts-noto-core libsndfile1
+          sudo apt-get install -y ffmpeg fonts-dejavu-core fonts-noto-core libsndfile1 unzip
+
+      - name: Install narrator lip-sync tool
+        if: (inputs.narrator_avatar || vars.FOLIOCASE_NARRATOR_AVATAR || 'auto') != 'off'
+        continue-on-error: true
+        run: bash scripts/install_rhubarb.sh
 
       - name: Install Python dependencies
         run: pip install -r requirements.txt
@@ -163,6 +177,7 @@ jobs:
           HF_HUB_DISABLE_XET: '1'
           HF_HUB_DOWNLOAD_TIMEOUT: '120'
           FOLIOCASE_TTS_PROVIDER: ${{ inputs.voice_provider || 'auto' }}
+          FOLIOCASE_NARRATOR_AVATAR: ${{ inputs.narrator_avatar || vars.FOLIOCASE_NARRATOR_AVATAR || 'auto' }}
           FOLIOCASE_ELEVENLABS_READY_FOLDER: ${{ needs.elevenlabs-voice.outputs.folder_id }}
           FOLIOCASE_ELEVENLABS_READY_VOICE: ${{ needs.elevenlabs-voice.outputs.voice_id }}
           FOLIOCASE_ELEVENLABS_COMMERCIAL: ${{ needs.elevenlabs-voice.outputs.commercial }}
