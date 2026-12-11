@@ -19,6 +19,13 @@ from PIL import Image, ImageOps
 from brand_copy import DEFAULT_SHORT_CTA
 from drive_utils import get_drive_service, get_or_create_folder, list_files_in_folder, read_json, upsert_bytes, upsert_json
 from scene_sfx import sfx_prompt
+from visual_direction import (
+    VISUAL_BIBLE_GUIDANCE,
+    VISUAL_GROUNDING,
+    category_cinematography,
+    normalize_visual_bible,
+    scene_image_prompt,
+)
 
 
 GEMINI_MODELS = ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite")
@@ -32,6 +39,7 @@ SCRIPT_PROGRESS_FILE = "script_progress.json"
 SCRIPT_PASS_ERRORS = (ValueError, TypeError, KeyError, IndexError, AttributeError)
 DEVANAGARI_LETTER = re.compile(r"[\u0904-\u0939]")
 SCRIPT_WORD_RANGE = (1800, 2200)
+VISUAL_PROMPT_VERSION = 2
 EPISODE_PATTERN = re.compile(r"ep_(.+)_p([1-9]\d*)")
 CHARACTER_IDS = ("char_1", "char_2", "char_3")
 FLUX_MODEL = "black-forest-labs/flux.1-schnell"
@@ -75,6 +83,64 @@ HOOK_REFINEMENT = """
 Make the first one or two sentences of Scene 1 a complete spoken hook totaling about 18–23 words.
 End that hook at a natural sentence boundary so the intro can play in the pause.
 The uploader will use a fixed spoken CTA that points to the FolioCase channel.
+""".strip()
+STORY_PROGRESSION = """
+Write for someone hearing about this book for the first time while looking away from the screen.
+Follow one central question and one answer. Each scene should add one concrete step to that answer.
+Build the chapters in a causal order: establish what someone wants, show the decision or idea,
+show its consequence, then explain what that consequence changes. Use this as a story rhythm across
+chapters, not a spoken formula repeated in each chapter. Give a short spoken bridge at real
+chapter changes so the listener hears why the next step follows. Skip recaps that add nothing.
+Introduce a person by their role before using their name alone. If time or place changes, say so once.
+Use familiar spoken Hindi, one thought per sentence, and brief sentences when the idea is new.
+Explain a necessary English term in everyday Hindi at first use. When a concept is abstract,
+show one concrete example before stating the principle. Reuse the same example if it carries the
+argument forward. Avoid stacks of names, side stories, unexplained terms and chains of questions.
+Build suspense from a real choice or consequence. Use plain, direct reactions and simple cause
+and effect instead of vague claims that something shocking is about to happen.
+""".strip()
+OPENING_AND_SPINE = """
+The first 18–23 spoken words should be a complete one- or two-sentence hook: start with a specific
+action or decision and show what could be lost, gained, or misunderstood. No channel greeting,
+book bio, generic teaser, or request to stay till the end in those opening words. Do not invent
+a crisis the book does not support. For an original illustration, make it clear that it is an example.
+Example for an imaginary business case: "तीन ग्राहकों ने कहा कि वे खरीदेंगे, तो उसने माल बनवा लिया।
+पैसे देने की बारी आई, तो तीनों पीछे हट गए।" Use this pattern only; choose a fresh moment from this episode.
+Before Scene 1 ends, make clear which question the video will answer and why it matters. In Scene 2,
+orient the listener with the book, the main person or idea, and how it connects back to the hook.
+Return a story_spine object with question, answer and handoff as short strings. question is the ONE
+viewer-facing question set up by the hook, answer is the plain takeaway the ending will earn, and
+handoff is the specific consequence by the end of Scene 12 that makes Scene 13 necessary.
+Keep the spine out of the narration as labels. Deliver the idea naturally in the story.
+""".strip()
+POST_INTRO_CONTEXT = """
+In Scene 1, set hook_sentence_count to 1 or 2, the number of complete spoken sentences
+that finish the cold open. Put a natural stop there for the short FolioCase bumper.
+Immediately after that sentence boundary, write a context bridge of one or two short sentences
+(about 14–22 words total). Start from the decision or surprising detail the listener just heard.
+Name the book or the main person only as needed to orient them, then say what question this story
+will answer or why the answer matters. Follow the bridge with the first real event or example
+in the same scene. This should feel like continuing the story at a comfortable pace.
+Avoid a second greeting, author biography, a list of topics, restating the hook, or asking for a
+subscription here. The Short reuses the same audio without a bumper, so the transition must also
+flow naturally as continuous speech. Scene 2 should advance the situation; skip a second introduction.
+""".strip()
+PRESERVE_INTRO_BOUNDARY = """
+If rewriting Scene 1, preserve the number of opening hook sentences and keep the brief
+context bridge immediately after them. Start the story right after that bridge.
+""".strip()
+ENDING_AND_HANDOFF = """
+Begin Scene 13 with the direct consequence of the last first-half beat. Remind the listener of
+only the one detail needed to follow it. Follow the story spine and let each later chapter earn
+the answer with an example, a consequence or a useful counterpoint.
+In the final scene, return to the opening decision or image, answer the opening question plainly,
+and explain it with one practical takeaway or inference. Let this payoff finish before any viewer
+question. Do not add a second main lesson, a new character, or a new mystery at the end.
+""".strip()
+PRESERVE_STORY_FLOW = """
+Keep the opening stake and question, the causal handoff between the scenes, and any plain-language
+explanation. Preserve who did what and why. When adding length, deepen the current example or
+consequence; avoid extra characters, extra terminology and filler recaps. Keep the final answer direct.
 """.strip()
 UPLOAD_LANGUAGE_GUIDANCE = """
 Also return youtube_description_hi and youtube_description_en as two separate strings.
@@ -422,10 +488,13 @@ Input scenes: {json.dumps(sources, ensure_ascii=False)}
     if progress is not None:
         repaired = progress.run(
             f"{stage}_{scene_ids[0]}", prompt, validate_repair, timeout=NARRATION_REPAIR_TIMEOUT,
-            prompt_additions=(SPOKEN_STORY_GUIDANCE,),
+            prompt_additions=(SPOKEN_STORY_GUIDANCE, PRESERVE_STORY_FLOW, PRESERVE_INTRO_BOUNDARY),
         )
     else:
-        repaired = ask_gemini(f"{prompt}\n{SPOKEN_STORY_GUIDANCE}", validate_repair, timeout=NARRATION_REPAIR_TIMEOUT)
+        repaired = ask_gemini(
+            f"{prompt}\n{SPOKEN_STORY_GUIDANCE}\n{PRESERVE_STORY_FLOW}\n{PRESERVE_INTRO_BOUNDARY}",
+            validate_repair, timeout=NARRATION_REPAIR_TIMEOUT,
+        )
     for scene, revision in zip(affected, repaired["scenes"]):
         scene["narration"] = revision["narration"]
 
@@ -462,7 +531,8 @@ Preserve each scene's purpose and order. Add concrete examples and consequences 
 Preserve the final scene's callback to the opening if this group includes it. {editorial_rule}
 Return only JSON with a "scenes" array containing scene_id and narration in input order.
 Input scenes: {json.dumps(sources, ensure_ascii=False)}
-""".strip(), validate_revision, timeout=NARRATION_REPAIR_TIMEOUT, prompt_additions=(SPOKEN_STORY_GUIDANCE,))
+""".strip(), validate_revision, timeout=NARRATION_REPAIR_TIMEOUT,
+        prompt_additions=(SPOKEN_STORY_GUIDANCE, PRESERVE_STORY_FLOW, PRESERVE_INTRO_BOUNDARY))
     for scene, revised in zip(batch, revision["scenes"]):
         scene["narration"] = revised["narration"]
 
@@ -540,9 +610,47 @@ def validate_outline(result):
         raise ValueError("Each outline scene needs a chapter and a beat")
 
 
+def story_spine(first, outline):
+    spine = {}
+    for result in (outline, first):
+        if not isinstance(result, dict):
+            continue
+        if not spine.get("question") and isinstance(result.get("viewer_question"), str):
+            spine["question"] = " ".join(result["viewer_question"].split())[:240]
+        proposed = result.get("story_spine")
+        if not isinstance(proposed, dict):
+            continue
+        for field in ("question", "answer", "handoff"):
+            value = proposed.get(field)
+            if isinstance(value, str) and value.strip():
+                spine[field] = " ".join(value.split())[:240]
+    return {key: value for key, value in spine.items() if value}
+
+
+def merge_book_cast(characters, locked_cast):
+    by_id = {char["id"]: char for char in characters}
+    by_id.update({char["id"]: char for char in locked_cast})
+    return [by_id[char_id] for char_id in CHARACTER_IDS if char_id in by_id]
+
+
 def generate_hinglish_script(book, brand, *, service=None, folder_id=None):
     part_num = book.get("parts_done", 0) + 1
     part_total = book.get("parts_total", 1)
+    locked_bible = normalize_visual_bible(book.get("visual_bible"))
+    locked_cast = [
+        {"id": char["id"], "appearance": char["appearance"]}
+        for char in (book.get("visual_cast") or [])
+        if isinstance(char, dict) and char.get("id") in CHARACTER_IDS
+        and isinstance(char.get("appearance"), str) and char["appearance"].strip()
+    ]
+    visual_guidance = [VISUAL_GROUNDING, VISUAL_BIBLE_GUIDANCE]
+    if locked_bible or locked_cast:
+        visual_guidance.append(
+            "Carry forward the locked book settings and character IDs/appearance below. "
+            "Use an unused setting ID for a new place and an unused character ID for a new recurring character. "
+            "Only put a named character into a shot when the narration calls for them.\n"
+            + json.dumps({"visual_bible": locked_bible, "characters": locked_cast}, ensure_ascii=False)
+        )
     editorial_rule = (
         "This public-domain story may be retold with original psychological commentary."
         if book.get("public_domain") else
@@ -580,7 +688,13 @@ Plan 24 scenes over 6–8 chapters with 2–4-word uppercase English headings.
 Keep each beat to one short sentence and leave full narration to the writer.
 Return only JSON with opening_hook, viewer_question, thumbnail_angle and scenes
 (an array of 24 objects with scene_id, chapter, beat).
-""".strip(), validate_outline, model=OPENAI_OUTLINE_MODEL, timeout=90, max_output_tokens=2400)
+""".strip(), validate_outline, model=OPENAI_OUTLINE_MODEL, timeout=90, max_output_tokens=2400,
+        prompt_additions=(STORY_PROGRESSION, """
+Plan one concrete opening action and its immediate stake, then build a chain of decisions and consequences.
+Also return a story_spine object with three short strings: question (the one question from that hook),
+answer (the plain takeaway the ending will earn), and handoff (what changes in Scene 12 to lead into Scene 13).
+Make the first and last chapters clearly related. Keep headings concrete and easy to recognize on screen.
+""".strip()))
     outline_context = ""
     if outline:
         outline_context = (
@@ -590,9 +704,13 @@ Return only JSON with opening_hook, viewer_question, thumbnail_angle and scenes
 
     def validate_first(result):
         characters = result["characters"]
-        ids = [char["id"] for char in characters]
-        if ids != list(CHARACTER_IDS[:len(ids)]) or any(not char["appearance"].strip() for char in characters):
+        proposed = [char["id"] for char in characters]
+        if (len(proposed) != len(set(proposed)) or not set(proposed).issubset(CHARACTER_IDS)
+                or any(not char["appearance"].strip() for char in characters)):
             raise ValueError("Use at most three named character IDs in order")
+        ids = [char["id"] for char in merge_book_cast(characters, locked_cast)]
+        if ids != list(CHARACTER_IDS[:len(ids)]):
+            raise ValueError("Use consecutive character IDs beginning at char_1")
         if len(result["short_visuals"]) != 3:
             raise ValueError("Expected three vertical visuals")
         for visual in result["short_visuals"]:
@@ -648,12 +766,39 @@ in that separate field. The uploader will add the hook and channel name to the t
 Write both opening lines of youtube_description in natural Hinglish, with Hindi in Devanagari
 and English names and terms in Roman letters. Keep the exact book title where it appears.
 """.strip(), SPOKEN_STORY_GUIDANCE, SCENE_DELIVERY_GUIDANCE, CHAPTER_DELIVERY_GUIDANCE, LINE_DELIVERY_GUIDANCE,
-            sfx_prompt(), UPLOAD_LANGUAGE_GUIDANCE, DELIVERY_REFINEMENT, HOOK_REFINEMENT))
+            sfx_prompt(), UPLOAD_LANGUAGE_GUIDANCE, DELIVERY_REFINEMENT, HOOK_REFINEMENT, *visual_guidance,
+            STORY_PROGRESSION, OPENING_AND_SPINE, POST_INTRO_CONTEXT))
+    spine = story_spine(first, outline)
+    if spine:
+        first["story_spine"] = spine
+    proposed_bible = normalize_visual_bible(first.get("visual_bible"))
+    if locked_bible:
+        additions = [row for row in proposed_bible.get("settings", [])
+                     if row["id"] not in {setting["id"] for setting in locked_bible["settings"]}]
+        proposed_bible = {
+            "era_and_setting": locked_bible["era_and_setting"] or proposed_bible.get("era_and_setting", ""),
+            "settings": (locked_bible["settings"] + additions)[:6],
+        }
+    if proposed_bible:
+        first["visual_bible"] = proposed_bible
+    else:
+        first.pop("visual_bible", None)
+    first["visual_prompt_version"] = VISUAL_PROMPT_VERSION
+    first["characters"] = merge_book_cast(first["characters"], locked_cast)
     repair_narration_language(first["scenes"], book["title"], progress=progress, stage="first_half_language")
     first["thumbnail_hook"] = normalize_thumbnail_hook(first.get("thumbnail_hook"))
     first["short_cta"] = DEFAULT_SHORT_CTA
     character_ids = {char["id"] for char in first["characters"]}
     context = [{"chapter": scene["chapter"], "narration": scene["narration"]} for scene in first["scenes"]]
+    world_context = (
+        "Reuse this fixed Visual Bible. Choose a setting ID only if the shot actually takes place there. "
+        "If the second half goes somewhere else, describe the new location in its scene prompt.\n"
+        + json.dumps(first.get("visual_bible", {}), ensure_ascii=False)
+    )
+    story_context = (
+        "Use this story spine from the opening. If a field is unavailable, infer it from the last first-half beats.\n"
+        + json.dumps(spine, ensure_ascii=False)
+    )
     print("Generating scenes 13–24.")
     second = progress.run("second_half", f"""{common}{outline_context}
 Continue the first half. Return only {{"scenes":[...]}} for scenes 13–24.
@@ -662,7 +807,8 @@ Only use the locked characters from this list: {json.dumps(first['characters'], 
 First-half script for continuity: {json.dumps(context, ensure_ascii=False)}
 """, lambda result: scene_list(result, 13, 24, character_ids, require_devanagari=False),
         prompt_additions=(SPOKEN_STORY_GUIDANCE, SCENE_DELIVERY_GUIDANCE, CHAPTER_DELIVERY_GUIDANCE,
-                          LINE_DELIVERY_GUIDANCE, sfx_prompt(), DELIVERY_REFINEMENT))
+                          LINE_DELIVERY_GUIDANCE, sfx_prompt(), DELIVERY_REFINEMENT, VISUAL_GROUNDING, world_context,
+                          STORY_PROGRESSION, ENDING_AND_HANDOFF, story_context))
     scenes = first["scenes"] + second["scenes"]
     min_words, max_words = SCRIPT_WORD_RANGE
     word_count = sum(narration_word_count(scene["narration"]) for scene in scenes)
@@ -776,7 +922,7 @@ def fetch_cloudflare_flux_image(prompt, style, width, height, account_url, heade
     return fitted_jpeg(base64.b64decode(result["image"], validate=True), width, height)
 
 
-def upload_visuals(service, folder_id, script, brand, episode_id, *, prefix="", resume=False):
+def upload_visuals(service, folder_id, script, brand, episode_id, *, category="", prefix="", resume=False):
     account_id = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
     token = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
     account_url = f"https://api.cloudflare.com/client/v4/accounts/{account_id}"
@@ -788,13 +934,17 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, prefix="", 
     existing_files = list_files_in_folder(service, folder_id) if resume else {}
     reused = 0
     style = brand.get("visual_style_suffix", ASSET_STYLE)
+    bible = normalize_visual_bible(script.get("visual_bible"))
+    scene_style = style
+    if not resume or script.get("visual_prompt_version") == VISUAL_PROMPT_VERSION or bible:
+        scene_style = f"{style}. Cinematography: {category_cinematography(category)}"
     seed_base = int.from_bytes(hashlib.sha256(episode_id.encode()).digest()[:3], "big")
     # Up to 31 assets, each with its own request timeout, plus Drive uploads.
     deadline = time.monotonic() + 18 * 60
     cast = script.get("characters", [])
     characters = {character["id"]: character["appearance"] for character in cast}
 
-    def generate_picture(filename, prompt, seed, width, height):
+    def generate_picture(filename, prompt, seed, width, height, render_style):
         nonlocal cloudflare_available, cloudflare_checked, pollinations_key
         if cloudflare_available:
             try:
@@ -802,7 +952,7 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, prefix="", 
                     check_cloudflare_subscriptions(account_url, headers)
                     cloudflare_checked = True
                     print("Generating Flux artwork on Cloudflare Workers AI.")
-                picture = fetch_cloudflare_flux_image(prompt, style, width, height, account_url, headers)
+                picture = fetch_cloudflare_flux_image(prompt, render_style, width, height, account_url, headers)
                 return picture, CLOUDFLARE_FLUX_MODEL
             except (OSError, ValueError, RuntimeError, http.client.HTTPException) as error:
                 cloudflare_available = False
@@ -822,7 +972,7 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, prefix="", 
             pollinations_key = key
             print("Generating Flux artwork using Pollinations Quest credits.")
         try:
-            return fetch_flux_image(prompt, style, seed, width, height, pollinations_key), FLUX_MODEL
+            return fetch_flux_image(prompt, render_style, seed, width, height, pollinations_key), FLUX_MODEL
         except urllib.error.HTTPError as error:
             if error.code == 402:
                 raise RuntimeError("Pollinations declined Flux generation. Check the available Quest credits.") from error
@@ -830,14 +980,14 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, prefix="", 
         except (OSError, ValueError, http.client.HTTPException) as error:
             raise RuntimeError(f"Flux did not return a usable image for {filename}.") from error
 
-    def save_picture(filename, prompt, seed, width, height, *, target_folder=folder_id):
+    def save_picture(filename, prompt, seed, width, height, *, target_folder=folder_id, render_style=scene_style):
         nonlocal reused
         if target_folder == folder_id and filename in existing_files:
             reused += 1
             return
         if time.monotonic() >= deadline:
             raise RuntimeError(f"Flux generation timed out before {filename}.")
-        picture, model = generate_picture(filename, prompt, seed, width, height)
+        picture, model = generate_picture(filename, prompt, seed, width, height, render_style)
         upsert_bytes(service, filename, picture, "image/jpeg", target_folder)
         provider_counts[model] += 1
         return model
@@ -857,7 +1007,7 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, prefix="", 
             )
             seed = seed_base + 300 + index
             # Keep the same portrait on a retry or a visual refresh with an unchanged description.
-            identity = hashlib.sha256(f"{FLUX_MODEL}\n{prompt}\n{style}\n{seed}".encode()).hexdigest()[:10]
+            identity = hashlib.sha256(f"{FLUX_MODEL}\n{prompt}\n{scene_style}\n{seed}".encode()).hexdigest()[:10]
             basename = f"ref_{char_id}_{identity}"
             image_name, details_name = f"{basename}.jpg", f"{basename}.json"
             model = None
@@ -867,7 +1017,7 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, prefix="", 
             if details_name not in files:
                 details = {
                     "character_id": char_id, "appearance": appearance, "image_file": image_name,
-                    "portrait_prompt": prompt, "visual_style": style,
+                    "portrait_prompt": prompt, "visual_style": scene_style,
                 }
                 if model:
                     details["model"] = model
@@ -881,23 +1031,24 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, prefix="", 
         print(f"Character references saved: {len(cast)} ({generated_portraits} new portraits).")
 
     def save_scene(visual, filename, seed, width, height):
-        char_ids = sorted(set(visual.get("character_ids", [])))
-        descriptions = " ".join(f"{char_id}: {characters[char_id]}." for char_id in char_ids)
-        prompt = f"{visual['visual_prompt']} {descriptions}".strip()
+        prompt = scene_image_prompt(visual, bible, characters)
         save_picture(filename, prompt, seed, width, height)
 
+    thumbnail = {
+        "visual_prompt": script["thumbnail_prompt"],
+        "visual_basis": script.get("thumbnail_visual_basis"),
+        "setting_id": script.get("thumbnail_setting_id"),
+        "character_ids": [script.get("thumbnail_character_id")],
+    }
     thumb_prompt = (
-        f"{script['thumbnail_prompt'].rstrip('. ')}. Cinematic noir editorial key art. "
+        f"{scene_image_prompt(thumbnail, bible, characters)} Cinematic noir editorial key art. "
         "Place one large, recognizable focal subject in the right half of the frame. Use a close-up of "
         "the face or object with crisp detail, dark charcoal shadows and controlled crimson rim lighting. "
         "Keep the left 45 percent dark, softly textured and empty for large headline typography. "
         "Keep the subject away from the edge. No lettering, logos, borders, or watermarks."
     )
-    thumbnail_character_id = script.get("thumbnail_character_id")
-    if isinstance(thumbnail_character_id, str) and thumbnail_character_id in characters:
-        thumb_prompt += f" Focal character appearance: {characters[thumbnail_character_id]}"
     script["thumbnail_image_file"] = f"{prefix}thumbnail_base.jpg"
-    save_picture(script["thumbnail_image_file"], thumb_prompt, seed_base + 900, 1280, 720)
+    save_picture(script["thumbnail_image_file"], thumb_prompt, seed_base + 900, 1280, 720, render_style=style)
 
     for scene in script["scenes"]:
         index = scene["scene_id"]
@@ -905,8 +1056,9 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, prefix="", 
         save_scene(scene, scene["image_file"], seed_base + index, 1280, 720)
     short_visuals = script.get("short_visuals")
     if not short_visuals:
-        prompts = script.get("short_visual_prompts") or [scene["visual_prompt"] for scene in script["scenes"][:3]]
-        short_visuals = [{"visual_prompt": prompts[index % len(prompts)]} for index in range(3)]
+        fallback = [{"visual_prompt": prompt} for prompt in script.get("short_visual_prompts") or []]
+        fallback = fallback or script["scenes"][:3]
+        short_visuals = [fallback[index % len(fallback)] for index in range(3)]
     script["short_image_files"] = []
     for index, visual in enumerate(short_visuals, start=1):
         filename = f"{prefix}short_{index:03d}.jpg"
@@ -929,7 +1081,7 @@ def refresh_buffered_visuals(service, buffer_id, episode_id, brand):
     script = package["script"]
     # Write the replacement assets under unused names before switching the episode to them.
     prefix = "" if script.get("thumbnail_image_file") == "refresh_thumbnail_base.jpg" else "refresh_"
-    upload_visuals(service, folder_id, script, brand, episode_id, prefix=prefix)
+    upload_visuals(service, folder_id, script, brand, episode_id, category=package.get("category", ""), prefix=prefix)
     upsert_json(service, "episode.json", package, folder_id)
     print(f"Refreshed AI artwork for {episode_id} using the existing script.")
 
@@ -972,7 +1124,8 @@ def main(refresh_episode=None):
         }
         upsert_json(service, "episode.json", package, ep_folder_id)
     if package.get("status") == "awaiting_visuals":
-        upload_visuals(service, ep_folder_id, package["script"], brand, episode_id, resume=resume_visuals)
+        upload_visuals(service, ep_folder_id, package["script"], brand, episode_id,
+                       category=package.get("category", ""), resume=resume_visuals)
         package["status"] = "buffered"
         upsert_json(service, "episode.json", package, ep_folder_id)
 
@@ -980,6 +1133,13 @@ def main(refresh_episode=None):
     books_data = read_json(service, "books.json", state_id)
     for queued in books_data["queue"]:
         if queued["id"] == book["id"] and queued.get("status") == "pending":
+            bible = normalize_visual_bible(package["script"].get("visual_bible"))
+            if bible and part_num < queued.get("parts_total", 1):
+                queued["visual_bible"] = bible
+                queued["visual_cast"] = [
+                    {"id": char["id"], "appearance": char["appearance"]}
+                    for char in package["script"].get("characters", [])
+                ]
             queued["parts_done"] = max(part_num, queued.get("parts_done", 0))
             if queued["parts_done"] >= queued.get("parts_total", 1):
                 queued["status"] = "buffered"

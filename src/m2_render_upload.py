@@ -1671,7 +1671,7 @@ def chapter_page_turns(chapters):
     return {boundaries[step * len(boundaries) // (count + 1)] for step in range(1, count + 1)}
 
 
-def phrase_break(text, duration, pauses, *, earliest, latest, target, first_only=False):
+def phrase_break(text, duration, pauses, *, earliest, latest, target, first_only=False, sentence_boundary=None):
     sentences = speech_sentences(text)
     weights = [len(sentence.split()) for sentence in sentences]
     total = sum(weights)
@@ -1679,6 +1679,8 @@ def phrase_break(text, duration, pauses, *, earliest, latest, target, first_only
     candidates = []
     for boundary, weight in enumerate(weights[:-1], start=1):
         elapsed += weight
+        if sentence_boundary is not None and boundary != sentence_boundary:
+            continue
         estimate = duration * elapsed / total
         for start, end in pauses:
             midpoint = (start + end) / 2
@@ -1826,8 +1828,10 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
         if idx == 1 and audio_duration > 14:
             try:
                 pauses = [(start / pace, end / pace) for start, end in silence_ranges(audio_path, minimum=.11)]
+                hook_sentences = scene.get("hook_sentence_count")
+                marked_boundary = hook_sentences if type(hook_sentences) is int and hook_sentences in (1, 2) else None
                 hook_break = phrase_break(scene["narration"], audio_duration, pauses,
-                                          earliest=8, latest=12, target=10)
+                                          earliest=8, latest=12, target=10, sentence_boundary=marked_boundary)
                 if hook_break:
                     cut = round(hook_break[0] * FRAME_RATE) / FRAME_RATE
                     before, after = split_hook_clip(clip_path, cut, rendered_duration, work_dir)
