@@ -52,6 +52,7 @@ from m1_write_buffer import (
     normalize_title,
 )
 from narrator_avatar import AVATAR_NAMES, EXPRESSION_MOTION, NarratorAvatar, Shot
+from scene_direction import EMOTIONS, MUSIC_MOODS, SHOT_FRAMING, anchor_offset, cue_value, emotion_delivery, scene_anchor, scene_tension
 from scene_sfx import CACHE_ERRORS, MAX_SCENE_EFFECTS, RECORDINGS, SceneSoundCache, leading_silence, silence_ranges
 
 
@@ -566,6 +567,7 @@ def narration_tracks(scenes, *, include_outro=True):
     used = 0
     for _, chapter in groupby(scenes, key=lambda scene: scene.get("chapter")):
         chapter_scenes = list(chapter)
+        implicit_delivery_used = False
         chapter_cues = (scene.get("chapter_delivery") for scene in chapter_scenes)
         chapter_style = next((
             INDIC_CHAPTER_STYLES[cue] for cue in chapter_cues
@@ -581,6 +583,9 @@ def narration_tracks(scenes, *, include_outro=True):
                 used += 1
             elif cue not in SCENE_DELIVERY_STYLES:
                 cue = ""
+            if not cue and not implicit_delivery_used:
+                cue = emotion_delivery(scene)
+                implicit_delivery_used = bool(cue)
             narration = scene["narration"]
             line_styles = indic_line_styles(narration, scene.get("line_delivery"))
             tracks.append((narration, cue, chapter_style, line_styles))
@@ -715,16 +720,43 @@ def render_with_narrator(inputs, graph, outputs, *, avatar_track=None, avatar_in
            f"{graph};[base]format=yuv420p{effects}[video]", *outputs, cwd=cwd)
 
 
-def render_scene_clip(img_path, audio_path, clip_path, duration, zoom_in=True, chapter=None, pace=1.0, opening=False,
-                      *, chapter_fade_in=False, chapter_fade_out=False, avatar_track=None):
-    frames = round(duration * FRAME_RATE)
-    zoom = "min(zoom+0.0004,1.11)" if zoom_in else "max(1.11-0.0004*on,1.0)"
-    if opening:
-        zoom = "min(zoom+0.00065,1.12)"
-    picture = (
-        f"[0:v]scale=1600:900,zoompan=z='{zoom}':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':"
-        f"d={frames}:s=1280x720:fps={FRAME_RATE},setsar=1,vignette=PI/5"
+def scene_motion(frames, *, shot_type="", detail_frame=None, zoom_in=True, opening=False, vertical=False):
+    progress = f"min(1,on/{max(1, frames - 1)})"
+    x = "iw/2-iw/zoom/2"
+    y = "ih/2-ih/zoom/2"
+    if shot_type == "wide":
+        zoom = "1.06"
+        start, delta = (.23, .54) if zoom_in else (.77, -.54)
+        x = f"(iw-iw/zoom)*({start}+({delta})*{progress})"
+    elif shot_type == "interaction":
+        zoom = f"1.02+.035*{progress}"
+    elif shot_type in {"close_up", "detail"}:
+        zoom = "1.025"
+        if shot_type == "detail" and detail_frame is not None:
+            zoom += f"+.10*gte(on,{detail_frame})"
+    else:
+        limit, step = (1.12, .0006) if vertical else (1.11, .0004)
+        zoom = f"min(zoom+{step},{limit})" if zoom_in else f"max({limit}-{step}*on,1.0)"
+        if opening and not vertical:
+            zoom = "min(zoom+0.00065,1.12)"
+    return zoom, x, y
+
+
+def scene_picture_filter(frames, *, shot_type="", detail_at=None, zoom_in=True, opening=False):
+    zoom, x, y = scene_motion(
+        frames, shot_type=shot_type, detail_frame=round(detail_at * FRAME_RATE) if detail_at is not None else None,
+        zoom_in=zoom_in, opening=opening,
     )
+    return (
+        f"[0:v]scale=1600:900,zoompan=z='{zoom}':x='{x}':y='{y}'"
+        f":d={frames}:s=1280x720:fps={FRAME_RATE},setsar=1,vignette=PI/5"
+    )
+
+
+def render_scene_clip(img_path, audio_path, clip_path, duration, zoom_in=True, chapter=None, pace=1.0, opening=False,
+                      *, chapter_fade_in=False, chapter_fade_out=False, avatar_track=None, shot_type="", detail_at=None):
+    frames = round(duration * FRAME_RATE)
+    picture = scene_picture_filter(frames, shot_type=shot_type, detail_at=detail_at, zoom_in=zoom_in, opening=opening)
     work_dir = os.path.dirname(os.path.abspath(clip_path))
     if chapter:
         write_chapter_card(os.path.join(work_dir, "chapter.ass"), chapter, duration)
@@ -876,6 +908,7 @@ class BackgroundMusic:
     file_id: str
     volume: float
     credit: str = ""
+    group: str = ""
 
 
 def music_input(episode, bgm):
@@ -884,9 +917,10 @@ def music_input(episode, bgm):
     return "-f", "lavfi", "-i", ambient_source(episode["category"], episode["episode_id"])
 
 
-def ducked_mix(voice_input, music_label, duration, bgm, effects=()):
+def ducked_mix(voice_input, music_label, duration, bgm, effects=(), quiet_windows=()):
     volume = bgm.volume if bgm else .82
-    return f"{music_filter(music_label, volume)}[music];" + ducked_music(voice_input, "[music]", duration, effects)
+    return (f"{music_filter(music_label, volume)}[music];"
+            + ducked_music(voice_input, "[music]", duration, effects, quiet_windows))
 
 
 def music_filter(label, volume):
@@ -898,15 +932,17 @@ def music_filter(label, volume):
     )
 
 
-def ducked_music(voice_input, music_label, duration, effects=()):
-    # Lower the bed slightly around each cue, with gradual ramps on both ends.
+def ducked_music(voice_input, music_label, duration, effects=(), quiet_windows=()):
+    # Reduce the bed around effects and quiet reveals without changing the narration gain.
     extra_duck = ""
-    if effects:
+    reductions = [(start, length, .30) for _, start, length in effects] + list(quiet_windows)
+    if reductions:
         envelopes = [
-            f"min(1,min(max(0,(t-{max(0, start - .22):.3f})/.22),max(0,({start + length + .35:.3f}-t)/.35)))"
-            for _, start, length in effects
+            f"{depth:.2f}*min(1,min(max(0,(t-({start - .22:.3f}))/.22),"
+            f"max(0,({start + length + .35:.3f}-t)/.35)))"
+            for start, length, depth in reductions
         ]
-        extra_duck = f",volume='if(isnan(t),1,1-0.30*({'+'.join(envelopes)}))':eval=frame"
+        extra_duck = f",volume='if(isnan(t),1,1-min(.70,{'+'.join(envelopes)}))':eval=frame"
     audio_inputs = "[voice][ducked]" + "".join(f"[sfx{idx}]" for idx in range(len(effects)))
     return (
         f"{voice_input}asplit=2[voice][key];"
@@ -927,22 +963,40 @@ def music_sections(duration, chapter_starts):
     yield duration - start
 
 
-def assemble_long_video(clip_paths, episode, duration, out_path, tracks=(), chapter_starts=(), effects=()):
+def music_playlist(duration, tracks, chapter_starts, chapter_music):
+    if len(tracks) < 2:
+        return [(duration, tracks[0] if tracks else None)]
+    if chapter_music is None:
+        return [(length, tracks[index % len(tracks)])
+                for index, length in enumerate(music_sections(duration, chapter_starts))]
+    current = tracks[0]
+    start = 0.0
+    playlist = []
+    for boundary, group in chapter_music:
+        target = next((track for track in tracks if group and track.group == group), None)
+        if not target or target == current or boundary - start < 60 or duration - boundary < 30:
+            continue
+        playlist.append((boundary - start, current))
+        start, current = boundary, target
+    return [*playlist, (duration - start, current)]
+
+
+def assemble_long_video(clip_paths, episode, duration, out_path, tracks=(), chapter_starts=(), effects=(),
+                        *, chapter_music=None, quiet_windows=()):
     filelist = os.path.join(os.path.dirname(out_path), "long_concat.txt")
     Path(filelist).write_text("".join(f"file '{path}'\n" for path in clip_paths), encoding="utf-8")
-    bgm = tracks[0] if tracks else None
-    sections = list(music_sections(duration, chapter_starts)) if len(tracks) > 1 else [duration]
+    sections = music_playlist(duration, tracks, chapter_starts, chapter_music)
     if len(sections) == 1:
+        _, bgm = sections[0]
         inputs = music_input(episode, bgm)
-        graph = ducked_mix("[0:a]", "[1:a]", duration, bgm, effects)
+        graph = ducked_mix("[0:a]", "[1:a]", duration, bgm, effects, quiet_windows)
         credits = bgm.credit if bgm else ""
     else:
         inputs = []
         filters = []
         used_credits = {}
         crossfade = 1.5
-        for idx, length in enumerate(sections):
-            track = tracks[idx % len(tracks)]
+        for idx, (length, track) in enumerate(sections):
             if track.credit:
                 used_credits[track.credit] = None
             inputs.extend(music_input(episode, track))
@@ -955,7 +1009,7 @@ def assemble_long_video(clip_paths, episode, duration, out_path, tracks=(), chap
                 previous = "section0" if idx == 1 else f"blend{idx - 1}"
                 filters.append(f"[{previous}][section{idx}]acrossfade=d={crossfade}[blend{idx}]")
         filters.append(f"[blend{len(sections) - 1}]apad[music]")
-        filters.append(ducked_music("[0:a]", "[music]", duration, effects))
+        filters.append(ducked_music("[0:a]", "[music]", duration, effects, quiet_windows))
         graph = ";".join(filters)
         credits = "\n\n".join(used_credits)
     effect_inputs = []
@@ -979,14 +1033,14 @@ def assemble_long_video(clip_paths, episode, duration, out_path, tracks=(), chap
     return credits
 
 
-def render_vertical_silent_clip(img_path, clip_path, duration, zoom_in=True):
+def render_vertical_silent_clip(img_path, clip_path, duration, zoom_in=True, *, shot_type=""):
     fps = 24
     total_frames = max(24, int(round(duration * fps)))
-    zoom_expr = "min(zoom+0.0006,1.12)" if zoom_in else "max(1.12-0.0006*on,1.0)"
+    zoom, x, y = scene_motion(total_frames, shot_type=shot_type, zoom_in=zoom_in, vertical=True)
 
     vf = (
         f"scale=1080:1920,"
-        f"zoompan=z='{zoom_expr}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
+        f"zoompan=z='{zoom}':x='{x}':y='{y}':"
         f"d={total_frames}:s=720x1280:fps={fps},"
         "vignette=PI/5,format=yuv420p"
     )
@@ -1147,9 +1201,12 @@ def build_vertical_short(episode, files_map, drive, audio_paths, cta_path, work_
     else:
         image_durations = [total_dur / len(vertical_imgs)] * len(vertical_imgs)
     v_clips = []
+    short_visuals = script.get("short_visuals") or []
     for idx, (img_p, clip_duration) in enumerate(zip(vertical_imgs, image_durations), start=1):
         c_path = os.path.join(work_dir, f"vclip_{idx:03d}.mp4")
-        render_vertical_silent_clip(img_p, c_path, clip_duration, zoom_in=(idx % 2 == 1))
+        visual = short_visuals[idx - 1] if idx <= len(short_visuals) else {}
+        render_vertical_silent_clip(img_p, c_path, clip_duration, zoom_in=(idx % 2 == 1),
+                                    shot_type=cue_value(visual, "shot_type", SHOT_FRAMING))
         v_clips.append(c_path)
 
     v_concat_txt = os.path.join(work_dir, "v_concat.txt")
@@ -1646,7 +1703,8 @@ def avatar_shots(scene, duration, avatar, *, start=0.0):
     weights = [len(sentence.split()) for sentence in sentences]
     styles = indic_line_styles(narration, scene.get("line_delivery")) or [""] * len(sentences)
     tones = {style: tone for tone, style in INDIC_LINE_STYLES.items()}
-    base = next((cue for cue in (scene.get("delivery"), scene.get("chapter_delivery"))
+    base = next((cue for cue in (scene.get("delivery"), cue_value(scene, "emotion", EMOTIONS),
+                                 scene.get("chapter_delivery"))
                  if isinstance(cue, str) and cue in EXPRESSION_MOTION), "calm")
     expressions = [
         tones.get(style, "curious" if "?" in sentence else base)
@@ -1760,6 +1818,34 @@ def scene_sound(scene, audio_path, cursor, audio_duration, pace, cache):
     return path, cursor + delay, length
 
 
+def timed_visual_beat(scene, audio_path, duration, pace):
+    """Use a measured pause only when it can be matched to the anchored sentence."""
+    anchor = scene_anchor(scene)
+    if not anchor:
+        return None
+    sentences = speech_sentences(scene["narration"])
+    words = [len(sentence.split()) for sentence in sentences]
+    for index, sentence in enumerate(sentences):
+        offset = anchor_offset(sentence, anchor)
+        if offset is None or any(char.isalnum() for char in sentence[:offset]):
+            continue
+        if index == 0:
+            return 0.0
+        expected = duration * sum(words[:index]) / sum(words)
+        if expected < 2 or duration - expected < 2:
+            return None
+        try:
+            pauses = silence_ranges(audio_path, minimum=.13)
+        except CACHE_ERRORS as error:
+            print(f"[Warn] Visual beat timing unavailable ({type(error).__name__}).", flush=True)
+            return None
+        matches = [(start + end) / (2 * pace) for start, end in pauses
+                   if 1.5 <= (start + end) / (2 * pace) <= duration - 2
+                   and abs((start + end) / (2 * pace) - expected) <= .85]
+        return matches[0] if len(matches) == 1 else None
+    return None
+
+
 def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=(), *, outro_path=None, narrator=None,
                       sound_cache=None, outro_voice=None):
     scenes = episode["script"]["scenes"]
@@ -1769,7 +1855,12 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
     srt_blocks = []
     chapter_lines = []
     chapter_starts = []
+    uses_direction = any(cue_value(scene, "shot_type", SHOT_FRAMING) or cue_value(scene, "music_mood", MUSIC_MOODS)
+                         for scene in scenes)
+    chapter_music = [] if uses_direction else None
     scene_effects = []
+    quiet_windows = []
+    detail_times = []
     previous_chapter = None
     cursor = 0.0
     durations = [media_duration(path) for path in audio_paths]
@@ -1793,13 +1884,30 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
 
     for idx, (scene, chapter, audio_path, raw_duration) in enumerate(zip(scenes, chapters, audio_paths, durations), start=1):
         audio_duration = raw_duration / pace
+        shot_type = cue_value(scene, "shot_type", SHOT_FRAMING)
+        emotion = cue_value(scene, "emotion", EMOTIONS)
+        mood = cue_value(scene, "music_mood", MUSIC_MOODS)
         frames = math.ceil((audio_duration + SCENE_PAD) * FRAME_RATE)
         clip_duration = frames / FRAME_RATE
         new_chapter = chapter != previous_chapter
         if new_chapter:
             chapter_lines.append(f"{format_chapter_time(cursor)} {chapter}")
             chapter_starts.append(cursor)
+            if chapter_music is not None:
+                group = music_group(episode["category"], mood)
+                if group:
+                    chapter_music.append((cursor, group))
             previous_chapter = chapter
+        can_crop = (shot_type == "detail" and audio_duration >= 10 and len(detail_times) < 4
+                    and (not detail_times or cursor - detail_times[-1] >= 35))
+        lower_music = (mood == "quiet" or (emotion == "reveal" and scene_tension(scene) >= 4)) and len(quiet_windows) < 6
+        beat = timed_visual_beat(scene, audio_path, audio_duration, pace) if can_crop or lower_music else None
+        detail_at = beat if can_crop and beat and 2 <= beat <= audio_duration - 2.5 else None
+        if detail_at is not None:
+            detail_times.append(cursor + detail_at)
+            print(f"Scene {idx} detail crop at {detail_at:.2f}s.", flush=True)
+        if lower_music and beat is None and mood == "quiet" and not scene_anchor(scene):
+            beat = 0.0
         effect = None
         if (sound_cache is not None and len(scene_effects) < MAX_SCENE_EFFECTS
                 and (not scene_effects or cursor - scene_effects[-1][1] >= 30)):
@@ -1809,9 +1917,9 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
         image_name = scene.get("image_file", f"scene_{idx:03d}.jpg")
         clip_path = os.path.join(work_dir, f"clip_{idx:03d}.mp4")
         line_cues = scene.get("line_delivery")
-        reveal = isinstance(line_cues, list) and any(
+        reveal = emotion == "reveal" or (isinstance(line_cues, list) and any(
             isinstance(cue, dict) and cue.get("tone") == "reveal" for cue in line_cues
-        )
+        ))
         show_avatar = narrator and (idx in {1, len(scenes)}
                                     or (reveal and chapter not in reveal_chapters and len(reveal_chapters) < 2))
         shots = avatar_shots(scene, clip_duration, narrator.name) if show_avatar else []
@@ -1822,6 +1930,7 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
                 os.path.join(work_dir, image_name), audio_path, clip_path, clip_duration,
                 zoom_in=idx % 2 == 1, chapter=chapter if new_chapter else None, pace=pace, opening=idx == 1,
                 chapter_fade_in=idx in page_turns, chapter_fade_out=idx + 1 in page_turns, avatar_track=avatar_track,
+                shot_type=shot_type, detail_at=detail_at,
             )
         rendered_duration = media_duration(clip_path)
         hook_break = None
@@ -1843,11 +1952,18 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
                 scene_effects.pop()
             before_duration = media_duration(before)
             resumed = cursor + before_duration + intro_duration
+            if lower_music and beat is not None:
+                if beat < cut:
+                    quiet_windows.append((cursor + beat, min(4, cut - beat), .48))
+                else:
+                    quiet_windows.append((resumed + beat - cut, min(4, audio_duration - beat), .48))
             add_caption(hook_break[1], cursor, cursor + before_duration)
             add_caption(hook_break[2], resumed, resumed + max(.1, audio_duration - cut))
             clip_paths.extend((before, intro_path, after))
             cursor = resumed + media_duration(after)
         else:
+            if lower_music and beat is not None:
+                quiet_windows.append((cursor + beat, min(4, audio_duration - beat), .48))
             add_caption(scene["narration"], cursor, cursor + audio_duration)
             clip_paths.append(clip_path)
             cursor += rendered_duration
@@ -1865,12 +1981,13 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
     Path(srt_path).write_text("\n".join(srt_blocks), encoding="utf-8")
     final_mp4 = os.path.join(work_dir, "final_video.mp4")
     try:
-        music_credit = assemble_long_video(clip_paths, episode, cursor, final_mp4, tracks, chapter_starts, scene_effects)
+        music_credit = assemble_long_video(clip_paths, episode, cursor, final_mp4, tracks, chapter_starts, scene_effects,
+                                           chapter_music=chapter_music, quiet_windows=quiet_windows)
     except subprocess.CalledProcessError:
-        if not scene_effects:
+        if not (scene_effects or quiet_windows or chapter_music):
             raise
-        print("[Warn] SFX mix failed. Reassembling the video without scene effects.", flush=True)
-        music_credit = assemble_long_video(clip_paths, episode, cursor, final_mp4, tracks, chapter_starts)
+        print("[Warn] Scene-aware mix failed. Reassembling with the primary background track.", flush=True)
+        music_credit = assemble_long_video(clip_paths, episode, cursor, final_mp4, tracks[:1])
     final_duration = media_duration(final_mp4)
     if episode.get("word_count", 0) >= 1800 and not 780 <= final_duration <= 900:
         raise RuntimeError(f"Rendered video is {final_duration / 60:.1f} minutes. Expected 13–15 minutes.")
@@ -2009,7 +2126,8 @@ def finalize_episode(drive, state_id, episode, folder_id, buffer_id, archive_id)
     if not any(record.get("episode_id") == episode["episode_id"] for record in uploaded):
         uploaded.append({
             "episode_id": episode["episode_id"], "book_id": episode["book_id"], "book_title": episode["book_title"],
-            "part": episode.get("part", 1), "category": episode["category"], **episode["youtube_upload"],
+            "part": episode.get("part", 1), "category": episode["category"],
+            "selection_theme": (episode.get("selection") or {}).get("theme"), **episode["youtube_upload"],
         })
         upsert_json(drive, "history.json", history_data, state_id)
 
@@ -2071,29 +2189,60 @@ def youtube_audio_library():
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def music_group(category, mood):
+    category = (category or "").strip().casefold()
+    groups = youtube_audio_library().get(category, {})
+    if mood == "steady":
+        return next(iter(groups), "")
+    direction = {"subtle_suspense": "tense", "reflective": "reflective"}.get(mood)
+    return BGM_MOODS.get(category, {}).get(direction, "")
+
+
 def library_music_choices(episode):
     if episode.get("book_id"):
-        yield f"{episode['book_id']}.mp3", -20, False
+        yield f"{episode['book_id']}.mp3", -20, False, ""
     category = episode.get("category", "").strip().casefold()
     groups = youtube_audio_library().get(category, {})
     script = episode["script"]
+    scenes = script["scenes"]
+    rng = random.Random(episode["episode_id"])
+    requested = [
+        music_group(category, cue_value(scene, "music_mood", MUSIC_MOODS))
+        for index, scene in enumerate(scenes)
+        if index == 0 or scene.get("chapter") != scenes[index - 1].get("chapter")
+    ]
+    if any(requested):
+        primary = requested[0] or music_group(category, "steady")
+        order = dict.fromkeys(group for group in [primary, *requested, *groups] if group in groups)
+        queues = {}
+        for group in order:
+            queues[group] = list(groups[group])
+            rng.shuffle(queues[group])
+        # Load a candidate from each relevant group before taking second choices from one group.
+        while any(queues.values()):
+            for group, choices in queues.items():
+                if choices:
+                    track = choices.pop()
+                    yield (f"{track['track']} - {track['artist']}.mp3",
+                           track["recommended_gain_db"], track["attribution_required"], group)
+        return
+
     mood = script.get("bgm_mood")
     if not isinstance(mood, str) or mood not in groups:
-        cues = (scene.get("chapter_delivery") or scene.get("delivery") for scene in script["scenes"])
+        cues = (scene.get("chapter_delivery") or scene.get("delivery") for scene in scenes)
         cue_counts = Counter(cue for cue in cues if isinstance(cue, str))
         tone = next((cue for cue, _ in cue_counts.most_common(1)), "")
         mood = BGM_MOODS.get(category, {}).get(tone)
     order = sorted(groups, key=lambda name: name != mood)
-    rng = random.Random(episode["episode_id"])
     for group in order:
         tracks = list(groups[group])
         rng.shuffle(tracks)
         for track in tracks:
             yield (f"{track['track']} - {track['artist']}.mp3",
-                   track["recommended_gain_db"], track["attribution_required"])
+                   track["recommended_gain_db"], track["attribution_required"], group)
 
 
-def load_background_music(drive, file_id, work_dir, volume, credit=""):
+def load_background_music(drive, file_id, work_dir, volume, credit="", group=""):
     candidate = str(Path(work_dir, f"bgm_{file_id}.mp3").resolve())
     try:
         download_file(drive, file_id, candidate)
@@ -2101,7 +2250,7 @@ def load_background_music(drive, file_id, work_dir, volume, credit=""):
     except BGM_READ_ERRORS as error:
         print(f"[Warn] Background track is unavailable ({type(error).__name__}).", flush=True)
         return None
-    return BackgroundMusic(candidate, file_id, volume, credit)
+    return BackgroundMusic(candidate, file_id, volume, credit, group)
 
 
 def prepare_background_music(drive, state_id, state_files, episode, work_dir, *, needs_long):
@@ -2125,7 +2274,7 @@ def prepare_background_music(drive, state_id, state_files, episode, work_dir, *,
         choices = []
     tracks = []
     credits = set()
-    for filename, gain_db, needs_credit in choices:
+    for filename, gain_db, needs_credit, group in choices:
         file_id = library_files.get(filename.casefold())
         if not file_id or any(track.file_id == file_id for track in tracks):
             continue
@@ -2149,7 +2298,7 @@ def prepare_background_music(drive, state_id, state_files, episode, work_dir, *,
             print(f"[Warn] Audio Library credits would exceed the description space. Skipping {filename}.", flush=True)
             continue
         gain_db = max(-25, min(-22, gain_db - 2.5))
-        bgm = load_background_music(drive, file_id, work_dir, 10 ** (gain_db / 20), credit)
+        bgm = load_background_music(drive, file_id, work_dir, 10 ** (gain_db / 20), credit, group)
         if bgm:
             print(f"Loaded YouTube Audio Library background music: {filename} ({gain_db} dB).", flush=True)
             tracks.append(bgm)

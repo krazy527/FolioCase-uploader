@@ -7,6 +7,18 @@ on:
         description: 'Buffered episode ID whose visuals should be regenerated'
         type: string
         required: false
+      editorial_review:
+        description: 'Report only, revise selected scenes, or revise and hold drafts with blockers'
+        type: choice
+        options:
+          - report
+          - revise
+          - enforce
+        default: report
+      selection_only:
+        description: 'Rank books and save a preview report without generating a script or images'
+        type: boolean
+        default: false
   schedule:
     - cron: "30 2 */2 * *" # 08:00 AM IST every 2 days
 
@@ -41,9 +53,16 @@ jobs:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           FOLIOCASE_REFRESH_EPISODE: ${{ inputs.refresh_episode }}
+          FOLIOCASE_EDITORIAL_REVIEW: ${{ inputs.editorial_review || vars.FOLIOCASE_EDITORIAL_REVIEW || 'report' }}
+          FOLIOCASE_SELECTION_ONLY: ${{ inputs.selection_only && 'true' || 'false' }}
         run: |
-          if [ -n "$FOLIOCASE_REFRESH_EPISODE" ]; then
+          if [ "$FOLIOCASE_SELECTION_ONLY" = 'true' ] && [ -n "$FOLIOCASE_REFRESH_EPISODE" ]; then
+            echo 'Choose either selection only or refresh visuals.'
+            exit 1
+          elif [ "$FOLIOCASE_SELECTION_ONLY" = 'true' ]; then
+            python src/m1_write_buffer.py --selection-only
+          elif [ -n "$FOLIOCASE_REFRESH_EPISODE" ]; then
             python src/m1_write_buffer.py --refresh-visuals "$FOLIOCASE_REFRESH_EPISODE"
           else
-            python src/m1_write_buffer.py
+            python src/m1_write_buffer.py --review-mode "$FOLIOCASE_EDITORIAL_REVIEW"
           fi

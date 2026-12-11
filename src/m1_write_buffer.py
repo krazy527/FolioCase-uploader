@@ -16,9 +16,22 @@ from copy import deepcopy
 
 from PIL import Image, ImageOps
 
+import episode_selection as selection
 from brand_copy import DEFAULT_SHORT_CTA
 from drive_utils import get_drive_service, get_or_create_folder, list_files_in_folder, read_json, upsert_bytes, upsert_json
+from editorial_review import (
+    DECISION_FILE,
+    REVIEW_FILE,
+    REVIEW_MODES,
+    build_review,
+    decision_matches,
+    reuse_review,
+    review_fingerprint,
+    review_input,
+    review_needs_decision,
+)
 from scene_sfx import sfx_prompt
+from scene_direction import PRESERVE_BEAT_GUIDANCE, SCENE_BEAT_GUIDANCE, clean_scene_direction, scene_anchor
 from visual_direction import (
     VISUAL_BIBLE_GUIDANCE,
     VISUAL_GROUNDING,
@@ -142,6 +155,15 @@ Keep the opening stake and question, the causal handoff between the scenes, and 
 explanation. Preserve who did what and why. When adding length, deepen the current example or
 consequence; avoid extra characters, extra terminology and filler recaps. Keep the final answer direct.
 """.strip()
+CHAPTER_BRIDGE_GUIDANCE = """
+At a chapter change, open the incoming scene with one natural spoken bridge if the listener
+needs it. Carry over the specific decision, unanswered question, or result from the last
+scene and make clear why the next chapter follows. If time or place changes, or a real
+event gives way to an illustrative example, orient the listener before adding new detail.
+Then continue the action. Keep it clear even with the screen off; the chapter card,
+page-turn sound, and music cannot explain the transition. Skip a bridge when the action
+already continues clearly. When revising scenes, preserve an existing useful bridge.
+""".strip()
 UPLOAD_LANGUAGE_GUIDANCE = """
 Also return youtube_description_hi and youtube_description_en as two separate strings.
 Each must contain the same two short sentences, on separate lines: first the episode's concrete
@@ -209,22 +231,95 @@ def archive_records(service, archive_id, known_books):
     return records
 
 
-def pick_next_book(books_data, history_data, archived=()):
+def eligible_episode_books(books_data, history_data, archived=()):
     queue = books_data.get("queue", [])
     blocked = [*history_data.get("uploaded", []), *archived]
     published_titles = {normalize_title(book["title"]) for book in queue if book.get("status") == "published"}
-    candidates = [
-        book for book in queue
-        if book.get("status") == "pending"
-        and book.get("parts_done", 0) < book.get("parts_total", 1)
-        and normalize_title(book["title"]) not in published_titles
-        and not any(
-            episode_matches(record, book["id"], book["title"], book.get("parts_done", 0) + 1)
-            for record in blocked
-        )
-    ]
-    last_category = history_data.get("last_category")
-    return next((book for book in candidates if book.get("category") != last_category), candidates[0] if candidates else None)
+    candidates, excluded = [], []
+    candidate_titles = set()
+    for book in queue:
+        part = book.get("parts_done", 0) + 1
+        if book.get("status") != "pending" or part > book.get("parts_total", 1):
+            continue
+        title_key = normalize_title(book["title"])
+        reason = selection.suitability_issue(book)
+        if not reason and (title_key in published_titles or any(
+                episode_matches(record, book["id"], book["title"], part) for record in blocked)):
+            reason = "This book or part is already covered."
+        if not reason and title_key in candidate_titles:
+            reason = "Another eligible queue entry already represents this book."
+        if reason:
+            excluded.append({"book_id": book["id"], "title": book["title"], "reason": reason})
+        else:
+            candidates.append(book)
+            candidate_titles.add(title_key)
+    return candidates, excluded
+
+
+def optional_drive_json(service, filename, folder_id):
+    try:
+        return read_json(service, filename, folder_id)
+    except FileNotFoundError:
+        return {}
+
+
+def editorial_selection_profiles(service, state_id, candidates, brand):
+    channel = f"{brand.get('channel_name', 'FolioCase')} ({brand.get('tagline', '')})"
+    stored = optional_drive_json(service, selection.PROFILE_FILE, state_id)
+    if not isinstance(stored, dict):
+        stored = {}
+    inputs = [selection.profile_input(book) for book in candidates]
+    keys = {row["book_id"]: selection.profile_key(row, channel) for row in inputs}
+    profiles, missing, cache = {}, [], {}
+    for row in inputs:
+        book_id = row["book_id"]
+        key = keys[book_id]
+        try:
+            profiles[book_id] = cache[key] = selection.normalized_profile(stored.get(key))
+        except ValueError:
+            missing.append(row)
+    batch = missing[:12]
+    if batch:
+        try:
+            response = ask_gemini(selection.profile_prompt(batch, channel),
+                                  lambda result: selection.profile_response(result, batch), timeout=55)
+        except RuntimeError:
+            print("[Warn] Episode editorial profiles unavailable. Using saved profiles and neutral scores.", flush=True)
+        else:
+            new_profiles = selection.profile_response(response, batch)
+            profiles.update(new_profiles)
+            cache.update({keys[book_id]: profile for book_id, profile in new_profiles.items()})
+    if cache != stored:
+        upsert_json(service, selection.PROFILE_FILE, cache, state_id)
+    return profiles
+
+
+def choose_next_episode(service, state_id, buffer_id, books_data, history, archived, brand, *, preview=False):
+    candidates, excluded = eligible_episode_books(books_data, history, archived)
+    by_episode = {f"ep_{book['id']}_p{book.get('parts_done', 0) + 1}": book for book in candidates}
+    if not preview:
+        saved = optional_drive_json(service, selection.SELECTION_FILE, state_id)
+        winner = saved.get("selected") or {}
+        if winner.get("episode_id") in by_episode:
+            print(f"Reusing episode selection for {winner['episode_id']}.", flush=True)
+            return by_episode[winner["episode_id"]], winner
+
+    # A draft created before selection reports still owns its place in the queue.
+    existing = {folder["name"] for folder in list_episode_folders(service, buffer_id)} if candidates else set()
+    resumable = next((episode_id for episode_id in by_episode if episode_id in existing), None)
+    profiles = editorial_selection_profiles(service, state_id, candidates, brand) if candidates else {}
+    ranked = selection.rank_candidates(candidates, profiles, history)
+    winner = next((row for row in ranked if row["episode_id"] == resumable), ranked[0] if ranked else None)
+    if winner:
+        winner = {**winner, "reason": "Resume an existing draft" if resumable else "Highest eligible score",
+                  "resume_existing": bool(resumable)}
+    report = {"selected": winner, "candidates": ranked, "excluded": excluded}
+    filename = "selection_preview.json" if preview else selection.SELECTION_FILE
+    upsert_json(service, filename, report, state_id)
+    for row in ranked[:4]:
+        print(f"Episode candidate: {row['title']} ({row['score']:.2f}). {row['audience_reason']}", flush=True)
+    print(f"Episode selection saved to {filename}.", flush=True)
+    return (by_episode[winner["episode_id"]], winner) if winner else (None, None)
 
 
 def ask_gemini(prompt, validator, *, timeout=GEMINI_PASS_TIMEOUT):
@@ -488,11 +583,13 @@ Input scenes: {json.dumps(sources, ensure_ascii=False)}
     if progress is not None:
         repaired = progress.run(
             f"{stage}_{scene_ids[0]}", prompt, validate_repair, timeout=NARRATION_REPAIR_TIMEOUT,
-            prompt_additions=(SPOKEN_STORY_GUIDANCE, PRESERVE_STORY_FLOW, PRESERVE_INTRO_BOUNDARY),
+            prompt_additions=(SPOKEN_STORY_GUIDANCE, PRESERVE_STORY_FLOW, PRESERVE_INTRO_BOUNDARY,
+                              CHAPTER_BRIDGE_GUIDANCE, PRESERVE_BEAT_GUIDANCE),
         )
     else:
         repaired = ask_gemini(
-            f"{prompt}\n{SPOKEN_STORY_GUIDANCE}\n{PRESERVE_STORY_FLOW}\n{PRESERVE_INTRO_BOUNDARY}",
+            f"{prompt}\n{SPOKEN_STORY_GUIDANCE}\n{PRESERVE_STORY_FLOW}\n{PRESERVE_INTRO_BOUNDARY}"
+            f"\n{CHAPTER_BRIDGE_GUIDANCE}\n{PRESERVE_BEAT_GUIDANCE}",
             validate_repair, timeout=NARRATION_REPAIR_TIMEOUT,
         )
     for scene, revision in zip(affected, repaired["scenes"]):
@@ -532,7 +629,8 @@ Preserve the final scene's callback to the opening if this group includes it. {e
 Return only JSON with a "scenes" array containing scene_id and narration in input order.
 Input scenes: {json.dumps(sources, ensure_ascii=False)}
 """.strip(), validate_revision, timeout=NARRATION_REPAIR_TIMEOUT,
-        prompt_additions=(SPOKEN_STORY_GUIDANCE, PRESERVE_STORY_FLOW, PRESERVE_INTRO_BOUNDARY))
+        prompt_additions=(SPOKEN_STORY_GUIDANCE, PRESERVE_STORY_FLOW, PRESERVE_INTRO_BOUNDARY,
+                          CHAPTER_BRIDGE_GUIDANCE, PRESERVE_BEAT_GUIDANCE))
     for scene, revised in zip(batch, revision["scenes"]):
         scene["narration"] = revised["narration"]
 
@@ -633,7 +731,7 @@ def merge_book_cast(characters, locked_cast):
     return [by_id[char_id] for char_id in CHARACTER_IDS if char_id in by_id]
 
 
-def generate_hinglish_script(book, brand, *, service=None, folder_id=None):
+def generate_hinglish_script(book, brand, *, service=None, folder_id=None, selection_notes=None):
     part_num = book.get("parts_done", 0) + 1
     part_total = book.get("parts_total", 1)
     locked_bible = normalize_visual_bible(book.get("visual_bible"))
@@ -652,11 +750,18 @@ def generate_hinglish_script(book, brand, *, service=None, folder_id=None):
             + json.dumps({"visual_bible": locked_bible, "characters": locked_cast}, ensure_ascii=False)
         )
     editorial_rule = (
-        "This public-domain story may be retold with original psychological commentary."
-        if book.get("public_domain") else
+        "The approved work may be retold within its permitted scope, with original commentary."
+        if selection.retelling_allowed(book) else
         "Use transformative analysis, counterarguments and original examples. Avoid quoting or retelling the book scene by scene."
     )
     disclaimer = "Include a brief spoken educational-only finance disclaimer in Scene 1." if book.get("requires_disclaimer") else ""
+    angle_guidance = ()
+    if selection_notes and not selection_notes.get("resume_existing"):
+        angle_guidance = (
+            "Develop this selected episode angle from hook to payoff. Use the hook only if grounded "
+            "in the book or clearly framed as an original example. Keep uncertainties explicit.\n"
+            + json.dumps({key: selection_notes[key] for key in ("angle", "hook", "uncertainty")}, ensure_ascii=False),
+        )
     common = f"""
 Write a thriller-documentary Hinglish episode for FolioCase, covering "{book['title']}" by {book['author']},
 category {book['category']}.
@@ -694,7 +799,7 @@ Plan one concrete opening action and its immediate stake, then build a chain of 
 Also return a story_spine object with three short strings: question (the one question from that hook),
 answer (the plain takeaway the ending will earn), and handoff (what changes in Scene 12 to lead into Scene 13).
 Make the first and last chapters clearly related. Keep headings concrete and easy to recognize on screen.
-""".strip()))
+""".strip(), *angle_guidance))
     outline_context = ""
     if outline:
         outline_context = (
@@ -767,7 +872,8 @@ Write both opening lines of youtube_description in natural Hinglish, with Hindi 
 and English names and terms in Roman letters. Keep the exact book title where it appears.
 """.strip(), SPOKEN_STORY_GUIDANCE, SCENE_DELIVERY_GUIDANCE, CHAPTER_DELIVERY_GUIDANCE, LINE_DELIVERY_GUIDANCE,
             sfx_prompt(), UPLOAD_LANGUAGE_GUIDANCE, DELIVERY_REFINEMENT, HOOK_REFINEMENT, *visual_guidance,
-            STORY_PROGRESSION, OPENING_AND_SPINE, POST_INTRO_CONTEXT))
+            STORY_PROGRESSION, OPENING_AND_SPINE, POST_INTRO_CONTEXT, CHAPTER_BRIDGE_GUIDANCE, *angle_guidance,
+            SCENE_BEAT_GUIDANCE))
     spine = story_spine(first, outline)
     if spine:
         first["story_spine"] = spine
@@ -808,7 +914,8 @@ First-half script for continuity: {json.dumps(context, ensure_ascii=False)}
 """, lambda result: scene_list(result, 13, 24, character_ids, require_devanagari=False),
         prompt_additions=(SPOKEN_STORY_GUIDANCE, SCENE_DELIVERY_GUIDANCE, CHAPTER_DELIVERY_GUIDANCE,
                           LINE_DELIVERY_GUIDANCE, sfx_prompt(), DELIVERY_REFINEMENT, VISUAL_GROUNDING, world_context,
-                          STORY_PROGRESSION, ENDING_AND_HANDOFF, story_context))
+                          STORY_PROGRESSION, ENDING_AND_HANDOFF, story_context, CHAPTER_BRIDGE_GUIDANCE,
+                          *angle_guidance, SCENE_BEAT_GUIDANCE))
     scenes = first["scenes"] + second["scenes"]
     min_words, max_words = SCRIPT_WORD_RANGE
     word_count = sum(narration_word_count(scene["narration"]) for scene in scenes)
@@ -826,6 +933,10 @@ First-half script for continuity: {json.dumps(context, ensure_ascii=False)}
                               progress=progress, stage="final_language")
     fit_episode_word_count(scenes, book["title"], editorial_rule, progress)
     scene_list(first, 1, 24, character_ids)
+    for scene in scenes:
+        if scene.get("visual_anchor") and not scene_anchor(scene):
+            print(f"[Warn] Scene {scene['scene_id']} has no unique visual anchor in the final narration.", flush=True)
+        clean_scene_direction(scene)
     first["short_visual_prompts"] = [visual["visual_prompt"] for visual in first["short_visuals"]]
     return first
 
@@ -1086,7 +1197,55 @@ def refresh_buffered_visuals(service, buffer_id, episode_id, brand):
     print(f"Refreshed AI artwork for {episode_id} using the existing script.")
 
 
-def main(refresh_episode=None):
+def apply_editorial_review(service, folder_id, package, book, mode):
+    # A held draft must not be released by a later scheduled run using report mode.
+    if package.get("editorial_review", {}).get("mode") == "enforce":
+        mode = "enforce"
+    elif mode == "enforce":
+        package["editorial_review"] = {"file": REVIEW_FILE, "mode": mode, "status": "pending"}
+        upsert_json(service, "episode.json", package, folder_id)
+    fingerprint = review_fingerprint(review_input(package, book))
+    try:
+        report = read_json(service, REVIEW_FILE, folder_id)
+    except FileNotFoundError:
+        report = None
+    if reuse_review(report, fingerprint, mode):
+        print("Reusing saved editorial review.", flush=True)
+    else:
+        def validate_draft(script):
+            cast = {character["id"] for character in script.get("characters", [])}
+            scenes = scene_list(script, 1, 24, cast)
+            total = sum(narration_word_count(scene["narration"]) for scene in scenes)
+            if not SCRIPT_WORD_RANGE[0] <= total <= SCRIPT_WORD_RANGE[1]:
+                raise ValueError(f"Revised script has {total} words, outside the accepted range")
+
+        script, report = build_review(package, book, ScriptProgress(service, folder_id), mode, validate_draft)
+        upsert_json(service, REVIEW_FILE, report, folder_id)
+        package["script"] = script
+        package["word_count"] = sum(narration_word_count(scene["narration"]) for scene in script["scenes"])
+
+    approval_needed = mode == "enforce" and review_needs_decision(report)
+    if approval_needed:
+        try:
+            decision = read_json(service, DECISION_FILE, folder_id)
+        except FileNotFoundError:
+            decision = None
+        approval_needed = not decision_matches(decision, report["final_sha256"])
+    package["editorial_review"] = {
+        "file": REVIEW_FILE, "mode": mode, "status": "held" if approval_needed else report["status"],
+        "script_sha256": report["final_sha256"],
+    }
+    upsert_json(service, "episode.json", package, folder_id)
+    revised = [item["scene_id"] for item in report["revisions"] if item["status"] == "applied"]
+    blockers = sum(issue["severity"] == "blocker" for issue in report["issues"])
+    print(f"Editorial review ({mode}): {report['status']}, {len(report['issues'])} findings, "
+          f"{blockers} blockers, revised scenes: {revised or 'none'}. See {REVIEW_FILE}.", flush=True)
+    if approval_needed:
+        print(f"Editorial hold: edit the draft or approve its exact version with {DECISION_FILE}.", flush=True)
+    return not approval_needed
+
+
+def main(refresh_episode=None, *, review_mode="report", selection_only=False):
     service = get_drive_service()
     root_id = get_or_create_folder(service, "FolioCase")
     state_id = get_or_create_folder(service, "state", root_id)
@@ -1100,7 +1259,9 @@ def main(refresh_episode=None):
     books_data = read_json(service, "books.json", state_id)
     history_data = read_json(service, "history.json", state_id)
     archived = archive_records(service, archive_id, books_data.get("queue", []))
-    book = pick_next_book(books_data, history_data, archived)
+    book, selection_notes = choose_next_episode(
+        service, state_id, buffer_id, books_data, history_data, archived, brand, preview=selection_only,
+    )
     if not book:
         print("No eligible pending book. Buffer skipped.")
         return
@@ -1108,6 +1269,9 @@ def main(refresh_episode=None):
     part_num = book.get("parts_done", 0) + 1
     episode_id = f"ep_{book['id']}_p{part_num}"
     print(f"Selected: {episode_id} — {book['title']} ({book['category']})")
+    if selection_only:
+        print(f"Episode angle: {selection_notes['angle']}", flush=True)
+        return
     ep_folder_id = get_or_create_folder(service, episode_id, buffer_id)
     try:
         package = read_json(service, "episode.json", ep_folder_id)
@@ -1115,15 +1279,20 @@ def main(refresh_episode=None):
         package = None
     resume_visuals = package is not None
     if package is None:
-        script = generate_hinglish_script(book, brand, service=service, folder_id=ep_folder_id)
+        upsert_json(service, selection.SELECTION_FILE, selection_notes, ep_folder_id)
+        script = generate_hinglish_script(book, brand, service=service, folder_id=ep_folder_id,
+                                         selection_notes=selection_notes)
         package = {
             "episode_id": episode_id, "book_id": book["id"], "book_title": book["title"],
             "author": book["author"], "category": book["category"], "part": part_num,
             "parts_total": book.get("parts_total", 1), "status": "awaiting_visuals", "script": script,
+            "selection": selection_notes,
             "word_count": sum(narration_word_count(scene["narration"]) for scene in script["scenes"]),
         }
         upsert_json(service, "episode.json", package, ep_folder_id)
     if package.get("status") == "awaiting_visuals":
+        if not apply_editorial_review(service, ep_folder_id, package, book, review_mode):
+            return
         upload_visuals(service, ep_folder_id, package["script"], brand, episode_id,
                        category=package.get("category", ""), resume=resume_visuals)
         package["status"] = "buffered"
@@ -1154,4 +1323,9 @@ def main(refresh_episode=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--refresh-visuals", metavar="EPISODE_ID", help="Regenerate visuals for a buffered episode")
-    main(parser.parse_args().refresh_visuals)
+    parser.add_argument("--selection-only", action="store_true", help="Rank books and save a report without drafting")
+    parser.add_argument("--review-mode", choices=REVIEW_MODES, default="report")
+    args = parser.parse_args()
+    if args.refresh_visuals and args.selection_only:
+        parser.error("--refresh-visuals and --selection-only cannot be combined")
+    main(args.refresh_visuals, review_mode=args.review_mode, selection_only=args.selection_only)

@@ -2,6 +2,8 @@
 
 import re
 
+from scene_direction import SHOT_FRAMING, cue_value
+
 
 CATEGORY_CINEMATOGRAPHY = {
     "entrepreneurship": "35 mm film look, shallow depth of field, warm amber highlights and deep navy shadows",
@@ -86,6 +88,9 @@ def category_cinematography(category):
 
 def scene_image_prompt(visual, bible, characters):
     parts = [visual["visual_prompt"].strip().rstrip(" .") + "."]
+    shot_type = cue_value(visual, "shot_type", SHOT_FRAMING)
+    if shot_type:
+        parts.append(SHOT_FRAMING[shot_type])
     basis = visual.get("visual_basis")
     if isinstance(basis, str) and basis in VISUAL_BASES:
         parts.append(VISUAL_BASES[basis])

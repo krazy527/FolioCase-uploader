@@ -2,6 +2,7 @@ import json
 import os
 import urllib.request
 from datetime import datetime, timedelta, timezone
+from episode_selection import category_audience, suitability_issue
 from drive_utils import (
     get_drive_service,
     get_or_create_folder,
@@ -22,7 +23,7 @@ def sync_youtube_statistics(youtube, history_data):
     uploaded = history_data.get("uploaded", [])
     video_ids = [item["youtube_video_id"] for item in uploaded if item.get("youtube_video_id")]
     if not video_ids:
-        return {}
+        return
 
     stats_by_id = {}
     for i in range(0, len(video_ids), 50):
@@ -38,16 +39,10 @@ def sync_youtube_statistics(youtube, history_data):
                 "privacy_status": status.get("privacyStatus", "unknown"),
             }
 
-    category_scores = {}
     for entry in uploaded:
         vid = entry.get("youtube_video_id")
         if vid in stats_by_id:
             entry["stats"] = stats_by_id[vid]
-            cat = entry.get("category", "General")
-            score = stats_by_id[vid]["views"] + (stats_by_id[vid]["likes"] * 10)
-            category_scores[cat] = category_scores.get(cat, 0) + score
-
-    return category_scores
 
 
 def generate_new_books(brand, existing_titles, top_categories, next_id_num):
@@ -61,7 +56,7 @@ def generate_new_books(brand, existing_titles, top_categories, next_id_num):
     seen_titles = {normalize(t) for t in existing_titles if t}
 
     fav_hint = (
-        f"Prioritize high-engagement categories like: {', '.join(top_categories[:3])}."
+        f"Consider these categories with comparable watch samples without crowding out fresh topics: {', '.join(top_categories[:3])}."
         if top_categories
         else "Mix diverse categories: Psychology, Biography, Science, Business, Public-Domain Fiction."
     )
@@ -74,9 +69,12 @@ Rules:
 1. Do NOT repeat any of these existing books: {json.dumps(existing_titles)}
 2. Every book in this batch MUST have a DIFFERENT category (no consecutive same-category episodes).
 3. {fav_hint}
-4. Only mark "public_domain": true for pre-1928 works; for modern non-fiction, set "public_domain": false.
+4. Propose original analysis or a clearly labeled illustration. Do not infer adaptation rights, invent sources, or mark a title public domain.
 5. Set "requires_disclaimer": true for Personal Finance, Investing, Health, or Legal topics; otherwise false.
 6. Keep "parts_total": 1 so each book fits cleanly into a 12-16 minute episode.
+7. Give each book one distinct opening decision, one clear audience question, and a concrete episode angle.
+   Pick interesting, understandable stories even if there is little audience data. Record the angle and an uncertainty
+   in editorial_notes. Do not assume high demand based on title recognition.
 
 Return ONLY valid JSON:
 {{
@@ -86,6 +84,7 @@ Return ONLY valid JSON:
       "author": "Author Name",
       "category": "Category Name",
       "public_domain": false,
+      "editorial_notes": "One new episode angle and what needs fact-checking.",
       "requires_disclaimer": false,
       "parts_total": 1
     }}
@@ -124,7 +123,8 @@ Return ONLY valid JSON:
             "title": clean_title,
             "author": item["author"].strip(),
             "category": item["category"].strip(),
-            "public_domain": bool(item.get("public_domain", False)),
+            "public_domain": False,
+            "editorial_notes": item["editorial_notes"].strip()[:800] if isinstance(item.get("editorial_notes"), str) else "",
             "requires_disclaimer": bool(item.get("requires_disclaimer", False)),
             "parts_total": int(item.get("parts_total", 1)),
             "parts_done": 0,
@@ -170,26 +170,31 @@ def main():
     history_data = read_json(drive, "history.json", state_id)
 
     # 1. Sync YouTube performance metrics
-    cat_scores = {}
     if history_data.get("uploaded"):
         try:
-            cat_scores = sync_youtube_statistics(get_youtube_service(), history_data)
+            sync_youtube_statistics(get_youtube_service(), history_data)
         except Exception as error:
             log_youtube_sync_failure("YouTube basic statistics", error)
         try:
             sync_optional_youtube_analytics(history_data)
         except Exception as error:
             log_youtube_sync_failure("YouTube analytics setup", error)
-    top_categories = sorted(cat_scores, key=cat_scores.get, reverse=True)
-    print(f"Top categories: {top_categories or 'Not enough data yet'}")
+    audience = category_audience(history_data)
+    top_categories = sorted(audience, key=lambda category: (-audience[category]["score"], category))
+    print(f"Categories with comparable watch data: {top_categories or 'Not enough data; using editorial angles'}")
     upsert_json(drive, "history.json", history_data, state_id)
 
     # 2. Replenish books.json if pending queue is low
     queue = books_data.setdefault("queue", [])
-    pending_count = sum(1 for b in queue if b.get("status") == "pending")
+    pending_count = sum(1 for book in queue if book.get("status") == "pending" and not suitability_issue(book))
     if pending_count < MIN_PENDING_BOOKS:
         existing_titles = [b["title"] for b in queue]
-        next_num = len(queue) + 1
+        existing_ids = [book["id"] for book in queue] + [
+            entry.get("book_id", "") for entry in history_data.get("uploaded", [])
+        ]
+        next_num = max((int(book_id[5:]) for book_id in existing_ids
+                        if isinstance(book_id, str) and book_id.startswith("book_") and book_id[5:].isdigit()),
+                       default=0) + 1
         added = generate_new_books(brand, existing_titles, top_categories, next_num)
         queue.extend(added)
         print(f"Replenished queue with {len(added)} new books:")
