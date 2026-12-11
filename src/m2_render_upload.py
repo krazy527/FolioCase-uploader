@@ -61,23 +61,44 @@ INDIC_MODEL = "ai4bharat/indic-parler-tts"
 GEMINI_TTS_MODEL = "gemini-3.8-flash-lite-tts"
 ELEVENLABS_MODEL = "eleven_flash_v2_5"
 ELEVENLABS_TITLE_CREDIT = " | 11.ai"
-# Use voice IDs available to the ElevenLabs account used by M2.
-ELEVENLABS_WARM_EXPLAINER_ID = "eyVoIoi3vo6sJoHOKgAc"   # Raju - Clear, Natural and Warm
-ELEVENLABS_PRO_EXPLAINER_ID = "eyVoIoi3vo6sJoHOKgAc"    # Raju - Warm and Professional
-ELEVENLABS_STORYTELLER_ID = "FmBhnvP58BK0vz65OOj7"      # Viraj - Energetic Narrator
-
-ELEVENLABS_VOICE_IDS_BY_BOOK_OR_CATEGORY = {
-    "entrepreneurship": ELEVENLABS_WARM_EXPLAINER_ID,
-    "productivity": ELEVENLABS_WARM_EXPLAINER_ID,
-    "critical thinking": ELEVENLABS_PRO_EXPLAINER_ID,
-    "personal finance": ELEVENLABS_PRO_EXPLAINER_ID,
-    "psychology": ELEVENLABS_WARM_EXPLAINER_ID,
-    "philosophical fiction": ELEVENLABS_STORYTELLER_ID,
-    "fiction": ELEVENLABS_STORYTELLER_ID,
+# Hindi voices chosen for FolioCase. The active ElevenLabs account needs access to the selected ID.
+ELEVENLABS_HINDI_VOICES = {
+    "raju": "eyVoIoi3vo6sJoHOKgAc",
+    "maahir": "XKY3OE9M0UolJqHLtqN5",
+    "amit": "g0k4YO6pc9QkUXdyUT52",
+    "mahadev": "m6ofebWe5rKGL9fZXmGE",
+    "viraj": "FmBhnvP58BK0vz65OOj7",
+    "aravinda": "SMQ9Cz6R2KznIR4Fr825",
+    "soham": "xXwuGLJu4s1tzhKJjHrm",
+}
+ELEVENLABS_VOICES_BY_CATEGORY = {
+    "general": "raju",
+    "entrepreneurship": "maahir",
+    "productivity": "raju",
+    "critical thinking": "amit",
+    "personal finance": "amit",
+    "psychology": "mahadev",
+    "philosophy": "mahadev",
+    "philosophical fiction": "mahadev",
+    "fiction": "viraj",
+    "romance": "aravinda",
+    "poetry": "soham",
+}
+ELEVENLABS_CATEGORY_KEYWORDS = {
+    "romance": {"romance", "romantic"},
+    "poetry": {"poetry", "poem", "poems"},
+    "philosophy": {"philosophy", "philosophical"},
+    "fiction": {"fiction", "novel", "thriller", "mystery", "suspense", "crime"},
+    "personal finance": {"finance", "investing", "investment", "wealth", "economics"},
+    "entrepreneurship": {"entrepreneurship", "business", "startup", "startups"},
+    "critical thinking": {"logic", "reasoning", "thinking"},
+    "psychology": {"psychology", "behavior", "behaviour", "mindset"},
+    "productivity": {"productivity", "habits", "habit"},
 }
 NARRATOR_AVATARS_BY_VOICE = {
-    "eyVoIoi3vo6sJoHOKgAc": "male",  # ElevenLabs Raju
-    "FmBhnvP58BK0vz65OOj7": "male",  # ElevenLabs Viraj
+    **dict.fromkeys(ELEVENLABS_HINDI_VOICES.values(), "male"),
+    "K24eC7JpUgk8zMtQYrpV": "male",  # Alternate Viraj, available by override.
+    "kvQSb3naDTi3sgHwwBC1": "female",  # Monika, available by override.
     "hi-IN-MadhurNeural": "male",
     "hi-IN-SwaraNeural": "female",
     "Charon": "male",
@@ -1335,6 +1356,14 @@ def hf_audio_tracks(script, voice_cfg, *, include_outro=True):
     return tracks
 
 
+def elevenlabs_category_profile(category):
+    category = " ".join((category or "").casefold().split())
+    if category in ELEVENLABS_VOICES_BY_CATEGORY:
+        return category
+    words = set(re.findall(r"[a-z]+", category))
+    return next((profile for profile, keywords in ELEVENLABS_CATEGORY_KEYWORDS.items() if keywords & words), "")
+
+
 def select_elevenlabs_voice(episode):
     receipt = episode.get("youtube_upload", {})
     if receipt.get("voice_provider") == "elevenlabs" and receipt.get("elevenlabs_voice_id"):
@@ -1343,13 +1372,17 @@ def select_elevenlabs_voice(episode):
         configured = json.loads(os.environ.get("ELEVENLABS_VOICE_IDS", "").strip() or "{}")
         if not isinstance(configured, dict):
             raise ValueError("ELEVENLABS_VOICE_IDS must be a JSON object.")
-        voices = ELEVENLABS_VOICE_IDS_BY_BOOK_OR_CATEGORY.copy()
-        voices.update({key.strip().casefold(): value for key, value in configured.items()})
+        voices = {" ".join(key.casefold().split()): value for key, value in configured.items()}
+        book_id = (episode.get("book_id") or "").strip().casefold()
+        category = " ".join((episode.get("category") or "").casefold().split())
+        profile = elevenlabs_category_profile(category)
         voice_id = (
-            voices.get(episode.get("book_id", "").casefold())
-            or voices.get(episode.get("category", "").strip().casefold())
-            or os.environ.get("ELEVENLABS_VOICE_ID", "")
-            or ELEVENLABS_EXPLAINER_VOICE_ID
+            voices.get(book_id)
+            or voices.get(category)
+            or voices.get(profile)
+            or ELEVENLABS_HINDI_VOICES.get(ELEVENLABS_VOICES_BY_CATEGORY.get(profile))
+            or os.environ.get("ELEVENLABS_VOICE_ID", "").strip()
+            or ELEVENLABS_HINDI_VOICES["raju"]
         )
     if not isinstance(voice_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", voice_id.strip()):
         raise ValueError("Add a saved ElevenLabs voice ID to the M2 voice mapping or set ELEVENLABS_VOICE_ID.")
@@ -1358,7 +1391,7 @@ def select_elevenlabs_voice(episode):
 
 def elevenlabs_audio_tracks(episode, voice_id, *, commercial=False, include_outro=True):
     script = episode["script"]
-    category = episode.get("category", "").strip().casefold()
+    category = elevenlabs_category_profile(episode.get("category"))
     stability, speed = ELEVENLABS_CATEGORY_DELIVERY.get(category, (0.52, 0.98))
     narrations = narration_tracks(script["scenes"], include_outro=include_outro)
     tracks = {}
@@ -1416,14 +1449,6 @@ async def build_elevenlabs_voice():
     if not api_key:
         print("No enabled ElevenLabs key configured. Trying HF.", flush=True)
         return None
-    if not any((
-        ELEVENLABS_EXPLAINER_VOICE_ID,
-        *ELEVENLABS_VOICE_IDS_BY_BOOK_OR_CATEGORY.values(),
-        os.environ.get("ELEVENLABS_VOICE_IDS", "").strip(),
-        os.environ.get("ELEVENLABS_VOICE_ID", "").strip(),
-    )):
-        print("ElevenLabs needs a saved voice ID in the M2 voice mapping. Trying HF.", flush=True)
-        return None
     drive = get_drive_service()
     inputs = m2_input(drive, find_folder)
     if not inputs:
@@ -1440,6 +1465,7 @@ async def build_elevenlabs_voice():
     except ValueError as error:
         print(f"ElevenLabs voice selection failed: {error}", flush=True)
         return None
+    print(f"ElevenLabs narrator for {episode.get('category') or 'General'}: {voice_id}.", flush=True)
     commercial = bool(paid_key) and elevenlabs_subscription(api_key)["tier"].strip().casefold() != "free"
     if not commercial and not noncommercial:
         print("The funded ElevenLabs account is on the Free plan and requires noncommercial uploads. Trying HF.",
