@@ -44,6 +44,8 @@ For scheduled M1 runs, set the optional repository variable `FOLIOCASE_EDITORIAL
 
 M1 uses the same source excerpts for the outline, both writing passes, and review. It matches [bundled sources](src/editorial_sources.json) by title and author, and also accepts optional `editorial_sources` from the book's queue entry. Each source has an `id`, a `reference` such as a page or URL, an `excerpt`, and an optional `scope` note. A book without excerpts starts from one idea or interpretation with a clearly labeled original example. If one unsupported claim crosses multiple scenes, the reviewer can group those scenes for a single bounded repair.
 
+For a new selected book without excerpts, M1 automatically checks Open Library for a title-and-author match. It caches the catalog context or an empty match in the existing queue entry. The synopsis helps orient the writer to the book's theme. Documented events and material factual claims still need evidence excerpts. If the lookup is unavailable or the match is ambiguous, the original-example approach can proceed. [Open Library Search API](https://openlibrary.org/dev/docs/api/search)
+
 The bundled *Bad Blood* excerpts cover the device comparison, Walgreens timeline, commercial analyzers, thyroid retest, and voided Edison results. The bundle also contains source-backed narration and art direction edits for the supplied held draft. M1 matches those edits to the exact episode and script fingerprint, saves the revised script, and runs editorial review before generating its visuals. A held draft also becomes eligible for review when its applicable source excerpts change.
 
 ## Choosing the next episode

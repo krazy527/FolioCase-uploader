@@ -6,6 +6,7 @@ from copy import deepcopy
 from functools import lru_cache
 from pathlib import Path
 
+from book_catalog import catalog_hint
 from brand_copy import strip_outro_tagline
 from scene_direction import anchor_offset
 
@@ -100,6 +101,9 @@ def review_input(package, book):
     }
     if book.get("pilot_format"):
         payload["book"]["pilot_format"] = book["pilot_format"]
+    context = catalog_hint(book)
+    if context:
+        payload["book"]["catalog_context"] = context
     reference = short_text(book.get("rights_reference"), 300)
     if reference and book.get("rights_status") in {"verified_public_domain", "licensed"}:
         payload["book"]["rights"] = {"status": book["rights_status"], "reference": reference}
@@ -188,8 +192,13 @@ def editor_prompt(payload, boundaries):
         "original_mystery": "Review this as original fiction. Check that it is clearly labeled as fiction "
                             "and the resolution follows from the clues. Fictional plot events need no sourcing.\n",
     }.get(payload["book"].get("pilot_format"), "")
+    catalog_guidance = (
+        "Treat catalog_context as a title and broad-theme reference. It is not evidence for quotes, "
+        "real events, conclusions about people or clinical or financial claims.\n"
+        if payload["book"].get("catalog_context") else ""
+    )
     return f"""Independently review this complete 24-scene FolioCase draft before it is recorded.
-{pilot_guidance}Check whether the cold open gives a concrete stake, the post-intro lines orient the listener,
+{pilot_guidance}{catalog_guidance}Check whether the cold open gives a concrete stake, the post-intro lines orient the listener,
 each scene adds a decision/example/consequence, chapters connect causally, and the ending answers
 the opening question. Flag repetition, confusing names or jargon, and Hindi that sounds written.
 Flag any repeated illustration that spends another scene reaching the same conclusion. For a reported
