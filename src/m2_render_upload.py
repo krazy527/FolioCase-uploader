@@ -61,34 +61,38 @@ INDIC_MODEL = "ai4bharat/indic-parler-tts"
 GEMINI_TTS_MODEL = "gemini-3.8-flash-lite-tts"
 ELEVENLABS_MODEL = "eleven_flash_v2_5"
 ELEVENLABS_TITLE_CREDIT = " | 11.ai"
-# Hindi voices chosen for FolioCase. The active ElevenLabs account needs access to the selected ID.
-ELEVENLABS_HINDI_VOICES = {
+# The two default Hindi narrators. Other known voices are available through explicit overrides.
+ELEVENLABS_DEFAULT_VOICES = {
     "raju": "eyVoIoi3vo6sJoHOKgAc",
-    "maahir": "XKY3OE9M0UolJqHLtqN5",
-    "amit": "g0k4YO6pc9QkUXdyUT52",
-    "mahadev": "m6ofebWe5rKGL9fZXmGE",
     "viraj": "FmBhnvP58BK0vz65OOj7",
-    "aravinda": "SMQ9Cz6R2KznIR4Fr825",
-    "soham": "xXwuGLJu4s1tzhKJjHrm",
+}
+ELEVENLABS_OVERRIDE_AVATARS = {
+    "XKY3OE9M0UolJqHLtqN5": "male",  # Maahir
+    "g0k4YO6pc9QkUXdyUT52": "male",  # Amit Gupta
+    "m6ofebWe5rKGL9fZXmGE": "male",  # Mahadev
+    "SMQ9Cz6R2KznIR4Fr825": "male",  # Aravinda
+    "xXwuGLJu4s1tzhKJjHrm": "male",  # Soham
+    "K24eC7JpUgk8zMtQYrpV": "male",  # Alternate Viraj
+    "kvQSb3naDTi3sgHwwBC1": "female",  # Monika
 }
 ELEVENLABS_VOICES_BY_CATEGORY = {
     "general": "raju",
-    "entrepreneurship": "maahir",
+    "entrepreneurship": "raju",
     "productivity": "raju",
-    "critical thinking": "amit",
-    "personal finance": "amit",
-    "psychology": "mahadev",
-    "philosophy": "mahadev",
-    "philosophical fiction": "mahadev",
+    "critical thinking": "raju",
+    "personal finance": "raju",
+    "psychology": "raju",
+    "philosophy": "raju",
+    "philosophical fiction": "viraj",
     "fiction": "viraj",
-    "romance": "aravinda",
-    "poetry": "soham",
+    "romance": "viraj",
+    "poetry": "viraj",
 }
 ELEVENLABS_CATEGORY_KEYWORDS = {
     "romance": {"romance", "romantic"},
     "poetry": {"poetry", "poem", "poems"},
-    "philosophy": {"philosophy", "philosophical"},
     "fiction": {"fiction", "novel", "thriller", "mystery", "suspense", "crime"},
+    "philosophy": {"philosophy", "philosophical"},
     "personal finance": {"finance", "investing", "investment", "wealth", "economics"},
     "entrepreneurship": {"entrepreneurship", "business", "startup", "startups"},
     "critical thinking": {"logic", "reasoning", "thinking"},
@@ -96,9 +100,8 @@ ELEVENLABS_CATEGORY_KEYWORDS = {
     "productivity": {"productivity", "habits", "habit"},
 }
 NARRATOR_AVATARS_BY_VOICE = {
-    **dict.fromkeys(ELEVENLABS_HINDI_VOICES.values(), "male"),
-    "K24eC7JpUgk8zMtQYrpV": "male",  # Alternate Viraj, available by override.
-    "kvQSb3naDTi3sgHwwBC1": "female",  # Monika, available by override.
+    **dict.fromkeys(ELEVENLABS_DEFAULT_VOICES.values(), "male"),
+    **ELEVENLABS_OVERRIDE_AVATARS,
     "hi-IN-MadhurNeural": "male",
     "hi-IN-SwaraNeural": "female",
     "Charon": "male",
@@ -1380,9 +1383,9 @@ def select_elevenlabs_voice(episode):
             voices.get(book_id)
             or voices.get(category)
             or voices.get(profile)
-            or ELEVENLABS_HINDI_VOICES.get(ELEVENLABS_VOICES_BY_CATEGORY.get(profile))
+            or ELEVENLABS_DEFAULT_VOICES.get(ELEVENLABS_VOICES_BY_CATEGORY.get(profile))
             or os.environ.get("ELEVENLABS_VOICE_ID", "").strip()
-            or ELEVENLABS_HINDI_VOICES["raju"]
+            or ELEVENLABS_DEFAULT_VOICES["raju"]
         )
     if not isinstance(voice_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", voice_id.strip()):
         raise ValueError("Add a saved ElevenLabs voice ID to the M2 voice mapping or set ELEVENLABS_VOICE_ID.")
