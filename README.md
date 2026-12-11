@@ -30,9 +30,11 @@ The report's `chapter_transitions` section checks each chapter change as spoken 
 | --- | --- |
 | `report` (default) | Saves the editor's findings and continues with the draft. Start here to check the editor on real episodes. |
 | `revise` | Also attempts one patch covering up to four flagged scenes. Edits that require coordinated visual or audio changes are listed for review. |
-| `enforce` | Runs the same patch step and holds the draft before visuals if there is a blocker or the editor is unavailable. |
+| `enforce` | Runs the same patch step, then attempts one focused repair of up to four scenes with blockers and independently checks the revised draft before visuals. |
 
-For scheduled M1 runs, set the optional repository variable `FOLIOCASE_EDITORIAL_REVIEW` to one of those modes. Already buffered episodes keep their existing script and assets. To release a held draft, edit the underlying issue and rerun M1, or add `editorial_decision.json` in the episode folder after a human checks it. Use the current `final_sha256` from the report as `script_sha256`.
+On rerun, `enforce` also tries the repair on an existing held draft with a saved review. It can remove unsupported details or correct a claim from supplied excerpts. It saves verified edits to `episode.json` and continues to visuals when all blockers clear. M1 keeps the hold for unresolved findings, episode-wide or rights blockers, and drafts it could not recheck. The `blocker_repair` section records the attempted scenes and the follow-up checks. Identical completed attempts are reused.
+
+For scheduled M1 runs, set the optional repository variable `FOLIOCASE_EDITORIAL_REVIEW` to one of those modes. Already buffered episodes keep their existing script and assets. For an unresolved hold, update the affected draft or supply the missing evidence. A human can also record a decision with `editorial_decision.json` in the episode folder after checking the draft. Use the current `final_sha256` from the report as `script_sha256`.
 
 ```json
 {"approved": true, "script_sha256": "<final_sha256 from editorial_review.json>"}
@@ -106,3 +108,45 @@ Pilot files live under `FolioCase/pilots/`, outside the scheduled upload queue. 
 The comparison uses the first seven complete Pacific-time calendar days after each video went public, with two extra processing days before reporting. It records retention around 5% of runtime, average percentage viewed, average view duration, total watch minutes, impressions and impression-weighted CTR. Watch deltas require 100 views on each video. CTR deltas require seven days of reach reports and 100 impressions with CTR on each video. Missing or small samples still support a human editorial observation. Two similarly aged videos can guide another experiment, while differences in the topic, thumbnail and audience can affect the result.
 
 **Done when:** Both pilots have a short comparison report and a decision to repeat, revise, or retire the format. Keep folklore, “what if?” stories, documentaries, and viewer-choice episodes deferred until these two pilots teach us something useful.
+
+### 6. Preserve Drive state when M0 is rerun
+
+**Priority: highest.** [M0](src/m0_init.py) currently writes the default `brand.json`, `books.json`, and `history.json` on every run. Initialize each missing file independently and keep existing brand settings, queue progress, and upload receipts. Put M0 in the same workflow concurrency group as M1, M2, and M3.
+
+**Done when:** A second setup run leaves all three existing files unchanged, and a partial setup creates only the missing files.
+
+### 7. Tie captions and shot changes to narration
+
+- **Captions.** The long video usually emits one SRT cue per scene. Use short spoken phrases with measured pauses where available, accounting for pace changes, the intro cut, and the outro. Use an explicit Devanagari-capable font for the burned-in Short captions.
+- **Motion.** The fixed-step zoom can reach its cap early on long shots that lack framing cues. Scale moving shots to their actual duration, preserve intentional still shots and chapter fades, and test a cut-in when the narration reaches a new visual detail.
+- **Shorts.** Test a dedicated miniature story with its own hook and payoff. Cut on meaningful beats and reuse existing vertical artwork, crops, and details before generating extra images. Keep the spoken CTA pointing to the channel so it works for automatic uploads. [YouTube's Studio instructions for adding a related video](https://support.google.com/youtube/answer/14075157)
+
+**Done when:** A long preview has readable, synchronized captions and intended motion through an extended shot. A Short preview has clear Hindi captions, and its cuts and CTA make sense when watched on a phone.
+
+### 8. Record the actual narrator and measure the final mix
+
+[M2](src/m2_render_upload.py) prints the chosen voice provider. The automatic upload receipt currently persists it for ElevenLabs, while the production-review path records all providers. Record the actual provider and whether it was a fallback in both paths, including in archive history. Make fallback review optional so an episode can wait for approval after switching to gTTS when the channel wants that control.
+
+Measure integrated loudness and true peak on the final long and Short mixes before choosing a normalization target. Compare the natural pauses and pace on a real Hindi sample from the chosen narrator, and keep the existing ducking and final limiter in the comparison.
+
+**Done when:** A simulated provider failure records the fallback in the receipt and follows the chosen review setting. A rendered sample has a measured final loudness and true peak, with narration clearly audible over BGM and effects.
+
+### 9. Make consequential script claims traceable
+
+Extend the [existing editorial review](src/editorial_review.py) by saving a source reference against the scenes that make consequential claims about real people, events, health, or finance. Include the page, timestamp, or excerpt that supports the claim, and flag gaps or attributed motives for review. Test a story-led outline and a concept-led outline separately so a practical explanation can use a concrete example and payoff suited to the book.
+
+**Done when:** A reviewer can trace the material claims in one real-case episode to supplied evidence, locate any unresolved claims by scene, and check that invented examples are labeled in the narration.
+
+### 10. Reduce repeat dependency installs and harden provider calls
+
+- **Dependencies.** Split shared Drive, image, and API dependencies from the local Indic Parler stack. Install PyTorch and Parler in jobs that can synthesize locally, and pin the tested Parler revision. Verify the HF path and the lightweight path in CI.
+- **Gemini.** Keep M1's existing invalid-output retry and add bounded handling for HTTP 429 when a retry fits the quota window and job deadline. In M3, send the key in the request header, apply the same retry policy, and keep the existing queue if replenishment fails. Check configured model availability when changing model IDs.
+- **Drive.** Escape apostrophes and backslashes in file and folder query literals. Extend bounded transient retries where safe, checking whether a write landed before retrying a create. Keep the existing file-list pagination. [Drive query syntax](https://developers.google.com/workspace/drive/api/guides/search-files)
+
+**Done when:** Non-TTS jobs install without the local model stack, existing saved passes still resume, short provider throttles can recover, and tests cover an apostrophe in a Drive filename and a failed create followed by a retry.
+
+### 11. Normalize categories and make publishing cadence explicit
+
+Map new queue suggestions and legacy category aliases to a small shared set for playlist names, music routing, and analytics. Encourage variety across consecutive episodes while allowing useful follow-ups in the same category. Make the publish slot configurable. The current day-of-month `*/2` trigger can run on consecutive dates at month boundaries, so enforce the intended spacing using the last successful schedule before adding a new one. [GitHub Actions schedule syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#onschedule)
+
+**Done when:** Equivalent category names use one playlist and analytics group, and scheduled uploads keep the configured spacing across a month boundary.

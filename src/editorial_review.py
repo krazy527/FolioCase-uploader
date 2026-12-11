@@ -272,6 +272,24 @@ def apply_revision(script, revisions, validate_draft):
     return candidate, changes
 
 
+def store_findings(report, result, payload, boundaries):
+    report["summary"] = short_text(result["summary"], 500)
+    report["issues"] = normalize_issues(result, payload["book"]["sources"])
+    report["chapter_transitions"] = [
+        {**boundary, "status": item["status"], "context": short_text(item["context"], 220),
+         "suggested_bridge": short_text(item.get("suggested_bridge"), 220)}
+        for boundary, item in zip(boundaries, result["chapter_transitions"], strict=True)
+    ]
+    for transition in report["chapter_transitions"]:
+        if transition["status"] == "needs_bridge":
+            report["issues"].append({
+                "id": len(report["issues"]) + 1, "kind": "continuity", "severity": "major",
+                "scene_id": transition["scene_id"], "previous_scene_id": transition["previous_scene_id"],
+                "issue": transition["context"], "suggested_fix": transition["suggested_bridge"],
+                "evidence": {"status": "not_applicable"},
+            })
+
+
 def build_review(package, book, progress, mode, validate_draft):
     payload = review_input(package, book)
     fingerprint = review_fingerprint(payload)
@@ -291,21 +309,7 @@ def build_review(package, book, progress, mode, validate_draft):
         report.update(status="unavailable", summary="The configured providers did not return a valid editorial review.")
         return script, report
 
-    report["summary"] = short_text(result["summary"], 500)
-    report["issues"] = normalize_issues(result, payload["book"]["sources"])
-    report["chapter_transitions"] = [
-        {**boundary, "status": item["status"], "context": short_text(item["context"], 220),
-         "suggested_bridge": short_text(item.get("suggested_bridge"), 220)}
-        for boundary, item in zip(boundaries, result["chapter_transitions"], strict=True)
-    ]
-    for transition in report["chapter_transitions"]:
-        if transition["status"] == "needs_bridge":
-            report["issues"].append({
-                "id": len(report["issues"]) + 1, "kind": "continuity", "severity": "major",
-                "scene_id": transition["scene_id"], "previous_scene_id": transition["previous_scene_id"],
-                "issue": transition["context"], "suggested_fix": transition["suggested_bridge"],
-                "evidence": {"status": "not_applicable"},
-            })
+    store_findings(report, result, payload, boundaries)
     target_ids = select_revision_scenes(report["issues"])
     if mode != "report" and target_ids:
         try:
@@ -318,6 +322,103 @@ def build_review(package, book, progress, mode, validate_draft):
             script, report["revisions"] = apply_revision(script, revisions, validate_draft)
             report["final_sha256"] = review_fingerprint(review_input({**package, "script": script}, book))
     return script, report
+
+
+def repair_blockers(package, book, report, progress, validate_draft):
+    """Try one targeted repair and require an explicit recheck of each edited blocker."""
+    script = package["script"]
+    if report["status"] != "reviewed" or report.get("blocker_repair", {}).get("status") in {"reviewed", "unchanged"}:
+        return script, report
+    blockers = [issue for issue in report["issues"] if issue["severity"] == "blocker"]
+    rights_scenes = {issue["scene_id"] for issue in blockers if issue["kind"] == "rights"}
+    target_ids = list(dict.fromkeys(
+        issue["scene_id"] for issue in blockers
+        if issue["scene_id"] is not None and issue["scene_id"] not in rights_scenes
+    ))[:MAX_REVISED_SCENES]
+    if not target_ids:
+        return script, report
+
+    payload = review_input(package, book)
+    attempt = {"input_sha256": report["final_sha256"], "target_scenes": target_ids}
+    report = {**report, "blocker_repair": attempt}
+    print(f"Trying automatic blocker repair for scenes {target_ids}.", flush=True)
+    try:
+        revisions = progress.run(
+            "editorial_blocker_revision", revision_prompt(payload, blockers, target_ids),
+            lambda answer: validate_revision(answer, target_ids), timeout=100, max_output_tokens=4000,
+            prompt_additions=(
+                "For this blocker repair, replace the earlier instruction to preserve disputed claims. "
+                "Remove unsupported specifics, implied motives, or unsafe advice while keeping the scene's "
+                "story function and any required disclaimer. Use supplied source excerpts for factual "
+                "corrections. Never invent an event, source, quote, citation, or permission. Adding "
+                "'allegedly' does not justify an unsupported claim. If the disputed content cannot be "
+                "removed or safely corrected within the scene, return the original and explain why.",
+            ),
+        )
+    except RuntimeError:
+        attempt["status"] = "revision_unavailable"
+        return script, report
+    candidate, changes = apply_revision(script, revisions, validate_draft)
+    attempt["revisions"] = changes
+    changed_ids = {entry["scene_id"] for entry in changes if entry["status"] == "applied"}
+    if not changed_ids:
+        attempt["status"] = "unchanged"
+        return script, report
+
+    candidate_payload = review_input({**package, "script": candidate}, book)
+    boundaries = chapter_boundaries(candidate_payload["script"]["scenes"])
+    checked = [issue for issue in blockers if issue["scene_id"] in changed_ids]
+    expected_ids = [issue["id"] for issue in checked]
+
+    def validate_recheck(result):
+        validate_review(result, {scene["scene_id"] for scene in candidate["scenes"]}, boundaries)
+        checks = result["blocker_checks"]
+        if [check["id"] for check in checks] != expected_ids:
+            raise ValueError("Return one check for each listed blocker in order")
+        if any(type(check["id"]) is not int or type(check["resolved"]) is not bool
+               or not short_text(check["reason"], 300) for check in checks):
+            raise ValueError("Each blocker check needs a boolean resolution and a reason")
+
+    try:
+        result = progress.run(
+            "editorial_blocker_verification", editor_prompt(candidate_payload, boundaries), validate_recheck,
+            timeout=100, max_output_tokens=4500,
+            prompt_additions=(
+                "Independently review the current script and also return blocker_checks with one object "
+                "per listed blocker in order, containing id, resolved (boolean), and a brief reason. "
+                "A blocker clears only when the new narration actually removes the problem or corrects it "
+                "with supplied evidence, and the visuals and story still fit. A qualified or attributed "
+                "version of the same unsupported allegation remains a blocker. Check every listed issue, "
+                "even if you do not repeat it in issues. Also report newly introduced problems.\n"
+                + json.dumps(checked, ensure_ascii=False, sort_keys=True),
+            ),
+        )
+    except RuntimeError:
+        attempt["status"] = "verification_unavailable"
+        return script, report
+
+    attempt["checks"] = [
+        {"id": issue["id"], "scene_id": issue["scene_id"], "issue": issue["issue"],
+         "resolved": check["resolved"], "reason": short_text(check["reason"], 300)}
+        for issue, check in zip(checked, result["blocker_checks"], strict=True)
+    ]
+    resolved = {check["id"] for check in attempt["checks"] if check["resolved"]}
+    if not resolved:
+        attempt["status"] = "unchanged"
+        return script, report
+    attempt["status"] = "reviewed"
+    report.pop("revision_status", None)
+    store_findings(report, result, candidate_payload, boundaries)
+    # The recheck can clear only blockers from scenes actually changed in this repair.
+    existing = {(issue["scene_id"], issue["kind"], issue["issue"]) for issue in report["issues"]
+                if issue["severity"] == "blocker"}
+    for issue in blockers:
+        key = (issue["scene_id"], issue["kind"], issue["issue"])
+        if issue["id"] not in resolved and key not in existing:
+            report["issues"].append({**issue, "id": len(report["issues"]) + 1})
+            existing.add(key)
+    report["final_sha256"] = review_fingerprint(candidate_payload)
+    return candidate, report
 
 
 def reuse_review(report, fingerprint, mode):

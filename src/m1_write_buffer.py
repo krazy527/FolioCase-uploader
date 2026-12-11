@@ -28,6 +28,7 @@ from editorial_review import (
     REVIEW_MODES,
     build_review,
     decision_matches,
+    repair_blockers,
     reuse_review,
     review_fingerprint,
     review_input,
@@ -1384,17 +1385,20 @@ def apply_editorial_review(service, folder_id, package, book, mode):
         report = read_json(service, REVIEW_FILE, folder_id)
     except FileNotFoundError:
         report = None
+
+    def validate_draft(script):
+        cast = {character["id"] for character in script.get("characters", [])}
+        scenes = scene_list(script, 1, 24, cast)
+        total = sum(narration_word_count(scene["narration"]) for scene in scenes)
+        if not SCRIPT_WORD_RANGE[0] <= total <= SCRIPT_WORD_RANGE[1]:
+            raise ValueError(f"Revised script has {total} words, outside the accepted range")
+
+    progress = None
     if reuse_review(report, fingerprint, mode):
         print("Reusing saved editorial review.", flush=True)
     else:
-        def validate_draft(script):
-            cast = {character["id"] for character in script.get("characters", [])}
-            scenes = scene_list(script, 1, 24, cast)
-            total = sum(narration_word_count(scene["narration"]) for scene in scenes)
-            if not SCRIPT_WORD_RANGE[0] <= total <= SCRIPT_WORD_RANGE[1]:
-                raise ValueError(f"Revised script has {total} words, outside the accepted range")
-
-        script, report = build_review(package, book, ScriptProgress(service, folder_id), mode, validate_draft)
+        progress = ScriptProgress(service, folder_id)
+        script, report = build_review(package, book, progress, mode, validate_draft)
         upsert_json(service, REVIEW_FILE, report, folder_id)
         package["script"] = script
         package["word_count"] = sum(narration_word_count(scene["narration"]) for scene in script["scenes"])
@@ -1406,6 +1410,16 @@ def apply_editorial_review(service, folder_id, package, book, mode):
         except FileNotFoundError:
             decision = None
         approval_needed = not decision_matches(decision, report["final_sha256"])
+        if approval_needed and report["status"] == "reviewed":
+            script, updated = repair_blockers(
+                package, book, report, progress or ScriptProgress(service, folder_id), validate_draft,
+            )
+            if updated is not report:
+                report = updated
+                upsert_json(service, REVIEW_FILE, report, folder_id)
+                package["script"] = script
+                package["word_count"] = sum(narration_word_count(scene["narration"]) for scene in script["scenes"])
+            approval_needed = review_needs_decision(report)
     package["editorial_review"] = {
         "file": REVIEW_FILE, "mode": mode, "status": "held" if approval_needed else report["status"],
         "script_sha256": report["final_sha256"],
@@ -1415,6 +1429,11 @@ def apply_editorial_review(service, folder_id, package, book, mode):
     blockers = [issue for issue in report["issues"] if issue["severity"] == "blocker"]
     print(f"Editorial review ({mode}): {report['status']}, {len(report['issues'])} findings, "
           f"{len(blockers)} blockers, revised scenes: {revised or 'none'}. See {REVIEW_FILE}.", flush=True)
+    repair = report.get("blocker_repair")
+    if repair:
+        cleared = sorted({check["scene_id"] for check in repair.get("checks", []) if check["resolved"]})
+        print(f"Automatic blocker repair: {repair['status']}; blockers cleared in scenes: {cleared or 'none'}.",
+              flush=True)
     if approval_needed:
         for issue in blockers:
             location = f"Scene {issue['scene_id']}" if issue["scene_id"] is not None else "Whole episode"
