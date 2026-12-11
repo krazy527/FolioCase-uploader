@@ -1412,10 +1412,16 @@ def apply_editorial_review(service, folder_id, package, book, mode):
     }
     upsert_json(service, "episode.json", package, folder_id)
     revised = [item["scene_id"] for item in report["revisions"] if item["status"] == "applied"]
-    blockers = sum(issue["severity"] == "blocker" for issue in report["issues"])
+    blockers = [issue for issue in report["issues"] if issue["severity"] == "blocker"]
     print(f"Editorial review ({mode}): {report['status']}, {len(report['issues'])} findings, "
-          f"{blockers} blockers, revised scenes: {revised or 'none'}. See {REVIEW_FILE}.", flush=True)
+          f"{len(blockers)} blockers, revised scenes: {revised or 'none'}. See {REVIEW_FILE}.", flush=True)
     if approval_needed:
+        for issue in blockers:
+            location = f"Scene {issue['scene_id']}" if issue["scene_id"] is not None else "Whole episode"
+            print(f"[Editorial blocker] {location} ({issue['kind']}) — {issue['issue']}", flush=True)
+            print(f"[Suggested edit] {issue['suggested_fix']}", flush=True)
+        if report["status"] == "unavailable":
+            print(f"[Editorial review unavailable] {report['summary']}", flush=True)
         print(f"Editorial hold: edit the draft or approve its exact version with {DECISION_FILE}.", flush=True)
     return not approval_needed
 
