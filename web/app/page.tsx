@@ -69,7 +69,7 @@ export default function Dashboard() {
 
     <section className="two-column section-block">
       <div className="panel">
-        <div className="section-heading"><div><div className="eyebrow">CONNECTED SERVICES</div><h2>API & quota health</h2></div></div>
+        <div className="section-heading"><div><div className="eyebrow">CONNECTED SERVICES</div><h2>API & quota health</h2></div><Link className="text-link" href="/usage">All providers ↗</Link></div>
         <HealthRow name="Google Drive" state={data?.drive.state} detail={data?.drive.state === "ok" ? "Connected · state & asset folders readable" : data?.drive.detail || "Checking connection"} />
         <HealthRow name="ElevenLabs" state={data?.elevenLabs.state} detail={quotaDetail(data?.elevenLabs.data, data?.elevenLabs.state)} />
         <HealthRow name="Pollinations" state={data?.pollinations.state} detail={quotaDetail(data?.pollinations.data, data?.pollinations.state)} />

@@ -316,3 +316,134 @@ test('missing YouTube token gives a configuration error without borrowing Drive 
     await assert.rejects(ownChannel(), (error) => error.status === 503 && error.message.includes('GOOGLE_YT_REFRESH_TOKEN'));
   } finally { if (saved !== undefined) process.env.GOOGLE_YT_REFRESH_TOKEN = saved; }
 });
+
+const reportingKeys = ['ELEVENLABS_PAID_API_KEY', 'POLLINATIONS_API_KEY', 'OPENAI_ADMIN_KEY', 'OPENAI_PROJECT_ID', 'OPENAI_MONTHLY_BUDGET_USD', 'CLOUDFLARE_ANALYTICS_TOKEN', 'CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_DAILY_NEURON_ALLOWANCE', 'HF_BILLING_TOKEN', 'HF_TOKEN', 'HF_BILLING_ORGANIZATION', 'GOOGLE_MONITORING_PROJECT_ID', 'GOOGLE_MONITORING_SERVICE_ACCOUNT_JSON'];
+async function withReporting(env, fetcher, run) {
+  const saved = new Map(reportingKeys.map((key) => [key, process.env[key]]));
+  const originalFetch = global.fetch;
+  reportingKeys.forEach((key) => delete process.env[key]);
+  Object.assign(process.env, env);
+  global.fetch = fetcher;
+  try { return await run(load('lib/provider-usage.ts', { '@/lib/quota': load('lib/quota.ts') }).providerUsage); }
+  finally {
+    global.fetch = originalFetch;
+    for (const [key, value] of saved) if (value === undefined) delete process.env[key]; else process.env[key] = value;
+  }
+}
+
+test('all six usage cards remain visible without credentials and make no network calls', async () => {
+  await withReporting({}, () => { throw new Error('Must not fetch without credentials'); }, async (usage) => {
+    const cards = await usage();
+    assert.equal(cards.length, 6);
+    assert.ok(cards.every((card) => card.state === 'not_configured' && card.metrics.length === 0));
+  });
+});
+
+test('OpenAI paginated spend and token usage produce only labelled budget estimates', async () => {
+  const seen = [];
+  await withReporting({ OPENAI_ADMIN_KEY: 'PRIVATE-ADMIN', OPENAI_MONTHLY_BUDGET_USD: '50', OPENAI_PROJECT_ID: 'proj_test' }, async (url, init) => {
+    const query = new URL(String(url)); seen.push(query);
+    assert.equal(init.headers.Authorization, 'Bearer PRIVATE-ADMIN');
+    assert.equal(query.searchParams.get('project_ids'), 'proj_test');
+    if (query.pathname.endsWith('/costs')) return Response.json({ data: [{ results: [{ amount: { value: query.searchParams.has('page') ? 7 : 13, currency: 'usd' }, private: 'DO-NOT-RETURN' }] }], has_more: !query.searchParams.has('page'), next_page: query.searchParams.has('page') ? null : 'page2' });
+    return Response.json({ data: [{ results: [{ input_tokens: 100, output_tokens: 20 }] }], has_more: false });
+  }, async (usage) => {
+    const card = (await usage(new Date('2026-12-12T12:00:00Z'))).find((item) => item.id === 'openai');
+    assert.equal(card.state, 'ok');
+    assert.equal(card.metrics.find((m) => m.label === 'Month-to-date spend').value, 20);
+    assert.equal(card.metrics.find((m) => m.label === 'Text generation input').value, 100);
+    const estimate = card.metrics.find((m) => m.label === 'Budget remaining (not prepaid credit)');
+    assert.equal(estimate.value, 30); assert.equal(estimate.basis, 'estimated');
+    assert.equal(seen.length, 3);
+    assert.equal(JSON.stringify(card).includes('PRIVATE-ADMIN'), false);
+    assert.equal(JSON.stringify(card).includes('DO-NOT-RETURN'), false);
+  });
+});
+
+test('OpenAI missing cost permissions retains tokens but does not invent remaining balance', async () => {
+  await withReporting({ OPENAI_ADMIN_KEY: 'test', OPENAI_MONTHLY_BUDGET_USD: '50' }, async (url) => String(url).includes('/costs?') ? Response.json({ secret: 'upstream-private-error' }, { status: 403 }) : Response.json({ data: [{ results: [{ input_tokens: 4, output_tokens: 3 }] }], has_more: false }), async (usage) => {
+    const card = (await usage()).find((item) => item.id === 'openai');
+    assert.equal(card.state, 'partial');
+    assert.equal(card.metrics.length, 2);
+    assert.ok(!card.metrics.some((m) => m.label.includes('remaining')));
+    assert.equal(JSON.stringify(card).includes('upstream-private-error'), false);
+  });
+});
+
+test('Hugging Face zero credits are reported without exposing account/payment metadata', async () => {
+  await withReporting({ HF_BILLING_TOKEN: 'PRIVATE-HF' }, async (url) => {
+    assert.equal(String(url), 'https://huggingface.co/api/settings/billing/credits');
+    return Response.json({ balanceUsd: 0, billingMode: 'prepaid', balances: [{ type: 'included', balanceUsd: 0, name: 'Private grant', expiresAt: '2030-01-01' }], email: 'secret@example.test', payment: 'PRIVATE-PAYMENT' });
+  }, async (usage) => {
+    const card = (await usage()).find((item) => item.id === 'huggingface');
+    assert.equal(card.state, 'ok'); assert.equal(card.metrics[0].value, 0);
+    assert.equal(card.metrics[0].basis, 'reported');
+    for (const hidden of ['PRIVATE-HF', 'PRIVATE-PAYMENT', 'Private grant', 'secret@example.test']) assert.equal(JSON.stringify(card).includes(hidden), false);
+  });
+});
+
+test('Cloudflare GraphQL permission errors do not fail other providers or imply zero usage', async () => {
+  await withReporting({ CLOUDFLARE_ANALYTICS_TOKEN: 'test', CLOUDFLARE_ACCOUNT_ID: 'a'.repeat(32), ELEVENLABS_PAID_API_KEY: 'test' }, async (url) => String(url).includes('cloudflare') ? Response.json({ errors: [{ message: 'private upstream error' }] }) : Response.json({ character_count: 20, character_limit: 100, tier: 'creator' }), async (usage) => {
+    const cards = await usage();
+    const cf = cards.find((item) => item.id === 'cloudflare');
+    assert.equal(cf.state, 'unavailable'); assert.deepEqual(cf.metrics, []);
+    assert.equal(JSON.stringify(cf).includes('private upstream error'), false);
+    assert.equal(cards.find((item) => item.id === 'elevenlabs').metrics[0].value, 80);
+  });
+});
+
+test('Cloudflare day window and optional allowance are explicitly estimates', async () => {
+  await withReporting({ CLOUDFLARE_ANALYTICS_TOKEN: 'test', CLOUDFLARE_ACCOUNT_ID: 'a'.repeat(32), CLOUDFLARE_DAILY_NEURON_ALLOWANCE: '10000' }, async (_, init) => {
+    const request = JSON.parse(init.body);
+    assert.equal(request.variables.start, '2026-12-12T00:00:00.000Z');
+    return Response.json({ data: { viewer: { accounts: [{ aiInferenceAdaptiveGroups: [{ count: 2, sum: { totalNeurons: 3000, totalInputTokens: 20, totalOutputTokens: 30 } }] }] } } });
+  }, async (usage) => {
+    const cf = (await usage(new Date('2026-12-12T12:00:00Z'))).find((item) => item.id === 'cloudflare');
+    assert.equal(cf.state, 'ok');
+    const remaining = cf.metrics.find((m) => m.label === 'Allowance remaining estimate');
+    assert.equal(remaining.value, 7000); assert.equal(remaining.basis, 'estimated');
+  });
+});
+
+test('Gemini monitoring uses a read-only service assertion and returns requests, not invented tokens', async () => {
+  const { generateKeyPairSync } = require('node:crypto');
+  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const pem = privateKey.export({ type: 'pkcs8', format: 'pem' });
+  await withReporting({ GOOGLE_MONITORING_PROJECT_ID: 'gemini-test', GOOGLE_MONITORING_SERVICE_ACCOUNT_JSON: JSON.stringify({ client_email: 'viewer@example.test', private_key: pem, token_uri: 'https://attacker.invalid/' }) }, async (url, init) => {
+    if (String(url).includes('oauth2.googleapis.com')) {
+      const claims = JSON.parse(Buffer.from(init.body.get('assertion').split('.')[1], 'base64url').toString());
+      assert.equal(claims.scope, 'https://www.googleapis.com/auth/monitoring.read');
+      assert.equal(claims.aud, 'https://oauth2.googleapis.com/token');
+      return Response.json({ access_token: 'PRIVATE-MONITORING-ACCESS' });
+    }
+    const query = new URL(String(url));
+    assert.equal(query.hostname, 'monitoring.googleapis.com');
+    assert.ok(query.searchParams.get('filter').includes('generativelanguage.googleapis.com'));
+    return Response.json({ timeSeries: [{ points: [{ value: { int64Value: '4' } }, { value: { int64Value: '6' } }] }] });
+  }, async (usage) => {
+    const card = (await usage()).find((item) => item.id === 'gemini');
+    assert.equal(card.state, 'ok'); assert.equal(card.metrics.length, 1);
+    assert.equal(card.metrics[0].value, 10); assert.equal(card.metrics[0].unit, 'requests');
+    assert.equal(JSON.stringify(card).includes('PRIVATE-MONITORING-ACCESS'), false);
+    assert.equal(JSON.stringify(card).includes('PRIVATE KEY'), false);
+  });
+});
+
+test('usage API rejects anonymous access before reporting credentials are used', async () => {
+  const { GET } = load('app/api/usage/route.ts', {
+    '@/lib/api-auth': { requireUser: async () => ({ response: new Response('Forbidden', { status: 403 }) }) },
+    '@/lib/provider-usage': { providerUsage: () => { throw new Error('Must not fetch'); } },
+  });
+  assert.equal((await GET()).status, 403);
+});
+
+test('usage page visibly labels estimates and does not render missing reports as zero', () => {
+  const h = harness('app/usage/page.tsx', { fetchedAt: '2026-12-12T12:00:00Z', providers: [
+    { id: 'openai', name: 'OpenAI', state: 'ok', metrics: [{ label: 'Budget remaining', value: 10, unit: 'USD', basis: 'estimated' }], detail: 'Not prepaid credit', period: 'Month', setup: ['OPENAI_ADMIN_KEY'], dashboardUrl: 'https://platform.openai.com/usage' },
+    { id: 'gemini', name: 'Gemini', state: 'not_configured', metrics: [], detail: 'Setup needed', period: 'Month', setup: [], dashboardUrl: 'https://aistudio.google.com/usage' },
+  ] });
+  const tree = h.render();
+  assert.equal(h.nodes(tree, (n) => n.props?.className === 'estimate-tag').length, 1);
+  assert.equal(h.nodes(tree, (n) => n.props?.className === 'empty-state' && n.props.children === 'Reporting credentials needed').length, 1);
+  assert.equal(h.nodes(tree, (n) => n.type === 'dd').length, 1);
+});

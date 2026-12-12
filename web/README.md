@@ -150,6 +150,54 @@ Scheduling requires a future date/time and private visibility; YouTube must cons
 
 API behavior references: [channel listing](https://developers.google.com/youtube/v3/docs/channels/list), [video updates](https://developers.google.com/youtube/v3/docs/videos/update), [thumbnails](https://developers.google.com/youtube/v3/docs/thumbnails/set), [analytics reports](https://developers.google.com/youtube/analytics/reference/reports/query). Regression tests mock YouTube writes; they never edit a live video.
 
+## Provider Usage & Balance (`/usage`)
+
+Open **Usage & balance** in the sidebar or **All providers** on Overview. Reporting calls run only in the authenticated `/api/usage` Node route. Cards refresh on demand (no polling, generation requests, purchases or secret rotation). Independent provider failures do not fail the entire page. Reports use server credentials from Vercel Production environment variables or local `.env.local`; GitHub Actions cannot reveal stored secret values to the web app.
+
+| Provider | Report | Server configuration |
+| --- | --- | --- |
+| ElevenLabs | Current subscription used/remaining characters, limit, tier | `ELEVENLABS_PAID_API_KEY`, with subscription read permission |
+| Pollinations | Balance visible to the key; Quest/paid breakdown when returned | `POLLINATIONS_API_KEY`; account breakdown needs `account:usage` |
+| OpenAI | UTC month-to-date costs and text-generation input/output tokens | `OPENAI_ADMIN_KEY`; optional `OPENAI_PROJECT_ID` to scope reports |
+| Cloudflare Workers AI | Today-UTC account neurons, requests and input/output tokens from GraphQL analytics | `CLOUDFLARE_ACCOUNT_ID`, preferably separate `CLOUDFLARE_ANALYTICS_TOKEN`; falls back to `CLOUDFLARE_API_TOKEN` |
+| Gemini Developer API | UTC month-to-date completed API request count for a Google Cloud project, including failures | `GOOGLE_MONITORING_PROJECT_ID`, `GOOGLE_MONITORING_SERVICE_ACCOUNT_JSON` |
+| Hugging Face | Current user/organization Hub compute credit balance and credit-type breakdown | `HF_BILLING_TOKEN` (or `HF_TOKEN`), optional `HF_BILLING_ORGANIZATION` |
+
+### OpenAI
+
+Create an **Admin API key** in your OpenAI organization with the necessary usage/cost reporting permissions. A normal `OPENAI_API_KEY` for inference is not sufficient and is not used by this page. Never prefix the Admin key with `NEXT_PUBLIC_` or paste it into browser app inputs. Keep the key server-side, and use `OPENAI_PROJECT_ID` if you want reports limited to the pipeline's project; otherwise metrics cover the organization, not only this repository. Costs and tokens are independent reports; a failure of one is marked **partial** when the other works.
+
+Optional `OPENAI_MONTHLY_BUDGET_USD` enables **estimated monthly budget remaining = configured budget − reported month-to-date USD spend**, floored at zero. It is not the prepaid account balance, is not an enforced spending cap, and may lag billing. No estimated remaining is shown if the cost report is unavailable. Input/output totals are from text-generation usage, not every OpenAI product.
+
+### Cloudflare
+
+Use a dedicated API token with account Analytics read permission for the selected account; an inference-only token can fail reporting. Access to `aiInferenceAdaptiveGroups` depends on Cloudflare's dataset permissions/plan. A GraphQL error, inaccessible account, or absent reporting rows is not converted into a zero balance.
+
+Optional `CLOUDFLARE_DAILY_NEURON_ALLOWANCE` enables a clearly labelled configured-allowance estimate. Leave it empty if the account plan/allocation is unknown. Analytics can be adaptive/sampled/delayed; the remaining estimate is not an authoritative hard limit, free-tier reset confirmation or currency balance.
+
+### Gemini
+
+The normal `GEMINI_API_KEY` cannot read project-wide historical usage. To enable reporting:
+
+1. Select the Google Cloud project that issues the pipeline's Gemini API key and enable **Cloud Monitoring API**.
+2. Create a dedicated service account with **Monitoring Viewer** (`roles/monitoring.viewer`) on that project; no Editor/Owner role is needed.
+3. If your organization permits service-account keys, create its JSON key and store the complete JSON (single line is easiest) as `GOOGLE_MONITORING_SERVICE_ACCOUNT_JSON` in Vercel, with the project ID in `GOOGLE_MONITORING_PROJECT_ID`. This contains a private key—never commit it or display it in the UI. Do not reuse your YouTube/Drive refresh token for this role.
+4. Redeploy. Requests use the read-only Monitoring scope and the `serviceruntime.googleapis.com/api/request_count` metric filtered to `generativelanguage.googleapis.com` and `consumed_api`.
+
+This counts completed API calls (including failures and non-generation methods) across that project, not tokens. It does not report Gemini prepaid credits, dollar spend, RPM/TPM remaining, or Vertex AI usage. Some APIs/projects may not supply the service-runtime metric; those cards show **no data**, not an invented zero. Use the provider's dashboard for unavailable billing/quota details.
+
+### Hugging Face
+
+Create a fine-grained token with **Billing → Read billing usage and payment method status**. Store it as `HF_BILLING_TOKEN` (recommended separation from the generation token). Without `HF_BILLING_ORGANIZATION`, the report covers the token owner's user billing account; set an organization slug only when you intend to report that organization and the token can read its billing. No account is selected from browser input. Compute credits can cover Spaces/Jobs/Endpoints as well as inference; they are not an HF token count or ZeroGPU quota.
+
+### Deploying and checking
+
+Add only reporting credentials for the cards you want, in **Vercel → Project → Settings → Environment Variables → Production**, then redeploy. Unconfigured providers remain visible with setup instructions. Existing workflow generation keys stay in GitHub Actions Secrets; Admin/billing-reporting credentials need not be copied into pipeline secrets. Local use reads the same variable names from `.env.local` after restart.
+
+The response contains allow-listed numeric metrics, safe status text, reporting windows and fixed provider dashboard URLs. It never returns provider bodies, API keys, service-account JSON, access tokens, private keys, billing payment details or token-owner identity. Estimates are labelled separately; no global cross-provider "credits remaining" total is fabricated.
+
+Official references: [OpenAI costs](https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage/methods/costs), [OpenAI token usage](https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage/methods/completions), [Cloudflare analytics authentication](https://developers.cloudflare.com/analytics/graphql-api/getting-started/authentication/), [Google API monitoring](https://docs.cloud.google.com/apis/docs/monitoring), [Monitoring time series](https://docs.cloud.google.com/monitoring/api/ref_v3/rest/v3/projects.timeSeries/list), [Hugging Face get_credits](https://huggingface.co/docs/huggingface_hub/package_reference/hf_api#huggingface_hub.HfApi.get_credits).
+
 ## App capabilities
 
 - Overview: recent GitHub Actions status, duration, commit and job failure-step names; optional provider balance checks; Drive history and BGM/SFX completeness.
