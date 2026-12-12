@@ -89,8 +89,9 @@ and varied sentence lengths. Save ellipses for a real hesitation rather than usi
 Keep all stage directions out of the spoken text.
 """.strip()
 SCENE_DELIVERY_GUIDANCE = """
-For a scene with one clear emotional beat, its optional delivery can also be "curious" for a discovery,
-"tense" for a dilemma, or "reflective" for a realization. Set at most one delivery per scene.
+For a scene with one clear emotional beat, optional delivery can be "curious" for a discovery,
+"tense" for a dilemma, "reflective" for a realization, "tender" for a personal moment,
+or "firm" for a confrontation. Set at most one delivery per scene. Keep explanatory scenes conversational.
 """.strip()
 CHAPTER_DELIVERY_GUIDANCE = """
 Include a chapter_delivery field in each scene. Read the chapter as a whole and choose its underlying
@@ -102,14 +103,17 @@ a reveal, or an emotional moment. Keep connected lines close in energy, pace, an
 LINE_DELIVERY_GUIDANCE = """
 For a moment that needs a small change of expression within a scene, optionally add line_delivery
 as an array with up to two objects. Each object has "start" (copy the first 4–8 words of a complete
-sentence exactly from narration), "tone" ("curious", "reveal", "tense", "reflective", or "tender"),
+sentence exactly from narration), "tone" ("curious", "reveal", "tense", "reflective", "tender",
+"firm", "urgent", "tearful", or "chuckle"),
 and "sentences" (1–3 consecutive sentences from that start). Use one sentence for a single line or
 up to three for a thought that spans a paragraph. Give each cue a unique starting phrase, and keep
 the spans separate. Leave most lines in the chapter's underlying mood. Keep all cues out of narration.
 """.strip()
 DELIVERY_REFINEMENT = """
-Keep the delivery stable within a paragraph. Use line_delivery for one important reveal or question per scene at most.
-Apply a subtle lift over a complete thought instead of switching mood between adjacent phrases.
+Keep the narrator's pace and vocal identity stable across a chapter. Mark only one or two earned
+turns, such as a discovery, a question, a confrontation or a quiet realization. Let plain explanations
+settle back into the chapter tone. Apply a subtle lift over a complete thought so consecutive
+sentences sound connected. Keep directions, markup and audio tags out of spoken text.
 """.strip()
 STORY_PROGRESSION = """
 Write for someone hearing about this book for the first time while looking away from the screen.

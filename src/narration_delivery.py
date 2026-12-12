@@ -1,0 +1,162 @@
+"""Turn editorial delivery cues into bounded, provider-specific performances."""
+
+import re
+from dataclasses import dataclass
+from itertools import groupby
+
+from caption_timing import speech_sentences
+from scene_direction import scene_tension
+
+
+@dataclass(frozen=True)
+class Delivery:
+    hint: str
+    tag: str
+    stability: float
+    style: float
+    speed: float
+
+
+DELIVERY = {
+    "calm": Delivery("Explain this conversationally, with an even pace.", "", .49, .20, .99),
+    "curious": Delivery("Lift the question gently, as if following a clue.", "[curious]", .43, .32, .99),
+    "reveal": Delivery("Slow slightly and stress the one detail that changes the story.", "[surprised]", .37, .43, .95),
+    "tense": Delivery("Keep tension restrained, with measured words and a steady voice.", "[tense]", .37, .40, .96),
+    "reflective": Delivery("Soften the emphasis and give the thought room to land.", "[thoughtful]", .46, .30, .95),
+    "tender": Delivery("Sound warm and gentle at the same volume.", "[gentle]", .46, .30, .96),
+    "tearful": Delivery("Sound quietly moved, keeping every word clear.", "[sad]", .41, .38, .94),
+    "firm": Delivery("Be firm and clear, with slightly quicker emphasis and no shouting.", "[firm]", .36, .45, 1.02),
+    "urgent": Delivery("Add restrained urgency while articulating each word.", "[urgent]", .39, .38, 1.03),
+    "chuckle": Delivery("Give the opening a brief, lightly amused quality.", "[amused]", .42, .32, .99),
+    "hmm": Delivery("Sound momentarily thoughtful, then carry on at the same pace.", "[thoughtful]", .46, .26, .96),
+    "whisper": Delivery("Lower the voice briefly while keeping the words distinct.", "[whispers]", .42, .34, .95),
+}
+LINE_TONES = frozenset(DELIVERY) - {"calm", "hmm"}
+ELEVEN_FLASH = "eleven_flash_v2_5"
+ELEVEN_MULTILINGUAL = "eleven_multilingual_v2"
+ELEVEN_V3 = "eleven_v3"
+ELEVEN_MODELS = frozenset({ELEVEN_FLASH, ELEVEN_MULTILINGUAL, ELEVEN_V3})
+
+
+def scene_delivery(scene):
+    explicit = scene.get("delivery")
+    if isinstance(explicit, str) and explicit in DELIVERY:
+        return explicit
+    emotion = scene.get("emotion")
+    if isinstance(emotion, str) and emotion in DELIVERY:
+        if emotion in {"tense", "reveal", "urgent", "firm"} and scene_tension(scene) < 4:
+            return "curious"
+        return emotion
+    chapter = scene.get("chapter_delivery")
+    return chapter if isinstance(chapter, str) and chapter in DELIVERY else "calm"
+
+
+def marked_line_tones(narration, cues, *, allowed=LINE_TONES):
+    sentences = [sentence.split() for sentence in speech_sentences(narration)]
+    result = [""] * len(sentences)
+    accepted = 0
+    if not isinstance(cues, list):
+        return result
+    for cue in cues:
+        if not isinstance(cue, dict):
+            continue
+        start, tone, length = cue.get("start"), cue.get("tone"), cue.get("sentences", 1)
+        if not isinstance(start, str) or not isinstance(tone, str) or tone not in allowed:
+            continue
+        anchor = start.split()
+        if not 4 <= len(anchor) <= 8 or type(length) is not int or not 1 <= length <= 3:
+            continue
+        matches = [index for index, words in enumerate(sentences) if words[:len(anchor)] == anchor]
+        if len(matches) != 1:
+            continue
+        first = matches[0]
+        if first + length > len(result) or any(result[first:first + length]):
+            continue
+        result[first:first + length] = [tone] * length
+        accepted += 1
+        if accepted == 2:
+            break
+    return result
+
+
+def sentence_delivery(narration, scene, *, excerpt=False):
+    base = scene_delivery(scene)
+    original = scene.get("narration", narration)
+    marks = marked_line_tones(original, scene.get("line_delivery"))
+    sentences = speech_sentences(narration)
+    if excerpt:
+        original_sentences = speech_sentences(original)
+        positions = [
+            index for index in range(len(original_sentences))
+            if original_sentences[index:index + len(sentences)] == sentences
+        ]
+        marks = marks[positions[0]:positions[0] + len(sentences)] if len(positions) == 1 else [""] * len(sentences)
+    if not any(marks) and base in {"calm", "curious"}:
+        # A genuine question deserves a lift, but many questions do not need many tone changes.
+        for index, sentence in enumerate(sentences):
+            if "?" in sentence and len(sentence.split()) >= 5:
+                marks[index] = "curious"
+                break
+    return base, list(zip(sentences, marks, strict=True))
+
+
+def sentence_pause(text):
+    ending = text.rstrip("""”’"')""")
+    if ending.endswith(("...", "…")):
+        return 270
+    return 210 if re.search(r"\?[!?]*$", ending) else 125
+
+
+def multilingual_settings(base, tone):
+    foundation, cue = DELIVERY[base], DELIVERY[tone]
+    return {
+        "stability": round(.30 * foundation.stability + .70 * cue.stability, 2),
+        "style": round(.30 * foundation.style + .70 * cue.style, 2),
+        "speed": round(.30 * foundation.speed + .70 * cue.speed, 2),
+        "similarity_boost": .75,
+    }
+
+
+def elevenlabs_performance(narration, scene, model, *, excerpt=False, before="", after=""):
+    """Produce speech payloads and join pauses without modifying the script or captions."""
+    base, lines = sentence_delivery(narration, scene, excerpt=excerpt)
+    if not lines:
+        raise ValueError("Narration is empty")
+    if model == ELEVEN_V3:
+        parts = []
+        active = "calm"
+        tags = 0
+        for sentence, tone in lines:
+            current = tone or base
+            if current != active and tags < 5:
+                parts.append(DELIVERY[current].tag or "[calm]")
+                active = current
+                tags += 1
+            parts.append(sentence)
+        return [({"text": " ".join(parts), "voice_settings": {"stability": .5, "similarity_boost": .75}}, 0)]
+
+    groups = [(tone, " ".join(sentence for sentence, _ in rows))
+              for tone, rows in groupby(lines, key=lambda row: row[1] or base)]
+    # Keep a very short interjection attached to nearby speech so it cannot create a sharp join.
+    for index in range(len(groups) - 1, -1, -1):
+        tone, text = groups[index]
+        if len(groups) == 1 or len(text.split()) >= 7:
+            continue
+        if index:
+            previous_tone, previous = groups[index - 1]
+            groups[index - 1:index + 1] = [(previous_tone, f"{previous} {text}")]
+        else:
+            next_tone, following = groups[1]
+            groups[:2] = [(next_tone, f"{text} {following}")]
+
+    performance = []
+    for index, (tone, text) in enumerate(groups):
+        payload = {"text": text, "voice_settings": multilingual_settings(base, tone)}
+        previous = groups[index - 1][1] if index else before
+        following = groups[index + 1][1] if index + 1 < len(groups) else after
+        if previous:
+            payload["previous_text"] = " ".join(previous.split()[-24:])
+        if following:
+            payload["next_text"] = " ".join(following.split()[:24])
+        performance.append((payload, sentence_pause(text) if index + 1 < len(groups) else 0))
+    return performance

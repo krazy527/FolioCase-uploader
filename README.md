@@ -100,6 +100,23 @@ M2 splits long-video SRT into readable phrases and aligns nearby cue boundaries 
 
 For newly drafted episodes, M1 can pick three passages from the long script for a standalone Short with a hook, turn and payoff. M2 verifies those passages against the latest narration before voicing them with the episode's narrator. Older drafts, episodes with a required spoken disclaimer, and drafts whose selected passages changed use the existing opener. Shorts use Noto Sans Devanagari captions and cut or reframe at spoken beats, with a wider composition and detail crops from the existing artwork. The spoken CTA sends viewers to the FolioCase channel.
 
+### Expressive voice settings
+
+Set the optional Actions variable `FOLIOCASE_ELEVENLABS_MODEL` to choose the ElevenLabs rendering mode. The existing voice IDs and provider choice select the narrator for the episode.
+
+| Value | Delivery |
+| --- | --- |
+| `auto` or unset | Uses Multilingual v2 on eligible paid accounts, Flash v2.5 on the enabled Free route, or a complete matching Flash recording already saved for the episode. |
+| `eleven_multilingual_v2` | Gives each marked beat a restrained change in stability, style and speed. Neighboring text keeps the same voice flowing across joins. |
+| `eleven_v3` | Uses sparse audio tags within a single scene request. Tags stay in synthesis and captions use the original script. |
+| `eleven_flash_v2_5` | Selects the original low-latency rendering profile for a baseline or to reuse matching saved tracks. |
+
+The delivery plan considers chapter tone, scene emotion and tension, then applies up to two explicit `line_delivery` cues anchored to narration sentences. Quiet reflection, discovery and urgency get different treatment with the same narrator identity. Indic Parler and Gemini receive delivery descriptions. Edge and gTTS use the words and punctuation of the final script. The voice job checks reported credits for missing ElevenLabs requests and reuses completed tracks and segments on rerun.
+
+The credit check uses the included quota reported by the ElevenLabs subscription API. A separate Pay As You Go wallet needs a verified balance before it can be included in that check. A restricted key needs access to list models, read the subscription and create speech. [Subscription fields](https://elevenlabs.io/docs/api-reference/user/subscription/get) · [API key permissions](https://elevenlabs.io/docs/api-reference/authentication)
+
+The preview and upload receipt record `narration` and `audio_mix` separately for the long video and Short. `audio_mix` reports integrated LUFS, true peak and loudness range on the encoded audio with music and effects. History copies the receipt when the episode is archived.
+
 ## Background music in Drive
 
 Put Audio Library MP3s in `FolioCase/state/bgm_library/`. Use `Track - Artist.mp3` as the preferred name. M2 also accepts normalized artist-first names and a unique title-only match. Put attribution text in a `.txt` file with the same stem as the actual MP3. M2 logs duplicate matches, credit problems and unreadable audio, then tries the next candidate.
@@ -114,6 +131,8 @@ Under **GitHub → Settings → Secrets and variables → Actions → Variables*
 | --- | --- |
 | `false` or unset | The scheduled M2 flow automatically renders and schedules as before. M1 uses its configured editorial review mode. |
 | `true` | M1 enforces script review. M2 automatically renders the long video and Short to `FolioCase/buffer/<episode_id>/production_review/` and waits for approval. Scheduled runs reuse a current preview. |
+
+Set `FOLIOCASE_REVIEW_ON_VOICE_FALLBACK=true` to require M2 approval only when the requested voice route falls back. It can also be used alongside production review. A switch to Indic Parler, Gemini, Edge or gTTS is recorded in preview metadata before scheduling.
 
 1. Run M2 with `approve_preview` blank, or let its schedule build the preview. Open the linked Drive folder from the run summary. It contains the rendered videos, voice sample, storyboard, thumbnail, captions, script with production cues, metadata and any saved outline or editorial findings.
 2. Check the videos and title. The summary reports extended silence and black frames outside the intro and outro, with timestamps for inspection. If you want a different image, run M1 with `refresh_episode` and `refresh_scene` (1–24), then run M2 again with the approval field blank. To edit narration, update the scene in the episode's `episode.json`; the new preview uses the edited script. Unchanged cached tracks and untouched images can be reused.
@@ -157,19 +176,9 @@ Remove a task when its completion checks pass. Move durable settings and operati
 
 ### P1 Expressive narration and final mix
 
-- [ ] Audition the current low-latency `eleven_flash_v2_5` against `eleven_v3` when available for the plan and selected voice, with `eleven_multilingual_v2` as the expressive long-form alternative. The current ElevenLabs path makes a whole-scene call using one stability/speed pair and `similarity_boost: 0.75`, leaving `style` unset. The audit cited stability values around 0.44–0.54. Indic Parler reads `line_delivery` for changes inside the scene. Test the reported flatness using the same Hindi voice, text and loudness. Keep the preferred voices and existing provider fallbacks. [ElevenLabs models](https://elevenlabs.io/docs/overview/models)
-- [ ] For v3, map `line_delivery` to a small set of tested inline audio tags for moments such as a reveal, tension, sorrow, chuckle or shift in pace. Audition `[whispers]`, `[angry]`, `[sorrowful]`, `[sighs]`, `[tense]`, `[slowly]` and `[rushed]`. Keep tags in TTS input and out of captions. [ElevenLabs audio tags](https://elevenlabs.io/docs/help-center/product/core-capabilities/text-to-speech/how-do-audio-tags-work-with-eleven-v3-and-v4)
-- [ ] For Multilingual v2, split on emotional paragraphs or dialogue where delivery changes. Pass `previous_text` and `next_text` for continuity when supported. Audition the profiles below as trial values and listen for unnatural pauses or audible joins. Keep the narrator consistent across the long video, Short and outro. [ElevenLabs speech timing and context](https://elevenlabs.io/docs/api-reference/text-to-speech/convert-with-timestamps)
-
-| Draft profile | Stability | Style | Speed |
-| --- | ---: | ---: | ---: |
-| Normal narration | 0.45 | 0.25 | 0.98 |
-| Tense, reveal or whisper | 0.30 | 0.55 | 0.94 |
-| Anger or confrontation | 0.25 | 0.70 | 1.04 |
-| Sorrow or reflection | 0.35 | 0.45 | 0.90 |
-
-- [ ] Test whether the ElevenLabs `acompressor` and `alimiter` flatten the difference between quiet and emphatic beats. Compare a gentler master, keep ducking and peak protection, and measure integrated loudness and true peak on the final long and Short mixes before selecting a normalization target.
-- [ ] Persist the actual provider, model, voice and fallback in both automatic and production-review receipts and archive history. Make review after fallback optional, including gTTS. Keep paid synthesis under the existing production setting and check credits before any new segments are generated.
+- [x] Use shared delivery cues for quiet explanation, reflective or tender passages, questions, reveals, tension and confrontation. Multilingual v2 changes settings on complete spoken beats, sends nearby narration as context and caches split segments. V3 varies delivery with sparse tags inside a scene. Keep Flash as an audition baseline. [Request context](https://elevenlabs.io/docs/api-reference/text-to-speech/convert) · [ElevenLabs audio tags](https://elevenlabs.io/docs/help-center/product/core-capabilities/text-to-speech/how-do-audio-tags-work-with-eleven-v3-and-v4)
+- [x] Use gentler compression on expressive ElevenLabs tracks. Measure encoded long and Short mixes, retain voice ducking and peak protection, and store provider, model, voice and fallback with the preview and final receipt. Allow optional approval after fallback. [FFmpeg loudness measurement](https://ffmpeg.org/ffmpeg-filters.html#loudnorm)
+- [ ] Audition the same Hindi voice and passage on Flash, Multilingual v2 and v3 where supported. Listen to a question, a reveal, a confrontation and a return to calm at matched loudness. Check for audible joins, rushed lines and masked words on a phone speaker. Use actual episode measurements before choosing a normalization target or changing delivery profiles.
 
 **Done when** a rendered Hindi sample has audible, continuous delivery changes and clear speech above music and effects, with measured loudness and true peak. A simulated provider failure follows the configured review path and records the actual voice.
 

@@ -28,7 +28,7 @@ from editorial_review import REVIEW_FILE
 
 REVIEW_FOLDER = "production_review"
 MANIFEST_FILE = "preview.json"
-REVIEW_VERSION = 3
+REVIEW_VERSION = 4
 MEDIA_TYPES = {
     "episode.mp4": "video/mp4",
     "short.mp4": "video/mp4",
@@ -43,6 +43,10 @@ def review_required():
     return os.environ.get("FOLIOCASE_REVIEW_REQUIRED", "").strip().casefold() == "true"
 
 
+def review_voice_fallback():
+    return os.environ.get("FOLIOCASE_REVIEW_ON_VOICE_FALLBACK", "").strip().casefold() == "true"
+
+
 def digest(payload):
     raw = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()
     return hashlib.sha256(raw).hexdigest()
@@ -53,7 +57,12 @@ def file_digest(path):
         return hashlib.file_digest(file, "md5").hexdigest()
 
 
-def preview_source(drive, episode_folder, state_id, episode, brand):
+def requested_voice():
+    return [os.environ.get("FOLIOCASE_TTS_PROVIDER") or "auto",
+            os.environ.get("FOLIOCASE_ELEVENLABS_MODEL") or "auto"]
+
+
+def preview_source(drive, episode_folder, state_id, episode, brand, *, voice_request=None):
     script = episode["script"]
     names = [
         *(scene.get("image_file", f"scene_{index:03d}.jpg") for index, scene in enumerate(script["scenes"], 1)),
@@ -81,6 +90,7 @@ def preview_source(drive, episode_folder, state_id, episode, brand):
         "version": REVIEW_VERSION,
         "episode": {key: value for key, value in episode.items() if key not in ("status", "youtube_upload")},
         "brand": brand,
+        "requested_voice": voice_request or requested_voice(),
         "episode_images": versions(episode_folder, names),
         "brand_media": versions(state_id, {"intro.mp4", "outro.mp4", "bgm.mp3"}),
         "bgm_catalog": file_digest(CATALOG_PATH),

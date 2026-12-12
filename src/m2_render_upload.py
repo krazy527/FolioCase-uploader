@@ -54,7 +54,11 @@ from m1_write_buffer import (
     normalize_thumbnail_hook,
     normalize_title,
 )
-from narrator_avatar import AVATAR_NAMES, EXPRESSION_MOTION, NarratorAvatar, Shot
+from narration_delivery import (
+    DELIVERY, ELEVEN_FLASH, ELEVEN_MODELS, ELEVEN_MULTILINGUAL, ELEVEN_V3,
+    elevenlabs_performance, scene_delivery, sentence_delivery, sentence_pause,
+)
+from narrator_avatar import AVATAR_NAMES, NarratorAvatar, Shot
 import production_review as review
 from scene_direction import EMOTIONS, MUSIC_MOODS, SHOT_FRAMING, anchor_offset, cue_value, emotion_delivery, scene_anchor, scene_tension
 from scene_sfx import CACHE_ERRORS, MAX_SCENE_EFFECTS, RECORDINGS, SceneSoundCache, leading_silence, silence_ranges
@@ -65,7 +69,6 @@ FONT_BOLD_PATH = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 FONT_HINDI_PATH = "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf"
 INDIC_MODEL = "ai4bharat/indic-parler-tts"
 GEMINI_TTS_MODEL = "gemini-3.8-flash-lite-tts"
-ELEVENLABS_MODEL = "eleven_flash_v2_5"
 ELEVENLABS_TITLE_CREDIT = " | 11.ai"
 # The two default Hindi narrators. Other known voices are available through explicit overrides.
 ELEVENLABS_DEFAULT_VOICES = {
@@ -137,6 +140,7 @@ SCENE_DELIVERY_STYLES = {
     "curious": "Sound genuinely curious, as if noticing a clue in this moment.",
     "tense": "Sound quietly tense, with controlled energy and clear emphasis.",
     "reflective": "Sound thoughtful and intimate, giving the realization room to land.",
+    **{tone: DELIVERY[tone].hint for tone in ("reveal", "tender", "firm", "urgent", "whisper")},
 }
 INDIC_CHAPTER_STYLES = {
     "calm": "The chapter has an easy, conversational tone, like explaining an idea to a friend.",
@@ -173,8 +177,13 @@ VOICE_LEVELER = (
     "alimiter=limit=0.86:level=false:latency=true"
 )
 VOICE_MASTER = "highpass=f=65,equalizer=f=145:t=o:w=1.4:g=2.5,equalizer=f=3200:t=o:w=1:g=-3," + VOICE_LEVELER
-ELEVENLABS_VOICE_MASTER = (
+ELEVENLABS_FLASH_MASTER = (
     "highpass=f=75,equalizer=f=155:t=o:w=1.3:g=-2,equalizer=f=3200:t=o:w=1:g=-2," + VOICE_LEVELER
+)
+ELEVENLABS_VOICE_MASTER = (
+    "highpass=f=75,equalizer=f=155:t=o:w=1.3:g=-1.5,equalizer=f=3200:t=o:w=1:g=-2,"
+    "acompressor=threshold=0.17:ratio=1.55:attack=18:release=180:makeup=1.20,"
+    "alimiter=limit=0.86:level=false:latency=true"
 )
 ELEVENLABS_CATEGORY_DELIVERY = {
     "philosophical fiction": (0.48, 0.96),
@@ -242,6 +251,29 @@ def media_duration(path):
     return float(out.strip())
 
 
+def measure_mix(path):
+    try:
+        result = subprocess.run(
+            ["ffmpeg", "-hide_banner", "-nostdin", "-v", "info", "-i", str(path),
+             "-map", "0:a:0", "-af", "loudnorm=print_format=json", "-f", "null", "-"],
+            capture_output=True, text=True, check=True, timeout=60,
+        )
+        report = re.search(r'\{\s*"input_i".*?\}', result.stderr, re.DOTALL)
+        if report is None:
+            raise ValueError("No loudness report")
+        values = json.loads(report.group(0))
+        measured = {}
+        for label, key in (("integrated_lufs", "input_i"), ("true_peak_dbtp", "input_tp"),
+                           ("loudness_range_lu", "input_lra")):
+            value = float(values[key])
+            measured[label] = round(value, 2) if math.isfinite(value) else None
+        print(f"Audio mix {Path(path).name}: {measured}.", flush=True)
+        return measured
+    except (KeyError, OSError, ValueError, subprocess.SubprocessError) as error:
+        print(f"[Warn] Audio mix measurement unavailable ({type(error).__name__}).", flush=True)
+        return {"status": "unavailable"}
+
+
 def ffmpeg(*args, cwd=None):
     subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *args], cwd=cwd, check=True)
 
@@ -296,13 +328,7 @@ def speech_chunks(text, max_words=MAX_SPEECH_CHUNK_WORDS, *, sentence_styles=())
             chunks.append((" ".join(words[:cut]), 65, current_style))
             words = words[cut:]
         current.extend(words)
-        ending = sentence.rstrip("""”’"')""")
-        if ending.endswith(("...", "…")):
-            pause = 270
-        elif re.search(r"\?[!?]*$", ending):
-            pause = 210
-        else:
-            pause = 125
+        pause = sentence_pause(sentence)
     if current:
         chunks.append((" ".join(current), 0, current_style))
     if not chunks:
@@ -426,20 +452,15 @@ def elevenlabs_subscription(api_key):
     return subscription
 
 
-def elevenlabs_free_credits(api_key):
-    subscription = elevenlabs_subscription(api_key)
-    if subscription.get("tier") != "free":
-        raise ValueError("The ElevenLabs key must belong to a Free account.")
+def elevenlabs_remaining_credits(subscription):
     used, limit = subscription.get("character_count"), subscription.get("character_limit")
-    if not isinstance(used, int) or not isinstance(limit, int) or used < 0 or limit < 0:
+    if type(used) is not int or type(limit) is not int or used < 0 or limit < 0:
         raise ValueError("ElevenLabs did not report a usable quota.")
     return max(0, limit - used)
 
 
-def synthesize_elevenlabs(text, path, voice_id, voice_settings, *, api_key):
-    with elevenlabs_request(api_key, f"text-to-speech/{voice_id}?output_format=mp3_44100_128", {
-        "text": text, "model_id": ELEVENLABS_MODEL, "voice_settings": voice_settings,
-    }) as response:
+def synthesize_elevenlabs(payload, path, voice_id, *, api_key):
+    with elevenlabs_request(api_key, f"text-to-speech/{voice_id}?output_format=mp3_44100_128", payload) as response:
         path.write_bytes(response.read())
 
 
@@ -456,10 +477,24 @@ def elevenlabs_quota_exceeded(error):
     return (detail.get("code") or detail.get("status")) in ("insufficient_credits", "quota_exceeded")
 
 
+def write_joined_voice(path, chunks):
+    with wave.open(str(path), "wb") as writer:
+        writer.setparams((1, 2, PCM_RATE, 0, "NONE", "not compressed"))
+        previous_pause = previous_trailing = 0
+        for (frames, leading, trailing), pause in chunks:
+            # Retained voice edges already cover part of the gap.
+            silence = previous_pause - previous_trailing - leading
+            if silence > 0:
+                writer.writeframes(b"\0" * (2 * silence))
+            writer.writeframes(frames)
+            previous_pause = PCM_RATE * pause // 1000
+            previous_trailing = trailing
+
+
 async def synthesize_text(text, audio_path, voice_cfg, provider="indic", delivery="", *,
                           chapter_style="", line_styles=()):
-    # These APIs take one request per scene to preserve delivery and conserve quota.
-    chunks = [(text, 0, "")] if provider in {"gemini", "elevenlabs"} else speech_chunks(
+    # Gemini takes one request per scene and receives its line instructions separately.
+    chunks = [(text, 0, "")] if provider == "gemini" else speech_chunks(
         text, sentence_styles=line_styles if provider == "indic" else (),
     )
     with tempfile.TemporaryDirectory(prefix="speech_", dir=Path(audio_path).parent) as scratch:
@@ -483,12 +518,10 @@ async def synthesize_text(text, audio_path, voice_cfg, provider="indic", deliver
                     synthesize_indic(spoken_text, raw, style)
                 elif provider == "gemini":
                     raw = raw.with_suffix(".wav")
-                    synthesize_gemini(spoken_text, raw, style)
-                elif provider == "elevenlabs":
-                    raw = raw.with_suffix(".mp3")
-                    synthesize_elevenlabs(
-                        spoken_text, raw, voice_cfg["voice_id"], voice_cfg["voice_settings"], api_key=voice_cfg["api_key"],
+                    beats = " ".join(
+                        f"Sentence {number}. {hint}" for number, hint in enumerate(line_styles, 1) if hint
                     )
+                    synthesize_gemini(spoken_text, raw, " ".join(filter(None, (chapter_style, style, beats))))
                 elif provider == "edge":
                     communicator = edge_tts.Communicate(
                         spoken_text,
@@ -543,25 +576,15 @@ async def synthesize_text(text, audio_path, voice_cfg, provider="indic", deliver
             return_exceptions=True,
         )
         joined = scratch / "joined.wav"
-        with wave.open(str(joined), "wb") as writer:
-            writer.setparams((1, 2, PCM_RATE, 0, "NONE", "not compressed"))
-            previous_pause = previous_trailing = 0
-            for group in audio:
-                if isinstance(group, BaseException):
-                    raise group
-                for (frames, leading, trailing), pause in group:
-                    # The two chunks already carry some of the intended pause.
-                    silence = previous_pause - previous_trailing - leading
-                    if silence > 0:
-                        writer.writeframes(b"\0" * (2 * silence))
-                    writer.writeframes(frames)
-                    previous_pause = PCM_RATE * pause // 1000
-                    previous_trailing = trailing
-        master = {"gtts": GTTS_VOICE_MASTER, "elevenlabs": ELEVENLABS_VOICE_MASTER}.get(provider, VOICE_MASTER)
+        for group in audio:
+            if isinstance(group, BaseException):
+                raise group
+        write_joined_voice(joined, (chunk for group in audio for chunk in group))
+        master = GTTS_VOICE_MASTER if provider == "gtts" else VOICE_MASTER
         ffmpeg("-i", str(joined), "-af", master, "-c:a", "pcm_s16le", audio_path)
 
 
-def narration_tracks(scenes, *, include_outro=True, short_story=()):
+def narration_tracks(scenes, *, include_outro=True, short_story=(), adaptive=True):
     tracks = []
     used = 0
     for _, chapter in groupby(scenes, key=lambda scene: scene.get("chapter")):
@@ -580,18 +603,35 @@ def narration_tracks(scenes, *, include_outro=True, short_story=()):
                 cue = ""
             if cue in OPENING_DELIVERY_STYLES and used < 3:
                 used += 1
-            elif cue not in SCENE_DELIVERY_STYLES:
+            elif cue not in SCENE_DELIVERY_STYLES or (not adaptive and cue not in {"curious", "tense", "reflective"}):
                 cue = ""
             if not cue and not implicit_delivery_used:
                 cue = emotion_delivery(scene)
+                if adaptive and not cue:
+                    candidate = scene_delivery(scene)
+                    cue = candidate if candidate in SCENE_DELIVERY_STYLES else ""
                 implicit_delivery_used = bool(cue)
+            elif adaptive and not cue and scene_tension(scene) >= 4:
+                candidate = scene_delivery(scene)
+                cue = candidate if candidate in SCENE_DELIVERY_STYLES else ""
             narration = scene["narration"]
             line_styles = indic_line_styles(narration, scene.get("line_delivery"))
+            if adaptive:
+                _, lines = sentence_delivery(narration, scene)
+                hints = [INDIC_LINE_STYLES.get(tone, DELIVERY[tone].hint) if tone else "" for _, tone in lines]
+                if any(hints):
+                    line_styles = hints
             tracks.append((narration, cue, chapter_style, line_styles))
     tracks.append((DEFAULT_SHORT_CTA, "", "", []))
     if include_outro:
         tracks.append((OUTRO_NARRATION, "", "", []))
-    tracks.extend((beat["narration"], "curious" if index == 0 else "", "", []) for index, beat in enumerate(short_story))
+    by_id = {scene.get("scene_id"): scene for scene in scenes}
+    for beat in short_story:
+        text = beat["narration"]
+        scene = by_id.get(beat["scene_id"], {"chapter_delivery": "curious"})
+        base, lines = sentence_delivery(text, scene, excerpt=True)
+        hints = [DELIVERY[tone].hint if tone else "" for _, tone in lines]
+        tracks.append((text, base, DELIVERY[base].hint, hints if any(hints) else []))
     return tracks
 
 
@@ -672,7 +712,9 @@ def synthesize_episode(scenes, voice_cfg, work_dir, word_count, brand_clip_durat
         print("[Warn] HF_TOKEN is missing. Trying Edge TTS first.", flush=True)
 
     providers = [("edge", "Edge TTS"), ("gtts", "gTTS")]
-    if preference == "auto":
+    if preference == "gtts":
+        providers.reverse()
+    if preference in {"auto", "gemini"}:
         if os.environ.get("GEMINI_TTS_FREE_API_KEY", "").strip():
             providers.insert(0, ("gemini", "Gemini Flash-Lite TTS"))
         else:
@@ -1452,29 +1494,56 @@ def select_elevenlabs_voice(episode):
     return voice_id.strip()
 
 
-def elevenlabs_audio_tracks(episode, voice_id, *, commercial=False, include_outro=True):
+def elevenlabs_audio_tracks(episode, voice_id, *, model=ELEVEN_FLASH, commercial=False, include_outro=True):
     script = episode["script"]
     category = elevenlabs_category_profile(episode.get("category"))
     stability, speed = ELEVENLABS_CATEGORY_DELIVERY.get(category, (0.52, 0.98))
     scenes = script["scenes"]
-    narrations = narration_tracks(scenes, include_outro=include_outro, short_story=validated_short_story(script))
+    short_beats = validated_short_story(script)
+    narrations = narration_tracks(scenes, include_outro=include_outro, adaptive=model != ELEVEN_FLASH)
+    narrations.extend((beat["narration"], "curious" if index == 0 else "", "", [])
+                      for index, beat in enumerate(short_beats))
+    short_count = len(short_beats)
+    by_id = {scene.get("scene_id"): scene for scene in scenes}
     tracks = {}
     for index, (narration, delivery, _, _) in enumerate(narrations, start=1):
-        if not delivery and "?" in narration:
-            delivery = "curious"
-        change_stability, change_speed = ELEVENLABS_SCENE_DELIVERY.get(delivery, (0.0, 0.0))
-        settings = {
-            "stability": round(stability + change_stability, 2),
-            "speed": round(speed + change_speed, 2),
-            "similarity_boost": 0.75,
-        }
-        inputs = [ELEVENLABS_MODEL, voice_id, PCM_RATE, ELEVENLABS_VOICE_MASTER, narration, settings]
+        if model == ELEVEN_FLASH:
+            if not delivery and "?" in narration:
+                delivery = "curious"
+            change_stability, change_speed = ELEVENLABS_SCENE_DELIVERY.get(delivery, (0.0, 0.0))
+            settings = {
+                "stability": round(stability + change_stability, 2),
+                "speed": round(speed + change_speed, 2),
+                "similarity_boost": 0.75,
+            }
+            performance = [({"text": narration, "voice_settings": settings}, 0)]
+            # Keep previously paid Flash tracks addressable by their original fingerprints.
+            inputs = [model, voice_id, PCM_RATE, ELEVENLABS_FLASH_MASTER, narration, settings]
+        else:
+            excerpt = index > len(narrations) - short_count
+            before = after = ""
+            if index <= len(scenes):
+                scene = scenes[index - 1]
+                chapter = scene.get("chapter")
+                if index > 1 and scenes[index - 2].get("chapter") == chapter:
+                    before = scenes[index - 2]["narration"]
+                if index < len(scenes) and scenes[index].get("chapter") == chapter:
+                    after = scenes[index]["narration"]
+            elif excerpt:
+                beat = short_beats[index - (len(narrations) - short_count) - 1]
+                scene = by_id.get(beat["scene_id"], {"chapter_delivery": "curious"})
+            else:
+                scene = {"chapter_delivery": "tender"}
+            performance = elevenlabs_performance(narration, scene, model, excerpt=excerpt, before=before, after=after)
+            inputs = [model, voice_id, PCM_RATE, ELEVENLABS_VOICE_MASTER, performance]
         if commercial:
             # Audio generated on a Free subscription is for noncommercial uploads.
             inputs.append("commercial")
         digest = hashlib.sha256(json.dumps(inputs, ensure_ascii=False).encode()).hexdigest()[:20]
         slot = voice_track_slot(index, len(scenes), include_outro)
-        tracks[f"eleven_voice_{slot:03d}_{digest}.flac"] = (narration, settings)
+        tracks[f"eleven_voice_{slot:03d}_{digest}.flac"] = [
+            ({**payload, "model_id": model}, pause) for payload, pause in performance
+        ]
     return tracks
 
 
@@ -1505,7 +1574,71 @@ def save_voice_track(drive, folder_id, work_dir, filename, wav_path):
     print(f"Saved {filename} to Drive.", flush=True)
 
 
-async def build_elevenlabs_voice():
+def elevenlabs_model_config(episode, commercial):
+    receipt = episode.get("youtube_upload") or {}
+    if receipt.get("youtube_video_id") and receipt.get("voice_provider") == "elevenlabs":
+        return receipt.get("elevenlabs_model") or ELEVEN_FLASH
+    model = os.environ.get("FOLIOCASE_ELEVENLABS_MODEL", "").strip()
+    if not model or model == "auto":
+        return ELEVEN_MULTILINGUAL if commercial else ELEVEN_FLASH
+    if model not in ELEVEN_MODELS:
+        raise ValueError("Set FOLIOCASE_ELEVENLABS_MODEL to auto, eleven_multilingual_v2, eleven_v3 or eleven_flash_v2_5.")
+    return model
+
+
+def elevenlabs_model_rates(api_key, preferred, *, can_switch):
+    with elevenlabs_request(api_key, "models") as response:
+        rows = json.load(response)
+    if not isinstance(rows, list):
+        raise ValueError("ElevenLabs did not return a model list.")
+    models = {row.get("model_id"): row for row in rows
+              if isinstance(row, dict) and isinstance(row.get("model_id"), str) and row.get("can_do_text_to_speech")}
+    choices = (preferred, ELEVEN_MULTILINGUAL) if preferred == ELEVEN_V3 and can_switch else (preferred,)
+    for model in choices:
+        row = models.get(model)
+        if not row:
+            continue
+        rates = row.get("model_rates")
+        rates = rates if isinstance(rates, dict) else {}
+        factor = rates.get("character_cost_multiplier")
+        if factor is None:
+            factor = row.get("token_cost_factor")
+        if type(factor) not in (float, int) or not math.isfinite(factor) or factor <= 0:
+            print(f"[Warn] ElevenLabs did not report a usable credit rate for {model}.", flush=True)
+            continue
+        # Use the undiscounted rate as the preflight ceiling.
+        return model, factor, row.get("maximum_text_length_per_request")
+    raise ValueError(f"ElevenLabs model {preferred} is unavailable for this account.")
+
+
+def elevenlabs_part_name(payload, voice_id, commercial):
+    digest = review.digest([voice_id, commercial, PCM_RATE, payload])[:24]
+    return f"eleven_part_{digest}.flac"
+
+
+def elevenlabs_track_parts(track, voice_id, commercial):
+    if len(track) < 2:
+        return {}
+    return {elevenlabs_part_name(payload, voice_id, commercial): payload for payload, _ in track}
+
+
+def decode_elevenlabs_part(payload, voice_id, api_key, wav):
+    raw = wav.with_suffix(".mp3")
+    synthesize_elevenlabs(payload, raw, voice_id, api_key=api_key)
+    ffmpeg("-xerror", "-i", str(raw), "-ac", "1", "-ar", str(PCM_RATE), "-c:a", "pcm_s16le", str(wav))
+
+
+def read_voice_frames(wav):
+    with wave.open(str(wav), "rb") as audio:
+        if (audio.getnchannels(), audio.getsampwidth(), audio.getframerate()) != (1, 2, PCM_RATE):
+            raise InvalidSpeechError("Unexpected ElevenLabs PCM format")
+        data = audio.readframes(audio.getnframes())
+    if len(data) < PCM_RATE // 5:
+        raise InvalidSpeechError("ElevenLabs returned empty speech")
+    return trim_speech_edges(data)
+
+
+def build_elevenlabs_voice():
     paid_key = os.environ.get("ELEVENLABS_PAID_API_KEY", "").strip()
     noncommercial = os.environ.get("FOLIOCASE_ELEVENLABS_NONCOMMERCIAL") == "true"
     if not paid_key and not noncommercial:
@@ -1531,43 +1664,94 @@ async def build_elevenlabs_voice():
         print(f"ElevenLabs voice selection failed: {error}", flush=True)
         return None
     print(f"ElevenLabs narrator for {episode.get('category') or 'General'}: {voice_id}.", flush=True)
-    commercial = bool(paid_key) and elevenlabs_subscription(api_key)["tier"].strip().casefold() != "free"
+    subscription = elevenlabs_subscription(api_key)
+    commercial = bool(paid_key) and subscription["tier"].strip().casefold() != "free"
     if not commercial and not noncommercial:
         print("The funded ElevenLabs account is on the Free plan and requires noncommercial uploads. Trying HF.",
               flush=True)
         return None
-    tracks = elevenlabs_audio_tracks(
-        episode, voice_id, commercial=commercial, include_outro=not receipt.get("youtube_video_id"),
-    )
+    if not paid_key and subscription["tier"].strip().casefold() != "free":
+        raise ValueError("The noncommercial key must belong to a Free account.")
+    include_outro = not receipt.get("youtube_video_id")
+    preferred = elevenlabs_model_config(episode, commercial)
     files = list_files_in_folder(drive, folder_id)
+    # An automatic run can finish from a full existing Flash cache without buying a second recording.
+    flash = elevenlabs_audio_tracks(episode, voice_id, commercial=commercial, include_outro=include_outro)
+    auto_model = os.environ.get("FOLIOCASE_ELEVENLABS_MODEL", "").strip() in {"", "auto"}
+    if auto_model and include_outro and flash.keys() <= files.keys():
+        preferred = ELEVEN_FLASH
+    tracks = flash if preferred == ELEVEN_FLASH else elevenlabs_audio_tracks(
+        episode, voice_id, model=preferred, commercial=commercial, include_outro=include_outro,
+    )
     with tempfile.TemporaryDirectory(prefix="foliocase_elevenlabs_") as work_dir:
-        paths = {}
-        for filename in tracks.keys() & files.keys():
-            try:
-                paths[filename] = restore_voice_track(drive, files[filename], filename, work_dir)
-            except (subprocess.CalledProcessError, ValueError):
-                print(f"Saved track is unreadable. Regenerating {filename}.", flush=True)
+        def restore_cached(names, *, raw_parts=False):
+            restored = {}
+            for filename in names.keys() & files.keys():
+                try:
+                    path = restore_voice_track(drive, files[filename], filename, work_dir)
+                    if raw_parts:
+                        read_voice_frames(path)
+                    restored[filename] = path
+                except (HttpError, http.client.HTTPException, OSError, subprocess.SubprocessError, ValueError, wave.Error):
+                    print(f"Saved voice asset is unreadable. Regenerating {filename}.", flush=True)
+            return restored
+
+        model = preferred
+        paths = restore_cached(tracks)
         missing = {name: track for name, track in tracks.items() if name not in paths}
-        if missing and not paid_key:
-            # Flash v2.5 costs half a credit per input character. Round up each request.
-            needed = sum((len(text) + 1) // 2 for text, _ in missing.values())
-            remaining = elevenlabs_free_credits(api_key)
+        if missing:
+            model, factor, max_chars = elevenlabs_model_rates(api_key, preferred, can_switch=include_outro)
+            if model != preferred:
+                print(f"ElevenLabs {preferred} unavailable. Trying {model} for the full narration.", flush=True)
+                tracks = elevenlabs_audio_tracks(
+                    episode, voice_id, model=model, commercial=commercial, include_outro=include_outro,
+                )
+                paths = restore_cached(tracks)
+                missing = {name: track for name, track in tracks.items() if name not in paths}
+            part_payloads = {
+                part: payload for track in missing.values()
+                for part, payload in elevenlabs_track_parts(track, voice_id, commercial).items()
+            }
+            part_paths = restore_cached(part_payloads, raw_parts=True)
+            requests = [payload for name, payload in part_payloads.items() if name not in part_paths]
+            requests.extend(track[0][0] for track in missing.values() if len(track) == 1)
+            if isinstance(max_chars, int) and max_chars > 0 and any(len(row["text"]) > max_chars for row in requests):
+                raise ValueError(f"A narration request exceeds the character limit for {model}.")
+            needed = sum(math.ceil(len(payload["text"]) * factor) for payload in requests)
+            remaining = elevenlabs_remaining_credits(subscription)
+            print(f"ElevenLabs {model}: {len(requests)} new requests, up to {needed} credits, {remaining} available.",
+                  flush=True)
             if needed > remaining:
-                print(f"ElevenLabs needs {needed} credits to finish, but {remaining} remain. Trying HF.", flush=True)
+                print("ElevenLabs has insufficient included credits. Trying HF.", flush=True)
                 return None
-        for filename, (narration, settings) in missing.items():
-            wav_path = (Path(work_dir) / filename).with_suffix(".wav")
-            await synthesize_text(
-                narration, str(wav_path), {"voice_id": voice_id, "voice_settings": settings, "api_key": api_key},
-                "elevenlabs",
-            )
-            save_voice_track(drive, folder_id, work_dir, filename, wav_path)
-            paths[filename] = wav_path
+            master = ELEVENLABS_FLASH_MASTER if model == ELEVEN_FLASH else ELEVENLABS_VOICE_MASTER
+            for filename, performance in missing.items():
+                wav_path = (Path(work_dir) / filename).with_suffix(".wav")
+                joined = wav_path.with_name("joined.wav")
+                chunks = []
+                for payload, pause in performance:
+                    if len(performance) == 1:
+                        raw_wav = wav_path.with_name("single.wav")
+                        decode_elevenlabs_part(payload, voice_id, api_key, raw_wav)
+                    else:
+                        part = elevenlabs_part_name(payload, voice_id, commercial)
+                        if part not in part_paths:
+                            part_wav = (Path(work_dir) / part).with_suffix(".wav")
+                            decode_elevenlabs_part(payload, voice_id, api_key, part_wav)
+                            read_voice_frames(part_wav)
+                            save_voice_track(drive, folder_id, work_dir, part, part_wav)
+                            part_paths[part] = part_wav
+                        raw_wav = part_paths[part]
+                    chunks.append((read_voice_frames(raw_wav), pause))
+                write_joined_voice(joined, chunks)
+                ffmpeg("-i", str(joined), "-af", master, "-c:a", "pcm_s16le", str(wav_path))
+                save_voice_track(drive, folder_id, work_dir, filename, wav_path)
+                paths[filename] = wav_path
         if not receipt.get("youtube_video_id"):
             scene_paths = list(tracks)[:len(episode["script"]["scenes"])]
             narration_pace([media_duration(paths[name]) for name in scene_paths], episode.get("word_count", 0))
-    print(f"ElevenLabs audio ready for {episode['episode_id']} with voice {voice_id}.", flush=True)
-    return folder_id, voice_id, commercial
+    print(f"ElevenLabs audio ready for {episode['episode_id']} on {model} with voice {voice_id}.", flush=True)
+    return folder_id, voice_id, commercial, model
 
 
 async def build_hf_voice_shard(shard, *, episode_id=""):
@@ -1629,13 +1813,20 @@ def prepare_episode_voice(drive, files, episode, voice_cfg, work_dir, word_count
     script = episode["script"]
     scene_count = len(script["scenes"])
     preference = os.environ.get("FOLIOCASE_TTS_PROVIDER", "auto")
+    receipt = episode.get("youtube_upload") or {}
+    saved_provider = receipt.get("voice_provider") if receipt.get("youtube_video_id") else None
+    if preference == "auto" and saved_provider in {"edge", "gtts", "gemini"}:
+        preference = {"edge": "edge-tts", "gtts": "gtts", "gemini": "gemini"}[saved_provider]
     hf_result = os.environ.get("FOLIOCASE_HF_VOICE_RESULT")
     elevenlabs_folder = os.environ.get("FOLIOCASE_ELEVENLABS_READY_FOLDER")
     voice_id = os.environ.get("FOLIOCASE_ELEVENLABS_READY_VOICE", "")
     if preference == "auto" and elevenlabs_folder == episode_folder_id and voice_id:
         try:
             commercial = os.environ.get("FOLIOCASE_ELEVENLABS_COMMERCIAL") == "true"
-            tracks = elevenlabs_audio_tracks(episode, voice_id, commercial=commercial, include_outro=include_outro)
+            model = os.environ.get("FOLIOCASE_ELEVENLABS_READY_MODEL") or ELEVEN_FLASH
+            tracks = elevenlabs_audio_tracks(
+                episode, voice_id, model=model, commercial=commercial, include_outro=include_outro,
+            )
             paths = combine_voice_tracks(
                 drive, files, tracks, work_dir, word_count, brand_clip_duration, "ElevenLabs", scene_count,
             )
@@ -1664,6 +1855,49 @@ def prepare_episode_voice(drive, files, episode, voice_cfg, work_dir, word_count
         short_story=validated_short_story(script),
     )
     return paths, provider, None
+
+
+def voice_run_details(provider, voice_cfg, elevenlabs_voice_id, receipt=None):
+    preference = os.environ.get("FOLIOCASE_TTS_PROVIDER", "auto")
+    if preference == "auto":
+        eleven_enabled = os.environ.get("FOLIOCASE_ELEVENLABS_CONFIGURED") == "true" or elevenlabs_voice_id
+        preferred = "elevenlabs" if eleven_enabled else "indic"
+        if receipt and receipt.get("youtube_video_id"):
+            preferred = receipt.get("voice_provider") or preferred
+    else:
+        preferred = {"hf-parallel": "indic", "hf-indic-parler": "indic", "edge-tts": "edge"}[preference]
+    if provider == "elevenlabs":
+        model = os.environ.get("FOLIOCASE_ELEVENLABS_READY_MODEL") or ELEVEN_FLASH
+        voice = elevenlabs_voice_id
+    elif provider == "indic":
+        model = INDIC_MODEL
+        description = voice_cfg.get("indic_description") or NARRATOR
+        speaker = re.match(r"\s*(Rohit|Aman|Divya|Rani|Bikram)\b", description, re.IGNORECASE)
+        voice = speaker.group(1).capitalize() if speaker else None
+    elif provider == "gemini":
+        model, voice = GEMINI_TTS_MODEL, "Charon"
+    elif provider == "edge":
+        model, voice = "edge-tts", voice_cfg.get("voice_id", "hi-IN-MadhurNeural")
+    else:
+        model, voice = "gTTS", None
+    requested_model = os.environ.get("FOLIOCASE_ELEVENLABS_MODEL")
+    model_fallback = provider == "elevenlabs" and requested_model in ELEVEN_MODELS and requested_model != model
+    return {
+        "provider": provider, "model": model, "voice": voice,
+        "preferred_provider": preferred, "fallback": provider != preferred or model_fallback,
+        **({"requested_model": requested_model} if model_fallback else {}),
+    }
+
+
+def record_narration(receipt, output, voice, levels):
+    receipt.setdefault("narration", {})[output] = voice
+    if levels is not None:
+        receipt.setdefault("audio_mix", {})[output] = levels
+    if output == "long":
+        receipt["voice_provider"] = voice["provider"]
+        if voice["provider"] == "elevenlabs":
+            receipt["elevenlabs_voice_id"] = voice["voice"]
+            receipt["elevenlabs_model"] = voice["model"]
 
 
 def select_narrator_avatar(provider, voice_id, voice_cfg):
@@ -1703,24 +1937,16 @@ def select_narrator_avatar(provider, voice_id, voice_cfg):
 
 
 def avatar_shots(scene, duration, avatar, *, start=0.0):
-    narration = scene["narration"]
-    sentences = speech_sentences(narration)
-    if not sentences:
+    base, lines = sentence_delivery(scene["narration"], scene)
+    if not lines:
         return [Shot(start + duration, avatar, "calm")]
-    weights = [len(sentence.split()) for sentence in sentences]
-    styles = indic_line_styles(narration, scene.get("line_delivery")) or [""] * len(sentences)
-    tones = {style: tone for tone, style in INDIC_LINE_STYLES.items()}
-    base = next((cue for cue in (scene.get("delivery"), cue_value(scene, "emotion", EMOTIONS),
-                                 scene.get("chapter_delivery"))
-                 if isinstance(cue, str) and cue in EXPRESSION_MOTION), "calm")
-    expressions = [
-        tones.get(style, "curious" if "?" in sentence else base)
-        for sentence, style in zip(sentences, styles)
-    ]
-    total_words = sum(weights)
+    aliases = {"tearful": "tender", "firm": "tense", "urgent": "tense", "whisper": "tense",
+               "chuckle": "curious", "hmm": "reflective"}
+    expressions = [(aliases.get(tone or base, tone or base), len(sentence.split())) for sentence, tone in lines]
+    total_words = sum(weights for _, weights in expressions)
     elapsed_words = 0
     shots = []
-    for expression, group in groupby(zip(expressions, weights), key=lambda pair: pair[0]):
+    for expression, group in groupby(expressions, key=lambda pair: pair[0]):
         elapsed_words += sum(weight for _, weight in group)
         shots.append(Shot(start + duration * elapsed_words / total_words, avatar, expression))
     return shots
@@ -2385,6 +2611,8 @@ def release_preview(drive, inputs, preview):
     state_id, buffer_id, archive_id, _, (episode_folder, episode) = inputs
     receipt = episode.setdefault("youtube_upload", {})
     music_mix = preview["metadata"].get("background_music_mix") or {}
+    voice = preview["metadata"].get("narration") or {}
+    levels = preview["metadata"].get("audio_mix") or {}
     with tempfile.TemporaryDirectory(prefix="foliocase_release_") as directory:
         paths = {
             name: review.download_preview_asset(drive, preview, name, directory)
@@ -2401,6 +2629,8 @@ def release_preview(drive, inputs, preview):
             receipt["voice_provider"] = preview["metadata"]["voice_provider"]
             if preview["metadata"].get("elevenlabs_voice_id"):
                 receipt["elevenlabs_voice_id"] = preview["metadata"]["elevenlabs_voice_id"]
+            if "long" in voice:
+                record_narration(receipt, "long", voice["long"], levels.get("long"))
         upsert_json(drive, "episode.json", episode, episode_folder)
         now = datetime.now(timezone.utc)
         if not receipt.get("youtube_video_id"):
@@ -2417,6 +2647,8 @@ def release_preview(drive, inputs, preview):
         short_id = upload_video(youtube, paths["short.mp4"], publish_at=short_publish_at, **preview["metadata"]["short"])
         if "short" in music_mix:
             receipt.setdefault("background_music_mix", {})["short"] = music_mix["short"]
+        if "short" in voice:
+            record_narration(receipt, "short", voice["short"], levels.get("short"))
         receipt.update(short_video_id=short_id, short_publish_at=short_publish_at, short_status="uploaded")
         episode["status"] = "uploaded"
         upsert_json(drive, "episode.json", episode, episode_folder)
@@ -2434,7 +2666,8 @@ def pending_review(drive, inputs, approval_code=""):
 
     folder, preview = review.existing_preview(drive, episode_folder)
     approved = receipt.get("approved_preview_sha256")
-    source = review.preview_source(drive, episode_folder, state_id, episode, brand)
+    voice_request = preview["metadata"].get("voice_request") if preview and (approval_code or approved) else None
+    source = review.preview_source(drive, episode_folder, state_id, episode, brand, voice_request=voice_request)
     current = preview and preview["source_sha256"] == source
     if approved:
         uploaded_long = receipt.get("youtube_video_id")
@@ -2462,8 +2695,8 @@ def pending_review(drive, inputs, approval_code=""):
 
 
 def review_preflight(approval_code):
-    if approval_code and not review.review_required():
-        raise ValueError("Enable FOLIOCASE_REVIEW_REQUIRED to approve a preview.")
+    if approval_code and not (review.review_required() or review.review_voice_fallback()):
+        raise ValueError("Enable production review or review on voice fallback to approve a preview.")
     drive = get_drive_service()
     inputs = m2_input(drive, find_folder)
     if not inputs and approval_code:
@@ -2485,11 +2718,12 @@ def main():
     receipt = episode.setdefault("youtube_upload", {})
     source = None
     review_enabled = review.review_required()
-    if review_enabled or receipt.get("approved_preview_sha256"):
+    fallback_review = review.review_voice_fallback()
+    if review_enabled or fallback_review or receipt.get("approved_preview_sha256"):
         render, source = pending_review(drive, inputs)
         if not render:
             return
-        if not review_enabled:
+        if not (review_enabled or fallback_review):
             source = None
     print(f"Processing {episode['episode_id']}.")
     if receipt.get("short_status") in {"uploaded", "failed"}:
@@ -2520,6 +2754,12 @@ def main():
             brand_clip_duration=brand_clip_duration,
             episode_folder_id=ep_folder_id, include_outro=not video_id, cache_preview=bool(source),
         )
+        voice_details = voice_run_details(voice_provider, voice_cfg, elevenlabs_voice_id, receipt)
+        if fallback_review and voice_details["fallback"]:
+            print(f"Narration switched to {voice_details['model']}. Saving a preview for approval.", flush=True)
+        elif not review_enabled:
+            source = None
+        print(f"Narration for this render: {voice_details}.", flush=True)
         audio_paths = voice_paths[:len(scenes)]
         cta_path = voice_paths[len(scenes)]
         outro_voice = voice_paths[len(scenes) + 1] if not video_id else None
@@ -2532,6 +2772,7 @@ def main():
         youtube = None if source else get_youtube_service()
         preview_media, preview_metadata, qa = {}, {}, {}
         music_mix = {}
+        voice_mix, levels = {}, {}
         if not video_id:
             brand_ranges = [] if source else None
             music_mix["long"] = []
@@ -2540,6 +2781,8 @@ def main():
                 sound_cache=SceneSoundCache(drive, state_id, work_dir), outro_voice=outro_voice, brand_ranges=brand_ranges,
                 music_report=music_mix["long"],
             )
+            levels["long"] = measure_mix(final_mp4)
+            voice_mix["long"] = voice_details
             thumbnail_name = script.get("thumbnail_image_file") or "thumbnail_base.jpg"
             thumbnail_base = os.path.join(work_dir, thumbnail_name)
             download_file(drive, files_map[thumbnail_name], thumbnail_base)
@@ -2561,9 +2804,7 @@ def main():
                 receipt.update(youtube_video_id=video_id, publish_at=publish_at)
                 receipt["background_music"] = primary_music
                 receipt.setdefault("background_music_mix", {})["long"] = music_mix["long"]
-                if elevenlabs_voice_id:
-                    receipt["voice_provider"] = "elevenlabs"
-                    receipt["elevenlabs_voice_id"] = elevenlabs_voice_id
+                record_narration(receipt, "long", voice_details, levels["long"])
                 upsert_json(drive, "episode.json", episode, ep_folder_id)
                 print(f"Uploaded long video {video_id}. Scheduled for {publish_at}.")
                 add_long_video_details(youtube, video_id, thumbnail, srt_path, episode["category"])
@@ -2573,6 +2814,8 @@ def main():
                 episode, files_map, drive, audio_paths, cta_path, work_dir, bgm, narrator=narrator,
                 story_audio_paths=short_story_audio,
             )
+            levels["short"] = measure_mix(final_short)
+            voice_mix["short"] = voice_details
             music_mix["short"] = primary_music
             label = bgm.filename or "saved track" if bgm else "FFmpeg ambient synth"
             print(f"BGM Short: {primary_music['source']} ({label}).", flush=True)
@@ -2593,6 +2836,7 @@ def main():
                 preview_metadata.update(
                     short=short_metadata, voice_provider=voice_provider, elevenlabs_voice_id=elevenlabs_voice_id,
                     background_music=primary_music, background_music_mix=music_mix,
+                    narration=voice_mix, audio_mix=levels, voice_request=review.requested_voice(),
                 )
                 review.save_preview(drive, ep_folder_id, episode, source, preview_media, preview_metadata, qa)
                 return
@@ -2608,6 +2852,7 @@ def main():
         else:
             receipt.update(short_video_id=short_id, short_publish_at=short_publish_at, short_status="uploaded")
             receipt.setdefault("background_music_mix", {})["short"] = music_mix["short"]
+            record_narration(receipt, "short", voice_details, levels["short"])
             print(f"Uploaded Short {short_id}. Scheduled for {short_publish_at}.")
         episode["status"] = "uploaded"
         upsert_json(drive, "episode.json", episode, ep_folder_id)
@@ -2634,7 +2879,7 @@ if __name__ == "__main__":
         asyncio.run(synthesize_batch(payload["texts"], payload["voice"], str(request_path.parent), "indic"))
     elif args.elevenlabs_voice:
         try:
-            ready = asyncio.run(build_elevenlabs_voice())
+            ready = build_elevenlabs_voice()
         except urllib.error.HTTPError as error:
             with error:
                 if elevenlabs_quota_exceeded(error):
@@ -2646,11 +2891,12 @@ if __name__ == "__main__":
             log_provider_failure("ElevenLabs", error)
             ready = None
         if ready and os.environ.get("GITHUB_OUTPUT"):
-            ready_folder, ready_voice, commercial = ready
+            ready_folder, ready_voice, commercial, model = ready
             with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
                 print(f"folder_id={ready_folder}", file=output)
                 print(f"voice_id={ready_voice}", file=output)
                 print(f"commercial={'true' if commercial else 'false'}", file=output)
+                print(f"model={model}", file=output)
     elif args.hf_voice_shard is not None:
         asyncio.run(build_hf_voice_shard(args.hf_voice_shard, episode_id=args.hf_voice_episode))
     elif args.review_preflight:
