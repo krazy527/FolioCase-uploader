@@ -1,0 +1,93 @@
+"use client";
+
+import { useState } from "react";
+import { AppShell } from "@/components/app-shell";
+import { Loading, Notice, PageHeader, postJson, useApi } from "@/components/ui";
+
+type Book = { id: string; title: string; author: string; category: string; status: string; editorial_notes?: string; requires_disclaimer?: boolean; parts_done?: number; [key: string]: unknown };
+type QueueResponse = { books: { queue?: Book[]; [key: string]: unknown } | null; lessons: unknown };
+
+export default function QueuePage() {
+  const { data, error, loading, refresh } = useApi<QueueResponse>("/api/drive?action=queue");
+  const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [draft, setDraft] = useState({ title: "", author: "", category: "", editorial_notes: "", requires_disclaimer: false });
+  const [lessonsText, setLessonsText] = useState("");
+  const [editingId, setEditingId] = useState("");
+  const [editDraft, setEditDraft] = useState({ title: "", author: "", category: "", editorial_notes: "" });
+  const queue = data?.books?.queue || [];
+
+  async function saveQueue(next: Book[]) {
+    if (!data?.books) return;
+    setBusy(true); setNotice("");
+    try { await postJson("/api/drive", { action: "saveQueue", books: { ...data.books, queue: next } }); await refresh(); setNotice("Book queue saved to Drive."); }
+    catch (cause) { setNotice(cause instanceof Error ? cause.message : "Could not save queue"); }
+    finally { setBusy(false); }
+  }
+  async function saveLessons() {
+    setBusy(true); setNotice("");
+    try {
+      const lessons = JSON.parse(lessonsText || "[]");
+      await postJson("/api/drive", { action: "saveLessons", lessons }); await refresh(); setNotice("Editorial lessons saved to Drive.");
+    } catch (cause) { setNotice(cause instanceof Error ? cause.message : "Lessons must be valid JSON"); }
+    finally { setBusy(false); }
+  }
+  function move(index: number, offset: number) {
+    if (index + offset < 0 || index + offset >= queue.length) return;
+    const updated = [...queue]; [updated[index], updated[index + offset]] = [updated[index + offset], updated[index]];
+    void saveQueue(updated);
+  }
+  function addBook(event: React.FormEvent) {
+    event.preventDefault();
+    const id = `book_${Date.now().toString(36)}`;
+    void saveQueue([...queue, { ...draft, id, status: "pending", parts_total: 1, parts_done: 0 }]);
+    setDraft({ title: "", author: "", category: "", editorial_notes: "", requires_disclaimer: false });
+  }
+
+  return <AppShell>
+    <PageHeader eyebrow="PIPELINE INPUTS" title="Book queue & lessons" detail="Prioritize the next documentaries and curate persistent editorial rules." />
+    {notice && <Notice tone={notice.includes("valid") || notice.includes("Could") ? "error" : "success"}>{notice}</Notice>}
+    {loading ? <Loading rows={4} /> : error ? <Notice tone="error">{error}</Notice> : <>
+      <section className="section-block">
+        <div className="section-heading"><div><div className="eyebrow">BOOKS.JSON · QUEUE</div><h2>Production priority</h2></div><span className="count-chip">{queue.length} books</span></div>
+        {!data?.books ? <Notice tone="error">books.json was not found. Run M0 to initialize Drive state.</Notice> :
+          <div className="queue-list">{queue.map((book, index) => <article className="queue-row panel" key={book.id}>
+            <span className="queue-rank">{String(index + 1).padStart(2, "0")}</span>
+            <div className="queue-book">{editingId === book.id ? <>
+              <input aria-label="Book title" value={editDraft.title} onChange={(event) => setEditDraft({ ...editDraft, title: event.target.value })} />
+              <input aria-label="Book author" value={editDraft.author} onChange={(event) => setEditDraft({ ...editDraft, author: event.target.value })} />
+              <input aria-label="Book category" value={editDraft.category} onChange={(event) => setEditDraft({ ...editDraft, category: event.target.value })} />
+              <input aria-label="Editorial notes" value={editDraft.editorial_notes} onChange={(event) => setEditDraft({ ...editDraft, editorial_notes: event.target.value })} />
+            </> : <><b>{book.title}</b><small>{book.author} · {book.category}</small>{book.editorial_notes && <p>{book.editorial_notes}</p>}</>}</div>
+            {editingId === book.id ? <button className="button secondary compact" disabled={busy} onClick={() => {
+              const next = [...queue]; next[index] = { ...book, ...editDraft }; setEditingId(""); void saveQueue(next);
+            }}>Save</button> : <button className="icon-button" aria-label="Edit book" disabled={busy} onClick={() => {
+              setEditingId(book.id); setEditDraft({ title: book.title, author: book.author, category: book.category, editorial_notes: book.editorial_notes || "" });
+            }}>✎</button>}
+            <select className="status-select" value={book.status || "pending"} onChange={(event) => {
+              const next = [...queue]; next[index] = { ...book, status: event.target.value }; void saveQueue(next);
+            }}><option value="pending">Pending</option><option value="skipped">Skipped</option><option value="buffered">Buffered</option><option value="published">Published</option></select>
+            <button aria-label="Move up" className="icon-button" disabled={index === 0 || busy} onClick={() => move(index, -1)}>↑</button>
+            <button aria-label="Move down" className="icon-button" disabled={index === queue.length - 1 || busy} onClick={() => move(index, 1)}>↓</button>
+          </article>)}</div>}
+      </section>
+      <section className="two-column section-block">
+        <form className="panel form-panel" onSubmit={addBook}>
+          <div className="eyebrow">ADD TO THE PIPELINE</div><h2>New book</h2>
+          <label className="field-label">Title<input required value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} /></label>
+          <label className="field-label">Author<input required value={draft.author} onChange={(event) => setDraft({ ...draft, author: event.target.value })} /></label>
+          <label className="field-label">Category<input required value={draft.category} onChange={(event) => setDraft({ ...draft, category: event.target.value })} /></label>
+          <label className="field-label">Editorial notes<textarea rows={3} value={draft.editorial_notes} onChange={(event) => setDraft({ ...draft, editorial_notes: event.target.value })} /></label>
+          <label className="check-field"><input type="checkbox" checked={draft.requires_disclaimer} onChange={(event) => setDraft({ ...draft, requires_disclaimer: event.target.checked })} /> Requires disclaimer</label>
+          <button className="button primary" disabled={busy}>Add book</button>
+        </form>
+        <div className="panel form-panel">
+          <div className="eyebrow">PERSISTENT LEARNING</div><h2>Editorial lessons</h2>
+          <p className="muted small">Edit the JSON rules injected into future scripts. This file may be created on first save.</p>
+          <textarea className="json-editor" spellCheck={false} rows={17} value={lessonsText || JSON.stringify(data?.lessons ?? [], null, 2)} onChange={(event) => setLessonsText(event.target.value)} />
+          <button className="button secondary" disabled={busy} onClick={() => void saveLessons()}>Save lessons</button>
+        </div>
+      </section>
+    </>}
+  </AppShell>;
+}

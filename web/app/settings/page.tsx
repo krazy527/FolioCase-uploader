@@ -1,0 +1,68 @@
+"use client";
+
+import { useState } from "react";
+import { AppShell } from "@/components/app-shell";
+import { Loading, Notice, PageHeader, useApi } from "@/components/ui";
+
+type SettingsData = {
+  variables: Array<{ name: string; value: string }>;
+  secrets: Array<{ name: string; configured: boolean; updated_at: string | null }>;
+};
+
+const variableHelp: Record<string, string> = {
+  FOLIOCASE_REVIEW_REQUIRED: "Require an editorial hold before production",
+  FOLIOCASE_ELEVENLABS_NONCOMMERCIAL: "Allow the unfunded ElevenLabs key for non-commercial use",
+  ELEVENLABS_VOICE_ID: "Default ElevenLabs voice ID",
+  ELEVENLABS_VOICE_IDS: "Optional voice ID map used by narrator selection",
+};
+
+export default function SettingsPage() {
+  const { data, error, loading, refresh, setData } = useApi<SettingsData>("/api/settings");
+  const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState("");
+  const [secretDrafts, setSecretDrafts] = useState<Record<string, string>>({});
+
+  async function save(name: string, value: string, isSecret: boolean) {
+    setBusy(name); setNotice("");
+    try {
+      const response = await fetch("/api/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, value }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || `Save failed (${response.status})`);
+      setNotice(isSecret ? `${name} rotated successfully. The value cannot be read back.` : `${name} updated.`);
+      if (isSecret) setSecretDrafts((drafts) => ({ ...drafts, [name]: "" }));
+      await refresh();
+    } catch (cause) { setNotice(cause instanceof Error ? cause.message : "Could not save setting"); }
+    finally { setBusy(""); }
+  }
+
+  return <AppShell>
+    <PageHeader eyebrow="GITHUB ACTIONS · REPOSITORY" title="Secrets & variables" detail="Manage the pipeline’s runtime configuration without exposing credentials to the browser." />
+    {notice && <Notice tone={notice.includes("failed") || notice.includes("Could") || notice.includes("not") ? "error" : "success"}>{notice}</Notice>}
+    {loading ? <Loading rows={8} /> : error ? <Notice tone="error">{error}</Notice> : data && <>
+      <Notice>Secret values are write-only. GitHub never returns them; only configured status and last-updated time are shown.</Notice>
+      <section className="section-block">
+        <div className="section-heading"><div><div className="eyebrow">ACTIONS VARIABLES</div><h2>Runtime toggles</h2></div></div>
+        <div className="settings-list panel">{data.variables.map((item) => {
+          const isBoolean = ["FOLIOCASE_REVIEW_REQUIRED", "FOLIOCASE_ELEVENLABS_NONCOMMERCIAL"].includes(item.name);
+          return <div className="setting-row" key={item.name}><div className="setting-info"><b>{item.name}</b><small>{variableHelp[item.name]}</small></div>
+            <div className="setting-control">{isBoolean ? <select value={item.value || "false"} onChange={(event) => setData((current) => current && ({ ...current, variables: current.variables.map((variable) => variable.name === item.name ? { ...variable, value: event.target.value } : variable) }))}><option value="false">false</option><option value="true">true</option></select> :
+              <input value={item.value} onChange={(event) => setData((current) => current && ({ ...current, variables: current.variables.map((variable) => variable.name === item.name ? { ...variable, value: event.target.value } : variable) }))} placeholder="Not set" />}
+              <button className="button secondary compact" disabled={busy !== ""} onClick={() => void save(item.name, item.value, false)}>{busy === item.name ? "Saving…" : "Save"}</button></div>
+          </div>;
+        })}</div>
+      </section>
+      <section className="section-block">
+        <div className="section-heading"><div><div className="eyebrow">ACTIONS SECRETS</div><h2>Credential rotation</h2></div></div>
+        <div className="secret-grid">{data.secrets.map((item) => <article className="secret-card panel" key={item.name}>
+          <div className="secret-heading"><div><b>{item.name}</b><small>{item.configured ? `Updated ${item.updated_at ? new Date(item.updated_at).toLocaleDateString() : "previously"}` : "Not configured"}</small></div><span className={`secret-state ${item.configured ? "configured" : ""}`}>{item.configured ? "Configured" : "Missing"}</span></div>
+          <label className="field-label">New value<input type="password" autoComplete="new-password" value={secretDrafts[item.name] || ""} onChange={(event) => setSecretDrafts((drafts) => ({ ...drafts, [item.name]: event.target.value }))} placeholder="Enter to rotate · never displayed again" /></label>
+          <button className="button secondary compact" disabled={busy !== "" || !secretDrafts[item.name]} onClick={() => void save(item.name, secretDrafts[item.name], true)}>{busy === item.name ? "Encrypting…" : "Encrypt & update"}</button>
+        </article>)}</div>
+      </section>
+    </>}
+  </AppShell>;
+}

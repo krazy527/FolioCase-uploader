@@ -1,0 +1,122 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import { AppShell } from "@/components/app-shell";
+import { Loading, Notice, PageHeader, postJson, StatusPill, useApi } from "@/components/ui";
+
+type EpisodeFolder = { id: string; name: string; modifiedTime?: string };
+type FileRef = { id: string; name: string; mimeType?: string };
+type Scene = Record<string, unknown> & { scene_id: number; chapter?: string; narration?: string; visual_prompt?: string };
+type EpisodePayload = { script?: { scenes?: Scene[] }; [key: string]: unknown };
+type EpisodeResponse = { episodes?: EpisodeFolder[] } | {
+  folder: EpisodeFolder; files: FileRef[]; episode: EpisodePayload; review: Record<string, unknown> | null; progress: Record<string, unknown> | null;
+};
+
+function mediaFor(files: FileRef[], scene: Scene, kind: "image" | "audio") {
+  const sceneId = scene.scene_id;
+  if (kind === "image") {
+    const declared = typeof scene.image_file === "string" ? files.find((file) => file.name === scene.image_file) : undefined;
+    return declared || files.find((file) => new RegExp(`scene[_-]0*${sceneId}(?:[_-][a-z0-9]+)?\\.(jpg|jpeg|png)$`, "i").test(file.name));
+  }
+  return files.find((file) => /eleven_voice_.*\.flac$/i.test(file.name) && new RegExp(`eleven_voice_0*${sceneId}(?:[_-]|\\.)`, "i").test(file.name));
+}
+
+export default function BufferPage() {
+  const [selectedId, setSelectedId] = useState("");
+  const [message, setMessage] = useState("");
+  const [saving, setSaving] = useState(false);
+  const folders = useApi<{ episodes: EpisodeFolder[] }>("/api/drive?action=buffer");
+  const episodeUrl = selectedId ? `/api/drive?action=episode&id=${encodeURIComponent(selectedId)}` : "";
+  const selected = useApi<EpisodeResponse>(episodeUrl);
+  const data = selected.data && "episode" in selected.data ? selected.data : null;
+  const scenes = data?.episode.script?.scenes || [];
+  const review = data?.review;
+  const issues = Array.isArray(review?.issues) ? review.issues as Array<Record<string, unknown>> : [];
+  const progressPasses = data?.progress?.passes && typeof data.progress.passes === "object"
+    ? Object.keys(data.progress.passes as Record<string, unknown>) : [];
+  const findings = useMemo(() => {
+    const map = new Map<number, Array<Record<string, unknown>>>();
+    for (const issue of issues) {
+      const sceneId = Number(issue.scene_id);
+      if (!Number.isFinite(sceneId)) continue;
+      map.set(sceneId, [...(map.get(sceneId) || []), issue]);
+    }
+    return map;
+  }, [issues]);
+
+  async function save() {
+    if (!data) return;
+    setSaving(true); setMessage("");
+    try {
+      await postJson("/api/drive", { action: "saveEpisode", id: data.folder.id, episode: data.episode });
+      setMessage("Episode edits saved to Drive.");
+    } catch (error) { setMessage(error instanceof Error ? error.message : "Save failed"); }
+    finally { setSaving(false); }
+  }
+
+  async function action(payload: Record<string, unknown>, success: string) {
+    if (!data) return;
+    setSaving(true); setMessage("");
+    try {
+      await postJson("/api/drive", { id: data.folder.id, episodeName: data.folder.name, ...payload });
+      setMessage(success);
+      if (payload.action === "approveEpisode") void selected.refresh();
+    } catch (error) { setMessage(error instanceof Error ? error.message : "Action failed"); }
+    finally { setSaving(false); }
+  }
+
+  return <AppShell>
+    <PageHeader eyebrow="BUFFER · EDITORIAL" title="Review studio" detail="Inspect drafts scene by scene, resolve editorial holds, and refresh visuals." />
+    {message && <Notice tone={message.includes("failed") || message.includes("error") ? "error" : "success"}>{message}</Notice>}
+    {folders.loading ? <Loading rows={4} /> : folders.error ? <Notice tone="error">{folders.error}</Notice> : <div className="studio-layout">
+      <aside className="episode-rail panel">
+        <div className="section-heading"><div><div className="eyebrow">DRIVE BUFFER</div><h2>Episodes</h2></div><span className="count-chip">{folders.data?.episodes.length || 0}</span></div>
+        {!folders.data?.episodes.length ? <div className="empty-state">No buffered episodes found.</div> :
+          folders.data.episodes.map((folder) => <button key={folder.id} className={`episode-item ${folder.id === selectedId ? "selected" : ""}`} onClick={() => { setSelectedId(folder.id); setMessage(""); }}>
+            <span className="episode-bullet">◉</span><span><b>{folder.name}</b><small>{folder.modifiedTime ? new Date(folder.modifiedTime).toLocaleDateString() : "Episode draft"}</small></span><span className="chevron">›</span>
+          </button>)}
+      </aside>
+      <section className="studio-main">
+        {!selectedId ? <div className="empty-state panel tall">Choose an episode from your Drive buffer to review its scenes.</div> :
+          selected.loading ? <Loading rows={4} /> : selected.error ? <Notice tone="error">{selected.error}</Notice> : data ? <>
+            <div className="episode-toolbar panel">
+              <div><div className="eyebrow">SELECTED DRAFT</div><h2>{data.folder.name}</h2><p>{scenes.length} scenes · {issues.length} findings · {progressPasses.length} progress checkpoints · Last modified {data.folder.modifiedTime ? new Date(data.folder.modifiedTime).toLocaleString() : "unknown"}</p></div>
+              <div className="toolbar-actions">
+                <button className="button secondary" disabled={saving} onClick={() => void save()}>Save edits</button>
+                <button className="button primary" disabled={saving || !data.review} onClick={() => void action({ action: "approveEpisode" }, "Editorial approval written for the current review fingerprint.")}>✓ Approve hold</button>
+              </div>
+            </div>
+            {review && <div className="review-summary panel"><span className="review-icon">✦</span><div><b>Editorial review · {String(review.status || "available")}</b><p>{String(review.summary || "Review findings are attached to relevant scenes below.")}</p></div><StatusPill status={String(review.status || "unknown")} /></div>}
+            {!scenes.length ? <Notice>episode.json does not contain script.scenes.</Notice> : scenes.map((scene, index) => {
+              const sceneIssues = findings.get(scene.scene_id) || [];
+              const image = mediaFor(data.files, scene, "image");
+              const audio = mediaFor(data.files, scene, "audio");
+              return <article className={`scene-card ${sceneIssues.some((item) => item.severity === "blocker") ? "has-blocker" : ""}`} key={scene.scene_id}>
+                <div className="scene-top"><span className="scene-number">SCENE {String(scene.scene_id).padStart(2, "0")}</span><b>{String(scene.chapter || "Untitled chapter")}</b><span className="scene-spacer" /><button className="button compact secondary" disabled={saving} onClick={() => void action({ action: "refreshScene", scene: scene.scene_id }, `Scene ${scene.scene_id} image refresh dispatched.`)}>↻ Refresh image</button></div>
+                {sceneIssues.map((issue, itemIndex) => <div className={`finding ${issue.severity === "blocker" ? "blocker" : ""}`} key={`${issue.id || itemIndex}`}>
+                  <b>{String(issue.severity || "finding")} · {String(issue.kind || "editorial")}</b><span>{String(issue.issue || issue.summary || "Editorial finding")}</span>{typeof issue.suggested_fix === "string" && <small>Suggested: {issue.suggested_fix}</small>}
+                </div>)}
+                <div className="scene-content">
+                  <div className="scene-fields">
+                    <label className="field-label">Hindi narration<textarea rows={5} value={String(scene.narration || "")} onChange={(event) => {
+                      const updated = [...scenes]; updated[index] = { ...scene, narration: event.target.value };
+                      selected.setData({ ...data, episode: { ...data.episode, script: { ...data.episode.script, scenes: updated } } });
+                    }} /></label>
+                    <label className="field-label">Visual prompt · English<textarea rows={4} value={String(scene.visual_prompt || "")} onChange={(event) => {
+                      const updated = [...scenes]; updated[index] = { ...scene, visual_prompt: event.target.value };
+                      selected.setData({ ...data, episode: { ...data.episode, script: { ...data.episode.script, scenes: updated } } });
+                    }} /></label>
+                    <div className="scene-meta"><span><small>CHAPTER DELIVERY</small><b>{String(scene.chapter_delivery || "—")}</b></span><span><small>LINE DELIVERY</small><b>{String(scene.line_delivery || "—")}</b></span><span><small>SFX CUE</small><b>{String(scene.sfx || "—")}</b></span></div>
+                  </div>
+                  <div className="preview-stack">
+                    <div className="media-preview">{image ? <img src={`/api/drive/media?fileId=${encodeURIComponent(image.id)}`} alt={`Scene ${scene.scene_id} visual`} /> : <div className="media-empty">No scene image found</div>}</div>
+                    {audio ? <audio controls preload="none" src={`/api/drive/media?fileId=${encodeURIComponent(audio.id)}`} /> : <div className="audio-empty">No ElevenLabs FLAC audio</div>}
+                  </div>
+                </div>
+              </article>;
+            })}
+          </> : null}
+      </section>
+    </div>}
+  </AppShell>;
+}
