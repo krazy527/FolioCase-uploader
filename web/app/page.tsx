@@ -3,12 +3,13 @@
 import Link from "next/link";
 import { AppShell } from "@/components/app-shell";
 import { Loading, Notice, PageHeader, StatusPill, useApi } from "@/components/ui";
+import { quotaDetail, type Quota } from "@/lib/quota";
 
 type DashboardData = {
   workflows: { state: string; detail?: string; runs?: Record<string, Run | null> };
-  drive: { state: string; detail?: string; data?: { bufferCount: number; history: unknown; assets: AssetHealth } };
-  elevenLabs: { state: string; data?: Record<string, unknown> };
-  pollinations: { state: string; data?: Record<string, unknown> };
+  drive: { state: string; detail?: string; data?: { bufferCount: number; history: unknown; assets: AssetHealth | null; assetError?: string } };
+  elevenLabs: { state: string; data?: Quota };
+  pollinations: { state: string; data?: Quota };
 };
 type Run = { name: string; status: string; conclusion: string | null; html_url: string; created_at: string; updated_at: string; head_sha: string; head_commit?: { message?: string }; run_number: number; failureSummary?: string };
 type AssetHealth = { expectedBgm: number; presentBgm: number; missingBgm: string[]; unexpectedBgm: string[]; sfxCount: number };
@@ -40,15 +41,16 @@ export default function Dashboard() {
   const { data, error, loading, refresh } = useApi<DashboardData>("/api/dashboard", 60_000);
   const runs = data?.workflows.runs || {};
   const history = historySummary(data?.drive.data?.history);
+  const assets = data?.drive.data?.assets;
   const latest = Object.entries(runs).filter(([, run]) => run).map(([key, run]) => ({ key, run: run! }));
   return <AppShell>
     <PageHeader eyebrow="PRIVATE PIPELINE · LIVE" title="Mission control" detail="Your documentary pipeline, health signals, and production queue at a glance."
-      action={<button className="button secondary" onClick={() => void refresh()}>↻ Refresh</button>} />
+      action={<div className="toolbar-actions"><Link className="button primary" href="/youtube">YouTube control ↗</Link><button className="button secondary" onClick={() => void refresh()}>↻ Refresh</button></div>} />
     {error && <Notice tone="error">{error}</Notice>}
     <section className="stat-grid">
       <article className="stat-card"><span className="stat-icon">◷</span><div className="stat-label">Buffered episodes</div><strong>{loading ? "—" : data?.drive.data?.bufferCount ?? "—"}</strong><small>Waiting for editorial or production</small></article>
       <article className="stat-card"><span className="stat-icon">▣</span><div className="stat-label">Published episodes</div><strong>{loading ? "—" : history.length}</strong><small>From Drive history.json</small></article>
-      <article className="stat-card"><span className="stat-icon">♫</span><div className="stat-label">BGM library</div><strong>{loading ? "—" : `${data?.drive.data?.assets.presentBgm ?? "—"} / ${data?.drive.data?.assets.expectedBgm ?? 42}`}</strong><small>Expected tracks available</small></article>
+      <article className="stat-card"><span className="stat-icon">♫</span><div className="stat-label">BGM library</div><strong>{loading ? "—" : `${assets?.presentBgm ?? "—"} / ${assets?.expectedBgm ?? "—"}`}</strong><small>Expected tracks available</small></article>
       <article className="stat-card"><span className="stat-icon">◎</span><div className="stat-label">Active workflows</div><strong>{latest.filter(({ run }) => run.status === "in_progress" || run.status === "queued").length}</strong><small>Currently running on GitHub Actions</small></article>
     </section>
 
@@ -74,21 +76,21 @@ export default function Dashboard() {
       </div>
       <div className="panel">
         <div className="section-heading"><div><div className="eyebrow">DRIVE ASSETS</div><h2>Library check</h2></div><Link href="/assets" className="text-link">Manage ↗</Link></div>
-        {loading ? <Loading rows={2} /> : data?.drive.data ? <>
-          <div className="asset-line"><span>BGM tracks</span><b>{data.drive.data.assets.presentBgm} / {data.drive.data.assets.expectedBgm}</b></div>
-          <div className="meter"><i style={{ width: `${data.drive.data.assets.expectedBgm ? data.drive.data.assets.presentBgm / data.drive.data.assets.expectedBgm * 100 : 0}%` }} /></div>
-          <p className="muted small">{data.drive.data.assets.missingBgm.length ? `${data.drive.data.assets.missingBgm.length} missing · ${data.drive.data.assets.sfxCount} SFX files` : `All expected tracks found · ${data.drive.data.assets.sfxCount} SFX files`}</p>
-          {(data.drive.data.assets.missingBgm.length > 0 || data.drive.data.assets.unexpectedBgm.length > 0) && <div className="missing-list">
-            {data.drive.data.assets.missingBgm.slice(0, 3).map((name) => <span key={name}>Missing · {name}</span>)}
-            {data.drive.data.assets.unexpectedBgm.slice(0, 3).map((name) => <span key={name}>Unexpected · {name}</span>)}
+        {loading ? <Loading rows={2} /> : assets ? <>
+          <div className="asset-line"><span>BGM tracks</span><b>{assets.presentBgm} / {assets.expectedBgm}</b></div>
+          <div className="meter"><i style={{ width: `${assets.expectedBgm ? assets.presentBgm / assets.expectedBgm * 100 : 0}%` }} /></div>
+          <p className="muted small">{assets.missingBgm.length ? `${assets.missingBgm.length} missing · ${assets.sfxCount} SFX files` : `All expected tracks found · ${assets.sfxCount} SFX files`}</p>
+          {(assets.missingBgm.length > 0 || assets.unexpectedBgm.length > 0) && <div className="missing-list">
+            {assets.missingBgm.slice(0, 3).map((name) => <span key={name}>Missing · {name}</span>)}
+            {assets.unexpectedBgm.slice(0, 3).map((name) => <span key={name}>Unexpected · {name}</span>)}
           </div>}
-        </> : <Notice>Drive library health will appear when Google Drive is connected.</Notice>}
+        </> : <Notice tone={data?.drive.data?.assetError ? "error" : "info"}>{data?.drive.data?.assetError || "Drive library health will appear when Google Drive is connected."}</Notice>}
       </div>
     </section>
 
     <section className="section-block">
-      <div className="section-heading"><div><div className="eyebrow">CHANNEL</div><h2>Recent uploads</h2></div><span className="muted small">Live from Drive history.json</span></div>
-      {loading ? <Loading rows={3} /> : history.length ? <div className="history-table">
+      <div className="section-heading"><div><div className="eyebrow">CHANNEL</div><h2>Recent uploads</h2></div><span className="muted small">Pipeline history · metrics updated by M3</span></div>
+      {loading ? <Loading rows={3} /> : data?.drive.state !== "ok" ? <Notice tone="error">Channel history unavailable: {data?.drive.detail || "Check the Drive connection."}</Notice> : history.length ? <div className="history-table">
         <div className="history-head"><span>Episode</span><span>Published / scheduled</span><span>Views</span><span>Likes</span><span>Comments</span><span>Retention</span></div>
         {history.slice(-5).reverse().map((entry, index) => {
           const row = entry as Record<string, unknown>;
@@ -107,18 +109,9 @@ export default function Dashboard() {
             <span>{retention !== undefined ? `${Number(retention).toFixed(1)}%` : "—"}</span>
           </div>;
         })}
-      </div> : <div className="empty-state">No episode history is available yet. Run M0 to initialize Drive state.</div>}
+      </div> : <div className="empty-state">No pipeline uploads recorded in Drive history yet. Existing manual channel uploads are not imported. M3 updates metrics for recorded uploads.</div>}
     </section>
   </AppShell>;
-}
-
-function quotaDetail(data?: Record<string, unknown>, state?: string) {
-  if (state === "not_configured") return "Optional API key not configured";
-  if (state !== "ok" || !data) return state === "unavailable" ? "Provider not reachable" : "Checking balance";
-  const used = data.character_count ?? data.character_count_used ?? data.credits_used ?? data.balance;
-  const total = data.character_limit ?? data.character_count_limit ?? data.credits ?? data.limit;
-  const tier = data.tier ?? data.plan ?? data.subscription_tier;
-  return [used !== undefined && total !== undefined ? `${used} / ${total} credits` : "Connected", tier ? `· ${String(tier)}` : ""].join(" ");
 }
 
 function HealthRow({ name, state, detail }: { name: string; state?: string; detail: string }) {

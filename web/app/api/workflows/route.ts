@@ -31,7 +31,7 @@ export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
     const workflow = body.workflow as keyof typeof workflows;
-    const config = workflows[workflow];
+    const config = Object.hasOwn(workflows, workflow) ? workflows[workflow] : undefined;
     if (!config || !body.inputs || typeof body.inputs !== "object" || Array.isArray(body.inputs)) {
       return NextResponse.json({ error: "Invalid workflow or inputs" }, { status: 400 });
     }

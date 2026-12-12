@@ -19,11 +19,12 @@ const variableHelp: Record<string, string> = {
 export default function SettingsPage() {
   const { data, error, loading, refresh, setData } = useApi<SettingsData>("/api/settings");
   const [notice, setNotice] = useState("");
+  const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState("");
   const [secretDrafts, setSecretDrafts] = useState<Record<string, string>>({});
 
   async function save(name: string, value: string, isSecret: boolean) {
-    setBusy(name); setNotice("");
+    setBusy(name); setNotice(""); setFailed(false);
     try {
       const response = await fetch("/api/settings", {
         method: "PUT",
@@ -35,13 +36,13 @@ export default function SettingsPage() {
       setNotice(isSecret ? `${name} rotated successfully. The value cannot be read back.` : `${name} updated.`);
       if (isSecret) setSecretDrafts((drafts) => ({ ...drafts, [name]: "" }));
       await refresh();
-    } catch (cause) { setNotice(cause instanceof Error ? cause.message : "Could not save setting"); }
+    } catch (cause) { setFailed(true); setNotice(cause instanceof Error ? cause.message : "Could not save setting"); }
     finally { setBusy(""); }
   }
 
   return <AppShell>
     <PageHeader eyebrow="GITHUB ACTIONS · REPOSITORY" title="Secrets & variables" detail="Manage the pipeline’s runtime configuration without exposing credentials to the browser." />
-    {notice && <Notice tone={notice.includes("failed") || notice.includes("Could") || notice.includes("not") ? "error" : "success"}>{notice}</Notice>}
+    {notice && <Notice tone={failed ? "error" : "success"}>{notice}</Notice>}
     {loading ? <Loading rows={8} /> : error ? <Notice tone="error">{error}</Notice> : data && <>
       <Notice>Secret values are write-only. GitHub never returns them; only configured status and last-updated time are shown.</Notice>
       <section className="section-block">

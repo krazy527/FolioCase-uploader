@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import sodium from "libsodium-wrappers";
 import { apiError, requireUser } from "@/lib/api-auth";
 import { githubFetch, repositoryPath } from "@/lib/github";
+
+// Use the CommonJS export: libsodium-wrappers 0.7.16's ESM entry imports a missing file.
+const sodium: typeof import("libsodium-wrappers") = require("libsodium-wrappers");
 
 export const runtime = "nodejs";
 

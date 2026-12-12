@@ -6,7 +6,7 @@ const allowedUser = (process.env.ALLOWED_GITHUB_USER || "krazy527").toLowerCase(
 export async function middleware(request: NextRequest) {
   const token = await getToken({ req: request });
   if (token?.login?.toString().toLowerCase() !== allowedUser) {
-    if (request.nextUrl.pathname.startsWith("/api/")) {
+    if (token || request.nextUrl.pathname.startsWith("/api/")) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
     const login = new URL("/login", request.url);

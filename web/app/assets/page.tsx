@@ -11,16 +11,18 @@ export default function AssetsPage() {
   const { data, error, loading, refresh } = useApi<AssetsResponse>("/api/drive?action=assets");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
-  const [dragging, setDragging] = useState(false);
+  const [dragging, setDragging] = useState<"bgm" | "sfx" | null>(null);
+  const [failed, setFailed] = useState(false);
   const bgmInput = useRef<HTMLInputElement>(null);
   const sfxInput = useRef<HTMLInputElement>(null);
   const missing = (data?.expectedBgm || []).filter((name) => !data?.bgm.some((asset) => asset.name === name));
 
   async function upload(files: FileList | File[] | null, kind: "bgm" | "sfx") {
-    if (!files?.length) return;
-    setBusy(true); setNotice("");
+    if (!files?.length || busy) return;
+    setBusy(true); setNotice(""); setFailed(false);
     try {
       for (const file of Array.from(files)) {
+        if (!(kind === "bgm" ? /\.mp3$/i : /\.(mp3|wav)$/i).test(file.name)) throw new Error(`Unsupported ${kind.toUpperCase()} file: ${file.name}`);
         if (file.size > 3 * 1024 * 1024) throw new Error(`${file.name} is larger than the 3 MB per-file upload limit.`);
         const type = file.type || (file.name.toLowerCase().endsWith(".mp3") ? "audio/mpeg" : "audio/wav");
         const base64 = await new Promise<string>((resolve, reject) => {
@@ -34,19 +36,23 @@ export default function AssetsPage() {
       setNotice(`${files.length} ${kind.toUpperCase()} asset${files.length === 1 ? "" : "s"} uploaded.`);
       await refresh();
     } catch (cause) {
+      setFailed(true);
       setNotice(cause instanceof Error ? cause.message : "Upload failed");
     } finally { setBusy(false); }
   }
 
   return <AppShell>
     <PageHeader eyebrow="GOOGLE DRIVE · STATE" title="Asset library" detail="Keep the soundtrack and sound-effect folders in sync with your video pipeline." />
-    {notice && <Notice tone={notice.includes("failed") || notice.includes("Unsupported") || notice.includes("Invalid") ? "error" : "success"}>{notice}</Notice>}
+    {notice && <Notice tone={failed ? "error" : "success"}>{notice}</Notice>}
     {loading ? <Loading rows={5} /> : error ? <Notice tone="error">{error}</Notice> : <>
       <section className="section-block">
         <div className="section-heading"><div><div className="eyebrow">BACKGROUND MUSIC</div><h2>BGM library <span className="count-chip">{data?.bgm.length || 0} / {data?.expectedBgm.length || 42}</span></h2></div>
-          <button className="button secondary" onClick={() => bgmInput.current?.click()}>＋ Upload MP3</button><input ref={bgmInput} hidden type="file" accept=".mp3,audio/mpeg" multiple onChange={(event) => void upload(event.target.files, "bgm")} />
+          <button className="button secondary" disabled={busy} onClick={() => bgmInput.current?.click()}>＋ Upload MP3</button><input ref={bgmInput} hidden type="file" accept=".mp3,audio/mpeg" multiple onChange={(event) => { void upload(event.target.files, "bgm"); event.target.value = ""; }} />
         </div>
         <div className="upload-hint">Use the exact <b>Track - Artist.mp3</b> filename so the pipeline can find it. Each upload is limited to 3 MB to fit serverless request limits.</div>
+        <div className={`drop-zone ${dragging === "bgm" ? "dragging" : ""}`} aria-busy={busy} onDragOver={(event) => { event.preventDefault(); setDragging("bgm"); }} onDragLeave={() => setDragging(null)} onDrop={(event) => { event.preventDefault(); setDragging(null); void upload(event.dataTransfer.files, "bgm"); }}>
+          <span className="drop-icon">⇧</span><b>{busy ? "Uploading…" : "Drop MP3 background music here"}</b><small>Use the exact expected filename below · up to 3 MB per file</small>
+        </div>
         <div className="two-column asset-columns">
           <div className="panel asset-panel"><h3>Missing expected tracks <span className="count-chip">{missing.length}</span></h3>
             {missing.length ? <div className="expected-list">{missing.map((name) => <div key={name}><span className="muted">＋</span>{name}</div>)}</div> : <div className="empty-state">All expected music tracks are present.</div>}
@@ -58,9 +64,9 @@ export default function AssetsPage() {
       </section>
       <section className="section-block">
         <div className="section-heading"><div><div className="eyebrow">SOUND EFFECTS</div><h2>SFX library</h2></div>
-          <button className="button secondary" onClick={() => sfxInput.current?.click()}>＋ Upload audio</button><input ref={sfxInput} hidden type="file" accept=".wav,.mp3,audio/wav,audio/mpeg" multiple onChange={(event) => void upload(event.target.files, "sfx")} />
+          <button className="button secondary" disabled={busy} onClick={() => sfxInput.current?.click()}>＋ Upload audio</button><input ref={sfxInput} hidden type="file" accept=".wav,.mp3,audio/wav,audio/mpeg" multiple onChange={(event) => { void upload(event.target.files, "sfx"); event.target.value = ""; }} />
         </div>
-        <div className={`drop-zone ${dragging ? "dragging" : ""}`} onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={(event) => { event.preventDefault(); setDragging(false); void upload(event.dataTransfer.files, "sfx"); }}>
+        <div className={`drop-zone ${dragging === "sfx" ? "dragging" : ""}`} aria-busy={busy} onDragOver={(event) => { event.preventDefault(); setDragging("sfx"); }} onDragLeave={() => setDragging(null)} onDrop={(event) => { event.preventDefault(); setDragging(null); void upload(event.dataTransfer.files, "sfx"); }}>
           <span className="drop-icon">⇧</span><b>Drop WAV or MP3 sound effects here</b><small>or use the upload button · up to 3 MB per file</small>
         </div>
         <div className="panel asset-panel">

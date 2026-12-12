@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 
 const links = [
   { href: "/", label: "Overview", glyph: "◫" },
+  { href: "/youtube", label: "YouTube control", glyph: "▶" },
   { href: "/buffer", label: "Buffer studio", glyph: "▤" },
   { href: "/commands", label: "Workflow runner", glyph: "▷" },
   { href: "/queue", label: "Book queue", glyph: "≡" },

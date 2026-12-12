@@ -7,7 +7,7 @@ export function repositoryPath() {
 }
 
 export async function githubFetch(path: string, init: RequestInit = {}) {
-  const token = process.env.GITHUB_TOKEN;
+  const token = process.env.FOLIOCASE_GITHUB_TOKEN || process.env.GITHUB_TOKEN;
   if (!token) throw new Error("GITHUB_TOKEN is not configured");
   const response = await fetch(`${api}${path}`, {
     ...init,
@@ -21,8 +21,12 @@ export async function githubFetch(path: string, init: RequestInit = {}) {
     cache: "no-store",
   });
   if (!response.ok) {
-    const body = await response.text();
-    throw new Error(`GitHub API ${response.status}: ${body.slice(0, 500)}`);
+    const hint = response.status === 403
+      ? "Check the PAT repository selection and Actions, Secrets, Variables, and Contents permissions. In Codespaces, the inherited GITHUB_TOKEN may override your env file; use FOLIOCASE_GITHUB_TOKEN."
+      : response.status === 401 ? "The repository token is invalid or expired."
+      : response.status === 404 ? "Repository or workflow not found, or the token cannot access it."
+      : "The GitHub request failed. Try again or inspect the GitHub run.";
+    throw new Error(`GitHub API ${response.status}: ${hint}`);
   }
   if (response.status === 204) return null;
   return response.json();

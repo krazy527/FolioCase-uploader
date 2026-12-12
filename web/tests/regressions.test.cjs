@@ -1,0 +1,318 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const ts = require('typescript');
+
+// Compile the actual source in memory, with controlled service/hook boundaries.
+// No credentials, live writes, workflows or paid-provider calls are used by these tests.
+function load(relative, mocks = {}) {
+  const filename = path.resolve(__dirname, '..', relative);
+  const source = ts.transpileModule(fs.readFileSync(filename, 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const mod = { exports: {} };
+  const localRequire = (name) => Object.hasOwn(mocks, name) ? mocks[name] : require(name);
+  new Function('require', 'module', 'exports', source)(localRequire, mod, mod.exports);
+  return mod.exports;
+}
+
+function harness(relative, apiData, extraMocks = {}) {
+  const states = [];
+  const requests = [];
+  let cursor = 0;
+  const ui = {
+    useApi: () => ({ data: apiData, loading: false, error: '', refresh: async () => {}, setData: () => {} }),
+    postJson: async (url, payload) => { requests.push({ url, payload }); },
+    Notice: 'notice', Loading: 'loading', PageHeader: 'header', StatusPill: 'status',
+  };
+  const page = load(relative, {
+    react: { useState: (initial) => { const i = cursor++; if (!(i in states)) states[i] = initial; return [states[i], (v) => { states[i] = typeof v === 'function' ? v(states[i]) : v; }]; } },
+    '@/components/ui': ui,
+    '@/components/app-shell': { AppShell: 'shell' },
+    ...extraMocks,
+  }).default;
+  function render() { cursor = 0; return page(); }
+  function nodes(root, predicate) {
+    const found = [];
+    function visit(node) {
+      if (Array.isArray(node)) return node.forEach(visit);
+      if (!node || typeof node !== 'object') return;
+      if (predicate(node)) found.push(node);
+      visit(node.props?.children);
+    }
+    visit(root); return found;
+  }
+  return { render, nodes, requests };
+}
+
+test('saving untouched editorial lessons preserves the loaded rules', async () => {
+  const lessons = [{ rule: 'Do not invent citations' }];
+  const h = harness('app/queue/page.tsx', { books: { queue: [] }, lessons });
+  const save = h.nodes(h.render(), (n) => n.type === 'button' && n.props.children === 'Save lessons')[0];
+  await save.props.onClick();
+  assert.deepEqual(h.requests[0].payload, { action: 'saveLessons', lessons });
+});
+
+test('empty lesson edits stay empty and cannot silently erase rules', async () => {
+  const h = harness('app/queue/page.tsx', { books: { queue: [] }, lessons: ['keep me'] });
+  h.nodes(h.render(), (n) => n.props?.className === 'json-editor')[0].props.onChange({ target: { value: '' } });
+  const tree = h.render();
+  assert.equal(h.nodes(tree, (n) => n.props?.className === 'json-editor')[0].props.value, '');
+  await h.nodes(tree, (n) => n.type === 'button' && n.props.children === 'Save lessons')[0].props.onClick();
+  assert.equal(h.requests.length, 0);
+});
+
+test('workflow dispatch includes displayed defaults and edited fields', async () => {
+  const sent = [];
+  const originalFetch = global.fetch;
+  global.fetch = async (_, init) => { sent.push(JSON.parse(init.body)); return { ok: true, json: async () => ({ ok: true }) }; };
+  try {
+    const h = harness('app/commands/page.tsx', {});
+    const tree = h.render();
+    const selects = h.nodes(tree, (n) => n.type === 'select');
+    selects[1].props.onChange({ target: { value: 'edge-tts' } });
+    const buttons = h.nodes(h.render(), (n) => n.type === 'button' && n.props.children === 'Run workflow ↗');
+    await buttons[1].props.onClick();
+    assert.deepEqual(sent[0], { workflow: 'm2_render_upload.yml', inputs: {
+      voice_provider: 'edge-tts', narrator_avatar: 'auto', hf_voice_only_episode: '', approve_preview: '',
+    } });
+  } finally { global.fetch = originalFetch; }
+});
+
+test('quota output calculates remaining characters and drops private provider fields', () => {
+  const { quotaSummary, quotaDetail } = load('lib/quota.ts');
+  const data = quotaSummary('elevenLabs', { character_count: 25, character_limit: 100, tier: 'creator', api_key: 'NEVER_RETURN', email: 'private@example.test' });
+  assert.equal(data.remaining, 75);
+  assert.equal(data.tier, 'creator');
+  assert.equal(JSON.stringify(data).includes('NEVER_RETURN'), false);
+  assert.equal(JSON.stringify(data).includes('private@example.test'), false);
+  assert.match(quotaDetail(data, 'ok'), /75 characters remaining/);
+  assert.equal(quotaSummary('elevenLabs', { character_count: 120, character_limit: 100 }).remaining, 0);
+});
+
+test('balance-only and zero balances are displayed; Quest balance is separate', () => {
+  const { quotaSummary, quotaDetail } = load('lib/quota.ts');
+  assert.match(quotaDetail(quotaSummary('pollinations', { balance: 0 }), 'ok'), /0 USD balance/);
+  const data = quotaSummary('pollinations', { balance: 4, accountBalance: { tier: 1, paid: 3 }, key: 'secret' });
+  assert.equal(data.quest, 1);
+  assert.equal(data.paid, 3);
+  assert.match(quotaDetail(data, 'ok'), /Quest: \$1/);
+  assert.equal(quotaSummary('elevenLabs', { character_count: null, character_limit: 'not a number' }).remaining, undefined);
+});
+
+test('media byte ranges are bounded and reject malformed/unsatisfiable requests', () => {
+  const { mediaRange, MEDIA_CHUNK_BYTES } = load('lib/media-range.ts');
+  assert.deepEqual(mediaRange(null, 10_000_000), { start: 0, end: MEDIA_CHUNK_BYTES - 1 });
+  assert.deepEqual(mediaRange('bytes=20-30', 100), { start: 20, end: 30 });
+  assert.deepEqual(mediaRange('bytes=-10', 100), { start: 90, end: 99 });
+  assert.deepEqual(mediaRange('bytes=90-', 100), { start: 90, end: 99 });
+  for (const value of ['bytes=100-', 'bytes=40-20', 'bytes=0-1,5-9', 'invalid', 'bytes=-0']) assert.equal(mediaRange(value, 100), null);
+});
+
+test('authenticated non-allow-listed users and anonymous APIs receive 403', async () => {
+  const { NextRequest } = require('next/server');
+  for (const token of [null, { login: 'someone-else' }]) {
+    const { middleware } = load('middleware.ts', { 'next-auth/jwt': { getToken: async () => token } });
+    assert.equal((await middleware(new NextRequest('http://localhost/api/settings'))).status, 403);
+    assert.equal((await middleware(new NextRequest('http://localhost/settings'))).status, token ? 403 : 307);
+  }
+  const { middleware } = load('middleware.ts', { 'next-auth/jwt': { getToken: async () => ({ login: 'KRAZY527' }) } });
+  assert.equal((await middleware(new NextRequest('http://localhost/settings'))).status, 200);
+});
+
+test('secret rotation sends sealed ciphertext and never returns the secret value', async () => {
+  const sodium = require('libsodium-wrappers');
+  await sodium.ready;
+  const pair = sodium.crypto_box_keypair();
+  const calls = [];
+  const { PUT } = load('app/api/settings/route.ts', {
+    '@/lib/api-auth': { requireUser: async () => ({ response: null }), apiError: (e) => { throw e; } },
+    '@/lib/github': { repositoryPath: () => 'owner/repo', githubFetch: async (url, init) => {
+      calls.push({ url, init });
+      return init ? null : { key: sodium.to_base64(pair.publicKey, sodium.base64_variants.ORIGINAL), key_id: 'test-key' };
+    } },
+  });
+  const secret = 'regression-test-secret';
+  const response = await PUT(new Request('http://localhost/api/settings', { method: 'PUT', body: JSON.stringify({ name: 'GOOGLE_YT_REFRESH_TOKEN', value: secret }) }));
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { ok: true });
+  const payload = JSON.parse(calls[1].init.body);
+  assert.equal(payload.key_id, 'test-key');
+  assert.notEqual(payload.encrypted_value, secret);
+  const opened = sodium.crypto_box_seal_open(sodium.from_base64(payload.encrypted_value, sodium.base64_variants.ORIGINAL), pair.publicKey, pair.privateKey);
+  assert.equal(sodium.to_string(opened), secret);
+});
+
+test('unauthorized settings and workflow writes do not reach external services', async () => {
+  const forbidden = { requireUser: async () => ({ response: new Response('Forbidden', { status: 403 }) }) };
+  const unexpected = () => { throw new Error('External service must not be called'); };
+  const settings = load('app/api/settings/route.ts', { '@/lib/api-auth': forbidden,
+    '@/lib/github': { githubFetch: unexpected, repositoryPath: unexpected } });
+  assert.equal((await settings.PUT(new Request('http://localhost/api/settings', { method: 'PUT' }))).status, 403);
+  const workflow = load('app/api/workflows/route.ts', { '@/lib/api-auth': forbidden,
+    '@/lib/github': { dispatchWorkflow: unexpected, githubFetch: unexpected, repositoryPath: unexpected },
+    '@/lib/workflows': load('lib/workflows.ts') });
+  assert.equal((await workflow.POST(new Request('http://localhost/api/workflows', { method: 'POST' }))).status, 403);
+});
+
+test('invalid workflow inputs and inherited object names never dispatch', async () => {
+  const { POST } = load('app/api/workflows/route.ts', {
+    '@/lib/api-auth': { requireUser: async () => ({ response: null }), apiError: (e) => { throw e; } },
+    '@/lib/github': { dispatchWorkflow: () => { throw new Error('Must not dispatch'); }, repositoryPath: () => 'owner/repo' },
+    '@/lib/workflows': load('lib/workflows.ts'),
+  });
+  for (const body of [
+    { workflow: 'toString', inputs: {} },
+    { workflow: 'm2_render_upload.yml', inputs: { voice_provider: 'unsupported' } },
+    { workflow: 'm1_write_buffer.yml', inputs: { selection_only: 'false' } },
+    { workflow: 'm3_autonomous_loop.yml', inputs: { unexpected: true } },
+  ]) {
+    const response = await POST(new Request('http://localhost/api/workflows', { method: 'POST', body: JSON.stringify(body) }));
+    assert.equal(response.status, 400);
+  }
+});
+
+test('stale editorial fingerprint rejects approval without writing a decision', async () => {
+  const { POST } = load('app/api/drive/route.ts', {
+    '@/lib/api-auth': { requireUser: async () => ({ response: null }), apiError: (e) => { throw e; } },
+    '@/lib/github': { dispatchWorkflow: () => { throw new Error('Must not dispatch'); } },
+    '@/lib/drive': {
+      folioCaseRoot: async () => 'root', findFolder: async (name) => ({ id: name }), listFiles: async () => [{ id: 'episode' }],
+      getNamedJson: async (_, name) => name === 'episode.json'
+        ? { data: { status: 'awaiting_visuals', editorial_review: { status: 'held', script_sha256: 'old' } } }
+        : { data: { final_sha256: 'new' } },
+      putFile: () => { throw new Error('Must not write stale approval'); },
+    },
+  });
+  const response = await POST(new Request('http://localhost/api/drive', { method: 'POST', body: JSON.stringify({ action: 'approveEpisode', id: 'episode' }) }));
+  assert.equal(response.status, 409);
+});
+
+test('GitHub catalog outage does not discard readable Drive channel history', async () => {
+  const history = { uploaded: [{ youtube_video_id: 'recorded-video', stats: { views: 12 } }] };
+  const { GET } = load('app/api/dashboard/route.ts', {
+    '@/lib/api-auth': { requireUser: async () => ({ response: null }), apiError: (e) => { throw e; } },
+    '@/lib/github': { repositoryPath: () => 'owner/repo', githubFetch: async () => { throw new Error('GitHub unavailable'); } },
+    '@/lib/workflows': load('lib/workflows.ts'), '@/lib/quota': load('lib/quota.ts'),
+    '@/lib/drive': { folioCaseRoot: async () => 'root', findFolder: async (name) => ({ id: name }),
+      getNamedJson: async () => ({ data: history }), listFiles: async () => [] },
+  });
+  const response = await GET();
+  const data = await response.json();
+  assert.equal(data.drive.state, 'ok');
+  assert.deepEqual(data.drive.data.history, history);
+  assert.equal(data.drive.data.assets, null);
+  assert.equal(data.workflows.state, 'unavailable');
+});
+
+function youtubeFixture() {
+  return { id: 'abcdefghijk', etag: 'current-etag', snippet: { channelId: 'UCowner', title: 'Original', description: 'Original description', categoryId: '27', tags: ['documentary'], defaultLanguage: 'hi', defaultAudioLanguage: 'hi', publishedAt: '2025-01-01T00:00:00Z' },
+    status: { privacyStatus: 'private', license: 'creativeCommon', embeddable: true, publicStatsViewable: true, selfDeclaredMadeForKids: false, containsSyntheticMedia: true } };
+}
+
+test('YouTube metadata changes preserve tags/category/language and do not touch visibility', () => {
+  const { updatePayload } = load('lib/youtube.ts');
+  const current = youtubeFixture();
+  const result = updatePayload(current, { edit: 'metadata', etag: current.etag, title: 'Updated Hindi documentary', description: 'New description', privacy: 'public' });
+  assert.equal(result.part, 'snippet');
+  assert.deepEqual(result.body.snippet, { title: 'Updated Hindi documentary', description: 'New description', categoryId: '27', tags: ['documentary'], defaultLanguage: 'hi', defaultAudioLanguage: 'hi' });
+  assert.equal(result.body.status, undefined);
+  assert.equal(current.snippet.title, 'Original');
+});
+
+test('YouTube visibility updates preserve disclosure and licensing fields', () => {
+  const { updatePayload } = load('lib/youtube.ts');
+  const current = youtubeFixture();
+  current.status.publishAt = '2030-01-02T00:00:00Z';
+  const result = updatePayload(current, { edit: 'visibility', etag: current.etag, privacy: 'unlisted', publishAt: '' });
+  assert.equal(result.part, 'status');
+  assert.equal(result.body.snippet, undefined);
+  assert.deepEqual(result.body.status, { privacyStatus: 'unlisted', license: 'creativeCommon', embeddable: true, publicStatsViewable: true, selfDeclaredMadeForKids: false, containsSyntheticMedia: true });
+});
+
+test('YouTube stale edits, malformed metadata and unsafe schedules are rejected', () => {
+  const { updatePayload } = load('lib/youtube.ts');
+  const current = youtubeFixture();
+  assert.throws(() => updatePayload(current, { edit: 'metadata', etag: 'old' }), (error) => error.status === 409);
+  assert.throws(() => updatePayload(current, { edit: 'metadata', etag: current.etag, title: '<bad>', description: '' }), (error) => error.status === 400);
+  const now = Date.parse('2030-01-01T00:00:00Z');
+  const edit = { edit: 'visibility', etag: current.etag, privacy: 'private', publishAt: '2030-01-02T00:00:00Z' };
+  assert.equal(Date.parse(updatePayload(current, edit, now).body.status.publishAt), Date.parse(edit.publishAt));
+  for (const invalid of [{ ...edit, privacy: 'public' }, { ...edit, publishAt: 'yesterday' }, { ...edit, publishAt: '2020-01-01T00:00:00Z' }]) {
+    assert.throws(() => updatePayload(current, invalid, now), (error) => error.status === 400);
+  }
+  current.status.privacyStatus = 'public';
+  assert.throws(() => updatePayload(current, edit, now), (error) => error.status === 400);
+});
+
+test('YouTube display response excludes arbitrary provider metadata and unsafe thumbnail URLs', () => {
+  const { videoSummary } = load('lib/youtube.ts');
+  const video = youtubeFixture();
+  video.snippet.thumbnails = { medium: { url: 'https://untrusted.example/track?private=value' } };
+  video.privateProviderData = 'secret';
+  const result = videoSummary(video);
+  assert.equal(result.thumbnailUrl, null);
+  assert.equal(result.privateProviderData, undefined);
+  assert.equal(JSON.stringify(result).includes('secret'), false);
+});
+
+test('YouTube rejects foreign-channel videos before any mutation', async () => {
+  const savedFetch = global.fetch;
+  const savedEnv = { ...process.env };
+  const requests = [];
+  Object.assign(process.env, { GOOGLE_CLIENT_ID: 'test-client', GOOGLE_CLIENT_SECRET: 'test-secret', GOOGLE_YT_REFRESH_TOKEN: 'test-refresh' });
+  delete process.env.YOUTUBE_CHANNEL_ID;
+  global.fetch = async (url, init = {}) => {
+    requests.push({ url: String(url), method: init.method || 'GET' });
+    const data = String(url).includes('oauth2.googleapis.com') ? { access_token: 'test-access', expires_in: 3600 }
+      : String(url).includes('/channels?') ? { items: [{ id: 'UCowner' }] }
+      : { items: [{ ...youtubeFixture(), snippet: { ...youtubeFixture().snippet, channelId: 'UCforeign' } }] };
+    return Response.json(data);
+  };
+  try {
+    const { updateVideo } = load('lib/youtube.ts');
+    await assert.rejects(updateVideo({ id: 'abcdefghijk', etag: 'current-etag', edit: 'metadata', title: 'Changed', description: '' }), (error) => error.status === 404);
+    assert.equal(requests.some((request) => request.method === 'PUT'), false);
+    assert.equal(requests.some((request) => request.url.includes('/upload/')), false);
+  } finally { global.fetch = savedFetch; process.env = savedEnv; }
+});
+
+test('YouTube thumbnails reject forged MIME types and oversize images without network calls', async () => {
+  const { setThumbnail } = load('lib/youtube.ts');
+  await assert.rejects(setThumbnail('abcdefghijk', 'etag', new Uint8Array([1, 2, 3]), 'image/png'), (error) => error.status === 400);
+  await assert.rejects(setThumbnail('abcdefghijk', 'etag', new Uint8Array(2 * 1024 * 1024 + 1), 'image/jpeg'), (error) => error.status === 400);
+});
+
+test('YouTube routes enforce session and same-origin before invoking mutations', async () => {
+  const { NextRequest } = require('next/server');
+  const unexpected = () => { throw new Error('Must not call YouTube'); };
+  const helpers = { YouTubeError: class extends Error {}, updateVideo: unexpected, setThumbnail: unexpected };
+  const denied = load('app/api/youtube/route.ts', { '@/lib/api-auth': { requireUser: async () => ({ response: new Response('Forbidden', { status: 403 }) }) }, '@/lib/youtube': helpers });
+  for (const method of ['GET', 'PUT', 'POST']) assert.equal((await denied[method](new NextRequest('http://localhost/api/youtube', { method }))).status, 403);
+  const allowed = load('app/api/youtube/route.ts', { '@/lib/api-auth': { requireUser: async () => ({ response: null }) }, '@/lib/youtube': helpers });
+  for (const method of ['PUT', 'POST']) assert.equal((await allowed[method](new NextRequest('http://localhost/api/youtube', { method, headers: { Origin: 'https://attacker.invalid' } }))).status, 403);
+});
+
+test('YouTube page exposes channel-specific Studio links and renders live/manual uploads', () => {
+  const video = { id: 'abcdefghijk', etag: 'etag', title: 'Manual channel upload', description: '', privacy: 'public', publishAt: null, publishedAt: '2025-01-01T00:00:00Z', thumbnailUrl: null, views: '12', likes: '3', comments: '1' };
+  const h = harness('app/youtube/page.tsx', {
+    channel: { id: 'UCowner', title: 'My channel', subscribers: '0', views: '12', videos: '1' }, videos: [video], nextPageToken: null,
+    analytics: { state: 'unavailable', days: [], startDate: '2025-01-01', endDate: '2025-01-28', detail: 'Analytics scope missing' }, fetchedAt: '2025-01-29T00:00:00Z',
+  });
+  const tree = h.render();
+  assert.equal(h.nodes(tree, (n) => n.type === 'a' && n.props.href === 'https://studio.youtube.com/video/abcdefghijk/edit').length, 1);
+  assert.equal(h.nodes(tree, (n) => n.type === 'h3' && n.props.children === 'Manual channel upload').length, 1);
+  // Header action is a React element prop, not part of children.
+  const header = h.nodes(tree, (n) => n.type === 'header')[0];
+  assert.equal(h.nodes(header.props.action, (n) => n.type === 'a' && n.props.href === 'https://studio.youtube.com/channel/UCowner').length, 1);
+});
+
+test('missing YouTube token gives a configuration error without borrowing Drive authorization', async () => {
+  const saved = process.env.GOOGLE_YT_REFRESH_TOKEN;
+  delete process.env.GOOGLE_YT_REFRESH_TOKEN;
+  try {
+    const { ownChannel } = load('lib/youtube.ts');
+    await assert.rejects(ownChannel(), (error) => error.status === 503 && error.message.includes('GOOGLE_YT_REFRESH_TOKEN'));
+  } finally { if (saved !== undefined) process.env.GOOGLE_YT_REFRESH_TOKEN = saved; }
+});

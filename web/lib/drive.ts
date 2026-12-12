@@ -133,7 +133,14 @@ export async function putFile(parentId: string, name: string, content: string | 
   return response.json();
 }
 
-export async function downloadFile(fileId: string) {
-  const response = await driveFetch(`/files/${encodeURIComponent(fileId)}?alt=media`);
+export async function fileMetadata(fileId: string): Promise<DriveFile> {
+  return (await driveFetch(`/files/${encodeURIComponent(fileId)}?fields=id,name,mimeType,size`)).json();
+}
+
+export async function downloadFile(fileId: string, range?: { start: number; end: number }) {
+  const response = await driveFetch(`/files/${encodeURIComponent(fileId)}?alt=media`, range ? {
+    headers: { Range: `bytes=${range.start}-${range.end}` },
+  } : {});
+  if (range && response.status !== 206) throw new Error("Google Drive did not honor the media byte range");
   return { body: Buffer.from(await response.arrayBuffer()), type: response.headers.get("content-type") || "application/octet-stream" };
 }

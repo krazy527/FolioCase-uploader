@@ -10,26 +10,27 @@ type QueueResponse = { books: { queue?: Book[]; [key: string]: unknown } | null;
 export default function QueuePage() {
   const { data, error, loading, refresh } = useApi<QueueResponse>("/api/drive?action=queue");
   const [notice, setNotice] = useState("");
+  const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState({ title: "", author: "", category: "", editorial_notes: "", requires_disclaimer: false });
-  const [lessonsText, setLessonsText] = useState("");
+  const [lessonsText, setLessonsText] = useState<string | null>(null);
   const [editingId, setEditingId] = useState("");
   const [editDraft, setEditDraft] = useState({ title: "", author: "", category: "", editorial_notes: "" });
   const queue = data?.books?.queue || [];
 
   async function saveQueue(next: Book[]) {
     if (!data?.books) return;
-    setBusy(true); setNotice("");
-    try { await postJson("/api/drive", { action: "saveQueue", books: { ...data.books, queue: next } }); await refresh(); setNotice("Book queue saved to Drive."); }
-    catch (cause) { setNotice(cause instanceof Error ? cause.message : "Could not save queue"); }
+    setBusy(true); setNotice(""); setFailed(false);
+    try { await postJson("/api/drive", { action: "saveQueue", books: { ...data.books, queue: next } }); await refresh(); setNotice("Book queue saved to Drive."); return true; }
+    catch (cause) { setFailed(true); setNotice(cause instanceof Error ? cause.message : "Could not save queue"); return false; }
     finally { setBusy(false); }
   }
   async function saveLessons() {
-    setBusy(true); setNotice("");
+    setBusy(true); setNotice(""); setFailed(false);
     try {
-      const lessons = JSON.parse(lessonsText || "[]");
-      await postJson("/api/drive", { action: "saveLessons", lessons }); await refresh(); setNotice("Editorial lessons saved to Drive.");
-    } catch (cause) { setNotice(cause instanceof Error ? cause.message : "Lessons must be valid JSON"); }
+      const lessons = JSON.parse(lessonsText ?? JSON.stringify(data?.lessons ?? [], null, 2));
+      await postJson("/api/drive", { action: "saveLessons", lessons }); await refresh(); setLessonsText(null); setNotice("Editorial lessons saved to Drive.");
+    } catch (cause) { setFailed(true); setNotice(cause instanceof Error ? cause.message : "Lessons must be valid JSON"); }
     finally { setBusy(false); }
   }
   function move(index: number, offset: number) {
@@ -37,16 +38,17 @@ export default function QueuePage() {
     const updated = [...queue]; [updated[index], updated[index + offset]] = [updated[index + offset], updated[index]];
     void saveQueue(updated);
   }
-  function addBook(event: React.FormEvent) {
+  async function addBook(event: React.FormEvent) {
     event.preventDefault();
     const id = `book_${Date.now().toString(36)}`;
-    void saveQueue([...queue, { ...draft, id, status: "pending", parts_total: 1, parts_done: 0 }]);
-    setDraft({ title: "", author: "", category: "", editorial_notes: "", requires_disclaimer: false });
+    if (await saveQueue([...queue, { ...draft, id, status: "pending", parts_total: 1, parts_done: 0 }])) {
+      setDraft({ title: "", author: "", category: "", editorial_notes: "", requires_disclaimer: false });
+    }
   }
 
   return <AppShell>
     <PageHeader eyebrow="PIPELINE INPUTS" title="Book queue & lessons" detail="Prioritize the next documentaries and curate persistent editorial rules." />
-    {notice && <Notice tone={notice.includes("valid") || notice.includes("Could") ? "error" : "success"}>{notice}</Notice>}
+    {notice && <Notice tone={failed ? "error" : "success"}>{notice}</Notice>}
     {loading ? <Loading rows={4} /> : error ? <Notice tone="error">{error}</Notice> : <>
       <section className="section-block">
         <div className="section-heading"><div><div className="eyebrow">BOOKS.JSON · QUEUE</div><h2>Production priority</h2></div><span className="count-chip">{queue.length} books</span></div>
@@ -64,7 +66,7 @@ export default function QueuePage() {
             }}>Save</button> : <button className="icon-button" aria-label="Edit book" disabled={busy} onClick={() => {
               setEditingId(book.id); setEditDraft({ title: book.title, author: book.author, category: book.category, editorial_notes: book.editorial_notes || "" });
             }}>✎</button>}
-            <select className="status-select" value={book.status || "pending"} onChange={(event) => {
+            <select className="status-select" disabled={busy} value={book.status || "pending"} onChange={(event) => {
               const next = [...queue]; next[index] = { ...book, status: event.target.value }; void saveQueue(next);
             }}><option value="pending">Pending</option><option value="skipped">Skipped</option><option value="buffered">Buffered</option><option value="published">Published</option></select>
             <button aria-label="Move up" className="icon-button" disabled={index === 0 || busy} onClick={() => move(index, -1)}>↑</button>
@@ -79,12 +81,12 @@ export default function QueuePage() {
           <label className="field-label">Category<input required value={draft.category} onChange={(event) => setDraft({ ...draft, category: event.target.value })} /></label>
           <label className="field-label">Editorial notes<textarea rows={3} value={draft.editorial_notes} onChange={(event) => setDraft({ ...draft, editorial_notes: event.target.value })} /></label>
           <label className="check-field"><input type="checkbox" checked={draft.requires_disclaimer} onChange={(event) => setDraft({ ...draft, requires_disclaimer: event.target.checked })} /> Requires disclaimer</label>
-          <button className="button primary" disabled={busy}>Add book</button>
+          <button className="button primary" disabled={busy || !data?.books}>Add book</button>
         </form>
         <div className="panel form-panel">
           <div className="eyebrow">PERSISTENT LEARNING</div><h2>Editorial lessons</h2>
           <p className="muted small">Edit the JSON rules injected into future scripts. This file may be created on first save.</p>
-          <textarea className="json-editor" spellCheck={false} rows={17} value={lessonsText || JSON.stringify(data?.lessons ?? [], null, 2)} onChange={(event) => setLessonsText(event.target.value)} />
+          <textarea className="json-editor" spellCheck={false} rows={17} value={lessonsText ?? JSON.stringify(data?.lessons ?? [], null, 2)} onChange={(event) => setLessonsText(event.target.value)} />
           <button className="button secondary" disabled={busy} onClick={() => void saveLessons()}>Save lessons</button>
         </div>
       </section>

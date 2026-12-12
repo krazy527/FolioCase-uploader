@@ -34,7 +34,7 @@ const workflows = [
 ];
 
 export default function CommandsPage() {
-  const { data, error, loading } = useApi<Runs>("/api/workflows", 30_000);
+  const { data, error, loading, refresh } = useApi<Runs>("/api/workflows", 30_000);
   const [values, setValues] = useState<Record<string, Record<string, string | boolean>>>({});
   const [busy, setBusy] = useState("");
   const [notice, setNotice] = useState("");
@@ -52,11 +52,14 @@ export default function CommandsPage() {
       const response = await fetch("/api/workflows", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ workflow: file, inputs: values[file] || {} }),
+        body: JSON.stringify({ workflow: file, inputs: Object.fromEntries(
+          (workflows.find((flow) => flow.file === file)?.fields || []).map((field) => [field.key, getValue(file, field)]),
+        ) }),
       });
       const body = await response.json();
       if (!response.ok) throw new Error(body.error || `Dispatch failed (${response.status})`);
       setNotice(`${workflows.find((flow) => flow.file === file)?.title} dispatched to GitHub Actions.`);
+      void refresh();
     } catch (cause) {
       setFailure(true); setNotice(cause instanceof Error ? cause.message : "Workflow dispatch failed");
     } finally { setBusy(""); }
