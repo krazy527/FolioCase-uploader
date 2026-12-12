@@ -17,7 +17,6 @@ import urllib.error
 import urllib.request
 import wave
 from array import array
-from collections import Counter
 from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -29,6 +28,8 @@ import edge_tts
 from googleapiclient.errors import HttpError
 from googleapiclient.http import MediaFileUpload
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
+
+from background_music import CatalogTrack, catalog_matches, chapter_profiles, files_with_suffix, match_filename, music_rank
 from brand_copy import DEFAULT_SHORT_CTA, HINDI_TAGLINE, OUTRO_NARRATION
 from caption_timing import short_cut_points, speech_sentences, timed_captions, wrap_caption
 from drive_utils import (
@@ -37,15 +38,16 @@ from drive_utils import (
     get_drive_service,
     get_or_create_folder,
     get_youtube_service,
+    iter_file_metadata,
     list_files_in_folder,
     move_folder,
     read_json,
     upsert_bytes,
     upsert_json,
 )
+from episode_opening import DEVANAGARI_LETTER, HOOK_TARGET_SECONDS, OPENING_MODES
 
 from m1_write_buffer import (
-    DEVANAGARI_LETTER,
     archive_records,
     episode_matches,
     list_episode_folders,
@@ -928,7 +930,16 @@ class BackgroundMusic:
     file_id: str
     volume: float
     credit: str = ""
-    group: str = ""
+    source: str = "library"
+    filename: str = ""
+    catalog: CatalogTrack | None = None
+
+
+def music_metadata(track):
+    if not track:
+        return {"source": "synth"}
+    return {"source": track.source, "filename": track.filename, "file_id": track.file_id,
+            "volume": track.volume, "credit": track.credit}
 
 
 def music_input(episode, bgm):
@@ -983,18 +994,24 @@ def music_sections(duration, chapter_starts):
     yield duration - start
 
 
-def music_playlist(duration, tracks, chapter_starts, chapter_music):
+def music_playlist(duration, tracks, chapter_starts, chapter_music, *, category=""):
     if len(tracks) < 2:
         return [(duration, tracks[0] if tracks else None)]
-    if chapter_music is None:
+    if not chapter_music or len(set(profile for _, profile in chapter_music)) == 1:
         return [(length, tracks[index % len(tracks)])
                 for index, length in enumerate(music_sections(duration, chapter_starts))]
     current = tracks[0]
     start = 0.0
     playlist = []
-    for boundary, group in chapter_music:
-        target = next((track for track in tracks if group and track.group == group), None)
-        if not target or target == current or boundary - start < 60 or duration - boundary < 30:
+    for boundary, profile in chapter_music:
+        if boundary - start < 60 or duration - boundary < 30:
+            continue
+        target = min(
+            (track for track in tracks if track.catalog),
+            key=lambda track: (music_rank(track.catalog, profile, category), track != current),
+            default=current,
+        )
+        if target == current:
             continue
         playlist.append((boundary - start, current))
         start, current = boundary, target
@@ -1002,10 +1019,11 @@ def music_playlist(duration, tracks, chapter_starts, chapter_music):
 
 
 def assemble_long_video(clip_paths, episode, duration, out_path, tracks=(), chapter_starts=(), effects=(),
-                        *, chapter_music=None, quiet_windows=()):
+                        *, chapter_music=None, quiet_windows=(), music_report=None):
     filelist = os.path.join(os.path.dirname(out_path), "long_concat.txt")
     Path(filelist).write_text("".join(f"file '{path}'\n" for path in clip_paths), encoding="utf-8")
-    sections = music_playlist(duration, tracks, chapter_starts, chapter_music)
+    category = " ".join(episode.get("category", "").casefold().split())
+    sections = music_playlist(duration, tracks, chapter_starts, chapter_music, category=category)
     if len(sections) == 1:
         _, bgm = sections[0]
         inputs = music_input(episode, bgm)
@@ -1050,6 +1068,14 @@ def assemble_long_video(clip_paths, episode, duration, out_path, tracks=(), chap
         "-map", "0:v", "-map", "[mix]", "-c:v", "copy", "-c:a", "aac", "-b:a", "160k",
         "-movflags", "+faststart", out_path,
     )
+    start = 0.0
+    for length, track in sections:
+        details = music_metadata(track)
+        print(f"BGM long at {start:.1f}s: {details['source']} ({details.get('filename') or 'FFmpeg ambient synth'}).",
+              flush=True)
+        if music_report is not None:
+            music_report.append({**details, "start_seconds": round(start, 3), "duration_seconds": round(length, 3)})
+        start += length
     return credits
 
 
@@ -1725,13 +1751,28 @@ def phrase_break(text, duration, pauses, *, earliest, latest, target, first_only
             midpoint = (start + end) / 2
             tolerance = min(.95 if first_only else 2.0, estimate * .24)
             if earliest <= midpoint <= latest and abs(estimate - midpoint) <= tolerance:
-                candidates.append((abs(midpoint - estimate) + abs(midpoint - target) * .45, midpoint, boundary))
+                penalty = abs(midpoint - target) * .45 if target is not None else 0
+                candidates.append((abs(midpoint - estimate) + penalty, midpoint, boundary))
         if first_only:
             break
     if not candidates or (first_only and len(candidates) > 1):
         return None
     _, seconds, boundary = min(candidates)
     return seconds, " ".join(sentences[:boundary]), " ".join(sentences[boundary:])
+
+
+def cold_open_break(scene, duration, pauses, *, planned):
+    count = scene.get("hook_sentence_count")
+    marked_boundary = count if type(count) is int and count in (1, 2) else None
+    if planned:
+        if marked_boundary is None:
+            return None
+        return phrase_break(
+            scene["narration"], duration, pauses, earliest=3.5,
+            latest=min(HOOK_TARGET_SECONDS + 3, duration - 1.5), target=None, sentence_boundary=marked_boundary,
+        )
+    return phrase_break(scene["narration"], duration, pauses, earliest=8, latest=12,
+                        target=10, sentence_boundary=marked_boundary) if duration > 14 else None
 
 
 def split_hook_clip(clip_path, seconds, duration, work_dir):
@@ -1822,17 +1863,18 @@ def timed_visual_beat(scene, duration, pauses):
 
 
 def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=(), *, outro_path=None, narrator=None,
-                      sound_cache=None, outro_voice=None, brand_ranges=None):
+                      sound_cache=None, outro_voice=None, brand_ranges=None, music_report=None):
     scenes = episode["script"]["scenes"]
+    opening_mode = episode["script"].get("opening_mode")
+    planned_opening = isinstance(opening_mode, str) and opening_mode in OPENING_MODES
     chapters = [scene.get("chapter", f"Part {idx}").strip() for idx, scene in enumerate(scenes, start=1)]
     page_turns = chapter_page_turns(chapters)
     clip_paths = []
     srt_blocks = []
     chapter_lines = []
     chapter_starts = []
-    uses_direction = any(cue_value(scene, "shot_type", SHOT_FRAMING) or cue_value(scene, "music_mood", MUSIC_MOODS)
-                         for scene in scenes)
-    chapter_music = [] if uses_direction else None
+    profiles = episode_music_profiles(episode)
+    chapter_music = []
     scene_effects = []
     quiet_windows = []
     detail_times = []
@@ -1871,10 +1913,7 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
         if new_chapter:
             chapter_lines.append(f"{format_chapter_time(cursor)} {chapter}")
             chapter_starts.append(cursor)
-            if chapter_music is not None:
-                group = music_group(episode["category"], mood)
-                if group:
-                    chapter_music.append((cursor, group))
+            chapter_music.append((cursor, profiles[idx - 1]))
             previous_chapter = chapter
         can_crop = (shot_type == "detail" and audio_duration >= 10 and len(detail_times) < 4
                     and (not detail_times or cursor - detail_times[-1] >= 35))
@@ -1912,18 +1951,21 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
             )
         rendered_duration = media_duration(clip_path)
         hook_break = None
-        if idx == 1 and audio_duration > 14:
+        if idx == 1:
             try:
-                hook_sentences = scene.get("hook_sentence_count")
-                marked_boundary = hook_sentences if type(hook_sentences) is int and hook_sentences in (1, 2) else None
-                hook_break = phrase_break(scene["narration"], audio_duration, pauses,
-                                          earliest=8, latest=12, target=10, sentence_boundary=marked_boundary)
+                hook_break = cold_open_break(scene, audio_duration, pauses, planned=planned_opening)
                 if hook_break:
                     cut = round(hook_break[0] * FRAME_RATE) / FRAME_RATE
                     before, after = split_hook_clip(clip_path, cut, rendered_duration, work_dir)
             except CACHE_ERRORS as error:
                 print(f"[Warn] Early intro unavailable ({type(error).__name__}). Using the completed hook.", flush=True)
                 hook_break = None
+            if planned_opening:
+                if hook_break:
+                    print(f"Cold open cut at {cut:.2f}s before the bumper (target {HOOK_TARGET_SECONDS}s).", flush=True)
+                else:
+                    print("[Warn] No reliable pause at the marked hook boundary. Placing the bumper after Scene 1.",
+                          flush=True)
         if hook_break:
             if effect and effect[1] + effect[2] > cursor + cut:
                 scene_effects.pop()
@@ -1969,12 +2011,13 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
     final_mp4 = os.path.join(work_dir, "final_video.mp4")
     try:
         music_credit = assemble_long_video(clip_paths, episode, cursor, final_mp4, tracks, chapter_starts, scene_effects,
-                                           chapter_music=chapter_music, quiet_windows=quiet_windows)
+                                           chapter_music=chapter_music, quiet_windows=quiet_windows,
+                                           music_report=music_report)
     except subprocess.CalledProcessError:
-        if not (scene_effects or quiet_windows or chapter_music):
+        if not (scene_effects or quiet_windows or len(tracks) > 1):
             raise
         print("[Warn] Scene-aware mix failed. Reassembling with the primary background track.", flush=True)
-        music_credit = assemble_long_video(clip_paths, episode, cursor, final_mp4, tracks[:1])
+        music_credit = assemble_long_video(clip_paths, episode, cursor, final_mp4, tracks[:1], music_report=music_report)
     final_duration = media_duration(final_mp4)
     if episode.get("word_count", 0) >= 1800 and not 780 <= final_duration <= 900:
         raise RuntimeError(f"Rendered video is {final_duration / 60:.1f} minutes. Expected 13–15 minutes.")
@@ -2160,149 +2203,168 @@ def prepare_brand_clip(drive, state_files, work_dir, brand, kind):
     return clip_path
 
 
-BGM_MOODS = {
-    "entrepreneurship": {"tense": "high_stakes_risk", "reflective": "breakthrough_triumph"},
-    "productivity": {"tense": "urgency_and_execution", "reflective": "calm_clarity"},
-    "critical thinking": {"tense": "contrarian_tension", "reflective": "analytical_depth"},
-    "personal finance": {"tense": "market_crisis_and_risk", "reflective": "disciplined_growth"},
-    "psychology": {"tense": "rising_mental_tension", "reflective": "emotional_introspection"},
-    "philosophical fiction": {"tense": "deep_weight_and_stoicism", "reflective": "ethereal_reflection"},
-    "fiction": {"tense": "plot_twist_and_thriller"},
-}
 BGM_READ_ERRORS = (HttpError, http.client.HTTPException, OSError, ValueError, subprocess.SubprocessError)
 
 
-@lru_cache(maxsize=1)
-def youtube_audio_library():
-    path = Path(__file__).with_name("youtube_audio_library.json")
-    return json.loads(path.read_text(encoding="utf-8"))
-
-
-def music_group(category, mood):
-    category = (category or "").strip().casefold()
-    groups = youtube_audio_library().get(category, {})
-    if mood == "steady":
-        return next(iter(groups), "")
-    direction = {"subtle_suspense": "tense", "reflective": "reflective"}.get(mood)
-    return BGM_MOODS.get(category, {}).get(direction, "")
-
-
-def library_music_choices(episode):
-    if episode.get("book_id"):
-        yield f"{episode['book_id']}.mp3", -20, False, ""
-    category = episode.get("category", "").strip().casefold()
-    groups = youtube_audio_library().get(category, {})
+def episode_music_profiles(episode):
     script = episode["script"]
     scenes = script["scenes"]
-    rng = random.Random(episode["episode_id"])
-    requested = [
-        music_group(category, cue_value(scene, "music_mood", MUSIC_MOODS))
-        for index, scene in enumerate(scenes)
-        if index == 0 or scene.get("chapter") != scenes[index - 1].get("chapter")
-    ]
-    if any(requested):
-        primary = requested[0] or music_group(category, "steady")
-        order = dict.fromkeys(group for group in [primary, *requested, *groups] if group in groups)
-        queues = {}
-        for group in order:
-            queues[group] = list(groups[group])
-            rng.shuffle(queues[group])
-        # Load a candidate from each relevant group before taking second choices from one group.
-        while any(queues.values()):
-            for group, choices in queues.items():
-                if choices:
-                    track = choices.pop()
-                    yield (f"{track['track']} - {track['artist']}.mp3",
-                           track["recommended_gain_db"], track["attribution_required"], group)
-        return
-
-    mood = script.get("bgm_mood")
-    if not isinstance(mood, str) or mood not in groups:
-        cues = (scene.get("chapter_delivery") or scene.get("delivery") for scene in scenes)
-        cue_counts = Counter(cue for cue in cues if isinstance(cue, str))
-        tone = next((cue for cue, _ in cue_counts.most_common(1)), "")
-        mood = BGM_MOODS.get(category, {}).get(tone)
-    order = sorted(groups, key=lambda name: name != mood)
-    for group in order:
-        tracks = list(groups[group])
-        rng.shuffle(tracks)
-        for track in tracks:
-            yield (f"{track['track']} - {track['artist']}.mp3",
-                   track["recommended_gain_db"], track["attribution_required"], group)
+    chapters = [scene.get("chapter", f"Part {idx}").strip() for idx, scene in enumerate(scenes, 1)]
+    category = " ".join(episode.get("category", "").casefold().split())
+    return chapter_profiles(scenes, chapters, category, script.get("bgm_mood"))
 
 
-def load_background_music(drive, file_id, work_dir, volume, credit="", group=""):
+def load_background_music(drive, file_id, work_dir, volume, credit="", *, source="library", filename="", catalog=None):
     candidate = str(Path(work_dir, f"bgm_{file_id}.mp3").resolve())
+    label = filename or "saved track"
     try:
         download_file(drive, file_id, candidate)
         ffmpeg("-xerror", "-i", candidate, "-map", "0:a:0", "-f", "null", "-")
     except BGM_READ_ERRORS as error:
-        print(f"[Warn] Background track is unavailable ({type(error).__name__}).", flush=True)
+        print(f"[Warn] BGM {label!r} is unusable ({type(error).__name__}).", flush=True)
         return None
-    return BackgroundMusic(candidate, file_id, volume, credit, group)
+    gain = f"{20 * math.log10(volume):.1f} dB" if volume > 0 else "muted"
+    print(f"BGM loaded {source}: {label!r} ({gain}).", flush=True)
+    return BackgroundMusic(candidate, file_id, volume, credit, source, filename, catalog)
+
+
+def load_music_credit(drive, sidecars, filename, work_dir, *, required=False):
+    candidates = match_filename(sidecars, filename.rsplit(".", 1)[0], ".txt")
+    if not candidates:
+        if required:
+            print(f"[Warn] BGM {filename!r} needs an attribution sidecar with the same filename stem.", flush=True)
+            return None
+        return ""
+    if len(candidates) > 1:
+        print(f"[Warn] BGM {filename!r} has ambiguous attribution sidecars. Skipping.", flush=True)
+        return None
+
+    credit_path = Path(work_dir, "music_credit.txt")
+    name, file_id = candidates[0]
+    try:
+        download_file(drive, file_id, str(credit_path))
+        credit = credit_path.read_text(encoding="utf-8-sig").strip()
+    except BGM_READ_ERRORS as error:
+        print(f"[Warn] Could not read BGM attribution {name!r} ({type(error).__name__}).", flush=True)
+        return None
+    if not credit or len(credit) > 4800 or "<" in credit or ">" in credit:
+        print(f"[Warn] BGM attribution {name!r} is invalid. Skipping {filename!r}.", flush=True)
+        return None
+    return credit
+
+
+def select_library_music(drive, files, episode, work_dir, *, needs_long):
+    audio = files_with_suffix(files, ".mp3")
+    sidecars = files_with_suffix(files, ".txt")
+    book_id = episode.get("book_id")
+    if book_id:
+        matches = match_filename(audio, book_id, ".mp3")
+        if len(matches) > 1:
+            print(f"[Warn] Ambiguous BGM override for {book_id}. Trying the catalog.", flush=True)
+        elif matches:
+            name, file_id = matches[0]
+            credit = load_music_credit(drive, sidecars, name, work_dir)
+            if credit is not None:
+                track = load_background_music(
+                    drive, file_id, work_dir, 10 ** (-22 / 20), credit, source="book_override", filename=name,
+                )
+                if track:
+                    return (track,)
+
+    available, unmatched = [], []
+    ambiguous = 0
+    for track, matches in catalog_matches(audio):
+        if len(matches) == 1:
+            name, file_id = matches[0]
+            available.append((track, name, file_id))
+        elif matches:
+            ambiguous += 1
+            print(f"[Warn] Ambiguous BGM match for {track.stem!r}: {[name for name, _ in matches]!r}. Skipping.",
+                  flush=True)
+        else:
+            unmatched.append(track.stem)
+
+    print(f"BGM library: {len(available)} matched, {len(unmatched)} missing, {ambiguous} ambiguous catalog entries "
+          f"across {len(audio)} Drive MP3s.", flush=True)
+    if unmatched:
+        examples = ", ".join(repr(name) for name in unmatched[:6])
+        print(f"BGM unmatched catalog examples: {examples}.", flush=True)
+    if not available:
+        return ()
+
+    profiles = list(dict.fromkeys(episode_music_profiles(episode).values()))
+    limit = 3 if needs_long else 1
+    category = " ".join(episode.get("category", "").casefold().split())
+    random.Random(episode["episode_id"]).shuffle(available)
+    selected, skipped, credits = {}, set(), set()
+    for profile in profiles if needs_long else profiles[:1]:
+        for track, name, file_id in sorted(available, key=lambda item: music_rank(item[0], profile, category)):
+            if file_id in selected:
+                if len(profiles) == 1:
+                    continue
+                break
+            if file_id in skipped:
+                continue
+            credit = load_music_credit(drive, sidecars, name, work_dir, required=track.needs_credit)
+            if credit is None:
+                skipped.add(file_id)
+                continue
+            if credit and len("\n\n".join(credits | {credit})) > 4800:
+                print(f"[Warn] BGM credits would exceed the description space. Skipping {name!r}.", flush=True)
+                skipped.add(file_id)
+                continue
+            gain_db = max(-25, min(-22, track.gain_db - 2.5))
+            bgm = load_background_music(drive, file_id, work_dir, 10 ** (gain_db / 20), credit,
+                                        filename=name, catalog=track)
+            if not bgm:
+                skipped.add(file_id)
+                continue
+            selected[file_id] = bgm
+            if credit:
+                credits.add(credit)
+            print(f"BGM matched {profile.mood} at intensity {profile.intensity:g}: {name!r}.", flush=True)
+            if len(selected) == limit or len(profiles) > 1:
+                break
+        if len(selected) == limit:
+            break
+    return tuple(selected.values())
 
 
 def prepare_background_music(drive, state_id, state_files, episode, work_dir, *, needs_long):
-    receipt = episode.get("youtube_upload", {})
-    if "background_music" in receipt:
-        saved = receipt["background_music"]
-        if saved is None:
-            return ()
-        bgm = load_background_music(
-            drive, saved["file_id"], work_dir, min(saved["volume"], 10 ** (-22 / 20)), saved["credit"],
-        )
-        return (bgm,) if bgm else ()
+    receipt = episode.get("youtube_upload") or {}
+    saved = receipt.get("background_music")
+    uploaded = receipt.get("youtube_video_id") or receipt.get("short_video_id")
+    if "background_music" in receipt and uploaded:
+        if saved and saved.get("file_id"):
+            bgm = load_background_music(
+                drive, saved["file_id"], work_dir, min(saved["volume"], 10 ** (-22 / 20)), saved.get("credit", ""),
+                source=saved.get("source", "saved_track"), filename=saved.get("filename", ""),
+            )
+            if bgm:
+                return (bgm,)
+        reason = "saved track unavailable" if saved and saved.get("file_id") else "saved upload used synth"
+        print(f"BGM source: synth ({reason}).", flush=True)
+        return ()
 
     try:
         library_id = find_folder(drive, "bgm_library", state_id)
-        files = list_files_in_folder(drive, library_id) if library_id else {}
-        library_files = {name.casefold(): file_id for name, file_id in files.items()}
-        choices = list(library_music_choices(episode)) if library_files else []
+        if library_id:
+            files = tuple(iter_file_metadata(drive, library_id))
+            tracks = select_library_music(drive, files, episode, work_dir, needs_long=needs_long)
+            if tracks:
+                return tracks
+        else:
+            print("[Warn] BGM folder FolioCase/state/bgm_library is missing.", flush=True)
     except BGM_READ_ERRORS as error:
-        print(f"[Warn] Audio Library could not be loaded ({type(error).__name__}).", flush=True)
-        choices = []
-    tracks = []
-    credits = set()
-    for filename, gain_db, needs_credit, group in choices:
-        file_id = library_files.get(filename.casefold())
-        if not file_id or any(track.file_id == file_id for track in tracks):
-            continue
-        credit = ""
-        credit_id = library_files.get(f"{Path(filename).stem}.txt".casefold())
-        if credit_id:
-            credit_path = Path(work_dir) / "music_credit.txt"
-            try:
-                download_file(drive, credit_id, str(credit_path))
-                credit = credit_path.read_text(encoding="utf-8-sig").strip()
-            except BGM_READ_ERRORS as error:
-                print(f"[Warn] Could not read attribution for {filename} ({type(error).__name__}).", flush=True)
-                continue
-            if not credit or len(credit) > 4800 or "<" in credit or ">" in credit:
-                print(f"[Warn] Invalid Audio Library attribution for {filename}. Trying another track.", flush=True)
-                continue
-        elif needs_credit:
-            print(f"[Warn] Audio Library attribution is missing for {filename}. Trying another track.", flush=True)
-            continue
-        if credit and len("\n\n".join(credits | {credit})) > 4800:
-            print(f"[Warn] Audio Library credits would exceed the description space. Skipping {filename}.", flush=True)
-            continue
-        gain_db = max(-25, min(-22, gain_db - 2.5))
-        bgm = load_background_music(drive, file_id, work_dir, 10 ** (gain_db / 20), credit, group)
-        if bgm:
-            print(f"Loaded YouTube Audio Library background music: {filename} ({gain_db} dB).", flush=True)
-            tracks.append(bgm)
-            if credit:
-                credits.add(credit)
-            if len(tracks) == (3 if needs_long else 1):
-                break
-    if tracks:
-        return tuple(tracks)
+        print(f"[Warn] BGM library could not be loaded ({type(error).__name__}).", flush=True)
 
     if "bgm.mp3" in state_files:
-        bgm = load_background_music(drive, state_files["bgm.mp3"], work_dir, 10 ** (-23 / 20))
+        bgm = load_background_music(
+            drive, state_files["bgm.mp3"], work_dir, 10 ** (-23 / 20), source="custom", filename="bgm.mp3",
+        )
         if bgm:
-            print("Loaded custom bgm.mp3 from Drive state/.")
             return (bgm,)
+    print("BGM source: synth (no playable library track or state/bgm.mp3).", flush=True)
     return ()
 
 
@@ -2322,6 +2384,7 @@ def prepare_render_assets(drive, state_id, work_dir, brand, needs_brand_clips, *
 def release_preview(drive, inputs, preview):
     state_id, buffer_id, archive_id, _, (episode_folder, episode) = inputs
     receipt = episode.setdefault("youtube_upload", {})
+    music_mix = preview["metadata"].get("background_music_mix") or {}
     with tempfile.TemporaryDirectory(prefix="foliocase_release_") as directory:
         paths = {
             name: review.download_preview_asset(drive, preview, name, directory)
@@ -2333,6 +2396,8 @@ def release_preview(drive, inputs, preview):
         receipt["approved_preview_sha256"] = preview["preview_sha256"]
         if not receipt.get("youtube_video_id"):
             receipt["background_music"] = preview["metadata"].get("background_music")
+            if "long" in music_mix:
+                receipt.setdefault("background_music_mix", {})["long"] = music_mix["long"]
             receipt["voice_provider"] = preview["metadata"]["voice_provider"]
             if preview["metadata"].get("elevenlabs_voice_id"):
                 receipt["elevenlabs_voice_id"] = preview["metadata"]["elevenlabs_voice_id"]
@@ -2350,6 +2415,8 @@ def release_preview(drive, inputs, preview):
         short_date = max(long_date + timedelta(hours=12), datetime.now(timezone.utc) + timedelta(minutes=10))
         short_publish_at = short_date.strftime("%Y-%m-%dT%H:%M:%SZ")
         short_id = upload_video(youtube, paths["short.mp4"], publish_at=short_publish_at, **preview["metadata"]["short"])
+        if "short" in music_mix:
+            receipt.setdefault("background_music_mix", {})["short"] = music_mix["short"]
         receipt.update(short_video_id=short_id, short_publish_at=short_publish_at, short_status="uploaded")
         episode["status"] = "uploaded"
         upsert_json(drive, "episode.json", episode, episode_folder)
@@ -2444,6 +2511,7 @@ def main():
             drive, state_id, work_dir, brand, needs_brand_clips=not video_id, episode=episode,
         )
         bgm = tracks[0] if tracks else None
+        primary_music = music_metadata(bgm)
         music_credit = bgm.credit if bgm else ""
         brand_clip_duration = sum(media_duration(path) for path in (intro_path, outro_path) if path)
         voice_paths, voice_provider, elevenlabs_voice_id = prepare_episode_voice(
@@ -2463,11 +2531,14 @@ def main():
         title_credit = ELEVENLABS_TITLE_CREDIT if elevenlabs_voice_id and not elevenlabs_commercial else ""
         youtube = None if source else get_youtube_service()
         preview_media, preview_metadata, qa = {}, {}, {}
+        music_mix = {}
         if not video_id:
             brand_ranges = [] if source else None
+            music_mix["long"] = []
             final_mp4, srt_path, chapter_lines, long_music_credit = render_long_video(
                 episode, audio_paths, work_dir, intro_path, tracks, outro_path=outro_path, narrator=narrator,
                 sound_cache=SceneSoundCache(drive, state_id, work_dir), outro_voice=outro_voice, brand_ranges=brand_ranges,
+                music_report=music_mix["long"],
             )
             thumbnail_name = script.get("thumbnail_image_file") or "thumbnail_base.jpg"
             thumbnail_base = os.path.join(work_dir, thumbnail_name)
@@ -2488,9 +2559,8 @@ def main():
                 publish_at = (now + timedelta(hours=48)).strftime("%Y-%m-%dT%H:%M:%SZ")
                 video_id = upload_video(youtube, final_mp4, publish_at=publish_at, **long_metadata)
                 receipt.update(youtube_video_id=video_id, publish_at=publish_at)
-                receipt["background_music"] = (
-                    {"file_id": bgm.file_id, "volume": bgm.volume, "credit": bgm.credit} if bgm else None
-                )
+                receipt["background_music"] = primary_music
+                receipt.setdefault("background_music_mix", {})["long"] = music_mix["long"]
                 if elevenlabs_voice_id:
                     receipt["voice_provider"] = "elevenlabs"
                     receipt["elevenlabs_voice_id"] = elevenlabs_voice_id
@@ -2503,6 +2573,9 @@ def main():
                 episode, files_map, drive, audio_paths, cta_path, work_dir, bgm, narrator=narrator,
                 story_audio_paths=short_story_audio,
             )
+            music_mix["short"] = primary_music
+            label = bgm.filename or "saved track" if bgm else "FFmpeg ambient synth"
+            print(f"BGM Short: {primary_music['source']} ({label}).", flush=True)
             short_title = short_upload_title(episode, title_credit, standalone=bool(short_story_audio))
             short_description = (
                 f"{short_cta}\n\n"
@@ -2519,7 +2592,7 @@ def main():
                                       "storyboard.jpg": review.build_storyboard(scenes, work_dir)})
                 preview_metadata.update(
                     short=short_metadata, voice_provider=voice_provider, elevenlabs_voice_id=elevenlabs_voice_id,
-                    background_music={"file_id": bgm.file_id, "volume": bgm.volume, "credit": bgm.credit} if bgm else None,
+                    background_music=primary_music, background_music_mix=music_mix,
                 )
                 review.save_preview(drive, ep_folder_id, episode, source, preview_media, preview_metadata, qa)
                 return
@@ -2534,6 +2607,7 @@ def main():
             receipt.update(short_video_id=None, short_publish_at=None, short_status="failed")
         else:
             receipt.update(short_video_id=short_id, short_publish_at=short_publish_at, short_status="uploaded")
+            receipt.setdefault("background_music_mix", {})["short"] = music_mix["short"]
             print(f"Uploaded Short {short_id}. Scheduled for {short_publish_at}.")
         episode["status"] = "uploaded"
         upsert_json(drive, "episode.json", episode, ep_folder_id)

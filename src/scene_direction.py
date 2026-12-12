@@ -4,7 +4,9 @@ import re
 
 
 EMOTIONS = frozenset({"calm", "curious", "tense", "reflective", "reveal", "tender"})
-MUSIC_MOODS = frozenset({"steady", "subtle_suspense", "reflective", "quiet"})
+MUSIC_MOODS = frozenset({
+    "steady", "subtle_suspense", "tension", "investigative", "momentum", "reflective", "triumph", "quiet",
+})
 SHOT_FRAMING = {
     "wide": "Wide establishing frame with room on both sides of the subject for a gentle pan.",
     "interaction": "Balanced medium shot. Keep the people and their shared action in the central safe area.",
@@ -24,7 +26,8 @@ lettering to the image. For an occasional detail shot, place the detail in the c
 subtle crop can reveal it. Only use detail when there is something concrete to notice.
 Keep the existing delivery and chapter_delivery fields. Use calm, low tension scenes between turns.
 Reserve tension 4–5 for earned reveals or consequences. At the first scene of a meaningful new
-chapter, optionally set music_mood to steady, subtle_suspense, or reflective. For a quiet key beat
+chapter, optionally set music_mood to steady, subtle_suspense, tension, investigative, momentum,
+reflective, or triumph. For a quiet key beat
 set music_mood to quiet so the music can drop under the narration. Omit it elsewhere.
 For each supplied vertical Short visual, also pick a shot_type. Keep SFX sparse and independent.
 """.strip()

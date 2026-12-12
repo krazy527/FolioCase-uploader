@@ -1,6 +1,7 @@
 """Store a rendered review package and bind release to its exact inputs and media."""
 
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -8,12 +9,15 @@ import subprocess
 from contextlib import suppress
 from pathlib import Path
 
+from googleapiclient.errors import HttpError
 from PIL import Image, ImageDraw, ImageOps
 
+from background_music import CATALOG_PATH
 from drive_utils import (
     download_file,
     find_folder,
     get_or_create_folder,
+    iter_file_metadata,
     list_file_metadata,
     read_json,
     upload_review_asset,
@@ -24,7 +28,7 @@ from editorial_review import REVIEW_FILE
 
 REVIEW_FOLDER = "production_review"
 MANIFEST_FILE = "preview.json"
-REVIEW_VERSION = 2
+REVIEW_VERSION = 3
 MEDIA_TYPES = {
     "episode.mp4": "video/mp4",
     "short.mp4": "video/mp4",
@@ -64,14 +68,23 @@ def preview_source(drive, episode_folder, state_id, episode, brand):
             if names is None or name in names
         }
 
-    library_id = find_folder(drive, "bgm_library", state_id)
+    try:
+        library_id = find_folder(drive, "bgm_library", state_id)
+        library = {
+            file["id"]: [file["name"], file.get("md5Checksum") or file.get("version")]
+            for file in iter_file_metadata(drive, library_id)
+        } if library_id else {}
+    except (HttpError, http.client.HTTPException, OSError) as error:
+        print(f"[Warn] BGM library could not be checked for this preview ({type(error).__name__}).", flush=True)
+        library = None
     return digest({
         "version": REVIEW_VERSION,
         "episode": {key: value for key, value in episode.items() if key not in ("status", "youtube_upload")},
         "brand": brand,
         "episode_images": versions(episode_folder, names),
         "brand_media": versions(state_id, {"intro.mp4", "outro.mp4", "bgm.mp3"}),
-        "bgm_library": versions(library_id) if library_id else {},
+        "bgm_catalog": file_digest(CATALOG_PATH),
+        "bgm_library": library,
     })
 
 

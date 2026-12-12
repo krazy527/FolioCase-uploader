@@ -8,6 +8,7 @@ from pathlib import Path
 
 from book_catalog import catalog_hint
 from brand_copy import strip_outro_tagline
+from episode_opening import COLD_OPEN_GUIDANCE, OPENING_MODES, SPOKEN_HINDI_GUIDANCE
 from scene_direction import anchor_offset
 
 
@@ -197,10 +198,20 @@ def editor_prompt(payload, boundaries):
         "real events, conclusions about people or clinical or financial claims.\n"
         if payload["book"].get("catalog_context") else ""
     )
+    mode = payload["script"].get("opening_mode")
+    opening_guidance = OPENING_MODES.get(mode, "") if isinstance(mode, str) else ""
     return f"""Independently review this complete 24-scene FolioCase draft before it is recorded.
-{pilot_guidance}{catalog_guidance}Check whether the cold open gives a concrete stake, the post-intro lines orient the listener,
-each scene adds a decision/example/consequence, chapters connect causally, and the ending answers
-the opening question. Flag repetition, confusing names or jargon, and Hindi that sounds written.
+{pilot_guidance}{catalog_guidance}
+{COLD_OPEN_GUIDANCE}
+{opening_guidance}
+{SPOKEN_HINDI_GUIDANCE}
+Apply those rules as a reviewer. Read only the marked opening sentences first. Flag a missing
+crisis, concrete stake or question, a textbook hypothetical, or an unlabeled invented example.
+Check the following bridge and the end of the script to confirm a new listener gets the context
+and hears an answer to that exact question. Use kind hook for the opening and payoff for the ending.
+Flag unsupported hook figures and misattributed claims as evidence issues, and suggest a simpler
+supported detail when available. For formal Hindi or unexplained jargon, quote a short phrase and
+suggest the spoken wording. Check that every scene adds a decision, example or consequence.
 Flag any repeated illustration that spends another scene reaching the same conclusion. For a reported
 event, flag compressed chronology or a person's presumed motive when it is presented as settled fact.
 For every listed chapter change, read the last spoken line before it and the first two sentences
@@ -261,12 +272,20 @@ def revision_prompt(payload, issues, target_ids):
         "selected_scenes": selected,
         "selected_issues": [issue for issue in issues if issue["scene_id"] in target_ids],
     }
+    mode = payload["script"].get("opening_mode")
+    opening_guidance = OPENING_MODES.get(mode, "") if isinstance(mode, str) else ""
+    hook_guidance = (
+        f"Use this opening guidance to repair the flagged issue within the existing sentence boundary.\n"
+        f"{COLD_OPEN_GUIDANCE}\n{opening_guidance}"
+    ) if 1 in target_ids else ""
     return f"""Make one bounded editorial revision of only these scene IDs in this order: {target_ids}.
 Improve only the listed issues. Keep the same action, evidence, meaning, chapter, and narrative
 purpose. Keep the revised scene near its original length. Use conversational Devanagari Hindi
 with occasional English terms in Roman letters. Preserve the cold open sentence boundary, context
 bridge, closing payoff, and any spoken disclaimer. Keep audio cue anchors and visual action intact.
 Preserve the exact visual anchor when the shot still fits. Flag a mismatched music cue for review.
+{SPOKEN_HINDI_GUIDANCE}
+{hook_guidance}
 For a chapter transition finding, make the first one or two sentences of the incoming scene explain
 what carries over and why this beat follows. Include a brief time, place, or example cue only if
 the listener needs it. Then continue the action. Do not recap the whole previous chapter.

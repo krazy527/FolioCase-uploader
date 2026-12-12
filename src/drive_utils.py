@@ -63,18 +63,21 @@ def list_subfolders(service, parent_id):
     return res.get("files", [])
 
 
-def list_file_metadata(service, parent_id):
+def iter_file_metadata(service, parent_id):
     query = f"'{parent_id}' in parents and trashed = false"
-    files = {}
     page_token = None
     while True:
         res = service.files().list(
             q=query, pageSize=100, pageToken=page_token, fields="nextPageToken,files(id,name,md5Checksum,version)",
         ).execute()
-        files.update((item["name"], item) for item in res.get("files", []))
+        yield from res.get("files", [])
         page_token = res.get("nextPageToken")
         if not page_token:
-            return files
+            return
+
+
+def list_file_metadata(service, parent_id):
+    return {item["name"]: item for item in iter_file_metadata(service, parent_id)}
 
 
 def list_files_in_folder(service, parent_id):
