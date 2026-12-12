@@ -1,12 +1,10 @@
 import io
 import json
-import os
-from google.auth.transport.requests import Request
-from google.oauth2.credentials import Credentials
-from googleapiclient.discovery import build
+
 from googleapiclient.http import MediaIoBaseUpload
 
 from brand_copy import HINDI_TAGLINE
+from drive_utils import get_drive_service, get_or_create_folder, list_files_in_folder
 
 
 BRAND_CONFIG = {
@@ -97,54 +95,6 @@ INITIAL_HISTORY = {
 }
 
 
-def get_drive_service():
-    creds = Credentials(
-        token=None,
-        refresh_token=os.environ["GOOGLE_DRIVE_REFRESH_TOKEN"],
-        token_uri="https://oauth2.googleapis.com/token",
-        client_id=os.environ["GOOGLE_CLIENT_ID"],
-        client_secret=os.environ["GOOGLE_CLIENT_SECRET"],
-    )
-    creds.refresh(Request())
-    return build("drive", "v3", credentials=creds)
-
-
-def get_or_create_folder(service, name, parent_id=None):
-    parent_filter = f"'{parent_id}' in parents" if parent_id else "'root' in parents"
-    query = (
-        f"name = '{name}' and mimeType = 'application/vnd.google-apps.folder' "
-        f"and {parent_filter} and trashed = false"
-    )
-    res = service.files().list(q=query, fields="files(id, name)").execute()
-    files = res.get("files", [])
-    if files:
-        return files[0]["id"]
-
-    meta = {"name": name, "mimeType": "application/vnd.google-apps.folder"}
-    if parent_id:
-        meta["parents"] = [parent_id]
-    folder = service.files().create(body=meta, fields="id").execute()
-    return folder["id"]
-
-
-def upsert_json(service, filename, payload, parent_id):
-    query = f"name = '{filename}' and '{parent_id}' in parents and trashed = false"
-    res = service.files().list(q=query, fields="files(id)").execute()
-    files = res.get("files", [])
-
-    raw = json.dumps(payload, indent=2, ensure_ascii=False).encode("utf-8")
-    media = MediaIoBaseUpload(io.BytesIO(raw), mimetype="application/json", resumable=False)
-
-    if files:
-        file_id = files[0]["id"]
-        service.files().update(fileId=file_id, media_body=media).execute()
-        return file_id
-
-    meta = {"name": filename, "parents": [parent_id]}
-    created = service.files().create(body=meta, media_body=media, fields="id").execute()
-    return created["id"]
-
-
 def main():
     service = get_drive_service()
 
@@ -153,19 +103,33 @@ def main():
     get_or_create_folder(service, "buffer", root_id)
     get_or_create_folder(service, "archive", root_id)
 
-    upsert_json(service, "brand.json", BRAND_CONFIG, state_id)
-    books_file_id = upsert_json(service, "books.json", INITIAL_BOOKS, state_id)
-    upsert_json(service, "history.json", INITIAL_HISTORY, state_id)
+    state_files = list_files_in_folder(service, state_id)
+    defaults = {
+        "brand.json": BRAND_CONFIG,
+        "books.json": INITIAL_BOOKS,
+        "history.json": INITIAL_HISTORY,
+    }
+    for filename, payload in defaults.items():
+        if filename in state_files:
+            print(f"Preserved {filename}")
+            continue
 
-    # M0 Acceptance Test: Read back books.json from Google Drive
-    raw_bytes = service.files().get_media(fileId=books_file_id).execute()
-    verified = json.loads(raw_bytes.decode("utf-8"))
+        raw = json.dumps(payload, indent=2, ensure_ascii=False).encode("utf-8")
+        media = MediaIoBaseUpload(io.BytesIO(raw), mimetype="application/json", resumable=False)
+        created = service.files().create(
+            body={"name": filename, "parents": [state_id]},
+            media_body=media,
+            fields="id",
+        ).execute()
+        state_files[filename] = created["id"]
+        print(f"Created {filename}")
 
-    print("M0 Setup & Read/Write Verification Passed!")
-    print(f"Root Folder ID : {root_id}")
-    print(f"Books in Queue : {len(verified['queue'])}")
-    for b in verified["queue"]:
-        print(f" - [{b['id']}] {b['title']} ({b['category']})")
+    raw = service.files().get_media(fileId=state_files["books.json"]).execute()
+    queue = json.loads(raw)["queue"]
+    if not isinstance(queue, list):
+        raise ValueError("books.json must contain a queue list")
+
+    print(f"M0 setup complete. Books in queue: {len(queue)}")
 
 
 if __name__ == "__main__":

@@ -24,7 +24,7 @@ from editorial_review import REVIEW_FILE
 
 REVIEW_FOLDER = "production_review"
 MANIFEST_FILE = "preview.json"
-REVIEW_VERSION = 1
+REVIEW_VERSION = 2
 MEDIA_TYPES = {
     "episode.mp4": "video/mp4",
     "short.mp4": "video/mp4",

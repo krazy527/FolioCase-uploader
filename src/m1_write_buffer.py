@@ -42,6 +42,7 @@ from editorial_review import (
 )
 from scene_sfx import sfx_prompt
 from scene_direction import PRESERVE_BEAT_GUIDANCE, SCENE_BEAT_GUIDANCE, clean_scene_direction, scene_anchor
+from short_story import validated_short_story
 from visual_direction import (
     CHARACTER_PORTRAIT_GUIDANCE,
     PREVIOUS_FRAME_GUIDANCE,
@@ -210,6 +211,16 @@ TITLE_REFINEMENT = """
 For youtube_title, use the recognizable short book title and a brief, concrete promise or dilemma
 earned by the episode. Save the full bibliographic subtitle for the description. Keep the separate
 Hindi title hook concise and avoid repeating the same phrase in both fields.
+""".strip()
+
+SHORT_STORY_GUIDANCE = """
+Alongside scenes 13–24, return short_story as three objects with scene_id and narration, and
+short_story_title_en as an all-English title under 65 characters. Build a standalone Short with
+a concrete hook, a turn, and one payoff. Choose three distinct scenes in chronological order
+from the complete episode. Copy one or two consecutive complete sentences verbatim from each
+selected scene, 6–34 words per beat and 36–78 words total. Each beat must contain Devanagari.
+Choose sentences a listener can follow without the long-video intro or any missing setup. Keep
+any hypothetical example label and exact factual attribution. The uploader adds its own CTA.
 """.strip()
 
 
@@ -1083,7 +1094,8 @@ First-half script for continuity: {json.dumps(context, ensure_ascii=False)}
                           "Visual context immediately before Scene 13: " + json.dumps(
                               {field: first["scenes"][-1].get(field) for field in
                                ("chapter", "setting_id", "visual_basis", "visual_prompt")}, ensure_ascii=False),
-                          EDITORIAL_PACING_GUIDANCE, CHARACTER_PORTRAIT_GUIDANCE, source_guidance, *catalog_guidance))
+                          EDITORIAL_PACING_GUIDANCE, CHARACTER_PORTRAIT_GUIDANCE, source_guidance, *catalog_guidance,
+                          SHORT_STORY_GUIDANCE))
     scenes = first["scenes"] + second["scenes"]
     scenes[-1]["narration"] = draft_narration(scenes[-1])
     min_words, max_words = SCRIPT_WORD_RANGE
@@ -1107,6 +1119,12 @@ First-half script for continuity: {json.dumps(context, ensure_ascii=False)}
             print(f"[Warn] Scene {scene['scene_id']} has no unique visual anchor in the final narration.", flush=True)
         clean_scene_direction(scene)
     first["short_visual_prompts"] = [visual["visual_prompt"] for visual in first["short_visuals"]]
+    story = validated_short_story({"scenes": scenes, "short_story": second.get("short_story")})
+    if story and not book.get("requires_disclaimer"):
+        first["short_story"] = story
+        title = second.get("short_story_title_en")
+        if isinstance(title, str) and title.strip() and len(title.strip()) <= 65 and title.isascii():
+            first["short_story_title_en"] = title.strip()
     return first
 
 

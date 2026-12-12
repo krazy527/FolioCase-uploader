@@ -3,6 +3,10 @@ name: M0 - Initialize FolioCase Drive State
 on:
   workflow_dispatch:
 
+concurrency:
+  group: foliocase-render-upload
+  cancel-in-progress: false
+
 jobs:
   init-drive:
     runs-on: ubuntu-latest

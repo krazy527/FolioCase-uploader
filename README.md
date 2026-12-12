@@ -6,10 +6,12 @@ FolioCase makes Hindi and Hinglish videos about books. The next goal is to help 
 
 | Stage | What it does today |
 | --- | --- |
-| [M0 · Setup](src/m0_init.py) | Initializes channel settings, the book queue, and publication history in Drive. |
+| [M0 · Setup](src/m0_init.py) | Creates missing Drive state files and preserves existing channel settings, queue progress, and publication history. |
 | [M1 · Write and buffer](src/m1_write_buffer.py) | Ranks eligible books by episode potential, writes an outline and 24 scenes, runs an editorial review, and generates visuals. The [visual direction](src/visual_direction.py) keeps book settings and character descriptions separate from category lighting and framing. |
 | [M2 · Render and upload](src/m2_render_upload.py) | Synthesizes narration, mixes BGM and [scene effects](src/scene_sfx.py), renders a long video and a Short, and schedules them on YouTube. |
 | [M3 · Learn and refill](src/m3_autonomous_loop.py) | Syncs stats and refills the queue. [Optional analytics](src/youtube_analytics.py) records watch time, thumbnail reach and retention. M1 and M3 use comparable long-video watch data when enough exists. |
+
+Run [M0 from Actions](.github/workflows/m0_init.yml) for first-time setup or to recreate missing files in `FolioCase/state/`. Each missing file starts with defaults. M0 uses the same concurrency group as M1, M2, and M3 so only one of these workflows runs at a time.
 
 ## Decisions for the next iteration
 
@@ -79,6 +81,12 @@ M1 uses Cloudflare FLUX.2 Klein 4B for scenes, Shorts, and portraits, and Klein 
 
 When a long-video scene has `reuse_previous_frame: true` and continues the same named setting and chapter, Klein can also use the preceding shot as a layout reference. Character portraits control identity, and the current prompt controls the new action and framing. M1 sends at most three portraits and one resized preceding frame. It reads the images from Drive without creating public links.
 
+## Narration, captions, and Short cuts
+
+M2 splits long-video SRT into readable phrases and aligns nearby cue boundaries to measured narration pauses. It accounts for playback speed, the inserted intro and the spoken outro. The long-video upload exposes the SRT as a caption track. Moving shots use their full duration, and planned close-ups can hold still. An anchored detail can cut in at a matching phrase without adding artwork or changing the chapter fades.
+
+For newly drafted episodes, M1 can pick three passages from the long script for a standalone Short with a hook, turn and payoff. M2 verifies those passages against the latest narration before voicing them with the episode's narrator. Older drafts, episodes with a required spoken disclaimer, and drafts whose selected passages changed use the existing opener. Shorts use Noto Sans Devanagari captions and cut or reframe at spoken beats, with a wider composition and detail crops from the existing artwork. The spoken CTA sends viewers to the FolioCase channel.
+
 ## Production review before scheduling
 
 Under **GitHub → Settings → Secrets and variables → Actions → Variables**, set the repository variable `FOLIOCASE_REVIEW_REQUIRED`.
@@ -114,20 +122,6 @@ Pilot files live under `FolioCase/pilots/`, outside the scheduled upload queue. 
 The comparison uses the first seven complete Pacific-time calendar days after each video went public, with two extra processing days before reporting. It records retention around 5% of runtime, average percentage viewed, average view duration, total watch minutes, impressions and impression-weighted CTR. Watch deltas require 100 views on each video. CTR deltas require seven days of reach reports and 100 impressions with CTR on each video. Missing or small samples still support a human editorial observation. Two similarly aged videos can guide another experiment, while differences in the topic, thumbnail and audience can affect the result.
 
 **Done when:** Both pilots have a short comparison report and a decision to repeat, revise, or retire the format. Keep folklore, “what if?” stories, documentaries, and viewer-choice episodes deferred until these two pilots teach us something useful.
-
-### 6. Preserve Drive state when M0 is rerun
-
-**Priority: highest.** [M0](src/m0_init.py) currently writes the default `brand.json`, `books.json`, and `history.json` on every run. Initialize each missing file independently and keep existing brand settings, queue progress, and upload receipts. Put M0 in the same workflow concurrency group as M1, M2, and M3.
-
-**Done when:** A second setup run leaves all three existing files unchanged, and a partial setup creates only the missing files.
-
-### 7. Tie captions and shot changes to narration
-
-- **Captions.** The long video usually emits one SRT cue per scene. Use short spoken phrases with measured pauses where available, accounting for pace changes, the intro cut, and the outro. Use an explicit Devanagari-capable font for the burned-in Short captions.
-- **Motion.** The fixed-step zoom can reach its cap early on long shots that lack framing cues. Scale moving shots to their actual duration, preserve intentional still shots and chapter fades, and test a cut-in when the narration reaches a new visual detail.
-- **Shorts.** Test a dedicated miniature story with its own hook and payoff. Cut on meaningful beats and reuse existing vertical artwork, crops, and details before generating extra images. Keep the spoken CTA pointing to the channel so it works for automatic uploads. [YouTube's Studio instructions for adding a related video](https://support.google.com/youtube/answer/14075157)
-
-**Done when:** A long preview has readable, synchronized captions and intended motion through an extended shot. A Short preview has clear Hindi captions, and its cuts and CTA make sense when watched on a phone.
 
 ### 8. Record the actual narrator and measure the final mix
 
