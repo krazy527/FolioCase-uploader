@@ -7,7 +7,7 @@ FolioCase makes Hindi and Hinglish videos about books. The next goal is to help 
 | Stage | What it does today |
 | --- | --- |
 | [M0 · Setup](src/m0_init.py) | Creates missing Drive state files and preserves existing channel settings, queue progress, and publication history. |
-| [M1 · Write and buffer](src/m1_write_buffer.py) | Ranks eligible books by episode potential, writes an outline and 24 scenes, runs an editorial review, and generates visuals. The [visual direction](src/visual_direction.py) keeps book settings and character descriptions separate from category lighting and framing. |
+| [M1 · Write and buffer](src/m1_write_buffer.py) | Ranks eligible books, plans the episode length, writes the scenes, runs editorial review and generates visuals. The [visual direction](src/visual_direction.py) keeps book settings and character descriptions separate from category lighting and framing. |
 | [M2 · Render and upload](src/m2_render_upload.py) | Synthesizes narration, mixes BGM and [scene effects](src/scene_sfx.py), renders a long video and a Short, and schedules them on YouTube. |
 | [M3 · Learn and refill](src/m3_autonomous_loop.py) | Syncs stats and refills the queue. [Optional analytics](src/youtube_analytics.py) records watch time, thumbnail reach and retention. M1 and M3 use comparable long-video watch data when enough exists. |
 
@@ -41,15 +41,15 @@ The report's `chapter_transitions` section checks each chapter change as spoken 
 
 | M1 workflow input `editorial_review` | Behavior |
 | --- | --- |
-| `report` (default) | Saves the editor's findings and continues with the draft. Start here to check the editor on real episodes. |
+| `report` (default) | Saves the editor's findings. Serious unverified claims can trigger a targeted repair and a hold. |
 | `revise` | Also attempts one patch covering up to four flagged scenes. Edits that require coordinated visual or audio changes are listed for review. |
 | `enforce` | Runs the same patch step, then attempts one focused repair of up to four scenes with blockers and independently checks the revised draft before visuals. |
 
-On rerun, `enforce` can also try the repair on an existing draft with a saved review. It can remove unsupported details or correct a claim from supplied excerpts. It saves verified edits to `episode.json` and continues to visuals when all blockers clear. The `blocker_repair` section records the attempted scenes and follow-up checks.
+In every mode, M1 promotes major unverified evidence findings to blockers. This covers consequential allegations or attributed motives about real people and material claims about health, finance or real events. M1 attempts one repair of up to four affected scenes and independently checks whether the disputed claim was removed or corrected with a supplied excerpt. The report preserves the full finding and fix, and `blocker_repair` records the attempted scenes and follow-up checks. Unresolved evidence requires an edit or a new excerpt. A documented episode also waits if the review provider is temporarily unavailable.
 
-An unchanged editorial hold leaves the draft in Drive while M1 selects the next eligible book. The selection report records the deferral, and M3 counts eligible books when deciding whether to refill the queue. A script edit, newly supplied evidence, or approval for the exact script makes the held draft eligible again. Temporary provider failures get one automatic retry after at least 24 hours, while other eligible drafts can proceed.
+An unchanged editorial hold leaves the draft in Drive while M1 selects the next eligible book. The selection report records the deferral, and M3 counts eligible books when deciding whether to refill the queue. A script edit or newly supplied evidence makes the held draft eligible again. Temporary provider failures get one automatic retry after at least 24 hours, while other eligible drafts can proceed. Exact-script approvals are available for other editorial holds.
 
-For scheduled M1 runs, set the optional repository variable `FOLIOCASE_EDITORIAL_REVIEW` to one of those modes. Already buffered episodes keep their existing script and assets. For an unresolved hold, update the affected draft or supply the missing evidence. A human can also record a decision with `editorial_decision.json` in the episode folder after checking the draft. Use the current `final_sha256` from the report as `script_sha256`.
+For scheduled M1 runs, set the optional repository variable `FOLIOCASE_EDITORIAL_REVIEW` to one of those modes. For an approvable hold, record a decision with `editorial_decision.json` in the episode folder after checking the draft. Use the current `final_sha256` from the report as `script_sha256`.
 
 ```json
 {"approved": true, "script_sha256": "<final_sha256 from editorial_review.json>"}
@@ -92,6 +92,14 @@ M1 prefers Cloudflare FLUX.2 Klein 4B for scenes, Shorts, and portraits, and Kle
 
 When a long-video scene has `reuse_previous_frame: true` and continues the same named setting and chapter, Klein can also use the preceding shot as a layout reference. Character portraits control identity, and the current prompt controls the new action and framing. M1 sends at most three portraits and one resized preceding frame. It reads the images from Drive without creating public links.
 
+### Check Cloudflare and refresh one image
+
+In the M1 workflow, choose `cloudflare_check=access` to check the Workers Free subscription with the configured account and token. Choose `samples` to also generate a portrait, two linked scenes, a vertical Short image and a thumbnail. Download the `cloudflare-art-check` artifact and inspect the faces, hands, blank surfaces and continuity. The check uses a fictional subject and runs separately from episode generation. For a subscription HTTP 403, verify account-scoped **Billing Read** and that the token matches `CLOUDFLARE_ACCOUNT_ID`. An inference HTTP 403 points to the Workers AI request or model access. [Cloudflare subscription permissions](https://developers.cloudflare.com/api/accounts/subscriptions/methods/get/) · [Workers AI API setup](https://developers.cloudflare.com/workers-ai/get-started/rest-api/)
+
+M1 uses anonymous artwork for documented episodes and real-case shots. It chooses a scene-related object or empty setting for the long video, Short and thumbnail, using a controlled description. It omits stored cast descriptions and image references from those requests. Fictional casts can still use their continuity references. To replace all existing artwork for an unpublished buffered episode, run M1 with its `refresh_episode` and `refresh_asset=all`.
+
+For a buffered episode awaiting upload, set `refresh_episode` and either `refresh_scene` or `refresh_asset`. The latter can select `thumbnail` or `short_1`–`short_3`. A single long-video scene refresh can read the saved preceding image when its continuity cues match. Leave the scene blank and choose `all` to replace the full visual set. M1 saves replacement files before switching the episode's image references.
+
 ## Narration, captions, and Short cuts
 
 New scripts use a short cold open before the FolioCase bumper. Scene 1 marks the opening sentences, which introduce a dilemma and a concrete stake and end with one question. A brief context bridge picks up the story after the bumper. M2 looks for a measured pause at the marked sentence boundary and logs the actual cut. Narration and captions use the same spoken Hindi wording.
@@ -123,6 +131,18 @@ Put Audio Library MP3s in `FolioCase/state/bgm_library/`. Use `Track - Artist.mp
 
 `<book_id>.mp3` in the library overrides the catalog for that episode. If the library has no playable match, M2 tries `FolioCase/state/bgm.mp3` and then the FFmpeg ambient synth. The `background_music_mix` field in preview metadata and upload receipts records the actual sources for the long video and Short, with timestamps for long-video changes. Completed upload receipts remain the reference on a retry.
 
+## Narrative sound effects
+
+M1 can mark an action, hook, reveal, moment of tension or chapter change with an optional `sfx` cue. Use the first 4–8 words of the target sentence as the anchor. M2 can infer a subtle accent from a marked reveal or high-tension line. Set `"sfx": false` on a scene to keep it quiet.
+
+```json
+{"sfx": {"kind": "boom_impact", "beat": "reveal", "anchor": "लेकिन आख़िरी रसीद पर किसी और"}}
+```
+
+M2 uses measured pauses at the final playback speed, maps the cue around the bumper, and leaves space for the existing chapter page turn. It uses at most four effects per long video, with at least 26 seconds between cues and one use per effect. Narration ducks the effect bus. Check `sound_effects` in preview metadata or the upload receipt for actual timings and skip reasons.
+
+The cache in `FolioCase/state/sfx_library/` fills on demand. It holds the trimmed WAV and a JSON sidecar with the source, creator, license, credit and trim timing. Four source recordings are available for literal ambience and actions. The other fourteen effects are synthesized locally. [Doorbell](https://commons.wikimedia.org/wiki/File:Sound_Effect_-_Door_Bell.ogg) · [Rain](https://commons.wikimedia.org/wiki/File:Rain_clip.theora.ogv) · [Wind](https://commons.wikimedia.org/wiki/File:Joseph_SARDIN_-_Vent.ogg) · [Steam whistle](https://commons.wikimedia.org/wiki/File:Parovoz_sound.ogg)
+
 ## Production review before scheduling
 
 Under **GitHub → Settings → Secrets and variables → Actions → Variables**, set the repository variable `FOLIOCASE_REVIEW_REQUIRED`.
@@ -135,8 +155,26 @@ Under **GitHub → Settings → Secrets and variables → Actions → Variables*
 Set `FOLIOCASE_REVIEW_ON_VOICE_FALLBACK=true` to require M2 approval only when the requested voice route falls back. It can also be used alongside production review. A switch to Indic Parler, Gemini, Edge or gTTS is recorded in preview metadata before scheduling.
 
 1. Run M2 with `approve_preview` blank, or let its schedule build the preview. Open the linked Drive folder from the run summary. It contains the rendered videos, voice sample, storyboard, thumbnail, captions, script with production cues, metadata and any saved outline or editorial findings.
-2. Check the videos and title. The summary reports extended silence and black frames outside the intro and outro, with timestamps for inspection. If you want a different image, run M1 with `refresh_episode` and `refresh_scene` (1–24), then run M2 again with the approval field blank. To edit narration, update the scene in the episode's `episode.json`; the new preview uses the edited script. Unchanged cached tracks and untouched images can be reused.
+2. Check the videos and title. The summary reports extended silence and black frames outside the intro and outro, with timestamps for inspection. To replace an image, run M1 with `refresh_episode` and the scene ID shown in the saved script, then run M2 with approval blank. To change narration, edit the episode draft. The new preview reuses unchanged audio tracks and images.
 3. Copy the latest approval code from the M2 summary and dispatch M2 with it in `approve_preview`. The code covers the exact rendered package. Changes to the source script or referenced media before release require a new preview. Once approved, M2 schedules those files using the regular publish offsets and saves each upload receipt before moving on.
+
+### Episode length
+
+M1 saves the outline's target, scope rationale and word budget in `script.episode_length`. Compact covers 8–10 minutes with 12–16 narration scenes. Standard covers over 10 and under 13 minutes with 16–20 scenes. Deep Dive covers 13–15 minutes with 20–24 scenes. M1 prefers a nearby chapter boundary for the two writing passes and adjusts the second pass's word budget based on the first. It keeps coherent scripts within the planning envelope and uses at most two focused repair batches for drafts outside it. Earlier 24-scene drafts and saved writing passes retain their original plan.
+
+M2 measures spoken tracks, scene padding, the bumper and the voiced outro. The plan is a target. Natural pacing is preserved when the episode fits the 8–15 minute delivery window. Near the limits, tempo adjustment stays between 0.94× and 1.08×. M2 checks the encoded result and records the actual duration in the preview or upload receipt. If the episode still falls outside the window, M2 records `duration_review` in `episode.json`. Images and cached narration remain available. Scheduled runs defer an unchanged hold and look for the next eligible episode. A narration, voice configuration or brand clip change makes the draft eligible again.
+
+### Private trial runs
+
+1. Run **M1** with `mode=trial`. Enter an existing `trial_episode` ID to copy its saved story from the buffer or archive. Leave the ID empty to prepare a pending book using the same outline, evidence and Hindi narration checks as production. Drafts and checkpoints go to `FolioCase/trials/<episode_id>`. The production queue and history are read only during a trial.
+2. Run **M2** with `mode=trial`. Use the same ID or leave it empty for the latest prepared trial. Choose `trial_art=reuse` for saved art first, `klein`, `schnell` or `dev` to sample a specific NVIDIA model, or `cards` for local graphics. M2 can also copy a saved production episode directly when you supply its ID. Keep the approval, HF audio-only and caption-recovery fields empty.
+3. Open the Drive link in the run summary. The trial has a 720p `ultrafast` long-video preview with Edge TTS, captions, BGM, SFX, artwork provenance and a thumbnail. The preview reports measured runtime, including if it falls outside the production window. Trial voice and image caches stay with the trial draft. An unchanged preview reuses its verified Drive files. The usual `prod` mode runs the production encoder, voice routes and upload or review flow.
+
+Put the NVIDIA Build trial token in the GitHub Actions secret `NVIDIA_API_KEY`. New trial scripts default to `nvidia/nemotron-3-ultra-550b-a55b`. Use `NVIDIA_TRIAL_TEXT_MODEL` to choose a different hosted model. An optional `GEMINI_TRIAL_API_KEY` should come from a Gemini Free Tier project. Trial renders attempt at most six new NVIDIA images per run, including the thumbnail. If art is missing or the service is unavailable, the preview can use saved art and local cards whose wording comes from the scene heading or a narration excerpt. Model availability and trial limits depend on your account. [NVIDIA text model](https://build.nvidia.com/nvidia/nemotron-3-ultra-550b-a55b) · [NVIDIA image API models](https://docs.api.nvidia.com/nim/reference/visual-models-apis)
+
+The hosted NVIDIA trial and its outputs are for internal evaluation. A trial may reuse a saved production story. For publication, generate the story separately from your book brief and source excerpts with the production provider. [NVIDIA API Trial Terms](https://assets.ngc.nvidia.com/products/api-catalog/legal/NVIDIA%20API%20Trial%20Terms%20of%20Service.pdf)
+
+Production uses `gpt-6.2-astra` for the outline and `gpt-6.2-sol` for the narration passes through `OPENAI_API_KEY`. Gemini covers unfinished passes when OpenAI is unavailable. M1 reuses saved, valid passes on rerun.
 
 ## Open enhancement backlog
 
@@ -153,16 +191,23 @@ Remove a task when its completion checks pass. Move durable settings and operati
 
 ### P0 YouTube caption permission
 
+- [x] Save the long-video SRT beside the Drive episode before upload. M2 can attach it to the saved YouTube video ID with `retry_captions_episode`. It checks for the named track first and skips the voice and render jobs.
 - [ ] Reproduce the reported `403 insufficientPermissions` from `captions().insert()`. M2 logs a warning and can finish scheduling. Reauthorize the channel and replace `GOOGLE_YT_REFRESH_TOKEN` with a refresh token granted `https://www.googleapis.com/auth/youtube.force-ssl`, retaining permissions used by the existing upload flow. A token granted only `youtube.upload` cannot insert captions. [YouTube Data API caption scopes](https://developers.google.com/youtube/data/reference/rest/v3/captions/insert)
 - [ ] Verify the Hindi `Hinglish` SRT track on a controlled private or scheduled video and check the timing around the intro and chapter changes. Keep the SRT available on failure and retry against the same video ID.
 
 **Done when** Studio shows the playable caption track and a retry can restore missing captions without creating a second video.
 
+### P0 Serious evidence and real-person artwork
+
+- [x] Promote serious unverified claims to blockers in every M1 mode. Try a bounded repair, recheck it with supplied excerpts, and hold unresolved drafts. Preserve complete issue and repair text.
+- [x] Keep documentary artwork anonymous across scenes, Shorts and thumbnails, including refreshes of older buffered scripts. Use controlled artwork prompts and keep identifiable portraits available for fictional casts.
+- [ ] Check a documented preview for a resolved unsupported claim, a source-backed claim that remains, and artwork that matches the spoken beats. Check that the next eligible draft proceeds when a claim stays held.
+
 ### P0 Cloudflare access and image quality
 
-- [ ] Reproduce the reported HTTP 403 on the account subscription check. Confirm `CLOUDFLARE_ACCOUNT_ID` and add account-scoped **Billing Read** to a `CLOUDFLARE_API_TOKEN` that can run Workers AI. Replace the Actions secret and verify the subscription check and image request separately. A failed preflight currently skips Cloudflare and tries Pollinations Quest with `flux.1-schnell`. Keep the Workers Free check and log the route and fallback reason. [Cloudflare subscription permissions](https://developers.cloudflare.com/api/resources/accounts/subresources/subscriptions/methods/get/)
-- [ ] Verify Klein 4B for scenes, Shorts and portraits, and Klein 9B for thumbnails, with Klein 4B and then Cloudflare Schnell as thumbnail fallbacks. Test saved character portraits and a same-setting `previous_frame` through `reuse_previous_frame`. Keep references private and retain the Quest-credit fallback. [Klein 4B](https://developers.cloudflare.com/workers-ai/models/flux-2-klein-4b/) · [Klein 9B](https://developers.cloudflare.com/workers-ai/models/flux-2-klein-9b/)
-- [ ] Review the garbled lettering in `scene_001.jpg` (`Fust! NO`, `Preseriation`) and `scene_002.jpg` (`RAPORT`), and the distorted hand in `short_003.jpg`. Prompt for concrete surfaces such as “blank unprinted paper, no text or letters” and simplify hand framing. Review generated art independently of the model change and use the existing refresh flow for affected scenes.
+- [x] Separate subscription diagnostics from inference diagnostics. Keep the Workers Free gate, Klein 4B for scenes, Shorts and portraits, and Klein 9B for the thumbnail. Log the model and reference count for successful assets. Preserve the fallbacks to Klein 4B, Cloudflare Schnell and the Quest-only Pollinations route. [Klein 4B](https://developers.cloudflare.com/workers-ai/models/flux-2-klein-4b/) · [Klein 9B](https://developers.cloudflare.com/workers-ai/models/flux-2-klein-9b/)
+- [x] Direct image prompts toward blank unprinted props and simple hand framing. Keep the thumbnail's left headline area empty and tell Klein to preserve setting geometry from the previous frame while cleaning any visible lettering. Support separate refreshes for one scene, thumbnail or Short image.
+- [ ] Complete the live `cloudflare_check=samples` run and inspect the downloaded images. If the affected episode is still buffered, refresh and review the relevant `scene_001.jpg`, `scene_002.jpg` and `short_003.jpg` replacements. Check actual output for the reported garbled text and distorted hands.
 
 **Done when** a sampled scene pair and thumbnail use the expected routes, continuity is visible where requested, and sampled long and Short images have believable hands and clean surfaces.
 
@@ -184,9 +229,9 @@ Remove a task when its completion checks pass. Move durable settings and operati
 
 ### P1 Narrative sound effects
 
-- [ ] Grow `FolioCase/state/sfx_library/` from the four starter cues (`doorbell`, `rain`, `wind`, `steam_whistle`) to 15–20 documentary effects. Include `whoosh_transition`, `riser_tension`, `boom_impact`, `paper_flip`, `keyboard_typing`, `clock_tick`, `heartbeat_low`, `camera_shutter`, `phone_vibrate` and `door_close`. Prefer verified CC0 or public-domain sources. Evaluate Pixabay recordings under their applicable terms or optionally cache ElevenLabs Sound Effects once with an approved budget. Record source, license, credit, trim and duration in the cache.
-- [ ] Place effects on hook hits, chapter transitions, reveal lines or tension shifts via final sentence or beat timestamps. Keep literal ambience scene-specific and avoid doubling the existing page turn. Today the cue must describe the opening sentence and match its exact first 4–8 words. An editorial rewrite can silently drop it. The renderer's cap is four effects per long video, and the audit found zero in the lab and pharmacy scenes of *Bad Blood*. Use a small episode budget and keep effects sparse.
-- [ ] Log each use or skip, including timing, a stale anchor or a missing asset. Verify anchors after edits and listen after playback speed changes, the bumper and chapter transitions. Keep effects short and the narrator clearly above them.
+- [x] Expand the on-demand library to 18 effects. Use local synthesis for editorial accents and new action sounds. Keep the four source recordings and record the provenance, credit, trim and duration of cached audio.
+- [x] Place sparse effects at anchored sentences, honor the existing page turn, and log actual use or skip reasons. An editorial revision can remove a stale cue without holding the narration edit. Final narration also ducks the effect bus.
+- [ ] Listen to a real documentary preview with a mid-scene reveal, a scene with silence, and a chapter change. Check that the effect supports the spoken beat and stays below the narrator on a phone speaker.
 - [ ] Once the [audio-first shot timeline](#p2-audio-first-visual-pacing) is available, use the same resolved beat times for effects, music changes and visual cuts. Time a reveal impact from the spoken reveal, and check it in the final mix alongside the [mood-based BGM](#p0-background-music-library).
 
 **Done when** a documentary preview uses sparse, audible effects, including a correctly timed mid-scene reveal. Editing the narration realigns the cue or leaves a clear skip reason.
@@ -199,15 +244,19 @@ Remove a task when its completion checks pass. Move durable settings and operati
 
 ### P2 Trial and production modes
 
-- [ ] Expose an M2 `--mode trial|prod` switch in the workflow. Trial uses free Edge TTS, one low-resolution artwork base per scene from saved art or the configured free or Quest-credit route, and an `ultrafast` 720p encode. Include local documentary cards so the preview can check the hook, visual flow, BGM and SFX. Target about two minutes for a cached trial on Actions. Trial skips paid synthesis, YouTube uploads and production receipt changes.
-- [ ] Production uses the approved script, expressive narration and the full shot plan, with paid narration only when configured. Hash per-beat audio, artwork and generated cards. Keep successful assets across retries and regenerate only affected assets when a beat changes, including explicit continuity dependencies. Keep trial cache entries distinct and resolve timing from the selected audio when producing the final cut. Preserve the configured scheduling and approval path.
+- [x] Expose `--mode trial|prod` on M1 and M2. Trial uses its own Drive folders, Edge TTS, saved art or capped NVIDIA samples, local cards and a 720p preview. It has no credentials for paid synthesis or YouTube.
+- [x] Cache private previews by input and media checksums. In new production drafts, hash artwork from its prompt, render settings and continuity references. Reuse production narration across retries. Keep existing scheduling and review behavior.
+- [x] Render a local 8:40, 12-scene trial fixture at 720p using synthetic narration. Fixture setup and rendering took about 70 seconds on this machine. Mocked tests verified that a repeat with matching checksums skips synthesis and rendering.
+- [ ] Measure the first live NVIDIA run and a cached trial on Actions. Verify the preview's hook, captions, visuals, BGM and SFX. Target about two minutes for a cached run. The full audio-first shot plan and evidence-backed production cards are tracked separately below.
 
 **Done when** a trial runs without paid calls or a YouTube upload, and a production edit reuses unrelated assets with logs that identify cache hits and regenerations.
 
 ### P2 Flexible episode length
 
-- [ ] Replace the fixed 24 scenes and 1,800–2,200 words across outlines, passes, validators and `fit_episode_word_count()`. Let the outline choose `target_minutes` from story density. Plan within 8–15 minutes and roughly 1,200–2,250 words, then measure rendered runtime. Test refresh selectors, asset numbering, Short sourcing and M2 across variable counts and existing 24-scene drafts.
-- [ ] Use **Compact** (8–10 min), **Standard** (10–13 min), and **Deep Dive** (13–15 min) as editorial choices. Add material where it advances a decision, consequence or explanation. Use the reported repetition in *Bad Blood* scenes 4, 11, 16 and 19 as review cases.
+- [x] Use **Compact**, **Standard** and **Deep Dive** in the outline, with scope rationale, dynamic chapter/scene budgets, and handoffs. Keep openings and endings intact during focused trims or expansion and reject new duplicated sentences in those edits.
+- [x] Measure narration and final runtime, preserve existing drafts and saved passes, and defer unchanged `needs_review` drafts with reusable assets. Validate targeted refresh and Short scene references against the saved episode.
+- [x] Render local FFmpeg fixtures at full timeline length using synthetic narration and test artwork. The 12-scene Compact fixture finished at 8:02 and the 22-scene Deep Dive fixture at 13:35, with chapter timestamps and captions through the final scene.
+- [ ] Verify live Compact and Deep Dive previews. Check pacing, rendered chapter changes and Short excerpts, and confirm the reported repeated explanation in *Bad Blood* scenes 4, 11, 16 and 19 would be cut or advanced editorially.
 
 **Done when** compact and deep-dive drafts pass a full render, old drafts resume, and length repair adds no repeated explanation to reach a word count.
 

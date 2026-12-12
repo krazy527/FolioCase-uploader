@@ -1,0 +1,192 @@
+import copy
+import json
+import os
+import unittest
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+import m1_write_buffer as m1
+import m2_render_upload as m2
+from episode_length import DurationNeedsReview, episode_length_plan, flexible_pace, pass_boundary
+from short_story import validated_short_story
+
+
+def beats(chapter_sizes):
+    chapters = [f"CHAPTER {chapter}" for chapter, size in enumerate(chapter_sizes, 1) for _ in range(size)]
+    return [{"scene_id": index, "chapter": chapter, "beat": f"A different consequence {index}"}
+            for index, chapter in enumerate(chapters, 1)]
+
+
+def scenes_for(outline):
+    return [
+        {**beat, "narration": (f"इस मामले में फैसला {beat['scene_id']} लेने से कहानी का अगला कदम बदलता है। " * 8).strip(),
+         "visual_prompt": "A document on a desk", "character_ids": []}
+        for beat in outline
+    ]
+
+
+def outline_for(minutes, chapter_sizes):
+    return {"opening_hook": "A costly decision", "viewer_question": "What changed?", "thumbnail_angle": "A closed book",
+            "target_minutes": minutes, "length_reason": "The turns in the case determine its length.",
+            "scenes": beats(chapter_sizes)}
+
+
+def episode_for(book_id, scene_count=12):
+    outline = beats([3] * (scene_count // 3))
+    return {"episode_id": f"ep_{book_id}_p1", "book_id": book_id, "book_title": book_id, "category": "Business",
+            "status": "buffered", "script": {"episode_length": episode_length_plan(9, scene_count, "One case."),
+                                            "scenes": scenes_for(outline)}}
+
+
+class PlanningTests(unittest.TestCase):
+    def test_profiles_limit_scene_count_and_repeated_beats(self):
+        for minutes, sizes, profile in ((8, [3] * 4, "Compact"), (11.5, [3] * 6, "Standard"),
+                                        (15, [3, 3, 3, 4, 3, 3, 3], "Deep Dive")):
+            outline = outline_for(minutes, sizes)
+            m1.validate_outline(outline)
+            plan = episode_length_plan(minutes, len(outline["scenes"]), outline["length_reason"])
+            self.assertEqual(plan["profile"], profile)
+            self.assertTrue(1200 <= plan["word_range"][0] < plan["word_range"][1] <= 2250)
+        duplicate = outline_for(9, [3] * 4)
+        duplicate["scenes"][10]["beat"] = duplicate["scenes"][3]["beat"]
+        with self.assertRaisesRegex(ValueError, "distinct beat"):
+            m1.validate_outline(duplicate)
+        for minutes in (True, 7.5, 15.5, 10.3, "9"):
+            with self.subTest(minutes=minutes), self.assertRaises(ValueError):
+                episode_length_plan(minutes, 12, "Scope.")
+
+    def test_uses_a_nearby_chapter_split_without_forcing_mid_chapter_transitions(self):
+        self.assertEqual(pass_boundary(beats([4, 3, 3, 3])), 7)
+        self.assertEqual(pass_boundary(beats([4, 8, 4, 2])), 9)
+
+    def test_compact_and_deep_drafts_use_saved_plans_and_dynamic_short_ids(self):
+        for minutes, sizes in ((9, [3] * 4), (14, [4, 4, 4, 3, 3, 3])):
+            with self.subTest(minutes=minutes):
+                outline = outline_for(minutes, sizes)
+                split = pass_boundary(outline["scenes"])
+                scenes = scenes_for(outline["scenes"])
+                # Distinct first sentences remain valid Short excerpts after the episode is saved.
+                short_ids = [1, split, len(scenes)]
+                short = [{"scene_id": number, "narration": scenes[number - 1]["narration"].split("।")[0] + "।"}
+                         for number in short_ids]
+                saved = {"passes": {}}
+                calls = []
+
+                def ask(prompt, validator, **kwargs):
+                    calls.append(prompt)
+                    if prompt.startswith("Plan a FolioCase"):
+                        result = outline
+                    elif "with metadata" in prompt or f"scenes 1–{split} and metadata" in prompt:
+                        result = {"characters": [], "short_visuals": [{"visual_prompt": "A room", "character_ids": []}] * 3,
+                                  "youtube_title": "Title", "short_title": "Short", "youtube_description": "About this episode",
+                                  "thumbnail_prompt": "A cover", "thumbnail_hook": "ONE CHOICE MATTERS", "tags": [],
+                                  "scenes": scenes[:split]}
+                    elif f"scenes {split + 1}–{len(scenes)} in the scenes array" in prompt:
+                        result = {"scenes": scenes[split:], "short_story": short, "short_story_title_en": "The choice"}
+                    else:
+                        self.fail(f"Unexpected script provider call: {prompt[:160]}")
+                    validator(result)
+                    return copy.deepcopy(result)
+
+                def save(_, __, value, ___):
+                    saved.clear()
+                    saved.update(copy.deepcopy(value))
+
+                book = {"title": "Test", "author": "Author", "category": "Business"}
+                with patch.dict(os.environ, {"OPENAI_API_KEY": ""}), \
+                        patch.object(m1, "read_json", side_effect=lambda *_: copy.deepcopy(saved)), \
+                        patch.object(m1, "upsert_json", side_effect=save), patch.object(m1, "ask_gemini", side_effect=ask), \
+                        patch.object(m1, "repair_cold_open"), patch.object(m1, "opening_issue", return_value=None):
+                    first = m1.generate_hinglish_script(book, {"tagline": "Story"}, service="drive", folder_id="episode")
+                    second = m1.generate_hinglish_script(book, {"tagline": "Story"}, service="drive", folder_id="episode")
+                self.assertEqual(len(calls), 3)
+                self.assertEqual(first, second)
+                self.assertEqual(first["episode_length"]["scene_count"], len(scenes))
+                self.assertEqual([beat["scene_id"] for beat in validated_short_story(first)], short_ids)
+
+    def test_word_repair_does_not_add_an_existing_explanation(self):
+        outline = outline_for(14, [4, 4, 4, 3, 3, 3])
+        scenes = scenes_for(outline["scenes"])
+        for scene in scenes:
+            scene["narration"] = scene["narration"].split("।")[0] + "।"
+        original = copy.deepcopy(scenes)
+        requests = []
+
+        class Provider:
+            def run(self, stage, prompt, validate, **kwargs):
+                requests.append(stage)
+                inputs = json.loads(prompt.split("Input scenes: ", 1)[1])
+                result = {"scenes": [{**scene, "narration": original[3]["narration"] * 12} for scene in inputs]}
+                with self_test.assertRaisesRegex(ValueError, "repeated a spoken sentence"):
+                    validate(result)
+                raise RuntimeError("No usable script pass")
+
+        self_test = self
+        m1.fit_episode_word_count(scenes, "Test", "Stay with the established events", Provider(),
+                                  plan=episode_length_plan(14, len(scenes), "Several necessary turns."), outline=outline)
+        self.assertEqual(scenes, original)
+        self.assertEqual(len(requests), 2)
+
+
+class RenderTests(unittest.TestCase):
+    def test_keeps_natural_runtime_and_bounds_tempo_near_edges(self):
+        self.assertEqual(flexible_pace([40] * 12, 15, .16, 25)[0], 1.0)
+        self.assertEqual(flexible_pace([36] * 22, 15, .16, 25)[0], 1.0)
+        self.assertTrue(.94 <= flexible_pace([38] * 12, 15, .16, 25)[0] < 1)
+        self.assertTrue(1 < flexible_pace([40] * 23, 15, .16, 25)[0] <= 1.08)
+        with self.assertRaises(DurationNeedsReview) as held:
+            flexible_pace([26] * 12, 15, .16, 25)
+        self.assertEqual(held.exception.details["status"], "needs_review")
+        self.assertEqual(held.exception.details["pace"], .94)
+        with self.assertRaises(DurationNeedsReview):
+            flexible_pace([49] * 23, 15, .16, 25)
+
+    def test_hold_is_saved_before_youtube_and_next_draft_can_proceed(self):
+        episode, following = episode_for("book_001"), episode_for("book_002")
+        brand = {"voice": {}}
+        files = {f"scene_{n:03d}.jpg": str(n) for n in range(1, 13)}
+        initial = ("state", "buffer", "archive", brand, ("held", episode))
+        clips = {"intro.mp4": ["clip", "one"]}
+        with patch.object(m2, "get_drive_service"), patch.object(m2, "m2_input", return_value=initial), \
+                patch.object(m2.review, "review_required", return_value=False), \
+                patch.object(m2.review, "review_voice_fallback", return_value=False), \
+                patch.object(m2, "list_files_in_folder", return_value=files), patch.object(m2, "download_file"), \
+                patch.object(m2, "prepare_render_assets", return_value=(None, None, ())), \
+                patch.object(m2, "prepare_episode_voice", return_value=(["voice"] * 14, "edge", None)), \
+                patch.object(m2, "select_narrator_avatar", return_value=None), \
+                patch.object(m2, "render_long_video", side_effect=DurationNeedsReview("Too short", natural_seconds=420)), \
+                patch.object(m2, "brand_clip_versions", return_value=clips), patch.object(m2, "upsert_json") as save, \
+                patch.object(m2, "get_youtube_service") as youtube:
+            m2.main()
+        youtube.assert_not_called()
+        self.assertEqual(save.call_args.args[2]["duration_review"]["natural_seconds"], 420)
+        self.assertEqual(episode["status"], "buffered")
+        folders = [{"id": "held", "name": episode["episode_id"]}, {"id": "next", "name": following["episode_id"]}]
+        with patch.object(m2, "archive_records", return_value=[]), patch.object(m2, "list_episode_folders", return_value=folders), \
+                patch.object(m2, "read_json", side_effect=lambda _, __, directory: episode if directory == "held" else following), \
+                patch.object(m2, "brand_clip_versions", return_value=clips):
+            self.assertEqual(m2.select_buffered_episode(None, "buffer", "archive", {}, {}, brand=brand)[0], "next")
+            episode["script"]["scenes"][0]["narration"] += " अब अगला कदम सामने है।"
+            self.assertEqual(m2.select_buffered_episode(None, "buffer", "archive", {}, {}, brand=brand)[0], "held")
+
+    def test_legacy_pacing_and_short_cache_slots_remain_compatible(self):
+        self.assertEqual(m2.narration_pace([27] * 24, 1470), 1.0)
+        self.assertAlmostEqual(m2.narration_pace([33] * 24, 1930), 1.0)
+        for count in (12, 21, 24):
+            self.assertEqual(m2.voice_track_slot(count + 3, count, True),
+                             m2.voice_track_slot(count + 2, count, False))
+
+    def test_local_indic_restores_unchanged_audio_and_only_requests_missing_tracks(self):
+        tracks = [("पहला वाक्य", "", "", []), ("दूसरा वाक्य", "", "", [])]
+        with TemporaryDirectory() as directory, patch.object(m2, "cached_narration", side_effect=["cached.wav", None]), \
+                patch.object(m2.subprocess, "run") as worker, patch.object(m2, "save_voice_track") as save:
+            paths = m2.local_indic_episode(tracks, {}, directory, [1, 2], ("drive", {}, "episode"))
+            request = json.loads(worker.call_args.args[0][-1].read_text())
+        self.assertEqual(request["texts"][0][0], tracks[1][0])
+        self.assertEqual(len(request["texts"]), 1)
+        self.assertEqual(paths[0], "cached.wav")
+        save.assert_called_once()
+
+
+if __name__ == "__main__":
+    unittest.main()

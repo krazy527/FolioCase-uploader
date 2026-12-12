@@ -8,7 +8,11 @@ import { Loading, Notice, PageHeader, postJson, StatusPill, useApi } from "@/com
 type EpisodeFolder = { id: string; name: string; modifiedTime?: string };
 type FileRef = { id: string; name: string; mimeType?: string };
 type Scene = Record<string, unknown> & { scene_id: number; chapter?: string; narration?: string; visual_prompt?: string };
-type EpisodePayload = { script?: { scenes?: Scene[] }; [key: string]: unknown };
+type EpisodePayload = {
+  script?: { scenes?: Scene[]; episode_length?: { profile: string; target_minutes: number } };
+  duration_review?: { status: string; reason?: string; natural_seconds?: number; duration_seconds?: number };
+  [key: string]: unknown;
+};
 type EpisodeResponse = { episodes?: EpisodeFolder[] } | {
   folder: EpisodeFolder; files: FileRef[]; episode: EpisodePayload; review: Record<string, unknown> | null; progress: Record<string, unknown> | null;
 };
@@ -33,8 +37,13 @@ export default function BufferPage() {
   const selected = useApi<EpisodeResponse>(episodeUrl);
   const data = selected.data && "episode" in selected.data ? selected.data : null;
   const scenes = data?.episode.script?.scenes || [];
+  const lengthPlan = data?.episode.script?.episode_length;
+  const duration = data?.episode.duration_review;
+  const measuredSeconds = duration?.duration_seconds ?? duration?.natural_seconds;
   const review = data?.review;
   const issues = useMemo(() => Array.isArray(review?.issues) ? review.issues as Array<Record<string, unknown>> : [], [review]);
+  const checkpoint = data?.episode.editorial_review as Record<string, unknown> | undefined;
+  const episodeIssues = issues.filter((issue) => issue.scene_id === null);
   const progressPasses = data?.progress?.passes && typeof data.progress.passes === "object"
     ? Object.keys(data.progress.passes as Record<string, unknown>) : [];
   const findings = useMemo(() => {
@@ -90,14 +99,22 @@ export default function BufferPage() {
         {!selectedId ? <div className="empty-state panel tall">Choose an episode from your Drive buffer to review its scenes.</div> :
           selected.loading ? <Loading rows={4} /> : selected.error ? <Notice tone="error">{selected.error}</Notice> : data ? <>
             <div className="episode-toolbar panel">
-              <div><div className="eyebrow">SELECTED DRAFT</div><h2>{data.folder.name}</h2><p>{scenes.length} scenes · {issues.length} findings · {progressPasses.length} progress checkpoints · Last modified {data.folder.modifiedTime ? new Date(data.folder.modifiedTime).toLocaleString() : "unknown"}</p></div>
+              <div><div className="eyebrow">SELECTED DRAFT</div><h2>{data.folder.name}</h2><p>{lengthPlan && `${lengthPlan.profile} · ${lengthPlan.target_minutes} min target · `}{scenes.length} scenes · {issues.length} findings · {progressPasses.length} progress checkpoints · Last modified {data.folder.modifiedTime ? new Date(data.folder.modifiedTime).toLocaleString() : "unknown"}</p></div>
               <div className="toolbar-actions">
                 {dirty && <button className="button secondary" disabled={saving} onClick={() => { setDirty(false); void selected.refresh(); }}>Discard edits</button>}
                 <button className="button secondary" disabled={saving} onClick={() => void save()}>Save edits</button>
-                <button className="button primary" disabled={saving || dirty || !data.review || !(data.episode.editorial_review as Record<string, unknown> | undefined)?.script_sha256} onClick={() => void action({ action: "approveEpisode" }, "Editorial approval written for the current review fingerprint.")}>✓ Approve hold</button>
+                {checkpoint?.status === "held" && checkpoint.claim_hold !== true &&
+                  <button className="button primary" disabled={saving || dirty || !data.review || !checkpoint.script_sha256} onClick={() => void action({ action: "approveEpisode" }, "Editorial approval written for the current review fingerprint.")}>✓ Approve hold</button>}
               </div>
             </div>
             {review && <div className="review-summary panel"><span className="review-icon">✦</span><div><b>Editorial review · {String(review.status || "available")}</b><p>{String(review.summary || "Review findings are attached to relevant scenes below.")}</p></div><StatusPill status={String(review.status || "unknown")} /></div>}
+            {checkpoint?.claim_hold === true && <Notice tone="error">This draft needs a completed evidence review. Resolve the flagged claim or let the pending provider retry run.</Notice>}
+            {duration?.status === "needs_review" && <Notice tone="error">
+              {duration.reason || "This episode needs a runtime review."}{typeof measuredSeconds === "number" && ` Measured ${(measuredSeconds / 60).toFixed(1)} minutes.`} The episode is eligible again after narration, voice settings or brand clips change.
+            </Notice>}
+            {episodeIssues.map((issue, index) => <div className={`finding ${issue.severity === "blocker" ? "blocker" : ""}`} key={index}>
+              <b>Whole episode · {String(issue.severity)} · {String(issue.kind)}</b><span>{String(issue.issue)}</span><small>{String(issue.suggested_fix)}</small>
+            </div>)}
             {!scenes.length ? <Notice>episode.json does not contain script.scenes.</Notice> : scenes.map((scene, index) => {
               const sceneIssues = findings.get(scene.scene_id) || [];
               const image = mediaFor(data.files, scene, "image");

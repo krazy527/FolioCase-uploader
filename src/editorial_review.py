@@ -10,12 +10,13 @@ from book_catalog import catalog_hint
 from brand_copy import strip_outro_tagline
 from episode_opening import COLD_OPEN_GUIDANCE, OPENING_MODES, SPOKEN_HINDI_GUIDANCE
 from scene_direction import anchor_offset
+from scene_sfx import sfx_anchor_index
 
 
 REVIEW_FILE = "editorial_review.json"
 DECISION_FILE = "editorial_decision.json"
 REVIEW_MODES = ("report", "revise", "enforce")
-REVIEW_VERSION = 3
+REVIEW_VERSION = 4
 MAX_ISSUES = 12
 MAX_REVISED_SCENES = 4
 SEVERITIES = {"minor": 0, "major": 1, "blocker": 2}
@@ -25,6 +26,24 @@ ASSET_FIELDS = frozenset({"visual_prompt", "line_delivery", "sfx", "short_visual
 
 def short_text(value, limit):
     return " ".join(value.split())[:limit] if isinstance(value, str) else ""
+
+
+def verified_evidence(evidence, sources):
+    source = sources.get(short_text(evidence.get("source_id"), 60))
+    passage = short_text(evidence.get("passage"), 300)
+    if source and len(passage) >= 12 and passage in source["excerpt"]:
+        return {"status": "supported_by_supplied_excerpt", "source_id": source["id"],
+                "reference": source["reference"], "passage": passage}
+    return {"status": "unverified"}
+
+
+def is_claim_blocker(issue):
+    return (issue["kind"] == "evidence" and issue["severity"] in {"major", "blocker"}
+            and issue["evidence"]["status"] == "unverified")
+
+
+def has_claim_blockers(report):
+    return any(is_claim_blocker(issue) for issue in report["issues"])
 
 
 @lru_cache(maxsize=1)
@@ -139,7 +158,7 @@ def validate_review(result, scene_ids, boundaries):
                 or any(type(item) is not int or item not in scene_ids or item == scene_id for item in related)
                 or len(set(related)) != len(related) or (related and scene_id is None)):
             raise ValueError("Related scenes must be distinct scene IDs with a primary scene")
-        if not short_text(issue["issue"], 350) or not short_text(issue["suggested_fix"], 350):
+        if any(not isinstance(issue[key], str) or not issue[key].strip() for key in ("issue", "suggested_fix")):
             raise ValueError("Each issue needs an explanation and a suggested fix")
         evidence = issue["evidence"]
         if evidence["status"] not in ("unverified", "supported", "not_applicable"):
@@ -165,20 +184,16 @@ def normalize_issues(result, sources):
         evidence = item["evidence"]
         recorded = {"status": "unverified" if kind in ("evidence", "rights") else "not_applicable"}
         if evidence["status"] == "supported":
-            source = known_sources.get(short_text(evidence.get("source_id"), 60))
-            passage = short_text(evidence.get("passage"), 300)
-            if source and len(passage) >= 12 and passage in source["excerpt"]:
-                recorded = {"status": "supported_by_supplied_excerpt", "source_id": source["id"],
-                            "reference": source["reference"], "passage": passage}
-            else:
-                recorded = {"status": "unverified"}
+            recorded = verified_evidence(evidence, known_sources)
         elif evidence["status"] == "unverified":
             recorded = {"status": "unverified"}
         record = {
             "id": index, "scene_id": item["scene_id"], "kind": kind, "severity": item["severity"],
-            "issue": short_text(item["issue"], 350), "suggested_fix": short_text(item["suggested_fix"], 350),
+            "issue": item["issue"].strip(), "suggested_fix": item["suggested_fix"].strip(),
             "evidence": recorded,
         }
+        if is_claim_blocker(record):
+            record["severity"] = "blocker"
         if item.get("related_scene_ids"):
             record["related_scene_ids"] = item["related_scene_ids"]
         issues.append(record)
@@ -200,7 +215,8 @@ def editor_prompt(payload, boundaries):
     )
     mode = payload["script"].get("opening_mode")
     opening_guidance = OPENING_MODES.get(mode, "") if isinstance(mode, str) else ""
-    return f"""Independently review this complete 24-scene FolioCase draft before it is recorded.
+    scene_count = len(payload["script"]["scenes"])
+    return f"""Independently review this complete {scene_count}-scene FolioCase draft before it is recorded.
 {pilot_guidance}{catalog_guidance}
 {COLD_OPEN_GUIDANCE}
 {opening_guidance}
@@ -227,6 +243,11 @@ problem. Never claim to have researched the book; only use the supplied excerpts
 Read each excerpt alongside its scope. Scope notes limit interpretation and do not supply new evidence.
 Court summaries, testimony and allegations have different scope. Preserve attribution, and require
 support for any added motive, timing, or causal link.
+Flag unsupported allegations or attributed motives about identifiable real people, and consequential
+unsupported claims about health, finance or real events, as major or blocker evidence issues. Use
+minor for incidental details without material consequences. Review the long and Short narration,
+titles, description and thumbnail hook for these claims. If a claim needs a fix outside long-scene
+narration, use null for episode scope and name the affected fields. Write complete explanations and fixes.
 When a scene openly presents an original example or an interpretation, assess its framing and
 distinguish it from a claim about what actually happened or what the author expressly said.
 Quote an exact excerpt with its source_id to mark a claim supported. Otherwise mark a material
@@ -317,8 +338,7 @@ def affected_assets(scene, narration):
     new = " ".join(narration.split())
     fields = set()
     sfx = scene.get("sfx")
-    opening = short_text(sfx.get("opening"), 240) if isinstance(sfx, dict) else ""
-    if opening and old.startswith(opening) and not new.startswith(opening):
+    if sfx_anchor_index(old, sfx) is not None and sfx_anchor_index(new, sfx) is None:
         fields.add("sfx")
     cues = scene.get("line_delivery")
     if isinstance(cues, list):
@@ -342,16 +362,18 @@ def apply_revision(script, revisions, validate_draft):
         idx = scene_indices[scene_id]
         original = script["scenes"][idx]
         narration = entry["narration"].strip()
-        if scene_id == 24:
+        if scene_id == script["scenes"][-1]["scene_id"]:
             narration = strip_outro_tagline(narration)
         fields = sorted(set(entry["asset_review"]) | affected_assets(original, narration))
         reason = short_text(entry.get("reason"), 300)
-        if fields:
+        if set(fields) - {"sfx"}:
             status = "needs_asset_review"
         elif original["narration"] == narration:
             status = "unchanged"
         else:
             candidate["scenes"][idx] = {**original, "narration": narration}
+            if "sfx" in fields:
+                candidate["scenes"][idx]["sfx"] = {"disabled_reason": "editorial_revision"}
             status = "applied"
         changes.append({"scene_id": scene_id, "status": status, "asset_review": fields, "reason": reason})
     try:
@@ -416,7 +438,7 @@ def build_review(package, book, progress, mode, validate_draft):
     return script, report
 
 
-def blocker_repair_targets(report):
+def blocker_repair_targets(report, *, claims_only=False):
     if report.get("status") != "reviewed" or report.get("blocker_repair", {}).get("status") in {"reviewed", "unchanged"}:
         return []
     blockers = [issue for issue in report["issues"] if issue["severity"] == "blocker"]
@@ -424,6 +446,8 @@ def blocker_repair_targets(report):
                      for scene_id in [issue["scene_id"], *issue.get("related_scene_ids", [])]}
     targets = []
     for issue in blockers:
+        if claims_only and not is_claim_blocker(issue):
+            continue
         primary = issue["scene_id"]
         related = issue.get("related_scene_ids", [])
         if primary is None or rights_scenes.intersection([primary, *related]):
@@ -434,10 +458,10 @@ def blocker_repair_targets(report):
     return targets
 
 
-def repair_blockers(package, book, report, progress, validate_draft):
+def repair_blockers(package, book, report, progress, validate_draft, *, claims_only=False):
     """Try one targeted repair and require an explicit recheck of each edited blocker."""
     script = package["script"]
-    target_ids = blocker_repair_targets(report)
+    target_ids = blocker_repair_targets(report, claims_only=claims_only)
     if not target_ids:
         return script, report
 
@@ -476,6 +500,7 @@ def repair_blockers(package, book, report, progress, validate_draft):
                and set(issue.get("related_scene_ids", [])).issubset(target_ids)
                and changed_ids.intersection([issue["scene_id"], *issue.get("related_scene_ids", [])])]
     expected_ids = [issue["id"] for issue in checked]
+    sources = {source["id"]: source for source in candidate_payload["book"]["sources"]}
 
     def validate_recheck(result):
         validate_review(result, {scene["scene_id"] for scene in candidate["scenes"]}, boundaries)
@@ -485,6 +510,11 @@ def repair_blockers(package, book, report, progress, validate_draft):
         if any(type(check["id"]) is not int or type(check["resolved"]) is not bool
                or not short_text(check["reason"], 300) for check in checks):
             raise ValueError("Each blocker check needs a boolean resolution and a reason")
+        for issue, check in zip(checked, checks, strict=True):
+            if check["resolved"] and is_claim_blocker(issue) and check.get("resolution") != "removed":
+                evidence = verified_evidence(check, sources)
+                if check.get("resolution") != "supported" or evidence["status"] == "unverified":
+                    raise ValueError("A corrected claim needs a source ID and exact supporting passage")
 
     try:
         result = progress.run(
@@ -497,7 +527,11 @@ def repair_blockers(package, book, report, progress, validate_draft):
                 "with supplied evidence, and the visuals and story still fit. Check its primary and all "
                 "related scenes for the claim. A qualified or attributed "
                 "version of the same unsupported allegation remains a blocker. Check every listed issue, "
-                "even if you do not repeat it in issues. Also report newly introduced problems.\n"
+                "even if you do not repeat it in issues. Also report newly introduced problems. For a "
+                "resolved unverified evidence blocker add resolution: removed if no disputed assertion "
+                "remains, or resolution: supported with source_id and an exact supporting passage if the "
+                "corrected assertion remains. Check titles, description, Short and thumbnail hook for "
+                "the same claim before clearing it.\n"
                 + json.dumps(checked, ensure_ascii=False, sort_keys=True),
             ),
         )
@@ -507,9 +541,12 @@ def repair_blockers(package, book, report, progress, validate_draft):
 
     attempt["checks"] = [
         {"id": issue["id"], "scene_id": issue["scene_id"], "issue": issue["issue"],
-         "resolved": check["resolved"], "reason": short_text(check["reason"], 300)}
+         "resolved": check["resolved"], "reason": check["reason"].strip()}
         for issue, check in zip(checked, result["blocker_checks"], strict=True)
     ]
+    for entry, check in zip(attempt["checks"], result["blocker_checks"], strict=True):
+        if entry["resolved"] and check.get("resolution") == "supported":
+            entry["evidence"] = verified_evidence(check, sources)
     resolved = {check["id"] for check in attempt["checks"] if check["resolved"]}
     if not resolved:
         attempt["status"] = "unchanged"

@@ -20,6 +20,35 @@ def speech_sentences(text):
     return [sentence.strip() for sentence in sentences if any(char.isalnum() for char in sentence)]
 
 
+def measured_sentence_start(sentences, index, duration, pauses):
+    """Match a sentence boundary to an unambiguous measured pause in final speech time."""
+    if not 0 <= index < len(sentences) or duration <= 0:
+        return None
+    leading = next((end for start, end in pauses if start <= .04 and end < duration / 2), 0.0)
+    if index == 0:
+        return leading
+    trailing = next((start for start, end in reversed(pauses) if end >= duration - .04 and start > duration / 2), duration)
+    internal = [(start, end) for start, end in pauses if leading < start < end < trailing]
+    total = trailing - leading - sum(end - start for start, end in internal)
+    if total <= 0:
+        return None
+    weights = [sum(max(2, sum(char.isalnum() for char in word)) for word in sentence.split()) for sentence in sentences]
+    rate = total / sum(weights)
+    expected = rate * sum(weights[:index])
+    tolerance = min(1.1, max(.45, total * .035))
+    candidates = []
+    removed = 0.0
+    for start, end in internal:
+        distance = abs(start - leading - removed - expected)
+        if distance <= tolerance:
+            candidates.append((distance, end))
+        removed += end - start
+    candidates.sort()
+    if not candidates or (len(candidates) > 1 and candidates[1][0] - candidates[0][0] < .16):
+        return None
+    return candidates[0][1]
+
+
 def caption_phrases(text, *, short=False):
     word_limit, char_limit = (5, 42) if short else (9, 64)
     phrases = []

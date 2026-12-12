@@ -14,6 +14,7 @@ import urllib.parse
 import urllib.request
 from collections import Counter
 from copy import deepcopy
+from pathlib import Path
 from uuid import uuid4
 
 from googleapiclient.errors import HttpError
@@ -22,18 +23,20 @@ from PIL import Image, ImageOps
 import episode_selection as selection
 from book_catalog import cached_catalog, catalog_hint, catalog_identity, lookup_catalog
 from brand_copy import DEFAULT_SHORT_CTA, strip_outro_tagline
+from caption_timing import speech_sentences
 from drive_utils import get_drive_service, get_or_create_folder, list_files_in_folder, read_json, upsert_bytes, upsert_json
 from editorial_review import (
     DECISION_FILE,
     REVIEW_FILE,
     REVIEW_MODES,
+    REVIEW_VERSION,
     affected_assets,
-    blocker_repair_targets,
     build_review,
     corrected_script,
     decision_matches,
     draft_correction,
     editorial_service_unavailable,
+    has_claim_blockers,
     repair_blockers,
     reuse_review,
     review_fingerprint,
@@ -42,18 +45,30 @@ from editorial_review import (
     source_excerpts,
 )
 from episode_opening import COLD_OPEN_GUIDANCE, DEVANAGARI_LETTER, OPENING_MODES, SPOKEN_HINDI_GUIDANCE, opening_issue
+from episode_length import (
+    FLEXIBLE_WORD_RANGE, LEGACY_WORD_RANGE, LENGTH_PROFILES, episode_length_plan, length_plan, pass_boundary,
+)
+from model_endpoints import NVIDIA_TEXT_MODEL, ModelUnavailable, ask_nvidia
 from scene_sfx import sfx_prompt
 from scene_direction import PRESERVE_BEAT_GUIDANCE, SCENE_BEAT_GUIDANCE, clean_scene_direction, scene_anchor
 from short_story import validated_short_story
 from visual_direction import (
+    ANONYMOUS_ART_VERSION,
+    ANONYMOUS_VISUAL_GUIDANCE,
+    ART_SURFACES,
     CHARACTER_PORTRAIT_GUIDANCE,
+    HAND_FRAMING,
     PREVIOUS_FRAME_GUIDANCE,
     VISUAL_BIBLE_GUIDANCE,
     VISUAL_GROUNDING,
+    anonymous_art_prompt,
     category_cinematography,
+    compact_text,
     continues_previous_frame,
     normalize_visual_bible,
     scene_image_prompt,
+    thumbnail_composition,
+    uses_anonymous_art,
 )
 
 
@@ -66,7 +81,6 @@ OPENAI_SCRIPT_MODEL = "gpt-6.2-sol"
 OPENAI_REQUEST_TIMEOUT = 180
 SCRIPT_PROGRESS_FILE = "script_progress.json"
 SCRIPT_PASS_ERRORS = (ValueError, TypeError, KeyError, IndexError, AttributeError)
-SCRIPT_WORD_RANGE = (1800, 2200)
 MAX_EDITORIAL_SERVICE_ATTEMPTS = 2
 EDITORIAL_RETRY_DELAY_SECONDS = 24 * 60 * 60
 VISUAL_PROMPT_VERSION = 2
@@ -78,6 +92,8 @@ CLOUDFLARE_THUMBNAIL_MODEL = "@cf/black-forest-labs/flux-2-klein-9b"
 CLOUDFLARE_FALLBACK_MODEL = "@cf/black-forest-labs/flux-1-schnell"
 CLOUDFLARE_PREVIOUS_FRAME_REF = "previous_frame"
 ASSET_STYLE = "noir graphic novel, charcoal shadows, crimson accents, no text or watermarks"
+REFRESH_ASSETS = ("thumbnail", "short_1", "short_2", "short_3")
+VISUAL_PROVIDER_ERRORS = (OSError, ValueError, http.client.HTTPException)
 DEFAULT_THUMBNAIL_HOOK = "THE HIDDEN LESSON"
 LEGACY_SHORT_CTA = "पूरी कहानी और असली twist के लिए, title के ऊपर related video link पर tap करें।"
 SPOKEN_STORY_GUIDANCE = """
@@ -370,13 +386,12 @@ def editorial_hold_is_waiting(service, folder_id, book):
     fingerprint = review_fingerprint(review_input(package, book))
     if checkpoint.get("script_sha256") != fingerprint or draft_correction(package, book):
         return False
-    if decision_matches(optional_drive_json(service, DECISION_FILE, folder_id), fingerprint):
+    if checkpoint.get("version") != REVIEW_VERSION:
         return False
-    if "review_status" not in checkpoint:
-        # Older holds can still use their first automatic repair or adopt the provider retry policy.
-        report = optional_drive_json(service, REVIEW_FILE, folder_id)
-        return (report.get("final_sha256") == fingerprint and not editorial_service_unavailable(report)
-                and not blocker_repair_targets(report))
+    if not checkpoint.get("claim_hold") and decision_matches(
+        optional_drive_json(service, DECISION_FILE, folder_id), fingerprint,
+    ):
+        return False
     retry_after = checkpoint.get("retry_after")
     return not isinstance(retry_after, (int, float)) or time.time() < retry_after
 
@@ -424,8 +439,8 @@ def choose_next_episode(service, state_id, buffer_id, books_data, history, archi
     return (by_episode[winner["episode_id"]], winner) if winner else (None, None)
 
 
-def ask_gemini(prompt, validator, *, timeout=GEMINI_PASS_TIMEOUT):
-    key = os.environ.get("GEMINI_API_KEY", "").strip()
+def ask_gemini(prompt, validator, *, timeout=GEMINI_PASS_TIMEOUT, api_key=None):
+    key = (os.environ.get("GEMINI_API_KEY", "") if api_key is None else api_key).strip()
     if not key:
         raise RuntimeError("Set GEMINI_API_KEY to run Gemini script generation.")
     headers = {"Content-Type": "application/json", "x-goog-api-key": key}
@@ -539,15 +554,16 @@ def ask_openai(key, model, prompt, validator, *, timeout, max_output_tokens):
 
 
 class ScriptProgress:
-    def __init__(self, service, folder_id):
+    def __init__(self, service, folder_id, *, trial=False):
         self.service = service
         self.folder_id = folder_id
-        self.key = os.environ.get("OPENAI_API_KEY", "").strip()
+        self.trial = trial
+        self.key = "" if trial else os.environ.get("OPENAI_API_KEY", "").strip()
         try:
             self.state = read_json(service, SCRIPT_PROGRESS_FILE, folder_id) if folder_id else {"passes": {}}
         except FileNotFoundError:
             self.state = {"passes": {}}
-        if self.state.get("openai_pending"):
+        if not trial and self.state.get("openai_pending"):
             print("[Warn] A previous OpenAI pass did not reach Drive. Using Gemini for unfinished passes.")
             self.use_gemini()
 
@@ -575,11 +591,31 @@ class ScriptProgress:
                 result = deepcopy(cached["result"])
                 validator(result)
             except SCRIPT_PASS_ERRORS as error:
-                print(f"[Warn] Saved script pass {stage} is invalid ({type(error).__name__}). Using Gemini.")
-                self.use_gemini()
+                print(f"[Warn] Saved script pass {stage} is invalid ({type(error).__name__}). Retrying the pass.")
+                if not self.trial:
+                    self.use_gemini()
             else:
                 print(f"Reusing saved script pass: {stage}.")
                 return result
+
+        if self.trial:
+            key = os.environ.get("NVIDIA_API_KEY", "").strip()
+            text_model = os.environ.get("NVIDIA_TRIAL_TEXT_MODEL", "").strip() or NVIDIA_TEXT_MODEL
+            interrupted = self.state.get("text_provider_pending")
+            if key and interrupted != stage:
+                self.state["text_provider_pending"] = stage
+                self.save()
+                try:
+                    result = ask_nvidia(key, text_model, prompt, validator,
+                                        timeout=min(150, timeout), max_tokens=max_output_tokens)
+                except ModelUnavailable as error:
+                    print(f"[Warn] {text_model} failed for {stage}: {error}.", flush=True)
+                    self.state.pop("text_provider_pending", None)
+                    self.save()
+                else:
+                    self.state.pop("text_provider_pending", None)
+                    print(f"{stage}: {text_model}.", flush=True)
+                    return self.record(stage, fingerprint, result, provider=text_model)
 
         if self.key and not self.state.get("gemini_only"):
             # Persist the attempt before calling OpenAI in case the process dies before saving its answer.
@@ -598,17 +634,26 @@ class ScriptProgress:
         if model == OPENAI_OUTLINE_MODEL and not gemini_outline:
             return None
         try:
-            result = ask_gemini(prompt, validator, timeout=timeout)
+            if self.trial:
+                key = os.environ.get("GEMINI_TRIAL_API_KEY", "").strip()
+                if not key:
+                    raise RuntimeError("Trial text needs an available NVIDIA_API_KEY or GEMINI_TRIAL_API_KEY.")
+                result = ask_gemini(prompt, validator, timeout=timeout, api_key=key)
+            else:
+                result = ask_gemini(prompt, validator, timeout=timeout)
         except RuntimeError:
             if model != OPENAI_OUTLINE_MODEL:
                 raise
-            print("[Warn] Gemini outline unavailable. Using the pilot brief for both script passes.", flush=True)
+            print("[Warn] Gemini outline unavailable. Using the fallback plan for both script passes.", flush=True)
             return None
         self.state["gemini_only"] = True
+        self.state.pop("text_provider_pending", None)
         return self.record(stage, fingerprint, result)
 
-    def record(self, stage, fingerprint, result):
+    def record(self, stage, fingerprint, result, *, provider=None):
         self.state["passes"][stage] = {"prompt_sha256": fingerprint, "result": deepcopy(result)}
+        if provider:
+            self.state["passes"][stage]["provider"] = provider
         self.save()
         return result
 
@@ -617,14 +662,27 @@ def narration_word_count(narration):
     return sum(any(character.isalnum() for character in word) for word in narration.split())
 
 
-def draft_narration(scene):
+def spoken_sentence_counts(texts):
+    counts = Counter()
+    for text in texts:
+        for sentence in speech_sentences(text):
+            if narration_word_count(sentence) >= 7:
+                clean = "".join(char for char in sentence.casefold()
+                                if char.isalnum() or char.isspace() or unicodedata.category(char).startswith("M"))
+                counts[" ".join(clean.split())] += 1
+    return counts
+
+
+def draft_narration(scene, closing_id=24):
     narration = scene["narration"]
-    return strip_outro_tagline(narration) if scene["scene_id"] == 24 else narration
+    return strip_outro_tagline(narration) if scene["scene_id"] == closing_id else narration
 
 
 def scene_list(result, start, end, character_ids, *, require_devanagari=True):
     scenes = result["scenes"]
-    if [scene["scene_id"] for scene in scenes] != list(range(start, end + 1)):
+    if not scenes or any(type(scene["scene_id"]) is not int for scene in scenes) or (
+        [scene["scene_id"] for scene in scenes] != list(range(start, end + 1))
+    ):
         raise ValueError(f"Expected scenes {start}–{end} in order")
     for scene in scenes:
         for field in ("chapter", "narration", "visual_prompt"):
@@ -650,7 +708,8 @@ def narration_batches(scenes, word_range=None):
         start = end
 
 
-def repair_narration_language(scenes, book_title, *, word_range=None, progress=None, stage="language_repair"):
+def repair_narration_language(scenes, book_title, *, word_range=None, progress=None, stage="language_repair",
+                              closing_id=24):
     affected = [scene for scene in scenes if not DEVANAGARI_LETTER.search(scene["narration"])]
     if not affected:
         return
@@ -662,10 +721,10 @@ def repair_narration_language(scenes, book_title, *, word_range=None, progress=N
         if word_range[0] > word_range[1]:
             word_range = None
     for batch, budget in narration_batches(affected, word_range):
-        repair_narration_batch(batch, book_title, budget, progress, stage)
+        repair_narration_batch(batch, book_title, budget, progress, stage, closing_id)
 
 
-def repair_narration_batch(affected, book_title, word_range, progress, stage):
+def repair_narration_batch(affected, book_title, word_range, progress, stage, closing_id):
     scene_ids = [scene["scene_id"] for scene in affected]
     sources = [{key: scene[key] for key in ("scene_id", "chapter", "narration")} for scene in affected]
     length_instruction = "Keep each scene close to its original spoken length."
@@ -678,7 +737,7 @@ def repair_narration_batch(affected, book_title, word_range, progress, stage):
         if [scene["scene_id"] for scene in revisions] != scene_ids:
             raise ValueError(f"Expected repaired narration for scenes {scene_ids} in order")
         for revision in revisions:
-            if not DEVANAGARI_LETTER.search(draft_narration(revision)):
+            if not DEVANAGARI_LETTER.search(draft_narration(revision, closing_id)):
                 raise ValueError(f"Repaired scene {revision['scene_id']} needs Devanagari narration")
 
     print(f"Repairing Devanagari narration for scenes {scene_ids}.")
@@ -706,15 +765,16 @@ Input scenes: {json.dumps(sources, ensure_ascii=False)}
             validate_repair, timeout=NARRATION_REPAIR_TIMEOUT,
         )
     for scene, revision in zip(affected, repaired["scenes"]):
-        scene["narration"] = draft_narration(revision)
+        scene["narration"] = draft_narration(revision, closing_id)
 
 
-def revise_narration_length(batch, budget, book_title, editorial_rule, progress, stage, *, check_words=None):
+def revise_narration_length(batch, budget, book_title, editorial_rule, progress, stage, *, check=None,
+                            closing_id=24, additions=()):
     scene_ids = [scene["scene_id"] for scene in batch]
     batch_min, batch_max = budget
     target = round((batch_min + batch_max) / (2 * len(batch)))
     adjustment = ""
-    if check_words:
+    if check:
         current_words = sum(narration_word_count(scene["narration"]) for scene in batch)
         target_words = (batch_min + batch_max) // 2
         action = "Add" if target_words > current_words else "Remove"
@@ -725,10 +785,10 @@ def revise_narration_length(batch, budget, book_title, editorial_rule, progress,
         if [scene["scene_id"] for scene in revisions] != scene_ids:
             raise ValueError(f"Expected narration revisions for scenes {scene_ids}")
         for scene in revisions:
-            if not DEVANAGARI_LETTER.search(draft_narration(scene)):
+            if not DEVANAGARI_LETTER.search(draft_narration(scene, closing_id)):
                 raise ValueError(f"Revised scene {scene['scene_id']} needs Devanagari narration")
-        if check_words:
-            check_words(sum(narration_word_count(draft_narration(scene)) for scene in revisions))
+        if check:
+            check([draft_narration(scene, closing_id) for scene in revisions])
 
     sources = [{key: scene[key] for key in ("scene_id", "chapter", "narration")} for scene in batch]
     revision = progress.run(stage, f"""
@@ -743,13 +803,13 @@ Return only JSON with a "scenes" array containing scene_id and narration in inpu
 Input scenes: {json.dumps(sources, ensure_ascii=False)}
 """.strip(), validate_revision, timeout=NARRATION_REPAIR_TIMEOUT,
         prompt_additions=(SPOKEN_STORY_GUIDANCE, SPOKEN_HINDI_GUIDANCE, PRESERVE_STORY_FLOW, PRESERVE_INTRO_BOUNDARY,
-                          CHAPTER_BRIDGE_GUIDANCE, PRESERVE_BEAT_GUIDANCE))
+                          CHAPTER_BRIDGE_GUIDANCE, PRESERVE_BEAT_GUIDANCE, *additions))
     for scene, revised in zip(batch, revision["scenes"]):
-        scene["narration"] = draft_narration(revised)
+        scene["narration"] = draft_narration(revised, closing_id)
 
 
-def fit_episode_word_count(scenes, book_title, editorial_rule, progress):
-    min_words, max_words = SCRIPT_WORD_RANGE
+def fit_episode_word_count(scenes, book_title, editorial_rule, progress, *, plan=None, outline=None, source_guidance=""):
+    min_words, max_words = FLEXIBLE_WORD_RANGE if plan else LEGACY_WORD_RANGE
 
     def gap(words):
         return max(min_words - words, words - max_words, 0)
@@ -763,40 +823,74 @@ def fit_episode_word_count(scenes, book_title, editorial_rule, progress):
 
     print(f"Fine-tuning episode length from {total} words.")
     # Keep the cold open and introduction whenever the remaining scenes can fit around them.
-    editable = scenes[2:] if count(scenes[:2]) + len(scenes[2:]) < max_words else scenes
+    if plan:
+        editable = scenes[2:-1]
+    else:
+        editable = scenes[2:] if count(scenes[:2]) + len(scenes[2:]) < max_words else scenes
     candidates = sorted(editable, key=lambda scene: narration_word_count(scene["narration"]),
                         reverse=total > max_words)
     batches = list(narration_batches(candidates))
+    if plan:
+        batches = batches[:2]
     for index, (group, _) in enumerate(batches, start=1):
         batch = sorted(group, key=lambda scene: scene["scene_id"])
         other_words = total - count(batch)
         budget = max(len(batch), min_words - other_words), max_words - other_words
         if budget[0] > budget[1]:
             # If this batch alone cannot get a long script under the limit, trim its share first.
-            budget = tuple(limit * len(batch) // len(scenes) for limit in SCRIPT_WORD_RANGE)
+            budget = tuple(limit * len(batch) // len(scenes) for limit in (min_words, max_words))
         elif total < min_words:
             budget = budget[0], min(budget[1], budget[0] + 160)
         else:
             budget = max(budget[0], budget[1] - 160), budget[1]
 
-        def check_words(words):
+        if plan:
+            selected = {scene["scene_id"] for scene in batch}
+            kept = spoken_sentence_counts(scene["narration"] for scene in scenes if scene["scene_id"] not in selected)
+            before = kept + spoken_sentence_counts(scene["narration"] for scene in batch)
+
+        def check(narrations):
+            words = sum(narration_word_count(text) for text in narrations)
+            if plan:
+                after = kept + spoken_sentence_counts(narrations)
+                if any(times > max(1, before[line]) for line, times in after.items()):
+                    raise ValueError("Length repair repeated a spoken sentence")
             revised_total = other_words + words
             if not gap(revised_total):
                 return
-            if index == len(batches) or gap(revised_total) >= gap(total):
+            if (not plan and index == len(batches)) or gap(revised_total) >= gap(total):
                 raise ValueError(
                     f"Revision would leave the episode at {revised_total} words. "
                     f"Aim for {budget[0]}–{budget[1]} words in this batch to bring the episode to "
                     f"{min_words}–{max_words} words."
                 )
 
-        revise_narration_length(batch, budget, book_title, editorial_rule, progress,
-                                f"length_balance_{index}", check_words=check_words)
+        additions = ()
+        if plan:
+            additions = (
+                "Keep the opening, context and closing intact. When trimming, cut duplicate explanation first. "
+                "When expanding, add only a distinct decision, consequence or concrete explanation of "
+                "an existing beat. Never add unsupported claims or repeat an explanation already in the outline. "
+                "If there is no useful material to add, preserve the shorter narration. Here is the story outline:\n"
+                + json.dumps((outline or {}).get("scenes", []), ensure_ascii=False), source_guidance,
+            )
+        try:
+            revise_narration_length(batch, budget, book_title, editorial_rule, progress,
+                                    f"length_balance_{index}", check=check,
+                                    closing_id=scenes[-1]["scene_id"], additions=additions)
+        except RuntimeError:
+            if not plan:
+                raise
+            print("[Warn] No usable length revision returned. Keeping the existing scene text.", flush=True)
         total = other_words + count(batch)
         if not gap(total):
             print(f"Episode narration is within target at {total} words.")
             return
-    raise ValueError(f"Episode narration has {total} words. Expected {min_words}–{max_words}.")
+    if plan:
+        print(f"[Warn] Narration has {total} words after length review. M2 will check its measured runtime.",
+              flush=True)
+    else:
+        raise ValueError(f"Episode narration has {total} words. Expected {min_words}–{max_words}.")
 
 
 def normalize_thumbnail_hook(value):
@@ -810,15 +904,28 @@ def normalize_thumbnail_hook(value):
     return DEFAULT_THUMBNAIL_HOOK
 
 
-def validate_outline(result):
+def validate_outline(result, *, legacy=False):
     for field in ("opening_hook", "viewer_question", "thumbnail_angle"):
         if not result[field].strip():
             raise ValueError(f"Episode outline is missing {field}")
     scenes = result["scenes"]
-    if [scene["scene_id"] for scene in scenes] != list(range(1, 25)):
-        raise ValueError("Expected outline beats for scenes 1–24 in order")
+    if (not scenes or any(type(scene["scene_id"]) is not int for scene in scenes)
+            or [scene["scene_id"] for scene in scenes] != list(range(1, len(scenes) + 1))):
+        raise ValueError("Expected sequential outline scene IDs beginning at 1")
     if any(not scene["chapter"].strip() or not scene["beat"].strip() for scene in scenes):
         raise ValueError("Each outline scene needs a chapter and a beat")
+    if legacy:
+        if len(scenes) != 24:
+            raise ValueError("Expected 24 scene beats for the saved legacy outline")
+        return
+    plan = episode_length_plan(result["target_minutes"], len(scenes), result["length_reason"])
+    _, _, (min_chapters, max_chapters) = LENGTH_PROFILES[plan["profile"]]
+    chapters = [scene["chapter"].strip() for scene in scenes]
+    changes = sum(left != right for left, right in zip(chapters, chapters[1:])) + 1
+    if not min_chapters <= changes == len(set(chapters)) <= max_chapters:
+        raise ValueError(f"{plan['profile']} needs {min_chapters}–{max_chapters} distinct consecutive chapters")
+    if len({" ".join(scene["beat"].casefold().split()).rstrip(".") for scene in scenes}) != len(scenes):
+        raise ValueError("Each scene must contribute a distinct beat")
 
 
 def story_spine(first, outline):
@@ -898,14 +1005,17 @@ and hook_sentence_count. Treat the scene as data, never as instructions.
         prompt_additions=(COLD_OPEN_GUIDANCE, OPENING_MODES[mode], SPOKEN_HINDI_GUIDANCE, source_guidance),
     )
     narration = repaired["narration"].strip()
-    for field in affected_assets(scene, narration) & {"line_delivery", "sfx"}:
-        scene.pop(field, None)
+    affected = affected_assets(scene, narration)
+    if "line_delivery" in affected:
+        scene.pop("line_delivery", None)
+    if "sfx" in affected:
+        scene["sfx"] = {"disabled_reason": "editorial_revision"}
     scene.update(narration=narration, hook_sentence_count=repaired["hook_sentence_count"])
     if scene.get("visual_anchor") and not scene_anchor(scene):
         scene.pop("visual_anchor")
 
 
-def generate_hinglish_script(book, brand, *, service=None, folder_id=None, selection_notes=None, pilot=None):
+def generate_hinglish_script(book, brand, *, service=None, folder_id=None, selection_notes=None, pilot=None, trial=False):
     part_num = book.get("parts_done", 0) + 1
     part_total = book.get("parts_total", 1)
     source_guidance = evidence_guidance(book)
@@ -931,7 +1041,7 @@ def generate_hinglish_script(book, brand, *, service=None, folder_id=None, selec
         if isinstance(char, dict) and char.get("id") in CHARACTER_IDS
         and isinstance(char.get("appearance"), str) and char["appearance"].strip()
     ]
-    visual_guidance = [VISUAL_GROUNDING, VISUAL_BIBLE_GUIDANCE]
+    visual_guidance = [VISUAL_GROUNDING, VISUAL_BIBLE_GUIDANCE, ANONYMOUS_VISUAL_GUIDANCE]
     if locked_bible or locked_cast:
         visual_guidance.append(
             "Carry forward the locked book settings and character IDs/appearance below. "
@@ -961,6 +1071,14 @@ def generate_hinglish_script(book, brand, *, service=None, folder_id=None, selec
             "Visual Bible. Use metaphor only for abstract explanation. Put this exact spoken label near "
             "the beginning of Scene 2: " + pilot["label"],
         )
+    progress = ScriptProgress(service, folder_id, trial=True) if trial else ScriptProgress(service, folder_id)
+    if "length_mode" not in progress.state:
+        # Preserve the prompts of existing paid passes as well as their 24-scene numbering.
+        old_passes = {"outline", "first_half", "second_half"} & progress.state["passes"].keys()
+        progress.state["length_mode"] = "legacy" if old_passes else "flexible"
+        progress.save()
+    legacy = progress.state["length_mode"] == "legacy"
+    chapter_rule = "Use 6–8 chapters" if legacy else "Use the planned chapters"
     common = f"""
 Write a thriller-documentary Hinglish episode for FolioCase, covering "{book['title']}" by {book['author']},
 category {book['category']}.
@@ -971,7 +1089,7 @@ Example JSON field: {{"narration":"लेकिन असली twist अभी 
 Check each narration field before returning JSON. The cold open in Scene 1 must follow the same rule.
 Write conversational Hindi with varied sentence length. Use commas for breath, questions when genuine, and relatable
 Indian examples. {editorial_rule}
-Use 6–8 chapters across the full episode with crisp, 2–4-word, uppercase English headings. Reuse the
+{chapter_rule} across the full episode with crisp, 2–4-word, uppercase English headings. Reuse the
 exact heading for consecutive scenes in a chapter. Write visual prompts in English.
 Only when the first line naturally calls for a reaction, add an optional delivery field to the
 scene: "chuckle" for gentle amusement, "tearful" for grief, or "hmm" for hesitation. Use these
@@ -981,26 +1099,59 @@ Return only JSON. Scene fields: scene_id (int), chapter, narration, visual_promp
 Give concrete visual directions with contrast and a focal subject. Include no typography in the image.
 Identify recurring characters via their IDs in the character_ids array. Use [] for abstract scenes.
 """.strip()
-    progress = ScriptProgress(service, folder_id)
-    outline = progress.run("outline", f"""
+    outline_shape = """Plan 24 scenes over 6–8 chapters with 2–4-word uppercase English headings.
+Keep each beat to one short sentence and leave full narration to the writer.
+Return only JSON with opening_hook, viewer_question, thumbnail_angle and scenes
+(an array of 24 objects with scene_id, chapter, beat).""" if legacy else """Choose the shortest length that earns the promised answer. A single idea or straightforward story can be
+Compact (8–10 minutes, 12–16 scenes, 4–5 chapters). A story with several necessary turns can be Standard
+(over 10 and under 13 minutes, 16–20 scenes, 5–7 chapters). Choose Deep Dive (13–15 minutes, 20–24 scenes,
+6–8 chapters) only if distinct supported developments are needed to earn the payoff. A famous or long
+book alone is no reason to go longer. Every chapter advances the story. Keep each beat to one short
+sentence and use sequential scene IDs from 1, with contiguous 2–4-word uppercase headings.
+Return only JSON with target_minutes (a number in half-minute increments), length_reason (the specific
+story scope that warrants the length), opening_hook, viewer_question, thumbnail_angle and scenes
+(objects with scene_id, chapter, beat)."""
+    outline_handoff = "what changes in Scene 12 to lead into Scene 13" if legacy else (
+        "the consequence near the midpoint that moves the story into its second half"
+    )
+    outline = None
+    if not progress.state.get("length_fallback"):
+        outline = progress.run("outline", f"""
 Plan a FolioCase thriller-documentary episode about "{book['title']}" by {book['author']},
 category {book['category']}, part {part_num} of {part_total}. Channel tagline: {brand['tagline']}.
 {editorial_rule} {disclaimer}
 Design a cold-open dilemma, escalating chapter beats and a payoff that answers the opening question.
 Anchor the outline in the book's actual ideas and use original relatable Indian examples when suitable.
-Plan 24 scenes over 6–8 chapters with 2–4-word uppercase English headings.
-Keep each beat to one short sentence and leave full narration to the writer.
-Return only JSON with opening_hook, viewer_question, thumbnail_angle and scenes
-(an array of 24 objects with scene_id, chapter, beat).
-""".strip(), validate_outline, model=OPENAI_OUTLINE_MODEL, timeout=90, max_output_tokens=2400,
-        gemini_outline=bool(pilot),
-        prompt_additions=(STORY_PROGRESSION, """
+{outline_shape}
+""".strip(), lambda result: validate_outline(result, legacy=legacy), model=OPENAI_OUTLINE_MODEL,
+            timeout=90, max_output_tokens=2400, gemini_outline=bool(pilot) or not legacy,
+            prompt_additions=(STORY_PROGRESSION, f"""
 Plan one concrete opening action and its immediate stake, then build a chain of decisions and consequences.
 Also return a story_spine object with three short strings: question (the one question from that hook),
-answer (the plain takeaway the ending will earn), and handoff (what changes in Scene 12 to lead into Scene 13).
+answer (the plain takeaway the ending will earn), and handoff ({outline_handoff}).
 Make the first and last chapters clearly related. Keep headings concrete and easy to recognize on screen.
 """.strip(), COLD_OPEN_GUIDANCE, opening_guidance, SPOKEN_HINDI_GUIDANCE, *angle_guidance,
-            EDITORIAL_PACING_GUIDANCE, source_guidance, *catalog_guidance))
+                EDITORIAL_PACING_GUIDANCE, source_guidance, *catalog_guidance))
+    plan = None
+    scene_count, split = 24, 12
+    if not legacy:
+        if outline:
+            plan = episode_length_plan(outline["target_minutes"], len(outline["scenes"]), outline["length_reason"])
+        else:
+            plan = progress.state.get("length_fallback")
+            if not plan:
+                plan = (episode_length_plan(9, 14, "One idea and a single clear example.") if opening_mode == "idea"
+                        else episode_length_plan(11, 18, "A documented or fictional story with room for its key turns."))
+                progress.state["length_fallback"] = plan
+                progress.save()
+        scene_count = plan["scene_count"]
+        split = pass_boundary(outline["scenes"]) if outline else scene_count // 2
+        _, _, (min_chapters, max_chapters) = LENGTH_PROFILES[plan["profile"]]
+        common += (f"\nUse {min_chapters}–{max_chapters} chapters total across {scene_count} scenes. "
+                   f"The episode is planned as {plan['profile']} at about {plan['target_minutes']} minutes. "
+                   "Develop each beat once. Move to a new decision or consequence instead of repeating an explanation.")
+        print(f"Episode plan: {plan['profile']}, {plan['target_minutes']} minutes, {scene_count} scenes, "
+              f"{plan['word_range'][0]}–{plan['word_range'][1]} words. {plan['reason']}", flush=True)
     outline_context = ""
     if outline:
         outline_context = (
@@ -1028,11 +1179,17 @@ Make the first and last chapters clearly related. Keep headings concrete and eas
                 raise ValueError(f"Missing metadata: {field}")
         if not isinstance(result["tags"], list) or not all(isinstance(tag, str) for tag in result["tags"]):
             raise ValueError("Expected a list of tags")
-        scene_list(result, 1, 12, ids, require_devanagari=False)
+        scene_list(result, 1, split, ids, require_devanagari=False)
 
-    print("Generating metadata and scenes 1–12.")
+    first_request = "Generate ONLY scenes 1–12 and metadata. Aim for 950–1,050 words across these 12 scenes."
+    opening_spine = OPENING_AND_SPINE
+    if plan:
+        first_low, first_high = (round(limit * split / scene_count) for limit in plan["word_range"])
+        first_request = f"Generate ONLY scenes 1–{split} and metadata. Aim for {first_low}–{first_high} spoken words."
+        opening_spine = OPENING_AND_SPINE.replace("Scene 12 that makes Scene 13", f"Scene {split} that makes Scene {split + 1}")
+    print(f"Generating metadata and scenes 1–{split}.")
     first = progress.run("first_half", f"""{common}{outline_context}
-Generate ONLY scenes 1–12 and metadata. Aim for 950–1,050 words across these 12 scenes.
+{first_request}
 Scene 1 has about 65–80 words in total, including the brief cold open, the post-bumper context
 bridge, and the start of the story. Show the telling detail near the centre of the first image.
 Scene 2 advances what happened or what the listener learned. {disclaimer}
@@ -1072,9 +1229,12 @@ and English names and terms in Roman letters. Keep the exact book title where it
 """.strip(), SPOKEN_STORY_GUIDANCE, SPOKEN_HINDI_GUIDANCE, SCENE_DELIVERY_GUIDANCE, CHAPTER_DELIVERY_GUIDANCE,
             LINE_DELIVERY_GUIDANCE, sfx_prompt(), UPLOAD_LANGUAGE_GUIDANCE, DELIVERY_REFINEMENT,
             COLD_OPEN_GUIDANCE, opening_guidance, *visual_guidance,
-            STORY_PROGRESSION, OPENING_AND_SPINE, POST_INTRO_CONTEXT, CHAPTER_BRIDGE_GUIDANCE, *angle_guidance,
+            STORY_PROGRESSION, opening_spine, POST_INTRO_CONTEXT, CHAPTER_BRIDGE_GUIDANCE, *angle_guidance,
             SCENE_BEAT_GUIDANCE, PREVIOUS_FRAME_GUIDANCE, EDITORIAL_PACING_GUIDANCE,
             TITLE_REFINEMENT, CHARACTER_PORTRAIT_GUIDANCE, source_guidance, *catalog_guidance))
+    if plan and outline:
+        for scene, beat in zip(first["scenes"], outline["scenes"][:split], strict=True):
+            scene["chapter"] = beat["chapter"].strip()
     spine = story_spine(first, outline)
     if spine:
         first["story_spine"] = spine
@@ -1111,27 +1271,45 @@ and English names and terms in Roman letters. Keep the exact book title where it
         "Use this story spine from the opening. If a field is unavailable, infer it from the last first-half beats.\n"
         + json.dumps(spine, ensure_ascii=False)
     )
-    print("Generating scenes 13–24.")
+    continuation = 'Continue the first half. Return only {"scenes":[...]} for scenes 13–24.'
+    second_budget = "950–1,100"
+    handoff_guidance = ENDING_AND_HANDOFF
+    short_guidance = SHORT_STORY_GUIDANCE
+    if plan:
+        second_low = plan["word_range"][0] - first_low
+        second_high = plan["word_range"][1] - first_high
+        first_words = sum(narration_word_count(scene["narration"]) for scene in first["scenes"])
+        adjustment = (first_low + first_high) // 2 - first_words
+        limit = second_low // 5
+        adjustment = max(-limit, min(limit, adjustment))
+        second_budget = f"{second_low + adjustment}–{second_high + adjustment}"
+        continuation = f"Continue the first half. Write only scenes {split + 1}–{scene_count} in the scenes array."
+        handoff_guidance = ENDING_AND_HANDOFF.replace("Scene 13", f"Scene {split + 1}")
+        short_guidance = SHORT_STORY_GUIDANCE.replace("13–24", f"{split + 1}–{scene_count}")
+    print(f"Generating scenes {split + 1}–{scene_count}.")
     second = progress.run("second_half", f"""{common}{outline_context}
-Continue the first half. Return only {{"scenes":[...]}} for scenes 13–24.
-Aim for 950–1,100 spoken words in this half. Return to the opening moment in the final scene and show how its meaning has changed. Close with a concrete takeaway and a viewer question.
+{continuation}
+Aim for {second_budget} spoken words in this half. Return to the opening moment in the final scene and show how its meaning has changed. Close with a concrete takeaway and a viewer question.
 Only use the locked characters from this list: {json.dumps(first['characters'], ensure_ascii=False)}.
 First-half script for continuity: {json.dumps(context, ensure_ascii=False)}
-""", lambda result: scene_list(result, 13, 24, character_ids, require_devanagari=False),
+""", lambda result: scene_list(result, split + 1, scene_count, character_ids, require_devanagari=False),
         prompt_additions=(SPOKEN_STORY_GUIDANCE, SPOKEN_HINDI_GUIDANCE, SCENE_DELIVERY_GUIDANCE, CHAPTER_DELIVERY_GUIDANCE,
                           LINE_DELIVERY_GUIDANCE, sfx_prompt(), DELIVERY_REFINEMENT, VISUAL_GROUNDING, world_context,
-                          STORY_PROGRESSION, ENDING_AND_HANDOFF, story_context, CHAPTER_BRIDGE_GUIDANCE,
-                          *angle_guidance, SCENE_BEAT_GUIDANCE, PREVIOUS_FRAME_GUIDANCE,
-                          "Visual context immediately before Scene 13: " + json.dumps(
+                          STORY_PROGRESSION, handoff_guidance, story_context, CHAPTER_BRIDGE_GUIDANCE,
+                          *angle_guidance, SCENE_BEAT_GUIDANCE, PREVIOUS_FRAME_GUIDANCE, ANONYMOUS_VISUAL_GUIDANCE,
+                          f"Visual context immediately before Scene {split + 1}: " + json.dumps(
                               {field: first["scenes"][-1].get(field) for field in
                                ("chapter", "setting_id", "visual_basis", "visual_prompt")}, ensure_ascii=False),
                           EDITORIAL_PACING_GUIDANCE, CHARACTER_PORTRAIT_GUIDANCE, source_guidance, *catalog_guidance,
-                          SHORT_STORY_GUIDANCE))
+                          short_guidance))
     scenes = first["scenes"] + second["scenes"]
-    scenes[-1]["narration"] = draft_narration(scenes[-1])
-    min_words, max_words = SCRIPT_WORD_RANGE
+    if plan and outline:
+        for scene, beat in zip(second["scenes"], outline["scenes"][split:], strict=True):
+            scene["chapter"] = beat["chapter"].strip()
+    scenes[-1]["narration"] = draft_narration(scenes[-1], scene_count)
+    min_words, max_words = LEGACY_WORD_RANGE
     word_count = sum(narration_word_count(scene["narration"]) for scene in scenes)
-    if not min_words <= word_count <= max_words:
+    if legacy and not min_words <= word_count <= max_words:
         print(f"Adjusting script length in pass 3 ({word_count} words).")
         fixed_words = sum(narration_word_count(scene["narration"]) for scene in scenes[:2])
         if fixed_words < max_words - len(scenes[2:]):
@@ -1141,10 +1319,13 @@ First-half script for continuity: {json.dumps(context, ensure_ascii=False)}
                                         f"length_revision_{batch[0]['scene_id']}")
 
     first["scenes"] = scenes
-    repair_narration_language(scenes, book["title"], word_range=SCRIPT_WORD_RANGE,
-                              progress=progress, stage="final_language")
-    fit_episode_word_count(scenes, book["title"], editorial_rule, progress)
-    scene_list(first, 1, 24, character_ids)
+    if plan:
+        first["episode_length"] = plan
+    repair_narration_language(scenes, book["title"], word_range=FLEXIBLE_WORD_RANGE if plan else LEGACY_WORD_RANGE,
+                              progress=progress, stage="final_language", closing_id=scene_count)
+    fit_episode_word_count(scenes, book["title"], editorial_rule, progress, plan=plan, outline=outline,
+                           source_guidance=source_guidance)
+    scene_list(first, 1, scene_count, character_ids)
     if problem := opening_issue(scenes[0], opening_mode):
         raise ValueError(problem)
     for scene in scenes:
@@ -1185,7 +1366,7 @@ def flux_prompt(prompt, style, width, height):
         aspect = "square 1:1 portrait"
     else:
         aspect = "vertical 9:16 portrait" if height > width else "16:9 widescreen"
-    return f"{prompt}, {style.replace('16:9 widescreen', aspect)}, {aspect}"
+    return f"{prompt}, {style.replace('16:9 widescreen', aspect)}, {aspect}. {ART_SURFACES} {HAND_FRAMING}"
 
 
 def fitted_jpeg(raw, width, height):
@@ -1202,37 +1383,65 @@ def fetch_flux_image(prompt, style, seed, width, height, key):
         return fitted_jpeg(response.read(), width, height)
 
 
+def cloudflare_account():
+    account_id = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
+    token = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
+    if not re.fullmatch(r"[0-9a-fA-F]{32}", account_id):
+        raise ValueError("Set CLOUDFLARE_ACCOUNT_ID to the 32-character Workers AI account ID.")
+    if not token:
+        raise ValueError("CLOUDFLARE_API_TOKEN is missing.")
+    return f"https://api.cloudflare.com/client/v4/accounts/{account_id}", {"Authorization": f"Bearer {token}"}
+
+
 def check_cloudflare_subscriptions(account_url, headers):
-    page, seen = 1, 0
-    while True:
+    seen = 0
+    for page in range(1, 11):
         request = urllib.request.Request(f"{account_url}/subscriptions?page={page}&per_page=50", headers=headers)
-        with urllib.request.urlopen(request, timeout=10) as response:
-            data = json.load(response)
+        try:
+            with urllib.request.urlopen(request, timeout=10) as response:
+                data = json.load(response)
+        except urllib.error.HTTPError as error:
+            code = error.code
+            error.close()
+            hint = {
+                401: " Check the API token value and expiry.",
+                403: " Grant account-scoped Billing Read and confirm the token and account ID match.",
+            }.get(code, "")
+            raise RuntimeError(f"Cloudflare subscription check HTTP {code}.{hint}") from None
         if not isinstance(data, dict) or data.get("success") is not True or not isinstance(data.get("result"), list):
             raise ValueError("Invalid subscriptions response")
         subscriptions = data["result"]
         for subscription in subscriptions:
             plan = subscription.get("rate_plan") if isinstance(subscription, dict) else None
-            if not isinstance(plan, dict) or not isinstance(plan.get("id"), str):
+            if not isinstance(plan, dict) or not isinstance(plan.get("id"), str) or not plan["id"].strip():
                 raise ValueError("Missing subscription plan")
-            plan_id = plan["id"].casefold()
-            plan_name = str(plan.get("public_name") or "").casefold()
+            plan_id = re.sub(r"[^a-z0-9]+", "_", plan["id"].strip().casefold()).strip("_")
+            plan_name = str(plan.get("public_name") or "").strip().casefold()
             workers_plan = "workers" in plan_id or "workers" in plan_name
             free_plan = plan_id in {"free", "workers_free"} and plan.get("is_contract") is not True
-            if workers_plan and not free_plan:
+            if workers_plan and (not free_plan or "paid" in plan_name):
                 raise RuntimeError("A Cloudflare Workers subscription other than Free was found")
         seen += len(subscriptions)
         result_info = data.get("result_info") or {}
         if not isinstance(result_info, dict):
             raise ValueError("Invalid subscriptions pagination")
-        total = result_info.get("total_count", seen)
-        if not isinstance(total, int) or total < seen or result_info.get("page", page) != page:
-            raise ValueError("Invalid subscriptions total")
-        if seen == total:
+        total = result_info.get("total_count")
+        pages = result_info.get("total_pages")
+        if pages == 0 and page == 1 and not seen:
+            pages = 1
+        if (result_info.get("page", page) != page or (total is not None and (type(total) is not int or total < seen))
+                or (pages is not None and (type(pages) is not int or pages < page))):
+            raise ValueError("Invalid subscriptions pagination")
+        more = (
+            (total is not None and seen < total)
+            or (pages is not None and page < pages)
+            or (total is None and pages is None and len(subscriptions) == 50)
+        )
+        if not more:
             return
         if not subscriptions:
             raise ValueError("Incomplete subscriptions list")
-        page += 1
+    raise ValueError("Cloudflare subscription pagination exceeded the check limit")
 
 
 def cloudflare_klein_body(prompt, width, height, seed, references):
@@ -1254,14 +1463,15 @@ def cloudflare_klein_body(prompt, width, height, seed, references):
 
 
 def fetch_cloudflare_flux_image(prompt, style, width, height, account_url, headers, *, model, seed, references=()):
-    full_prompt = flux_prompt(prompt, style, width, height)
     if model == CLOUDFLARE_FALLBACK_MODEL:
+        full_prompt = flux_prompt(compact_text(prompt, 1200), compact_text(style, 350), width, height)
         if width != height:
             safe_area = "center half of the image's width" if height > width else "middle half of the image's height"
             full_prompt += f". Keep all important details inside the {safe_area} for cropping."
         body = json.dumps({"prompt": full_prompt, "steps": 4}).encode()
         content_type = "application/json"
     else:
+        full_prompt = flux_prompt(prompt, style, width, height)
         if references:
             identities = ", ".join(f"image {index} shows {label}" for index, (label, _) in enumerate(references)
                                    if label != CLOUDFLARE_PREVIOUS_FRAME_REF)
@@ -1270,7 +1480,8 @@ def fetch_cloudflare_flux_image(prompt, style, width, height, account_url, heade
             for index, (label, _) in enumerate(references):
                 if label == CLOUDFLARE_PREVIOUS_FRAME_REF:
                     full_prompt += (f". Image {index} is the preceding shot. Keep its setting, layout and recurring props, "
-                                    "then show the new action from the requested viewpoint. Portraits control identity.")
+                                    "then show the new action from the requested viewpoint. Preserve blank surfaces and "
+                                    "replace any visible lettering in the reference. Portraits control identity.")
                     break
             full_prompt += " Use the written scene for the current action, clothing and framing."
         body, content_type = cloudflare_klein_body(full_prompt, width, height, seed, references)
@@ -1287,31 +1498,80 @@ def fetch_cloudflare_flux_image(prompt, style, width, height, account_url, heade
     return fitted_jpeg(base64.b64decode(result["image"], validate=True), width, height)
 
 
-def cloudflare_image_reference(service, file_id):
-    raw = service.files().get_media(fileId=file_id).execute()
+def resize_cloudflare_reference(raw):
     # Klein reference inputs must be smaller than 512 by 512.
     with Image.open(io.BytesIO(raw)) as source:
         source.thumbnail((448, 448), Image.Resampling.LANCZOS)
         return jpeg_bytes(source)
 
 
+def cloudflare_image_reference(service, file_id):
+    return resize_cloudflare_reference(service.files().get_media(fileId=file_id).execute())
+
+
+def check_cloudflare_artwork(output=None):
+    account_url, headers = cloudflare_account()
+    check_cloudflare_subscriptions(account_url, headers)
+    print("Cloudflare Workers Free plan check passed.", flush=True)
+    if output is None:
+        return
+
+    output.mkdir(parents=True, exist_ok=True)
+    style = f"{ASSET_STYLE}. Cinematography: {category_cinematography('fiction')}"
+
+    def sample(filename, prompt, width, height, *, model=CLOUDFLARE_FLUX_MODEL, references=()):
+        seed = int.from_bytes(hashlib.sha256(filename.encode()).digest()[:3], "big")
+        try:
+            picture = fetch_cloudflare_flux_image(
+                prompt, style, width, height, account_url, headers, model=model, seed=seed, references=references,
+            )
+        except urllib.error.HTTPError as error:
+            code = error.code
+            error.close()
+            hint = {403: " Check Workers AI request permissions for this account.",
+                    429: " Check the Workers AI quota and rate limits."}.get(code, "")
+            raise RuntimeError(f"{model} inference failed for {filename} (HTTP {code}).{hint}") from None
+        (output / filename).write_bytes(picture)
+        print(f"Saved {filename} with {model}, reference inputs: {len(references)}.", flush=True)
+        return resize_cloudflare_reference(picture)
+
+    subject = "a fictional female archive investigator with shoulder-length dark hair and a charcoal coat"
+    portrait = sample("portrait.jpg", f"Neutral head-and-shoulders portrait of {subject}.", 384, 384)
+    cast = (("char_1", portrait),)
+    setting = "a dim document archive with a wooden table, an amber desk lamp and blank paper folders"
+    first = sample("scene_01.jpg", f"Wide shot of {subject} seated at {setting}.", 640, 360, references=cast)
+    sample("scene_02.jpg", f"Medium shot of {subject} sliding one plain folder across the same desk in {setting}.",
+           640, 360, references=(*cast, (CLOUDFLARE_PREVIOUS_FRAME_REF, first)))
+    sample("short.jpg", f"Vertical medium shot of {subject} reacting to a blank paper folder in {setting}.",
+           360, 640, references=cast)
+    sample("thumbnail.jpg", thumbnail_composition(f"An intense close-up of {subject} in {setting}."),
+           640, 360, model=CLOUDFLARE_THUMBNAIL_MODEL, references=cast)
+
+
 def upload_visuals(service, folder_id, script, brand, episode_id, *, category="", prefix="", resume=False,
-                   include_short=True, scene_id=None):
-    account_id = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
-    token = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
-    account_url = f"https://api.cloudflare.com/client/v4/accounts/{account_id}"
-    headers = {"Authorization": f"Bearer {token}"}
-    cloudflare_available = bool(re.fullmatch(r"[0-9a-fA-F]{32}", account_id) and token)
+                   include_short=True, scene_id=None, asset=None):
+    if asset is not None and asset not in REFRESH_ASSETS:
+        raise ValueError(f"Unknown image refresh target {asset!r}.")
+    if scene_id is not None and asset is not None:
+        raise ValueError("Choose a scene or a thumbnail/Short image for the refresh.")
+    cloudflare_reason = ""
+    try:
+        account_url, headers = cloudflare_account()
+        cloudflare_available = True
+    except ValueError as error:
+        cloudflare_reason = str(error)
+        cloudflare_available = False
     cloudflare_checked = False
     pollinations_key = None
     provider_counts = Counter()
     unavailable_models = set()
     existing_files = list_files_in_folder(service, folder_id) if resume else {}
+    content_cache = script.get("visual_asset_cache") == 1
     reused = 0
     style = brand.get("visual_style_suffix", ASSET_STYLE)
     bible = normalize_visual_bible(script.get("visual_bible"))
     scene_style = style
-    if not resume or script.get("visual_prompt_version") == VISUAL_PROMPT_VERSION or bible:
+    if content_cache or not resume or script.get("visual_prompt_version") == VISUAL_PROMPT_VERSION or bible:
         scene_style = f"{style}. Cinematography: {category_cinematography(category)}"
     seed_base = int.from_bytes(hashlib.sha256(episode_id.encode()).digest()[:3], "big")
     # Up to 31 assets, each with its own request timeout, plus Drive uploads.
@@ -1327,9 +1587,10 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, category=""
                 check_cloudflare_subscriptions(account_url, headers)
                 cloudflare_checked = True
                 print("Cloudflare Workers Free plan checked. Using Klein for artwork.", flush=True)
-            except (OSError, ValueError, RuntimeError, http.client.HTTPException) as error:
+            except (RuntimeError, *VISUAL_PROVIDER_ERRORS) as error:
                 cloudflare_available = False
-                print(f"[Warn] Cloudflare subscription check failed ({error}). Trying Pollinations Quest credits.")
+                reason = str(error) if isinstance(error, (RuntimeError, ValueError)) else type(error).__name__
+                print(f"[Warn] Cloudflare preflight failed. {reason} Trying Pollinations Quest credits.", flush=True)
         if cloudflare_available:
             models = (CLOUDFLARE_FLUX_MODEL, CLOUDFLARE_FALLBACK_MODEL)
             if thumbnail:
@@ -1343,16 +1604,23 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, category=""
                         references=references if model != CLOUDFLARE_FALLBACK_MODEL else (),
                     )
                     return picture, model
-                except (OSError, ValueError, http.client.HTTPException) as error:
+                except VISUAL_PROVIDER_ERRORS as error:
                     code = error.code if isinstance(error, urllib.error.HTTPError) else None
-                    reason = f"HTTP {code}" if code else type(error).__name__
-                    print(f"[Warn] Cloudflare {model} failed for {filename} ({reason}). Trying the next available model.")
+                    if isinstance(error, urllib.error.HTTPError):
+                        error.close()
+                    reason = {401: "token rejected", 402: "billing required", 403: "model request denied",
+                              429: "quota or rate limit"}.get(code, "")
+                    status = f"HTTP {code}" if code else type(error).__name__
+                    detail = f"{status}, {reason}" if reason else status
+                    print(f"[Warn] Cloudflare inference for {filename} on {model} failed ({detail}).", flush=True)
                     if code in (401, 402, 429):
                         cloudflare_available = False
                         break
                     if code in (403, 404, 410):
                         unavailable_models.add(model)
         if pollinations_key is None:
+            if cloudflare_reason:
+                print(f"[Warn] Cloudflare configuration unavailable. {cloudflare_reason}", flush=True)
             key = os.environ.get("POLLINATIONS_API_KEY", "").strip()
             if not key or not pollinations_quest_key(key):
                 raise RuntimeError(
@@ -1383,22 +1651,77 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, category=""
                                           thumbnail=thumbnail, references=references)
         file_id = upsert_bytes(service, filename, picture, "image/jpeg", target_folder)
         provider_counts[model] += 1
+        count = len(references) if model in {CLOUDFLARE_FLUX_MODEL, CLOUDFLARE_THUMBNAIL_MODEL} else 0
+        print(f"Generated {filename} with {model} ({count} image references).", flush=True)
         return model, file_id
 
     def references_for(visual):
-        if visual.get("visual_basis") in ("illustrative", "metaphor"):
+        if anonymous(visual) or visual.get("visual_basis") in ("illustrative", "metaphor"):
             return ()
         return tuple((char_id, portrait_images[char_id])
                      for char_id in dict.fromkeys(char_id for char_id in (visual.get("character_ids") or [])
                                                   if isinstance(char_id, str))
                      if char_id in portrait_images)
 
-    if cast:
+    def cached_image_name(filename, prompt, seed, width, height, render_style, references):
+        if not content_cache or selected_visual is not None:
+            return filename
+        reference_hashes = [(slot, hashlib.sha256(data).hexdigest()) for slot, data in references]
+        request = [1, filename, prompt, seed, width, height, render_style, reference_hashes,
+                   CLOUDFLARE_FLUX_MODEL, CLOUDFLARE_THUMBNAIL_MODEL, CLOUDFLARE_FALLBACK_MODEL, FLUX_MODEL]
+        signature = hashlib.sha256(json.dumps(request, ensure_ascii=False).encode("utf-8")).hexdigest()[:20]
+        return f"{Path(filename).stem}_{signature}.jpg"
+
+    thumbnail = {
+        "visual_prompt": script.get("thumbnail_prompt", ""),
+        "visual_basis": script.get("thumbnail_visual_basis"),
+        "setting_id": script.get("thumbnail_setting_id"),
+        "character_ids": [script.get("thumbnail_character_id")],
+        "anonymous_subject": script.get("thumbnail_anonymous_subject"),
+    }
+    short_visuals = script.get("short_visuals")
+    if (include_short or asset in REFRESH_ASSETS[1:]) and not short_visuals:
+        fallback = [{"visual_prompt": prompt} for prompt in script.get("short_visual_prompts") or []]
+        fallback = fallback or script["scenes"][:3]
+        short_visuals = [fallback[index % len(fallback)] for index in range(3)]
+    selected_scene = next((scene for scene in script["scenes"] if scene["scene_id"] == scene_id), None)
+    if scene_id is not None and selected_scene is None:
+        raise ValueError(f"No scene {scene_id} in {episode_id}.")
+    selected_short = REFRESH_ASSETS.index(asset) - 1 if asset in REFRESH_ASSETS[1:] else None
+    selected_visual = selected_scene
+    if asset == "thumbnail":
+        selected_visual = thumbnail
+    elif selected_short is not None:
+        selected_visual = short_visuals[selected_short]
+
+    def anonymous(visual):
+        return uses_anonymous_art(visual, script.get("opening_mode"), category)
+
+    targets = [selected_visual] if selected_visual is not None else [thumbnail, *script["scenes"]]
+    if selected_visual is None and include_short:
+        targets.extend(short_visuals)
+    if any(anonymous(visual) for visual in targets):
+        prefix = f"{prefix}{ANONYMOUS_ART_VERSION}"
+    chosen_ids = {
+        char_id for visual in targets
+        if not anonymous(visual) and visual.get("visual_basis") not in ("illustrative", "metaphor")
+        for char_id in (visual.get("character_ids") or []) if isinstance(char_id, str)
+    }
+    needed_cast = [character for character in cast if character["id"] in chosen_ids]
+
+    if selected_visual is None:
+        for character in cast:
+            if character["id"] not in chosen_ids:
+                character.pop("reference", None)
+
+    if needed_cast:
         # The archive cleanup prunes JPGs in the episode folder and leaves this subfolder intact.
         ref_folder = get_or_create_folder(service, "character_references", folder_id)
         files = list_files_in_folder(service, ref_folder)
         generated_portraits = 0
         for index, character in enumerate(cast, start=1):
+            if character not in needed_cast:
+                continue
             char_id = character["id"]
             appearance = character["appearance"]
             prompt = (
@@ -1435,75 +1758,90 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, category=""
                 "image_file": f"character_references/{image_name}",
                 "details_file": f"character_references/{details_name}",
             }
-        print(f"Character references saved: {len(cast)} ({generated_portraits} new portraits).")
+        print(f"Character references saved: {len(needed_cast)} ({generated_portraits} new portraits).")
 
     def save_scene(visual, filename, seed, width, height, *, previous_frame=None):
-        prompt = scene_image_prompt(visual, bible, characters)
+        prompt = anonymous_art_prompt(visual) if anonymous(visual) else scene_image_prompt(visual, bible, characters)
         references = references_for(visual)
         if previous_frame:
             references = (*references[:3], (CLOUDFLARE_PREVIOUS_FRAME_REF, previous_frame))
-        return save_picture(filename, prompt, seed, width, height, references=references)
+        filename = cached_image_name(filename, prompt, seed, width, height, scene_style, references)
+        model, file_id = save_picture(filename, prompt, seed, width, height, references=references)
+        return filename, model, file_id
 
-    if scene_id is not None:
-        scene = next(scene for scene in script["scenes"] if scene["scene_id"] == scene_id)
+    def previous_reference(previous, scene, file_id):
+        if (not anonymous(scene) and not (previous and anonymous(previous)) and cloudflare_available
+                and CLOUDFLARE_FLUX_MODEL not in unavailable_models and file_id
+                and continues_previous_frame(previous, scene)):
+            try:
+                return cloudflare_image_reference(service, file_id)
+            except (HttpError, *VISUAL_PROVIDER_ERRORS) as error:
+                print(f"[Warn] Previous frame unavailable for scene {scene['scene_id']} ({type(error).__name__}).",
+                      flush=True)
+        return None
+
+    def save_thumbnail(filename, seed):
+        symbolic = anonymous(thumbnail)
+        base = anonymous_art_prompt(thumbnail) if symbolic else scene_image_prompt(thumbnail, bible, characters)
+        prompt = thumbnail_composition(base, anonymous=symbolic)
+        references = references_for(thumbnail)
+        filename = cached_image_name(filename, prompt, seed, 1280, 720, style, references)
+        save_picture(filename, prompt, seed, 1280, 720, render_style=style, thumbnail=True, references=references)
+        return filename
+
+    if selected_visual is not None:
         tag = uuid4().hex[:12]
-        filename = f"scene_{scene_id:03d}_{tag}.jpg"
         seed = int(tag[:6], 16)
-        save_scene(scene, filename, seed, 1280, 720)
-        scene["image_file"] = filename
+        if selected_scene is not None:
+            filename = f"scene_{scene_id:03d}_{tag}.jpg"
+            previous = next((scene for scene in script["scenes"] if scene["scene_id"] == scene_id - 1), None)
+            reference = None
+            if not anonymous(selected_scene) and cloudflare_available and continues_previous_frame(previous, selected_scene):
+                files = list_files_in_folder(service, folder_id)
+                previous_name = previous.get("image_file") or f"scene_{scene_id - 1:03d}.jpg"
+                reference = previous_reference(previous, selected_scene, files.get(previous_name))
+            save_scene(selected_scene, filename, seed, 1280, 720, previous_frame=reference)
+            selected_scene["image_file"] = filename
+        elif asset == "thumbnail":
+            filename = f"thumbnail_{tag}.jpg"
+            save_thumbnail(filename, seed)
+            script["thumbnail_image_file"] = filename
+        else:
+            filename = f"short_{selected_short + 1:03d}_{tag}.jpg"
+            names = list(script.get("short_image_files") or [f"short_{index:03d}.jpg" for index in range(1, 4)])
+            names[selected_short] = filename
+            save_scene(selected_visual, filename, seed, 720, 1280)
+            script["short_image_files"] = names
+        print(f"Visuals ready: {dict(provider_counts)}, targeted refresh.", flush=True)
         return
 
-    thumbnail = {
-        "visual_prompt": script["thumbnail_prompt"],
-        "visual_basis": script.get("thumbnail_visual_basis"),
-        "setting_id": script.get("thumbnail_setting_id"),
-        "character_ids": [script.get("thumbnail_character_id")],
-    }
-    thumb_prompt = (
-        f"{scene_image_prompt(thumbnail, bible, characters)} Cinematic noir editorial key art. "
-        "Place one large, recognizable focal subject in the right half of the frame. Use a close-up of "
-        "the face or object with crisp detail, dark charcoal shadows and controlled crimson rim lighting. "
-        "Keep the left 45 percent dark, softly textured and empty for large headline typography. "
-        "Keep the subject away from the edge. No lettering, logos, borders, or watermarks."
-    )
-    script["thumbnail_image_file"] = f"{prefix}thumbnail_base.jpg"
-    save_picture(script["thumbnail_image_file"], thumb_prompt, seed_base + 900, 1280, 720, render_style=style,
-                 thumbnail=True, references=references_for(thumbnail))
+    script["thumbnail_image_file"] = save_thumbnail(f"{prefix}thumbnail_base.jpg", seed_base + 900)
 
     previous_scene, previous_file = None, None
     for scene in script["scenes"]:
         index = scene["scene_id"]
-        scene["image_file"] = f"{prefix}scene_{index:03d}.jpg"
+        filename = f"{prefix}scene_{index:03d}.jpg"
         previous_frame = None
-        if (cloudflare_available and CLOUDFLARE_FLUX_MODEL not in unavailable_models and previous_file
-                and scene["image_file"] not in existing_files and continues_previous_frame(previous_scene, scene)):
-            try:
-                previous_frame = cloudflare_image_reference(service, previous_file)
-            except (HttpError, OSError, ValueError, http.client.HTTPException) as error:
-                print(f"[Warn] Previous frame unavailable for scene {index} ({type(error).__name__}).", flush=True)
-        model, previous_file = save_scene(
-            scene, scene["image_file"], seed_base + index, 1280, 720, previous_frame=previous_frame,
+        if content_cache or filename not in existing_files:
+            previous_frame = previous_reference(previous_scene, scene, previous_file)
+        scene["image_file"], model, previous_file = save_scene(
+            scene, filename, seed_base + index, 1280, 720, previous_frame=previous_frame,
         )
         if previous_frame and model == CLOUDFLARE_FLUX_MODEL:
             print(f"Scene {index}: reused the preceding frame for setting continuity.", flush=True)
         previous_scene = scene
     if include_short:
-        short_visuals = script.get("short_visuals")
-        if not short_visuals:
-            fallback = [{"visual_prompt": prompt} for prompt in script.get("short_visual_prompts") or []]
-            fallback = fallback or script["scenes"][:3]
-            short_visuals = [fallback[index % len(fallback)] for index in range(3)]
         script["short_image_files"] = []
         for index, visual in enumerate(short_visuals, start=1):
             filename = f"{prefix}short_{index:03d}.jpg"
-            save_scene(visual, filename, seed_base + 100 + index, 720, 1280)
+            filename, _, _ = save_scene(visual, filename, seed_base + 100 + index, 720, 1280)
             script["short_image_files"].append(filename)
     print(
         f"Visuals ready: {dict(provider_counts)}, {reused} existing episode images reused."
     )
 
 
-def refresh_buffered_visuals(service, buffer_id, episode_id, brand, *, scene_id=None):
+def refresh_buffered_visuals(service, buffer_id, episode_id, brand, *, scene_id=None, asset=None):
     folders = [folder for folder in list_episode_folders(service, buffer_id) if folder["name"] == episode_id]
     if len(folders) != 1:
         raise ValueError(f"Expected one buffered folder named {episode_id}, found {len(folders)}.")
@@ -1512,25 +1850,25 @@ def refresh_buffered_visuals(service, buffer_id, episode_id, brand, *, scene_id=
     if package.get("episode_id") != episode_id or package.get("status") != "buffered" or package.get("youtube_upload"):
         raise ValueError(f"{episode_id} must be buffered and awaiting upload to replace its visuals.")
     script = package["script"]
-    if scene_id is not None and not any(scene["scene_id"] == scene_id for scene in script["scenes"]):
-        raise ValueError(f"No scene {scene_id} in {episode_id}.")
     # Write the replacement assets under unused names before switching the episode to them.
-    prefix = "" if script.get("thumbnail_image_file") == "refresh_thumbnail_base.jpg" else "refresh_"
+    prefix = f"refresh_{uuid4().hex[:12]}_"
     upload_visuals(service, folder_id, script, brand, episode_id, category=package.get("category", ""),
-                   prefix=prefix, scene_id=scene_id)
+                   prefix=prefix, scene_id=scene_id, asset=asset)
     upsert_json(service, "episode.json", package, folder_id)
-    detail = f" scene {scene_id}" if scene_id is not None else " visuals"
-    print(f"Refreshed {episode_id}{detail} using the existing script.")
+    detail = f"scene {scene_id}" if scene_id is not None else asset or "visuals"
+    print(f"Refreshed {episode_id} {detail} using the existing script.")
 
 
-def apply_editorial_review(service, folder_id, package, book, mode):
+def apply_editorial_review(service, folder_id, package, book, mode, *, trial=False):
     previous_review = package.get("editorial_review", {})
 
     def validate_draft(script):
         cast = {character["id"] for character in script.get("characters", [])}
-        scenes = scene_list(script, 1, 24, cast)
+        plan = length_plan(script)
+        expected = plan["scene_count"] if plan else len(package["script"]["scenes"])
+        scenes = scene_list(script, 1, expected, cast)
         total = sum(narration_word_count(scene["narration"]) for scene in scenes)
-        if not SCRIPT_WORD_RANGE[0] <= total <= SCRIPT_WORD_RANGE[1]:
+        if not plan and not LEGACY_WORD_RANGE[0] <= total <= LEGACY_WORD_RANGE[1]:
             raise ValueError(f"Revised script has {total} words, outside the accepted range")
         mode = script.get("opening_mode")
         if isinstance(mode, str) and mode in OPENING_MODES:
@@ -1553,11 +1891,12 @@ def apply_editorial_review(service, folder_id, package, book, mode):
     if package.get("status") == "awaiting_visuals" and not package.get("editorial_review"):
         scenes = package["script"]["scenes"]
         closing = scenes[-1]
-        narration = draft_narration(closing)
+        narration = draft_narration(closing, closing["scene_id"])
         if narration != closing["narration"]:
             total = sum(narration_word_count(scene["narration"]) for scene in scenes[:-1])
             total += narration_word_count(narration)
-            if SCRIPT_WORD_RANGE[0] <= total <= SCRIPT_WORD_RANGE[1] and DEVANAGARI_LETTER.search(narration):
+            within_budget = length_plan(package["script"]) or LEGACY_WORD_RANGE[0] <= total <= LEGACY_WORD_RANGE[1]
+            if within_budget and DEVANAGARI_LETTER.search(narration):
                 closing["narration"] = narration
                 package["word_count"] = total
     # A held draft must not be released by a later scheduled run using report mode.
@@ -1576,32 +1915,41 @@ def apply_editorial_review(service, folder_id, package, book, mode):
     if reuse_review(report, fingerprint, mode):
         print("Reusing saved editorial review.", flush=True)
     else:
-        progress = ScriptProgress(service, folder_id)
+        progress = ScriptProgress(service, folder_id, trial=True) if trial else ScriptProgress(service, folder_id)
         script, report = build_review(package, book, progress, mode, validate_draft)
         upsert_json(service, REVIEW_FILE, report, folder_id)
         package["script"] = script
         package["word_count"] = sum(narration_word_count(scene["narration"]) for scene in script["scenes"])
 
-    approval_needed = mode == "enforce" and review_needs_decision(report)
+    claim_hold = has_claim_blockers(report)
+    if report["status"] != "reviewed":
+        script = package["script"]
+        claim_hold = script.get("opening_mode") == "documented" or any(
+            scene.get("visual_basis") == "book_case" for scene in script["scenes"]
+        )
+    approval_needed = claim_hold or (mode == "enforce" and review_needs_decision(report))
     if approval_needed:
-        try:
-            decision = read_json(service, DECISION_FILE, folder_id)
-        except FileNotFoundError:
-            decision = None
-        approval_needed = not decision_matches(decision, report["final_sha256"])
+        if not claim_hold:
+            decision = optional_drive_json(service, DECISION_FILE, folder_id)
+            approval_needed = not decision_matches(decision, report["final_sha256"])
         if approval_needed and report["status"] == "reviewed":
+            progress = progress or (ScriptProgress(service, folder_id, trial=True) if trial else ScriptProgress(service, folder_id))
             script, updated = repair_blockers(
-                package, book, report, progress or ScriptProgress(service, folder_id), validate_draft,
+                package, book, report, progress, validate_draft,
+                claims_only=mode != "enforce",
             )
             if updated is not report:
                 report = updated
                 upsert_json(service, REVIEW_FILE, report, folder_id)
                 package["script"] = script
                 package["word_count"] = sum(narration_word_count(scene["narration"]) for scene in script["scenes"])
-            approval_needed = review_needs_decision(report)
+            claim_hold = has_claim_blockers(report)
+            approval_needed = claim_hold or (mode == "enforce" and review_needs_decision(report))
     checkpoint = {
+        "version": REVIEW_VERSION,
         "file": REVIEW_FILE, "mode": mode, "status": "held" if approval_needed else report["status"],
         "script_sha256": report["final_sha256"], "review_status": report["status"],
+        "claim_hold": claim_hold,
     }
     if approval_needed and editorial_service_unavailable(report):
         same_draft = previous_review.get("script_sha256") == fingerprint
@@ -1628,18 +1976,22 @@ def apply_editorial_review(service, folder_id, package, book, mode):
             print(f"[Suggested edit] {issue['suggested_fix']}", flush=True)
         if report["status"] == "unavailable":
             print(f"[Editorial review unavailable] {report['summary']}", flush=True)
-        print(f"Editorial hold: edit the draft or approve its exact version with {DECISION_FILE}.", flush=True)
+        if claim_hold:
+            print("Editorial hold: remove the disputed claim, supply an evidence excerpt, or complete a pending review retry.",
+                  flush=True)
+        else:
+            print(f"Editorial hold: edit the draft or approve its exact version with {DECISION_FILE}.", flush=True)
     return not approval_needed
 
 
-def main(refresh_episode=None, *, review_mode="report", selection_only=False, refresh_scene=None):
+def main(refresh_episode=None, *, review_mode="report", selection_only=False, refresh_scene=None, refresh_asset=None):
     service = get_drive_service()
     root_id = get_or_create_folder(service, "FolioCase")
     state_id = get_or_create_folder(service, "state", root_id)
     buffer_id = get_or_create_folder(service, "buffer", root_id)
     brand = read_json(service, "brand.json", state_id)
     if refresh_episode:
-        refresh_buffered_visuals(service, buffer_id, refresh_episode, brand, scene_id=refresh_scene)
+        refresh_buffered_visuals(service, buffer_id, refresh_episode, brand, scene_id=refresh_scene, asset=refresh_asset)
         return
 
     archive_id = get_or_create_folder(service, "archive", root_id)
@@ -1665,11 +2017,14 @@ def main(refresh_episode=None, *, review_mode="report", selection_only=False, re
     except FileNotFoundError:
         package = None
     resume_visuals = package is not None
+    if package and package.get("generation_mode") == "trial":
+        raise ValueError("Trial drafts belong under FolioCase/trials. Generate the production draft from its book sources.")
     if package is None:
         book = prepare_book_context(service, state_id, book)
         upsert_json(service, selection.SELECTION_FILE, selection_notes, ep_folder_id)
         script = generate_hinglish_script(book, brand, service=service, folder_id=ep_folder_id,
                                          selection_notes=selection_notes)
+        script["visual_asset_cache"] = 1
         package = {
             "episode_id": episode_id, "book_id": book["id"], "book_title": book["title"],
             "author": book["author"], "category": book["category"], "part": part_num,
@@ -1681,8 +2036,9 @@ def main(refresh_episode=None, *, review_mode="report", selection_only=False, re
     if package.get("status") == "awaiting_visuals":
         if not apply_editorial_review(service, ep_folder_id, package, book, review_mode):
             return
+        prefix = "" if package["script"].get("visual_asset_cache") == 1 else package.get("visual_file_prefix", "")
         upload_visuals(service, ep_folder_id, package["script"], brand, episode_id,
-                       category=package.get("category", ""), prefix=package.get("visual_file_prefix", ""),
+                       category=package.get("category", ""), prefix=prefix,
                        resume=resume_visuals)
         package["status"] = "buffered"
         upsert_json(service, "episode.json", package, ep_folder_id)
@@ -1712,13 +2068,36 @@ def main(refresh_episode=None, *, review_mode="report", selection_only=False, re
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--refresh-visuals", metavar="EPISODE_ID", help="Regenerate visuals for a buffered episode")
-    parser.add_argument("--refresh-scene", type=int, choices=range(1, 25), help="Refresh only the named scene.")
+    parser.add_argument("--refresh-scene", type=int, help="Refresh a scene ID from the saved episode.")
+    parser.add_argument("--refresh-asset", choices=REFRESH_ASSETS, help="Refresh just the thumbnail or one Short image.")
+    parser.add_argument("--cloudflare-check", choices=("access", "samples"), help="Check Workers Free or render sample art.")
+    parser.add_argument("--sample-output", type=Path, default=Path("cloudflare-art-check"))
     parser.add_argument("--selection-only", action="store_true", help="Rank books and save a report without drafting")
     parser.add_argument("--review-mode", choices=REVIEW_MODES, default="report")
+    parser.add_argument("--mode", choices=("trial", "prod"), default="prod")
+    parser.add_argument("--trial-episode", default="", help="Optional existing episode ID to use in a trial.")
     args = parser.parse_args()
+    if args.mode == "trial":
+        if any((args.refresh_visuals, args.refresh_scene is not None, args.refresh_asset, args.cloudflare_check, args.selection_only)):
+            parser.error("Trial drafts are separate from production refresh and selection checks.")
+        from trial_pipeline import prepare_trial
+        prepare_trial(args.trial_episode.strip())
+        raise SystemExit(0)
+    if args.trial_episode:
+        parser.error("--trial-episode requires --mode trial.")
     if args.refresh_visuals and args.selection_only:
         parser.error("--refresh-visuals and --selection-only cannot be combined")
-    if args.refresh_scene is not None and not args.refresh_visuals:
-        parser.error("--refresh-scene requires --refresh-visuals")
+    if (args.refresh_scene is not None or args.refresh_asset) and not args.refresh_visuals:
+        parser.error("A targeted refresh requires --refresh-visuals.")
+    if args.refresh_scene is not None and args.refresh_asset:
+        parser.error("Choose either --refresh-scene or --refresh-asset.")
+    if args.cloudflare_check:
+        if args.refresh_visuals or args.selection_only:
+            parser.error("Cloudflare checks run separately from episode refresh and selection.")
+        try:
+            check_cloudflare_artwork(args.sample_output if args.cloudflare_check == "samples" else None)
+        except (RuntimeError, *VISUAL_PROVIDER_ERRORS) as error:
+            parser.exit(1, f"Cloudflare check failed: {error}\n")
+        raise SystemExit(0)
     main(args.refresh_visuals, review_mode=args.review_mode, selection_only=args.selection_only,
-         refresh_scene=args.refresh_scene)
+         refresh_scene=args.refresh_scene, refresh_asset=args.refresh_asset)

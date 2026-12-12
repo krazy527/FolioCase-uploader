@@ -70,13 +70,28 @@ test('workflow dispatch includes displayed defaults and edited fields', async ()
   try {
     const h = harness('app/commands/page.tsx', {});
     const tree = h.render();
-    const selects = h.nodes(tree, (n) => n.type === 'select');
-    selects[1].props.onChange({ target: { value: 'edge-tts' } });
+    const setChoice = (label, value) => {
+      const field = h.nodes(tree, (n) => n.type === 'label' && n.props.children[0] === label)[0];
+      h.nodes(field, (n) => n.type === 'select')[0].props.onChange({ target: { value } });
+    };
+    setChoice('voice provider', 'edge-tts');
+    setChoice('cloudflare check', 'samples');
     const buttons = h.nodes(h.render(), (n) => n.type === 'button' && n.props.children === 'Run workflow ↗');
     await buttons[1].props.onClick();
     assert.deepEqual(sent[0], { workflow: 'm2_render_upload.yml', inputs: {
-      voice_provider: 'edge-tts', narrator_avatar: 'auto', hf_voice_only_episode: '', approve_preview: '',
+      mode: 'prod', trial_episode: '', trial_art: 'reuse',
+      voice_provider: 'edge-tts', narrator_avatar: 'auto', hf_voice_only_episode: '', approve_preview: '', retry_captions_episode: '',
     } });
+    await buttons[0].props.onClick();
+    assert.deepEqual(sent[1], { workflow: 'm1_write_buffer.yml', inputs: {
+      mode: 'prod', trial_episode: '',
+      editorial_review: 'report', refresh_episode: '', refresh_scene: '', selection_only: false,
+      refresh_asset: 'all', cloudflare_check: 'samples',
+    } });
+    const captionsField = h.nodes(tree, (n) => n.type === 'label' && n.props.children[0] === 'retry captions episode')[0];
+    h.nodes(captionsField, (n) => n.type === 'input')[0].props.onChange({ target: { value: 'ep_book_005_p1' } });
+    await h.nodes(h.render(), (n) => n.type === 'button' && n.props.children === 'Run workflow ↗')[1].props.onClick();
+    assert.equal(sent[2].inputs.retry_captions_episode, 'ep_book_005_p1');
   } finally { global.fetch = originalFetch; }
 });
 
@@ -187,6 +202,43 @@ test('stale editorial fingerprint rejects approval without writing a decision', 
   });
   const response = await POST(new Request('http://localhost/api/drive', { method: 'POST', body: JSON.stringify({ action: 'approveEpisode', id: 'episode' }) }));
   assert.equal(response.status, 409);
+});
+
+test('an evidence hold rejects approval even with a matching fingerprint', async () => {
+  const { POST } = load('app/api/drive/route.ts', {
+    '@/lib/api-auth': { requireUser: async () => ({ response: null }), apiError: (e) => { throw e; } },
+    '@/lib/github': { dispatchWorkflow: () => { throw new Error('Must not dispatch'); } },
+    '@/lib/drive': {
+      folioCaseRoot: async () => 'root', findFolder: async (name) => ({ id: name }), listFiles: async () => [{ id: 'episode' }],
+      getNamedJson: async (_, name) => name === 'episode.json'
+        ? { data: { status: 'awaiting_visuals', editorial_review: { status: 'held', script_sha256: 'current', claim_hold: true } } }
+        : { data: { final_sha256: 'current' } },
+      putFile: () => { throw new Error('Must not approve an evidence hold'); },
+    },
+  });
+  const response = await POST(new Request('http://localhost/api/drive', { method: 'POST', body: JSON.stringify({ action: 'approveEpisode', id: 'episode' }) }));
+  assert.equal(response.status, 409);
+  assert.match((await response.json()).error, /evidence/);
+});
+
+test('scene refresh uses the saved variable scene count and episode ID', async () => {
+  const dispatched = [];
+  const { POST } = load('app/api/drive/route.ts', {
+    '@/lib/api-auth': { requireUser: async () => ({ response: null }), apiError: (e) => { throw e; } },
+    '@/lib/github': { dispatchWorkflow: async (...args) => { dispatched.push(args); } },
+    '@/lib/drive': {
+      folioCaseRoot: async () => 'root', findFolder: async (name) => ({ id: name }), listFiles: async () => [{ id: 'episode' }],
+      getNamedJson: async () => ({ data: { episode_id: 'ep_saved_p1', script: {
+        scenes: Array.from({ length: 12 }, (_, index) => ({ scene_id: index + 1 })),
+      } } }),
+    },
+  });
+  const refresh = (scene) => POST(new Request('http://localhost/api/drive', { method: 'POST',
+    body: JSON.stringify({ action: 'refreshScene', id: 'episode', episodeName: 'ep_stale_p1', scene }),
+  }));
+  assert.equal((await refresh('13')).status, 400);
+  assert.equal((await refresh('12')).status, 202);
+  assert.deepEqual(dispatched, [['m1_write_buffer.yml', { refresh_episode: 'ep_saved_p1', refresh_scene: '12' }]]);
 });
 
 test('GitHub catalog outage does not discard readable Drive channel history', async () => {

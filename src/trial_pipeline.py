@@ -1,0 +1,288 @@
+"""Isolated FolioCase drafts and preview renders for internal evaluation."""
+
+import asyncio
+import http.client
+import os
+import re
+import tempfile
+from copy import deepcopy
+from pathlib import Path
+
+from PIL import Image, ImageDraw, ImageFont
+from googleapiclient.errors import HttpError
+
+import production_review as review
+from book_catalog import cached_catalog, lookup_catalog
+from drive_utils import (
+    download_file, find_folder, get_drive_service, get_or_create_folder, list_file_metadata, list_files_in_folder,
+    read_json, upload_review_asset, upsert_bytes, upsert_json,
+)
+from model_endpoints import NVIDIA_IMAGE_MODELS, ModelUnavailable, nvidia_art
+from scene_direction import scene_anchor
+from visual_direction import anonymous_art_prompt, normalize_visual_bible, scene_image_prompt, uses_anonymous_art
+
+
+EPISODE_ID = re.compile(r"ep_([A-Za-z0-9_-]+)_p([1-9][0-9]*)")
+MAX_ART_CALLS = 6
+TRIAL_VERSION = 1
+
+
+def trial_state(drive):
+    root = find_folder(drive, "FolioCase")
+    state = find_folder(drive, "state", root) if root else None
+    if not state:
+        raise ValueError("Initialize FolioCase with M0 before running a trial.")
+    return root, state, read_json(drive, "brand.json", state)
+
+
+def production_source(drive, root, episode_id):
+    for name in ("buffer", "archive"):
+        parent = find_folder(drive, name, root)
+        folder = find_folder(drive, episode_id, parent) if parent else None
+        if folder:
+            try:
+                episode = read_json(drive, "episode.json", folder)
+            except FileNotFoundError:
+                continue
+            if episode.get("episode_id") == episode_id and episode.get("generation_mode") != "trial":
+                return folder, episode
+    return None
+
+
+def prepare_trial(episode_id="", *, reuse_only=False):
+    from m1_write_buffer import (
+        apply_editorial_review, archive_records, eligible_episode_books, generate_hinglish_script, narration_word_count,
+        optional_drive_json, source_excerpts,
+    )
+
+    match = EPISODE_ID.fullmatch(episode_id) if episode_id else None
+    if episode_id and not match:
+        raise ValueError("Enter a FolioCase episode ID such as ep_book_005_p1.")
+    drive = get_drive_service()
+    root, state, brand = trial_state(drive)
+    trials = get_or_create_folder(drive, "trials", root)
+    books = read_json(drive, "books.json", state)
+    book = None
+    if not episode_id:
+        archive = find_folder(drive, "archive", root)
+        archived = archive_records(drive, archive, books["queue"]) if archive else []
+        candidates, _ = eligible_episode_books(books, read_json(drive, "history.json", state), archived)
+        if not candidates:
+            raise ValueError("No pending trial candidate. Select an existing buffered or archived episode ID.")
+        book = candidates[0]
+        episode_id = f"ep_{book['id']}_p{book.get('parts_done', 0) + 1}"
+    elif match:
+        lookup = next((row for row in books["queue"] if row["id"] == match[1]), None)
+        if lookup and int(match[2]) <= lookup.get("parts_total", 1):
+            book = {**lookup, "parts_done": int(match[2]) - 1}
+
+    folder = find_folder(drive, episode_id, trials)
+    episode = optional_drive_json(drive, "episode.json", folder) if folder else {}
+    if not episode:
+        source = production_source(drive, root, episode_id)
+        if not source and (reuse_only or not book):
+            raise ValueError(f"No saved production story found for {episode_id}. Prepare it with M1 in trial mode.")
+        folder = folder or get_or_create_folder(drive, episode_id, trials)
+        if source:
+            origin, saved = source
+            fields = ("episode_id", "book_title", "book_id", "author", "category", "part", "word_count", "script")
+            episode = {field: deepcopy(saved[field]) for field in fields if field in saved}
+            episode["trial_source_folder"] = origin
+        else:
+            if not cached_catalog(book) and not any(row["excerpt"] for row in source_excerpts(book)):
+                try:
+                    book = {**book, "catalog_context": lookup_catalog(book)}
+                except (OSError, ValueError, http.client.HTTPException):
+                    print("Catalog lookup unavailable. Using the saved book brief.", flush=True)
+            script = generate_hinglish_script(book, brand, service=drive, folder_id=folder, trial=True)
+            episode = {"episode_id": episode_id, "book_id": book["id"], "book_title": book["title"],
+                       "author": book["author"], "category": book["category"], "script": script,
+                       "word_count": sum(narration_word_count(scene["narration"]) for scene in script["scenes"])}
+        episode.update(generation_mode="trial", status="trial_ready")
+        upsert_json(drive, "episode.json", episode, folder)
+    if episode.get("generation_mode") != "trial":
+        raise ValueError(f"{episode_id} is missing the trial marker in its trial folder.")
+    if book and not episode.get("trial_source_folder") and not episode.get("editorial_review"):
+        apply_editorial_review(drive, folder, episode, book, "report", trial=True)
+    upsert_json(drive, "latest_trial.json", {"episode_id": episode_id}, trials)
+    print(f"Trial script {episode_id} is ready in FolioCase/trials/{episode_id}.", flush=True)
+    return episode_id
+
+
+def documentary_card(chapter, anchor):
+    from m1_write_buffer import jpeg_bytes
+    from m2_render_upload import FONT_BOLD_PATH, FONT_HINDI_PATH
+
+    image = Image.new("RGB", (1280, 720), (19, 19, 24))
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((96, 190, 168, 195), fill=(196, 43, 63))
+    heading = ImageFont.truetype(FONT_BOLD_PATH, 26)
+    draw.text((96, 130), "FOLIOCASE", font=heading, fill=(197, 169, 152))
+    text = anchor or chapter
+    hindi = any("\u0900" <= char <= "\u097f" for char in text)
+    path = FONT_HINDI_PATH if hindi and Path(FONT_HINDI_PATH).is_file() else FONT_BOLD_PATH
+    font = ImageFont.truetype(path, 56)
+    lines = []
+    for word in text.split()[:14]:
+        candidate = f"{lines[-1]} {word}" if lines else word
+        if lines and draw.textlength(candidate, font=font) <= 1040:
+            lines[-1] = candidate
+        else:
+            lines.append(word)
+    draw.multiline_text((96, 260), "\n".join(lines[:3]), font=font, fill=(248, 233, 213), spacing=14)
+    return jpeg_bytes(image)
+
+
+def trial_artwork(drive, folder, episode, brand, work_dir, choice):
+    from m1_write_buffer import ASSET_STYLE, fitted_jpeg, flux_prompt
+
+    script = episode["script"]
+    scenes = script["scenes"]
+    bible = normalize_visual_bible(script.get("visual_bible"))
+    cast = {char["id"]: char["appearance"] for char in script.get("characters", [])}
+    origin = episode.get("trial_source_folder")
+    originals = list_file_metadata(drive, origin) if origin else {}
+    files = list_files_in_folder(drive, folder)
+    style = brand.get("visual_style_suffix", ASSET_STYLE)
+    key = os.environ.get("NVIDIA_API_KEY", "").strip()
+    model = "klein" if choice == "reuse" else choice
+    preview_indices = {index * (len(scenes) - 1) // (MAX_ART_CALLS - 2) for index in range(MAX_ART_CALLS - 1)}
+
+    def asset(visual, existing_name, slot, allow_model):
+        nonlocal key
+        anchor = scene_anchor(visual)
+        chapter = visual.get("chapter", episode["book_title"])
+        existing = originals.get(existing_name)
+        if model in NVIDIA_IMAGE_MODELS and allow_model:
+            safe = uses_anonymous_art(visual, script.get("opening_mode"), episode["category"])
+            prompt = anonymous_art_prompt(visual) if safe else scene_image_prompt(visual, bible, cast)
+            prompt = flux_prompt(prompt, style, 1280, 720)
+            hash_value = review.digest([TRIAL_VERSION, NVIDIA_IMAGE_MODELS[model], prompt, episode["episode_id"], slot])
+            model_filename = f"trial_{slot}_{model}_{hash_value[:16]}.jpg"
+        else:
+            model_filename = None
+        if choice == "reuse" and existing:
+            model_filename = None
+        if model_filename:
+            model_path = Path(work_dir, model_filename)
+            if model_filename in files:
+                return model_filename, f"nvidia/{model}"
+            if key:
+                try:
+                    image = fitted_jpeg(nvidia_art(key, model, prompt, int(hash_value[:7], 16)), 1280, 720)
+                except (ModelUnavailable, OSError, ValueError) as error:
+                    print(f"Trial image {slot}: {model} unavailable ({type(error).__name__}).", flush=True)
+                    if str(error) != "image was unavailable or filtered":
+                        key = ""
+                else:
+                    model_path.write_bytes(image)
+                    upsert_bytes(drive, model_filename, image, "image/jpeg", folder)
+                    return model_filename, f"nvidia/{model}"
+        if existing and choice != "cards":
+            signature = review.digest([TRIAL_VERSION, existing["id"], existing.get("md5Checksum") or existing.get("version")])
+            kind = "saved_art"
+        else:
+            signature = review.digest([TRIAL_VERSION, chapter, anchor])
+            kind = "documentary_card"
+        filename = f"trial_{slot}_{kind}_{signature[:16]}.jpg"
+        path = Path(work_dir, filename)
+        if filename not in files:
+            if kind == "saved_art":
+                try:
+                    download_file(drive, existing["id"], str(path))
+                    picture = fitted_jpeg(path.read_bytes(), 1280, 720)
+                except (HttpError, OSError, ValueError):
+                    return asset(visual, None, slot, False)
+            else:
+                picture = documentary_card(chapter, anchor)
+            path.write_bytes(picture)
+            upsert_bytes(drive, filename, picture, "image/jpeg", folder)
+        return filename, kind
+
+    sources = {}
+    cover = {"visual_prompt": script.get("thumbnail_prompt") or "A closed book on a desk",
+             "visual_basis": script.get("thumbnail_visual_basis"), "setting_id": script.get("thumbnail_setting_id"),
+             "anonymous_subject": script.get("thumbnail_anonymous_subject"),
+             "character_ids": [script.get("thumbnail_character_id")]}
+    script["thumbnail_image_file"], sources["thumbnail"] = asset(cover, script.get("thumbnail_image_file") or "thumbnail_base.jpg",
+                                                               "thumbnail", True)
+    for index, scene in enumerate(scenes):
+        slot = f"scene_{scene['scene_id']:03d}"
+        scene["image_file"], sources[slot] = asset(scene, scene.get("image_file") or f"{slot}.jpg", slot,
+                                                  index in preview_indices)
+    return sources
+
+
+def render_trial(episode_id="", art="reuse"):
+    from m2_render_upload import (
+        SceneSoundCache, build_noir_thumbnail, narration_tracks, prepare_render_assets, render_long_video, synthesize_batch,
+    )
+
+    if episode_id and not EPISODE_ID.fullmatch(episode_id):
+        raise ValueError("Enter a valid episode ID for the trial preview.")
+    drive = get_drive_service()
+    root, state, brand = trial_state(drive)
+    trials = find_folder(drive, "trials", root)
+    if not episode_id and trials:
+        episode_id = read_json(drive, "latest_trial.json", trials)["episode_id"]
+    if not EPISODE_ID.fullmatch(episode_id):
+        raise ValueError("Prepare a trial script with M1 or select a saved production episode ID.")
+    folder = find_folder(drive, episode_id, trials) if trials else None
+    if not folder:
+        prepare_trial(episode_id, reuse_only=True)
+        trials = find_folder(drive, "trials", root)
+        folder = find_folder(drive, episode_id, trials)
+    episode = read_json(drive, "episode.json", folder)
+    if episode.get("generation_mode") != "trial" or episode.get("episode_id") != episode_id:
+        raise ValueError("The selected folder does not contain this trial episode.")
+
+    with tempfile.TemporaryDirectory(prefix="foliocase_trial_") as work_dir:
+        sources = trial_artwork(drive, folder, episode, brand, work_dir, art)
+        script = episode["script"]
+        scenes = script["scenes"]
+        signature = review.digest([TRIAL_VERSION, sources, review.preview_source(
+            drive, folder, state, episode, brand, voice_request=["trial", "edge"],
+        )])
+        renders = get_or_create_folder(drive, "renders", folder)
+        rendered = get_or_create_folder(drive, signature[:20], renders)
+        output = list_file_metadata(drive, rendered)
+        manifest = read_json(drive, "preview.json", rendered) if "preview.json" in output else {}
+        required = {"episode.mp4", "captions.srt", "thumbnail.jpg"}
+        checksums = manifest.get("checksums", {})
+        if (manifest.get("source_sha256") == signature and required <= output.keys() and required <= checksums.keys()
+                and all(checksums[name] == output[name].get("md5Checksum") for name in required)):
+            print("Reusing the cached trial preview.", flush=True)
+        else:
+            files = list_files_in_folder(drive, folder)
+            for name in {script["thumbnail_image_file"], *(scene["image_file"] for scene in scenes)}:
+                path = Path(work_dir, name)
+                if not path.is_file():
+                    download_file(drive, files[name], str(path))
+            audio = asyncio.run(synthesize_batch(narration_tracks(scenes), brand.get("voice", {}), work_dir,
+                                                 "edge", cache=(drive, files, folder)))
+            intro, outro, tracks = prepare_render_assets(drive, state, work_dir, brand, True, episode=episode)
+            runtime, music, effects = {}, [], []
+            video, captions, chapters, _ = render_long_video(
+                episode, audio[:len(scenes)], work_dir, intro, tracks, outro_path=outro, outro_voice=audio[-1],
+                sound_cache=SceneSoundCache(drive, folder, work_dir), music_report=music, sfx_report=effects,
+                duration_report=runtime, trial=True,
+            )
+            thumbnail = str(Path(work_dir, "thumbnail.jpg"))
+            build_noir_thumbnail(str(Path(work_dir, script["thumbnail_image_file"])), thumbnail,
+                                 episode["book_title"], episode["category"], script.get("thumbnail_hook"))
+            checksums = {}
+            for name, path, mime in (("episode.mp4", video, "video/mp4"), ("captions.srt", captions, "application/x-subrip"),
+                                     ("thumbnail.jpg", thumbnail, "image/jpeg")):
+                stored = upload_review_asset(drive, name, path, mime, rendered, output.get(name, {}).get("id"))
+                checksums[name] = review.file_digest(path)
+                if stored.get("md5Checksum") != checksums[name]:
+                    raise ValueError(f"Drive checksum mismatch for trial {name}.")
+            upsert_json(drive, "preview.json", {"episode_id": episode_id, "mode": "trial", "voice": "edge",
+                                               "source_sha256": signature, "checksums": checksums,
+                                               "duration": runtime, "art": sources, "chapters": chapters,
+                                               "music": music, "effects": effects}, rendered)
+    url = f"https://drive.google.com/drive/folders/{rendered}"
+    print(f"Trial preview for {episode_id}: {url}", flush=True)
+    if os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+            print(f"### Private trial preview\n\n[Open {episode_id} in Drive]({url})", file=summary)

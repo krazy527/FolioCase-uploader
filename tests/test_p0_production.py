@@ -1,0 +1,173 @@
+import copy
+import unittest
+from unittest.mock import Mock, patch
+
+from googleapiclient.errors import HttpError
+from httplib2 import Response
+
+import editorial_review as review
+import m1_write_buffer as m1
+from youtube_captions import attach_hinglish, retry_episode_captions
+
+
+def finding(severity="major", scene_id=1, **evidence):
+    return {
+        "scene_id": scene_id, "kind": "evidence", "severity": severity,
+        "issue": "unsupported material claim", "suggested_fix": "remove the claim",
+        "evidence": {"status": "unverified", **evidence},
+    }
+
+
+def draft():
+    return {
+        "episode_id": "ep_book_test_p1", "book_title": "Test case", "author": "An Author",
+        "category": "Business", "status": "awaiting_visuals",
+        "script": {"opening_mode": "documented", "scenes": [
+            {"scene_id": 1, "chapter": "Opening", "narration": "यह विवादित दावा है।"},
+        ]},
+    }
+
+
+class EditorialTests(unittest.TestCase):
+    def test_major_claim_is_an_untruncated_blocker_but_minor_claim_is_not(self):
+        issue = finding()
+        issue["issue"] = "The unsupported description. " * 15 + "Here is the final detail."
+        issue["suggested_fix"] = "Consider removing unsupported specifics. " * 13 + "Keep this final instruction."
+        records = review.normalize_issues({"issues": [issue, finding("minor")]}, [])
+        self.assertEqual(records[0]["issue"], issue["issue"])
+        self.assertEqual(records[0]["suggested_fix"], issue["suggested_fix"])
+        self.assertEqual([record["severity"] for record in records], ["blocker", "minor"])
+
+    def test_exact_evidence_is_required_to_avoid_a_hold(self):
+        source = {"id": "source", "reference": "p. 1", "excerpt": "The investigation began in 2015."}
+        correct = finding(status="supported", source_id="source", passage=source["excerpt"])
+        invented = finding(status="supported", source_id="source", passage="The investigation closed in 2015.")
+        records = review.normalize_issues({"issues": [correct, invented]}, [source])
+        self.assertEqual([record["severity"] for record in records], ["major", "blocker"])
+
+    def test_report_mode_holds_an_episode_wide_claim_and_skips_unchanged_draft(self):
+        package = draft()
+        report = {"version": review.REVIEW_VERSION, "status": "reviewed", "revisions": [],
+                  "issues": review.normalize_issues({"issues": [finding(scene_id=None)]}, []),
+                  "mode": "report", "final_sha256": review.review_fingerprint(review.review_input(package, {}))}
+        decision = {"approved": True, "script_sha256": report["final_sha256"]}
+        with patch.object(m1, "read_json", return_value=report), patch.object(m1, "upsert_json"), \
+                patch.object(m1, "ScriptProgress"), patch.object(m1, "optional_drive_json", return_value=decision):
+            self.assertFalse(m1.apply_editorial_review(None, "folder", package, {}, "report"))
+        self.assertTrue(package["editorial_review"]["claim_hold"])
+        with patch.object(m1, "optional_drive_json", return_value=package):
+            self.assertTrue(m1.editorial_hold_is_waiting(None, "folder", {}))
+            self.assertFalse(m1.editorial_hold_is_waiting(None, "folder", {"editorial_sources": [
+                {"id": "source", "reference": "p. 1", "excerpt": "The investigation began in 2015."},
+            ]}))
+
+    def test_bounded_repair_clears_a_removed_claim_after_recheck(self):
+        package = draft()
+        fingerprint = review.review_fingerprint(review.review_input(package, {}))
+        report = {"status": "reviewed", "final_sha256": fingerprint,
+                  "issues": review.normalize_issues({"issues": [finding()]}, [])}
+        revised = "रिकॉर्ड में जो बात साफ़ दिखती है, उसे समझते हैं।"
+
+        def run(stage, prompt, validate, **kwargs):
+            response = {"scenes": [{"scene_id": 1, "narration": revised, "asset_review": [], "reason": "removed"}]}
+            if stage == "editorial_blocker_verification":
+                response = {"summary": "reviewed", "issues": [], "chapter_transitions": [], "blocker_checks": [
+                    {"id": 1, "resolved": True, "reason": "claim removed", "resolution": "removed"},
+                ]}
+            validate(response)
+            return response
+
+        progress = Mock()
+        progress.run.side_effect = run
+        updated, result = review.repair_blockers(package, {}, report, progress, lambda _: None, claims_only=True)
+        self.assertEqual(updated["scenes"][0]["narration"], revised)
+        self.assertFalse(review.has_claim_blockers(result))
+        self.assertEqual(progress.run.call_count, 2)
+        self.assertNotEqual(result["final_sha256"], fingerprint)
+
+
+class ArtworkTests(unittest.TestCase):
+    def test_documentary_uses_symbolic_images_and_does_not_reuse_old_assets(self):
+        subject = "Elizabeth Holmes wearing a black turtleneck"
+        script = {"opening_mode": "documented", "characters": [{"id": "char_1", "appearance": subject}],
+                  "visual_bible": {"era_and_setting": subject}, "thumbnail_prompt": f"{subject} beside a vial",
+                  "thumbnail_character_id": "char_1", "scenes": [{"scene_id": 1, "chapter": "Opening",
+                  "visual_prompt": f"An empty courtroom beyond {subject}", "character_ids": ["char_1"],
+                  "visual_basis": "book_case"}], "short_visuals": [{"visual_prompt": f"{subject} at a microphone",
+                  "character_ids": ["char_1"]}] * 3}
+        with patch.object(m1, "cloudflare_account", return_value=("url", {})), \
+                patch.object(m1, "check_cloudflare_subscriptions"), \
+                patch.object(m1, "list_files_in_folder", return_value={"scene_001.jpg": "old"}), \
+                patch.object(m1, "get_or_create_folder") as folders, \
+                patch.object(m1, "fetch_cloudflare_flux_image", return_value=b"picture") as generate, \
+                patch.object(m1, "upsert_bytes", return_value="new"):
+            m1.upload_visuals(None, "folder", script, {}, "ep_book_test_p1", category="Business", resume=True)
+        folders.assert_not_called()
+        self.assertEqual(generate.call_count, 5)
+        for call in generate.call_args_list:
+            self.assertNotIn(subject, call.args[0])
+            self.assertNotIn("Show a face", call.args[0])
+            self.assertEqual(call.kwargs["references"], ())
+        self.assertIn("vial", generate.call_args_list[0].args[0])
+        self.assertIn("courtroom", generate.call_args_list[1].args[0])
+        self.assertIn("microphone", generate.call_args_list[2].args[0])
+        self.assertTrue(script["scenes"][0]["image_file"].startswith("anonymous_v1_"))
+
+    def test_fiction_keeps_character_portraits(self):
+        scene = {"scene_id": 1, "chapter": "Opening", "visual_prompt": "A detective opens a door",
+                 "character_ids": ["char_1"], "visual_basis": "fictional_scene"}
+        script = {"opening_mode": "fiction", "characters": [{"id": "char_1", "appearance": "A fictional detective"}],
+                  "thumbnail_prompt": "A closed door", "scenes": [copy.copy(scene)]}
+        with patch.object(m1, "cloudflare_account", return_value=("url", {})), \
+                patch.object(m1, "check_cloudflare_subscriptions"), \
+                patch.object(m1, "list_files_in_folder", return_value={}), \
+                patch.object(m1, "get_or_create_folder", return_value="portraits"), \
+                patch.object(m1, "fetch_cloudflare_flux_image", return_value=b"picture") as generate, \
+                patch.object(m1, "cloudflare_image_reference", return_value=b"reference"), \
+                patch.object(m1, "upsert_bytes", return_value="new"), patch.object(m1, "upsert_json"):
+            m1.upload_visuals(None, "folder", script, {}, "ep_book_test_p1", category="Fiction", include_short=False)
+        self.assertIn("character reference portrait", generate.call_args_list[0].args[0])
+        self.assertEqual(generate.call_args_list[-1].kwargs["references"], (("char_1", b"reference"),))
+
+
+class CaptionTests(unittest.TestCase):
+    def test_existing_track_is_reused_for_the_saved_video(self):
+        youtube = Mock()
+        api = youtube.captions.return_value
+        api.list.return_value.execute.return_value = {"items": [
+            {"id": "track", "snippet": {"name": "Hinglish", "language": "hi"}},
+        ]}
+        receipt = {"youtube_video_id": "saved"}
+        attach_hinglish(youtube, receipt, "unused.srt")
+        api.list.assert_called_once_with(part="snippet", videoId="saved")
+        api.insert.assert_not_called()
+        self.assertEqual(receipt["captions"]["track_id"], "track")
+
+    def test_missing_scope_keeps_receipt_pending(self):
+        youtube = Mock()
+        api = youtube.captions.return_value
+        api.list.return_value.execute.side_effect = HttpError(Response({"status": 403}), b"{}")
+        receipt = {"youtube_video_id": "saved", "captions": {"status": "pending"}}
+        with self.assertRaisesRegex(RuntimeError, "youtube.force-ssl"):
+            attach_hinglish(youtube, receipt, "unused.srt")
+        api.insert.assert_not_called()
+        self.assertEqual(receipt["captions"]["status"], "pending")
+
+    def test_retry_uses_the_archived_episode_and_its_saved_srt(self):
+        episode = {"episode_id": "ep_book_test_p1", "youtube_upload": {"youtube_video_id": "saved"}}
+        with patch("youtube_captions.get_drive_service", return_value="drive"), \
+                patch("youtube_captions.find_folder", side_effect=["root", "buffer", "archive", None, "episode"]), \
+                patch("youtube_captions.read_json", return_value=episode), \
+                patch("youtube_captions.list_files_in_folder", return_value={"captions.srt": "srt-file"}), \
+                patch("youtube_captions.download_file") as download, \
+                patch("youtube_captions.get_youtube_service", return_value="youtube"), \
+                patch("youtube_captions.attach_hinglish") as attach, patch("youtube_captions.upsert_json") as save:
+            retry_episode_captions(episode["episode_id"])
+        download.assert_called_once()
+        self.assertEqual(download.call_args.args[:2], ("drive", "srt-file"))
+        attach.assert_called_once_with("youtube", episode["youtube_upload"], download.call_args.args[2])
+        save.assert_called_once_with("drive", "episode.json", episode, "episode")
+
+
+if __name__ == "__main__":
+    unittest.main()

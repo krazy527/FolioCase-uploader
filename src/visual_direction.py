@@ -15,6 +15,14 @@ CATEGORY_CINEMATOGRAPHY = {
     "fiction": "anamorphic lens feel, directional light, subtle film grain and natural shadow falloff",
 }
 DEFAULT_CINEMATOGRAPHY = "cinematic directional light, controlled contrast and subtle depth of field"
+ART_SURFACES = (
+    "Text-free illustration. Any visible paper, screen, sign or packaging label has a blank unprinted surface. "
+    "Keep lettering, numbers, logos and watermarks out of the artwork."
+)
+HAND_FRAMING = (
+    "If a gesture matters, show one relaxed hand in a simple grip at a natural scale. "
+    "Keep incidental hands at rest or outside the crop."
+)
 VISUAL_BASES = {
     "book_event": "Reconstruction of the scene as described in the book. Keep details appropriate to the time and place.",
     "book_case": "Illustrated reconstruction of a documented case discussed in the book.",
@@ -36,6 +44,8 @@ chessboard, suit or office into a scene because of the category. Only include pe
 support. Show the scene's action first, then its immediate surroundings. Vary wide establishing shots,
 human interaction and detail shots where they tell the story; use center or balanced framing when it serves
 the main subject. Keep related scenes consistent, and leave lighting and color grading to the image builder.
+Convey documents or signage through their shape, placement and the subject's reaction. Describe blank
+unprinted surfaces. Keep hand gestures simple, especially in close-ups and vertical crops.
 """.strip()
 
 VISUAL_BIBLE_GUIDANCE = """
@@ -58,6 +68,57 @@ Give it exactly one character ID and a null setting_id. This applies to scene ar
 thumbnail art. Keep real people out of invented examples and metaphors. A neutral portrait of a
 person named by the narration belongs in character_portrait, with their locked appearance.
 """.strip()
+
+ANONYMOUS_SUBJECTS = {
+    "testing": (r"lab|laboratory|blood|vial|pipette|microscope|test tube|analyzer", "a sealed sample vial beside a rack on a laboratory workbench"),
+    "court": (r"court|courtroom|trial|judge|witness|gavel", "a closed evidence folder on an empty courtroom bench"),
+    "care": (r"hospital|clinic|doctor|patient|stretcher", "an empty waiting chair and a closed door in a clinical corridor"),
+    "media": (r"press|reporter|journalist|microphone|newsroom", "a tabletop microphone next to an unmarked recorder"),
+    "factory": (r"factory|warehouse|assembly|production line", "a stationary production line with a single part in the foreground"),
+    "transit": (r"train|airport|station|truck|car|bus|road|street", "an empty approach road seen beyond a window in the foreground"),
+    "technology": (r"device|prototype|computer|screen|chip|machine", "a prototype enclosure with exposed components on a workbench"),
+    "documents": (r"document|paper|memo|file|letter|report|contract|folder|records", "blank sheets partly pulled from an open file folder"),
+    "money": (r"money|coin|cash|fund|valuation|stocks|market|bank", "stacks of unmarked coins beside a closed ledger"),
+    "meeting": (r"office|conference|meeting|boardroom|desk|investor", "a vacant meeting table with one chair pulled back"),
+    "time": (r"clock|watch|timeline|deadline|calendar", "an unnumbered wall clock casting a long shadow"),
+    "threshold": (r"door|corridor|hall|window|staircase|entrance|building", "a half-open door at the end of an empty corridor"),
+}
+ANONYMOUS_VISUAL_GUIDANCE = (
+    "Real-case visuals use anonymous editorial artwork. Depict the spoken beat with a relevant setting, object or "
+    "empty scene. Avoid real faces, signature clothing, names, portraits and alleged conduct shown as footage. "
+    f"For a real-case shot set anonymous_subject to one of {', '.join(ANONYMOUS_SUBJECTS)} based on the spoken beat. "
+    "For thumbnail art, use thumbnail_anonymous_subject with the same keys. Omit recurring cast for real people. "
+    "Clearly invented examples may use invented people."
+)
+ANONYMOUS_ART_VERSION = "anonymous_v1_"
+
+
+def uses_anonymous_art(visual, opening_mode, category):
+    category_key = re.sub(r"[^a-z]", "", (category or "").casefold())
+    fiction = opening_mode == "fiction" or (opening_mode is None and "fiction" in category_key
+                                            and "nonfiction" not in category_key)
+    basis = visual.get("visual_basis")
+    if basis == "book_case":
+        return True
+    if fiction:
+        return False
+    return opening_mode != "idea" or basis not in ("illustrative", "metaphor")
+
+
+def anonymous_art_prompt(visual):
+    focus = visual.get("anonymous_subject")
+    if not isinstance(focus, str) or focus not in ANONYMOUS_SUBJECTS:
+        # Recover the visual beat in older scripts using only controlled output phrases.
+        text = visual.get("visual_prompt") or ""
+        matches = [(match.start(), key) for key, (pattern, _) in ANONYMOUS_SUBJECTS.items()
+                   if (match := re.search(rf"\b(?:{pattern})s?\b", text, re.I))]
+        focus = min(matches, default=(0, "threshold"))[1]
+    framing = {
+        "wide": "Wide establishing shot.", "interaction": "Balanced medium shot.",
+        "close_up": "Tight crop on the main object.", "detail": "Close detail, centered with space at the edges.",
+    }.get(cue_value(visual, "shot_type", SHOT_FRAMING), "One strong focal point.")
+    return (f"Stylized editorial illustration of {ANONYMOUS_SUBJECTS[focus][1]}. {framing} "
+            "Empty setting with no people, faces, visible likenesses, portraits, logos or text.")
 
 PREVIOUS_FRAME_GUIDANCE = """
 Set reuse_previous_frame to true only if this long-video scene continues the immediately previous
@@ -114,6 +175,15 @@ def normalize_visual_bible(value):
 def category_cinematography(category):
     key = " ".join((category or "").casefold().split())
     return CATEGORY_CINEMATOGRAPHY.get(key, DEFAULT_CINEMATOGRAPHY)
+
+
+def thumbnail_composition(prompt, *, anonymous=False):
+    subject = "the object" if anonymous else "a face or object"
+    return (
+        f"{prompt} Cinematic noir editorial key art. Place one large, recognizable focal subject in the right half "
+        f"of the frame. Show {subject} in crisp detail with dark charcoal shadows and restrained crimson rim "
+        "light. Leave the left 45 percent empty and dark with soft texture. Give the subject space from the edge."
+    )
 
 
 def scene_image_prompt(visual, bible, characters):

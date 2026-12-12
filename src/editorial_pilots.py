@@ -24,6 +24,7 @@ from drive_utils import (
 )
 from editorial_review import review_fingerprint, review_input
 from episode_selection import early_retention
+from episode_length import DurationNeedsReview, length_plan
 from m1_write_buffer import apply_editorial_review, generate_hinglish_script, narration_word_count, upload_visuals
 from youtube_analytics import (
     REPORT_TIMEZONE,
@@ -160,15 +161,23 @@ def render_preview(drive, state_id, folder_id, episode, book, brand, output):
         intro, outro, tracks = prepare_render_assets(drive, state_id, work_dir, brand, True, episode=episode)
         brand_duration = sum(media_duration(path) for path in (intro, outro) if path)
         voice_cfg = brand.get("voice", {})
+        plan = length_plan(script)
         audio, provider = synthesize_episode(
-            scenes, voice_cfg, work_dir, episode["word_count"], brand_duration, "edge-tts",
-        )
-        video, captions, chapters, music_credit = render_long_video(
-            episode, audio[:len(scenes)], work_dir, intro, tracks, outro_path=outro,
-            narrator=select_narrator_avatar(provider, None, voice_cfg),
-            sound_cache=SceneSoundCache(drive, state_id, work_dir), outro_voice=audio[-1],
+            scenes, voice_cfg, work_dir, 0 if plan else episode["word_count"], brand_duration, "edge-tts",
+            cache=(drive, files, folder_id) if plan else None,
         )
         output.mkdir(parents=True, exist_ok=True)
+        runtime = {}
+        try:
+            video, captions, chapters, music_credit = render_long_video(
+                episode, audio[:len(scenes)], work_dir, intro, tracks, outro_path=outro,
+                narrator=select_narrator_avatar(provider, None, voice_cfg),
+                sound_cache=SceneSoundCache(drive, state_id, work_dir), outro_voice=audio[-1], duration_report=runtime,
+            )
+        except DurationNeedsReview as error:
+            (output / "runtime_review.json").write_text(json.dumps(error.details, indent=2), encoding="utf-8")
+            print(f"Pilot runtime needs review: {error}", flush=True)
+            return
         shutil.copyfile(video, output / "episode.mp4")
         shutil.copyfile(captions, output / "captions.srt")
         build_noir_thumbnail(
@@ -190,6 +199,8 @@ def render_preview(drive, state_id, folder_id, episode, book, brand, output):
             "duration_seconds": round(media_duration(video)),
             "voice_provider": provider,
         }
+        if runtime:
+            preview["duration"] = runtime
         upsert_json(drive, PREVIEW_FILE, preview, folder_id)
         print(f"Preview rendered using {provider}. Review the artifact before uploading it in Studio.")
 

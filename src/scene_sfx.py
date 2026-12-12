@@ -1,17 +1,22 @@
-"""Bounded downloads and Drive caching for the starter scene effects."""
+"""Plan sparse sound effects and cache their audio and provenance in Drive."""
 import http.client
 import re
 import subprocess
+import unicodedata
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
 from googleapiclient.errors import HttpError
 
+from caption_timing import measured_sentence_start, speech_sentences
 from drive_utils import download_file, get_or_create_folder, list_files_in_folder, upsert_bytes, upsert_json
+from scene_direction import scene_tension
+from scene_sfx_synth import synthesize_effect
 
 
 MAX_SCENE_EFFECTS = 4
+MIN_EFFECT_SPACING = 26
 MAX_SOURCE_BYTES = 10_000_000
 CACHE_REVISION = 1
 USER_AGENT = "FolioCase/1.0 (https://github.com/krazy527/FolioCase-uploader)"
@@ -40,17 +45,158 @@ RECORDINGS = {
         "Parovoz_sound.ogg", "c/c6", "Alex Alex Lep", "a steam locomotive whistle", license="PD-self",
     ),
 }
+EDITORIAL_EFFECTS = {
+    "whoosh_transition": ("chapter",),
+    "riser_tension": ("tension", "hook"),
+    "boom_impact": ("reveal", "hook"),
+    "heartbeat_low": ("tension",),
+}
+FOLEY_EFFECTS = frozenset({
+    "paper_flip", "keyboard_typing", "clock_tick", "camera_shutter", "phone_vibrate",
+    "door_close", "drawer_slide", "light_switch", "page_rustle", "footsteps",
+})
+BEAT_PRIORITY = {"reveal": 0, "hook": 1, "action": 2, "tension": 3, "chapter": 4}
 
 
 def sfx_prompt():
-    choices = ", ".join(f"{kind} ({recording.description})" for kind, recording in RECORDINGS.items())
+    actions = ", ".join(sorted(FOLEY_EFFECTS | RECORDINGS.keys()))
+    editorial = ", ".join(f"{kind} for {' or '.join(beats)}" for kind, beats in EDITORIAL_EFFECTS.items())
     return (
-        "For at most two scenes in this half, optionally include sfx as an object with kind and opening. "
-        f"Allowed kinds: {choices}. "
-        "Only set a cue if the opening sentence actually describes that sound, setting, or event. "
-        "Copy the first 4–8 words of the opening sentence exactly into opening. "
-        "Omit sfx for other scenes, metaphors and abstract explanations. Keep cue directions out of narration."
+        "For at most two important scenes in this half, optionally include an sfx object with kind, beat "
+        "and anchor. Copy the first 4–8 words of the exact sentence where the moment starts into anchor. "
+        "That sentence may occur anywhere in the scene. Use beat=action only for audible activity or atmosphere "
+        f"actually described: {actions}. Reserve editorial accents for the real narrative turn: {editorial}; "
+        "paper_flip can also mark a chapter boundary. A chapter cue belongs at the first sentence of the "
+        "incoming chapter. A hook cue belongs only before the bumper in Scene 1. Use silence elsewhere. "
+        "Keep directions and sound names out of the spoken text."
     )
+
+
+def anchor_words(text):
+    return [
+        word for token in unicodedata.normalize("NFKC", text).casefold().split()
+        if (word := "".join(char for char in token if char.isalnum() or unicodedata.category(char).startswith("M")))
+    ]
+
+
+def sfx_anchor_sentence(sentences, anchor, *, legacy=False):
+    if not isinstance(anchor, str):
+        return None
+    words = anchor_words(anchor)
+    if not 4 <= len(words) <= 8:
+        return None
+    matches = [index for index, sentence in enumerate(sentences) if anchor_words(sentence)[:len(words)] == words]
+    if len(matches) == 1 and (not legacy or matches[0] == 0):
+        return matches[0]
+    return None
+
+
+def sfx_anchor_index(narration, cue):
+    if not isinstance(cue, dict):
+        return None
+    legacy = "anchor" not in cue
+    return sfx_anchor_sentence(speech_sentences(narration), cue.get("opening" if legacy else "anchor"), legacy=legacy)
+
+
+def inferred_sfx(scene):
+    """Decorate an existing narrative turn without inventing a literal sound."""
+    cues = scene.get("line_delivery")
+    lines = [cue for cue in cues if isinstance(cue, dict)] if isinstance(cues, list) else []
+    reveal = next((cue for cue in lines if cue.get("tone") == "reveal"), None)
+    if reveal:
+        return {"kind": "boom_impact", "beat": "reveal", "anchor": reveal.get("start")}
+    if scene.get("emotion") == "reveal" and scene_tension(scene) >= 4 and scene.get("visual_anchor"):
+        return {"kind": "boom_impact", "beat": "reveal", "anchor": scene["visual_anchor"]}
+    if scene_tension(scene) >= 4:
+        tense = next((cue for cue in lines if cue.get("tone") == "tense"), None)
+        if tense:
+            return {"kind": "riser_tension", "beat": "tension", "anchor": tense.get("start")}
+    return None
+
+
+def plan_scene_sound(scene, duration, pauses, *, cursor, chapter_open=False, page_turn=False,
+                     page_turn_end=False, hook_cut=None, resumed=None):
+    auto = "sfx" not in scene
+    cue = inferred_sfx(scene) if auto else scene["sfx"]
+    if cue is None or cue is False:
+        return None
+    row = {"scene_id": scene["scene_id"], "origin": "inferred" if auto else "script"}
+    if not isinstance(cue, dict) or not isinstance(cue.get("kind"), str):
+        if isinstance(cue, dict) and cue.get("disabled_reason") == "editorial_revision":
+            return {**row, "status": "skipped", "reason": "editorial revision needs a new sound anchor"}
+        return {**row, "status": "skipped", "reason": "invalid cue"}
+    kind = cue["kind"]
+    legacy = "anchor" not in cue and "opening" in cue
+    beat = "action" if legacy else cue.get("beat")
+    row.update(kind=kind, beat=beat)
+    allowed = EDITORIAL_EFFECTS.get(kind, ())
+    if kind in RECORDINGS or kind in FOLEY_EFFECTS:
+        allowed = ("action", "chapter") if kind == "paper_flip" else ("action",)
+    if beat not in allowed:
+        return {**row, "status": "skipped", "reason": "effect does not match the beat"}
+
+    sentences = speech_sentences(scene["narration"])
+    index = sfx_anchor_sentence(sentences, cue.get("opening" if legacy else "anchor"), legacy=legacy)
+    if index is None:
+        return {**row, "status": "skipped", "reason": "anchor changed or matches multiple sentences"}
+    if beat == "chapter" and (not chapter_open or scene["scene_id"] == 1 or index):
+        return {**row, "status": "skipped", "reason": "anchor is outside the chapter boundary"}
+    hook_sentences = scene.get("hook_sentence_count")
+    if type(hook_sentences) is not int or hook_sentences not in (1, 2):
+        hook_sentences = 2
+    if beat == "hook" and (scene["scene_id"] != 1 or index >= hook_sentences):
+        return {**row, "status": "skipped", "reason": "anchor is outside the cold open"}
+    recording = RECORDINGS.get(kind)
+    boundary = index + (legacy and not (recording and recording.ambient))
+    offset = measured_sentence_start(sentences, boundary, duration, pauses)
+    if offset is None:
+        return {**row, "status": "skipped", "reason": "no reliable narration pause at the anchor"}
+    if page_turn and (beat == "chapter" or offset < .35 or kind == "paper_flip" and index == 0):
+        return {**row, "status": "skipped", "reason": "built-in chapter page turn already plays here"}
+    if beat == "hook" and hook_cut is not None and offset >= hook_cut:
+        return {**row, "status": "skipped", "reason": "anchor falls after the bumper"}
+    limit = duration - offset - (.24 if page_turn_end else 0)
+    start = cursor + offset
+    if hook_cut is not None:
+        if offset >= hook_cut:
+            start = resumed + offset - hook_cut
+        else:
+            limit = min(limit, hook_cut - offset)
+    limit = min(3.2 if recording and recording.ambient else 2.6, limit)
+    if limit < .15:
+        return {**row, "status": "skipped", "reason": "effect would run into a cut or bumper"}
+    return {**row, "status": "planned", "start": start, "limit": limit, "sentence": boundary + 1}
+
+
+def select_scene_sounds(rows, cache):
+    """Spend the episode budget on the clearest turns, then return them in playback order."""
+    planned = sorted(
+        (row for row in rows if row["status"] == "planned"),
+        key=lambda row: (row["origin"] == "inferred", BEAT_PRIORITY[row["beat"]], row["start"]),
+    )
+    effects = []
+    kinds = set()
+    for row in planned:
+        start = row.pop("start")
+        limit = row.pop("limit")
+        if len(effects) >= MAX_SCENE_EFFECTS:
+            reason = "episode effect budget reached"
+        elif any(abs(start - used_at) < MIN_EFFECT_SPACING for _, used_at, _ in effects):
+            reason = "too close to another selected effect"
+        elif row["kind"] in kinds:
+            reason = "effect already used in this episode"
+        else:
+            loaded = cache.get(row["kind"]) if cache is not None else None
+            if loaded is not None:
+                path, length = loaded
+                length = min(length, limit)
+                effects.append((path, start, length))
+                kinds.add(row["kind"])
+                row.update(status="used", start_seconds=round(start, 3), duration_seconds=round(length, 3))
+                continue
+            reason = "sound asset unavailable"
+        row.update(status="skipped", reason=reason)
+    return sorted(effects, key=lambda effect: effect[1])
 
 
 def audio_length(path):
@@ -125,7 +271,7 @@ class SceneSoundCache:
         return self.local[kind]
 
     def _load(self, kind):
-        recording = RECORDINGS[kind]
+        recording = RECORDINGS.get(kind)
         name = f"{kind}_v{CACHE_REVISION}"
         path = self.work_dir / f"{name}.wav"
         if self.files is None:
@@ -144,10 +290,14 @@ class SceneSoundCache:
             except CACHE_ERRORS as error:
                 print(f"[Warn] Cached {kind} unavailable ({type(error).__name__}). Fetching again.")
         try:
-            raw_path = path.with_suffix(".source")
-            fetch_recording(recording, raw_path)
-            start = trim_recording(recording, raw_path, path)
-            length = audio_length(path)
+            if recording:
+                raw_path = path.with_suffix(".source")
+                fetch_recording(recording, raw_path)
+                start = trim_recording(recording, raw_path, path)
+                length = audio_length(path)
+            else:
+                start = 0.0
+                length = synthesize_effect(kind, path)
             if not .15 <= length <= 10.1:
                 raise ValueError("Invalid trimmed duration")
         except CACHE_ERRORS as error:
@@ -157,8 +307,11 @@ class SceneSoundCache:
             try:
                 upsert_bytes(self.drive, path.name, path.read_bytes(), "audio/wav", self.folder)
                 upsert_json(self.drive, f"{name}.json", {
-                    "source": f"https://commons.wikimedia.org/wiki/File:{recording.file}",
-                    "creator": recording.creator, "license": recording.license,
+                    "source": f"https://commons.wikimedia.org/wiki/File:{recording.file}" if recording
+                    else "FolioCase local synthesis (src/scene_sfx_synth.py)",
+                    "creator": recording.creator if recording else "FolioCase",
+                    "license": recording.license if recording else "Project-generated audio",
+                    "credit": recording.creator if recording else "FolioCase",
                     "clip_start_seconds": round(start, 3), "duration_seconds": round(length, 3),
                 }, self.folder)
             except CACHE_ERRORS as error:

@@ -28,7 +28,7 @@ from editorial_review import REVIEW_FILE
 
 REVIEW_FOLDER = "production_review"
 MANIFEST_FILE = "preview.json"
-REVIEW_VERSION = 4
+REVIEW_VERSION = 5
 MEDIA_TYPES = {
     "episode.mp4": "video/mp4",
     "short.mp4": "video/mp4",
@@ -88,7 +88,7 @@ def preview_source(drive, episode_folder, state_id, episode, brand, *, voice_req
         library = None
     return digest({
         "version": REVIEW_VERSION,
-        "episode": {key: value for key, value in episode.items() if key not in ("status", "youtube_upload")},
+        "episode": {key: value for key, value in episode.items() if key not in ("status", "youtube_upload", "duration_review")},
         "brand": brand,
         "requested_voice": voice_request or requested_voice(),
         "episode_images": versions(episode_folder, names),
@@ -127,7 +127,7 @@ def check_media(path, *, short=False, brand_ranges=()):
     if not {"video", "audio"}.issubset({stream["codec_type"] for stream in report["streams"]}):
         raise ValueError(f"{Path(path).name} needs playable video and audio streams.")
     duration = float(report["format"]["duration"])
-    minimum, maximum = (5, 180) if short else (9 * 60, 20 * 60)
+    minimum, maximum = (5, 180) if short else (8 * 60, 20 * 60)
     if not minimum <= duration <= maximum:
         raise ValueError(f"{Path(path).name} duration {duration:.1f}s is outside {minimum}–{maximum}s.")
     decoded = subprocess.run([
@@ -204,6 +204,10 @@ def announce_preview(folder, preview):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
             print(f"### Review {preview['episode_id']}\n\n[Open the preview package in Drive]({url})", file=summary)
             print(f"\nApproval code\n\n`{preview_sha}`", file=summary)
+            runtime = preview["metadata"].get("duration")
+            if runtime:
+                print(f"\n{runtime['profile']} · target {runtime['target_minutes']} min · "
+                      f"rendered {runtime['duration_seconds'] / 60:.2f} min · tempo {runtime['pace']:.3f}×", file=summary)
             for name, checks in preview["media_checks"].items():
                 print(f"\n- {name} · {checks['duration_seconds']} seconds · "
                       f"black {checks['black_intervals_seconds']} · silence {checks['silence_intervals_seconds']}",

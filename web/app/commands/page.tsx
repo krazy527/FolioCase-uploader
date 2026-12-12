@@ -10,14 +10,20 @@ type Runs = Record<string, Run[]>;
 type Field = { key: string; value: string | boolean; options?: string[]; bool?: boolean };
 
 const workflows = [
-  { file: "m1_write_buffer.yml", title: "M1 · Write buffer", description: "Draft an episode, preview book selection, or regenerate selected visuals.", fields: [
+  { file: "m1_write_buffer.yml", title: "M1 · Write buffer", description: "Draft a production episode or a private trial, or refresh saved visuals.", fields: [
+    { key: "mode", value: "prod", options: ["prod", "trial"] }, { key: "trial_episode", value: "" },
     { key: "editorial_review", value: "report", options: ["report", "revise", "enforce"] },
     { key: "refresh_episode", value: "" }, { key: "refresh_scene", value: "" }, { key: "selection_only", value: false, bool: true },
+    { key: "refresh_asset", value: "all", options: ["all", "thumbnail", "short_1", "short_2", "short_3"] },
+    { key: "cloudflare_check", value: "off", options: ["off", "access", "samples"] },
   ] },
-  { file: "m2_render_upload.yml", title: "M2 · Render & upload", description: "Choose voice and avatar settings, or approve a production preview.", fields: [
+  { file: "m2_render_upload.yml", title: "M2 · Render & upload", description: "Render a trial to Drive or run the YouTube production flow.", fields: [
+    { key: "mode", value: "prod", options: ["prod", "trial"] }, { key: "trial_episode", value: "" },
+    { key: "trial_art", value: "reuse", options: ["reuse", "klein", "schnell", "dev", "cards"] },
     { key: "voice_provider", value: "auto", options: ["auto", "edge-tts", "hf-parallel", "hf-indic-parler"] },
     { key: "narrator_avatar", value: "auto", options: ["auto", "male", "female", "off"] },
     { key: "hf_voice_only_episode", value: "" }, { key: "approve_preview", value: "" },
+    { key: "retry_captions_episode", value: "" },
   ] },
   { file: "m3_autonomous_loop.yml", title: "M3 · Analytics & queue", description: "Sync YouTube analytics and replenish the book queue.", fields: [] },
   { file: "m0_init.yml", title: "M0 · Initialize Drive", description: "Create FolioCase Drive state folders and safe defaults.", fields: [] },

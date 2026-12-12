@@ -139,6 +139,9 @@ export async function POST(request: NextRequest) {
         ]);
         const checkpointHash = packageData?.data?.editorial_review?.script_sha256;
         const reportHash = review?.data?.final_sha256;
+        if (packageData?.data?.editorial_review?.claim_hold === true) {
+          return NextResponse.json({ error: "Resolve the evidence findings or rerun a pending review before this episode can continue." }, { status: 409 });
+        }
         if (packageData?.data?.status !== "awaiting_visuals" || packageData?.data?.editorial_review?.status !== "held" ||
             typeof checkpointHash !== "string" || checkpointHash !== reportHash) {
           return NextResponse.json({ error: "Review fingerprint is missing or does not match the held script; approval was not written." }, { status: 409 });
@@ -152,10 +155,13 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ ok: true });
       }
       const scene = String(body.scene ?? "");
-      if (!/^\d{1,2}$/.test(scene) || Number(scene) < 1 || Number(scene) > 24) {
-        return NextResponse.json({ error: "Scene must be between 1 and 24" }, { status: 400 });
+      const saved = await getNamedJson(id, "episode.json");
+      const available = saved?.data?.script?.scenes;
+      if (!/^\d+$/.test(scene) || !Array.isArray(available) ||
+          !available.some((item: Record<string, unknown>) => item.scene_id === Number(scene))) {
+        return NextResponse.json({ error: "Choose a scene from the saved episode." }, { status: 400 });
       }
-      await dispatchWorkflow("m1_write_buffer.yml", { refresh_episode: String(body.episodeName || ""), refresh_scene: scene });
+      await dispatchWorkflow("m1_write_buffer.yml", { refresh_episode: String(saved?.data?.episode_id || ""), refresh_scene: scene });
       return NextResponse.json({ ok: true }, { status: 202 });
     }
     if (action === "saveQueue") {
