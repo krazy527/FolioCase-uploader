@@ -13,9 +13,11 @@ from PIL import Image
 import cinematic
 import m2_render_upload as m2
 import trial_pipeline as trials
+from cinematic_audition import audition_episode
 from documentary_cards import SHORT_STORYBOARD_FILE
+from narrator_avatar import NarratorAvatar, avatar_frames
 from test_visual_pacing import create_brand, create_voice
-from visual_pacing import STORYBOARD_FILE, measure_speech, plan_visual_shots
+from visual_pacing import STORYBOARD_FILE, SpeechTiming, measure_speech, plan_visual_shots, shot_target
 
 
 def meera_episode():
@@ -55,6 +57,73 @@ def meera_episode():
 
 
 class CinematicContractTests(unittest.TestCase):
+    def test_captions_remain_in_order_with_turn_and_pause_boundaries(self):
+        sentences = ["दुकान पर फ़ोन बजा।", "दस लाख देने हैं।", "अब क्या होगा?"]
+        speech = SpeechTiming(sentences, {2: 4, 0: 0, 1: 2}, [], 6, [], frozenset())
+        cues = list(speech.captions(0, 3, 0, 6))
+        self.assertEqual([cue.text for cue in cues], sentences)
+        self.assertTrue(all(before.end <= after.start for before, after in zip(cues, cues[1:])))
+
+    def test_dialogue_avatar_uses_the_delivered_voice_and_leaves_card_clear(self):
+        script = audition_episode()["script"]
+        narrator = NarratorAvatar("male", m2.NARRATOR_AVATARS_BY_VOICE)
+        rows = [
+            {"speaker": "narrator", "voice_id": "hi-IN-MadhurNeural", "tone": "curious",
+             "start_seconds": 0, "end_seconds": 2},
+            {"speaker": "meera", "voice_id": "hi-IN-SwaraNeural", "tone": "urgent",
+             "start_seconds": 2.3, "end_seconds": 5},
+            {"speaker": "meera", "voice_id": "unknown", "tone": "tense",
+             "start_seconds": 5.3, "end_seconds": 6.1},
+            {"speaker": "narrator", "intended_speaker": "meera", "voice_id": "hi-IN-MadhurNeural", "tone": "calm",
+             "start_seconds": 6.2, "end_seconds": 8},
+        ]
+        shots, labels = m2.dialogue_edit(rows, script, narrator, 8, blocked=[(3.0, 4.0)])
+        self.assertEqual([(shot.end, shot.avatar) for shot in shots], [
+            (2, "male"), (2.3, None), (3.0, "female"), (4.0, None), (5, "female"),
+            (5.3, None), (6.1, None), (6.2, None), (8, "male"),
+        ])
+        self.assertEqual([row["text"] for row in labels], ["सूत्रधार", "मीरा", "सूत्रधार"])
+        self.assertTrue(all(row["corner"] == "speaker_right" for row in labels))
+        self.assertEqual(next(shot.expression for shot in shots if shot.avatar == "female"), "tense")
+        sample = list(avatar_frames(shots, [0], ["A"], size=(90, 90), fps=2))
+        self.assertTrue(any(sample[5][3::4]))
+        self.assertFalse(any(sample[7][3::4]))
+        self.assertFalse(any(sample[11][3::4]))
+        meera = rows[1]
+        turns = [rows[0], {**meera, "end_seconds": 3},
+                 {**meera, "start_seconds": 3.38}, rows[-1]]
+        shots, _ = m2.dialogue_edit(turns, script, narrator, 8)
+        held, = [shot for shot in shots if not shot.speaking and shot.avatar == "female"]
+        self.assertEqual(held.end, 3.38)
+
+    def test_meera_audition_uses_the_exact_performed_line_and_image_anchors(self):
+        script = audition_episode()["script"]
+        scene = script["scenes"][0]
+        units = cinematic.units(cinematic.scene_beats(script, scene))
+        opening = next(unit for unit in units if "अब कैसे मैनेज करूँ इतने पैसे?" in unit["text"])
+        following = units[units.index(opening) + 1]
+        self.assertEqual((opening["speaker"], opening["tone"], opening["pause_ms"]), ("meera", "urgent", 380))
+        self.assertEqual(following["text"], "कहाँ से लाऊँ?!")
+        self.assertEqual([shot["shot_id"] for shot in scene["shots"]], ["reaction", "passbook", "locked_door"])
+        beats = cinematic.scene_beats(script, scene)
+        timings = measure_speech(scene["narration"], 33.35, [])
+        intents = cinematic.shot_intents(scene, beats)
+        # Match the pacing of the live voice with three comfortably separated authored cuts.
+        cues = [(at, "measured_turn", shot) for at, shot in zip([9.26, 13.43, 18.62], intents, strict=True)]
+        shots = plan_visual_shots(scene, timings, 838, 25, opening=True, cinematic_cuts=cues)
+        self.assertEqual([shot.intent["shot_id"] for shot in shots if shot.intent],
+                         ["reaction", "passbook", "locked_door"])
+
+    def test_chapter_relief_slows_the_cut_and_supplies_a_resting_mood(self):
+        script = audition_episode()["script"]
+        scene = script["scenes"][0]
+        scene["emotion_phase"] = "relief"
+        for beat in scene["beats"]:
+            beat["mood"] = None
+        cinematic.reconcile_scene(script, scene, {1})
+        self.assertEqual(scene["beats"][0]["mood"], "reflective")
+        self.assertGreater(shot_target(scene, False), shot_target({**scene, "emotion_phase": "peak"}, False))
+
     def test_creative_categories_and_unknown_categories_have_guidance(self):
         profiles = ["Philosophical Fiction", "Entrepreneurship", "Productivity", "Critical Thinking",
                     "Personal Finance", "Biography", "Medical", "Science", "Folklore", "Relationships", "Other"]
@@ -241,7 +310,11 @@ class CinematicRenderTests(unittest.TestCase):
         async def fake_tts(words, path, *_args, **_kwargs):
             create_voice(path, 1, voiced=1.0 if words == "10 लाख!" else 3.25)
 
-        with TemporaryDirectory() as root, patch.object(m2, "synthesize_text", AsyncMock(side_effect=fake_tts)) as synth:
+        with (
+            TemporaryDirectory() as root,
+            patch.object(m2, "synthesize_text", AsyncMock(side_effect=fake_tts)) as synth,
+            patch("narrator_avatar.mouth_cues", return_value=([0], ["D"])),
+        ):
             audio, cta, outro_audio = asyncio.run(m2.synthesize_cinematic_batch(script, {}, root, "edge"))
             rows = m2.read_performance(audio)
             self.assertEqual([row["speaker"] for row in rows], ["narrator", "meera", "meera", "customer", "landlord"])
@@ -255,16 +328,19 @@ class CinematicRenderTests(unittest.TestCase):
             img = Image.new("RGB", (1280, 720), "#a71828")
             img.save(Path(root, scene["image_file"]))
             Image.new("RGB", (1280, 720), "#1c78b0").save(Path(root, "door.jpg"))
+            narrator = NarratorAvatar("male", m2.NARRATOR_AVATARS_BY_VOICE)
             movie, captions, _, _ = m2.render_long_video(
-                episode, [audio], root, str(intro), outro_path=str(outro), trial=True, sound_cache=Foley(),
+                episode, [audio], root, str(intro), outro_path=str(outro), trial=True, sound_cache=Foley(), narrator=narrator,
                 resolve_visuals=lambda _: {"1_door": "door.jpg"},
             )
             report = json.loads(Path(root, STORYBOARD_FILE).read_text())
-            short = m2.build_vertical_short(episode, {}, None, [audio], cta, root, sound_cache=Foley())
+            short = m2.build_vertical_short(episode, {}, None, [audio], cta, root, sound_cache=Foley(), narrator=narrator)
             vertical = json.loads(Path(root, SHORT_STORYBOARD_FILE).read_text())
             self.assertGreater(m2.media_duration(movie), m2.media_duration(audio))
             self.assertGreater(m2.media_duration(short), 5)
             self.assertIn("10 लाख", Path(captions).read_text())
+            self.assertEqual(report["avatar_scene_ids"], [1])
+            self.assertTrue(vertical["avatar_composited"])
             for board in (report, vertical):
                 with self.subTest(board=board["duration_seconds"]):
                     self.assertTrue(any(shot.get("beat_id") == "landlord_line" for shot in board["shots"]))
@@ -272,3 +348,4 @@ class CinematicRenderTests(unittest.TestCase):
                                         for row in board["sound_effects"]))
                     self.assertTrue(any(row["status"] in {"crossfade", "bed_dip"} for row in board["cinematic_music"]))
                     self.assertEqual(board["performance"][0]["measured_turns"][1]["voice_id"], "hi-IN-SwaraNeural")
+                    self.assertEqual([row["text"] for row in board["speaker_labels"][:2]], ["सूत्रधार", "मीरा"])

@@ -3,7 +3,7 @@
 import math
 import re
 
-from scene_direction import SHOT_FRAMING
+from scene_direction import EMOTION_PHASES, SHOT_FRAMING
 from short_story import validated_short_story
 from visual_pacing import spoken_tokens
 
@@ -72,7 +72,9 @@ def guidance(category, *, outline=False):
         + style
     )
     if outline:
-        return direction + " Give each outline scene an emotional turn and the new question or decision in its beat."
+        return direction + (" Give each outline scene an emotional turn and its new question or decision. "
+                            "Use emotion_phase (setup, rising_pressure, peak, relief, or next_question) within each chapter. "
+                            "A short or reflective chapter may skip phases. Give the listener room after a strong peak.")
     return direction + """
 The original narration string stays the exact clean spoken transcript. Split it verbatim into ordered beats,
 each with beat_id (unique lowercase identifier), speaker, text, purpose (story, teaching or qualification), and optional
@@ -83,6 +85,8 @@ Give those lines to the narrator with steady delivery and no dramatic effects.
 Use optional pause_after_ms, or inline_cues with tag, after (an exact unique phrase ending at a sentence
 boundary), and duration_ms. Every scene has micro_hook with beat_id and a later payoff_scene_id or its own
 scene ID when the scene pays it off. Name the hook in one brief description when useful.
+Carry the outline's emotion_phase forward. If the chapter's action changes, choose the phase that matches
+the final scene. For relief, leave enough room for the consequence before opening the next question.
 
 Use narrator by default. For approved fiction or an explicitly labeled original illustration, character lines
 may use stable speaker IDs. Define up to five roles in cast (speaker ID to name, role, and voice_role of
@@ -299,6 +303,11 @@ def reconcile_scene(script, scene, ids):
         scene["beats"] = unchanged
         beats = scene_beats(script, scene) or [filler(narration, 0)]
     scene["beats"] = beats
+    phase = choice(scene.get("emotion_phase"), EMOTION_PHASES)
+    if not phase:
+        scene.pop("emotion_phase", None)
+    elif phase == "relief" and not any(beat.get("mood") for beat in beats):
+        beats[0]["mood"] = "reflective"
     scene["shots"] = [
         {"shot_id": shot["shot_id"], "beat_id": shot["beat_id"], "anchor": shot["anchor"],
          "framing": shot["shot_type"], "visual_prompt": shot["visual_prompt"]}

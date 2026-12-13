@@ -5,6 +5,7 @@ import re
 from caption_timing import speech_sentences
 
 EMOTIONS = frozenset({"calm", "curious", "tense", "reflective", "reveal", "tender"})
+EMOTION_PHASES = frozenset({"setup", "rising_pressure", "peak", "relief", "next_question"})
 MUSIC_MOODS = frozenset({
     "steady", "subtle_suspense", "tension", "investigative", "momentum", "reflective", "triumph", "quiet",
 })

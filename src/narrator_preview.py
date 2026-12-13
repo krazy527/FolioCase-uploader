@@ -9,8 +9,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from narrator_avatar import (
-    ASSETS, AVATAR_SIZE, EXPRESSION_MOTION, FRAME_RATE, SAMPLE_RATE,
-    Shot, avatar_frames, command, mouth_cues, write_frames,
+    ASSETS, AVATAR_SIZE, EXPRESSIONS, FRAME_RATE, SAMPLE_RATE,
+    Shot, avatar_frames, command, mouth_cues, speech_energy, write_frames,
 )
 
 
@@ -93,7 +93,7 @@ def render_preview(clips, output, side="right"):
             "-t", f"{shots[-1].end:.6f}", "-c:v", "libx264", "-threads:v", "2", "-preset", "veryfast",
             "-crf", "21", "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", output,
         )
-        write_frames(args, avatar_frames(shots, cue_times, shapes))
+        write_frames(args, avatar_frames(shots, cue_times, shapes, energy=speech_energy(audio, FRAME_RATE)))
         print(f"{output} ({shots[-1].end:.1f}s, {len(shapes)} mouth cues)")
 
 
@@ -104,7 +104,7 @@ def main():
     source.add_argument("--drive-audio-id", help="File ID of an existing Google Drive voice track.")
     parser.add_argument("--avatar", choices=("male", "female", "both"), default="both")
     parser.add_argument("--side", choices=("left", "right"), default="right")
-    parser.add_argument("--expression", choices=tuple(EXPRESSION_MOTION), default="calm")
+    parser.add_argument("--expression", choices=tuple(EXPRESSIONS), default="calm")
     parser.add_argument("--output", type=Path, default=Path("output/narrator-preview.mp4"))
     args = parser.parse_args()
     if (args.audio or args.drive_audio_id) and args.avatar == "both":

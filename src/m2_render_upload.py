@@ -75,7 +75,7 @@ from narration_delivery import (
     DELIVERY, ELEVEN_FLASH, ELEVEN_MODELS, ELEVEN_MULTILINGUAL, ELEVEN_V3,
     elevenlabs_performance, multilingual_settings, scene_delivery, sentence_delivery, sentence_pause,
 )
-from narrator_avatar import AVATAR_NAMES, NarratorAvatar, Shot
+from narrator_avatar import AVATAR_NAMES, NarratorAvatar, Shot, expression_for
 import production_review as review
 from scene_direction import EMOTIONS, MUSIC_MOODS, SHOT_FRAMING, cue_value, emotion_delivery, scene_anchor, scene_tension
 from scene_sfx import CACHE_ERRORS, SceneSoundCache, plan_scene_sound, select_scene_sounds, silence_ranges
@@ -1022,9 +1022,12 @@ def voice_waveform(width, height, fps):
     )
 
 
-def render_with_narrator(inputs, graph, outputs, *, avatar_track=None, avatar_input, short=False, effects="", cwd):
+def render_with_narrator(inputs, graph, outputs, *, avatar_track=None, avatar_input, short=False, effects="", cwd,
+                         dialogue_avatar=False):
     if avatar_track:
         x, y = ("W-w-74", "H-h-405") if short else ("W-w-22", "H-h")
+        if dialogue_avatar and not short:
+            y = "H-h-108"
         with_avatar = (
             f"{graph};[base][{avatar_input}:v]overlay=x={x}:y={y}:format=auto:eof_action=pass,"
             f"format=yuv420p{effects}[video]"
@@ -1032,12 +1035,13 @@ def render_with_narrator(inputs, graph, outputs, *, avatar_track=None, avatar_in
         try:
             ffmpeg(*inputs, "-i", str(avatar_track), "-filter_complex_threads", "2",
                    "-filter_complex", with_avatar, *outputs, cwd=cwd)
-            return
+            return True
         except (OSError, subprocess.SubprocessError) as error:
             print(f"[Warn] Narrator overlay could not be composited ({type(error).__name__}). Retrying video render.",
                   flush=True)
     ffmpeg(*inputs, "-filter_complex_threads", "2", "-filter_complex",
            f"{graph};[base]format=yuv420p{effects}[video]", *outputs, cwd=cwd)
+    return False
 
 
 def scene_motion(frames, *, shot_type="", zoom_in=True, opening=False, vertical=False):
@@ -1078,7 +1082,7 @@ def fixed_card_filter(frames, width, height, frame_rate):
 
 def render_scene_clip(img_path, audio_path, clip_path, duration, zoom_in=True, chapter=None, pace=1.0, opening=False,
                       *, chapter_fade_in=False, chapter_fade_out=False, avatar_track=None, shot_type="",
-                      trial=False, pictures=(), labels=(), chapter_window=None):
+                      trial=False, pictures=(), labels=(), chapter_window=None, dialogue_avatar=False):
     frames = round(duration * FRAME_RATE)
     extra_inputs = []
     if len(pictures) > 1:
@@ -1150,9 +1154,9 @@ def render_scene_clip(img_path, audio_path, clip_path, duration, zoom_in=True, c
         "-threads:v", "2", "-preset", "ultrafast" if trial else "veryfast", "-crf", "27" if trial else "22",
         "-c:a", "aac", "-b:a", "160k", "-ar", str(PCM_RATE), "-ac", "2", os.path.abspath(clip_path),
     )
-    render_with_narrator(
+    return render_with_narrator(
         inputs, graph, outputs, avatar_track=avatar_track, avatar_input=2 + bool(effect_input) + len(extra_inputs) // 2,
-        effects=effects, cwd=work_dir,
+        effects=effects, cwd=work_dir, dialogue_avatar=dialogue_avatar,
     )
 
 
@@ -1668,6 +1672,7 @@ def build_vertical_short(episode, files_map, drive, audio_paths, cta_path, work_
     clip_paths = []
     storyboard = []
     context_labels = []
+    portrait_exclusions = []
     performance_story = []
     mood_cues = []
     cinematic_sounds = []
@@ -1721,6 +1726,9 @@ def build_vertical_short(episode, files_map, drive, audio_paths, cta_path, work_
                     authored.setdefault(frame, (alignment, intent))
                     boundaries = sorted({frame, *(point for point in boundaries if point in (0, frames)
                                                    or abs(point - frame) >= 1.65 * SHORT_FRAME_RATE)})
+            story_holds = [(left, right) for left, right in zip(sorted(authored), sorted(authored)[1:])
+                           if right - left <= 12 * SHORT_FRAME_RATE]
+            boundaries = [point for point in boundaries if not any(left < point < right for left, right in story_holds)]
             if cinematic.enabled(script):
                 offset = start_frame / SHORT_FRAME_RATE
 
@@ -1788,6 +1796,7 @@ def build_vertical_short(episode, files_map, drive, audio_paths, cta_path, work_
                 scene, speech.sentences, sources, art_changes=changes, stat_card=stat_card,
             )
             offset = start_frame / SHORT_FRAME_RATE
+            portrait_exclusions.extend((offset + left, offset + right) for left, right in blocked)
             labels = plan_context_labels(
                 scene, speech, start=offset, previous=context_labels, limit=MAX_SHORT_LABELS,
                 blocked=blocked, frame_rate=SHORT_FRAME_RATE, editorial=editorial,
@@ -1803,9 +1812,13 @@ def build_vertical_short(episode, files_map, drive, audio_paths, cta_path, work_
     effects = select_cinematic_effects(cinematic_sounds, sound_cache, limit=3)
     effects.extend(schedule_label_sounds(context_labels, work_dir, PCM_RATE, limit=2,
                                          occupied=[(start, start + length) for _, start, length in effects]))
+    turns = [turn for scene in performance_story for turn in scene["measured_turns"]]
+    shots, dialogue_labels = dialogue_edit(turns, script, narrator, total_dur, blocked=portrait_exclusions)
+    if not dialogue_labels and narrator and narrator.name and not any(row["speaker"] != "narrator" for row in turns):
+        shots = [Shot(min(6, segments[0]["duration"]), narrator.name, "curious")]
     filters = "[0:v]ass=short_captions.ass"
-    if context_labels:
-        write_context_ass(work_dir / "short_context.ass", context_labels, short=True)
+    if context_labels or dialogue_labels:
+        write_context_ass(work_dir / "short_context.ass", [*context_labels, *dialogue_labels], short=True)
         filters += ",ass=short_context.ass"
     quiet_windows = []
     sections = cinematic_music_sections([(total_dur, bgm)], episode, (), mood_cues, quiet_windows, limit=1)
@@ -1821,13 +1834,12 @@ def build_vertical_short(episode, files_map, drive, audio_paths, cta_path, work_
         "-c:v", "libx264", "-threads:v", "2", "-preset", "veryfast", "-crf", "22",
         "-c:a", "aac", "-b:a", "128k", "-shortest", "-t", f"{total_dur:.3f}", "final_short.mp4",
     )
-    show_avatar = narrator and not any(turn["speaker"] != "narrator" for scene in performance_story
-                                       for turn in scene["measured_turns"])
-    shots = [Shot(min(6, segments[0]["duration"]), narrator.name, "curious")] if show_avatar else []
     with (narrator.track(short_audio, shots, work_dir, short=True) if narrator else nullcontext()) as avatar_track:
         try:
-            render_with_narrator(inputs, graph, outputs, avatar_track=avatar_track, avatar_input=2 + len(sections) + len(effects),
-                                 short=True, cwd=work_dir)
+            avatar_composited = render_with_narrator(
+                inputs, graph, outputs, avatar_track=avatar_track, avatar_input=2 + len(sections) + len(effects),
+                short=True, cwd=work_dir,
+            )
         except subprocess.CalledProcessError:
             if not effects and not mood_cues:
                 raise
@@ -1839,14 +1851,17 @@ def build_vertical_short(episode, files_map, drive, audio_paths, cta_path, work_
                     row.update(status="skipped", reason="Short scene-aware mix failed")
             graph = ("[1:a]aformat=channel_layouts=stereo[narration];"
                      f"{ducked_mix('[narration]', '[2:a]', total_dur, bgm)};{filters}[base]")
-            render_with_narrator((*base_inputs, *music_input(episode, bgm)), graph, outputs, avatar_track=avatar_track,
-                                 avatar_input=3, short=True, cwd=work_dir)
+            avatar_composited = render_with_narrator(
+                (*base_inputs, *music_input(episode, bgm)), graph, outputs, avatar_track=avatar_track,
+                avatar_input=3, short=True, cwd=work_dir,
+            )
     final_short = str(work_dir / "final_short.mp4")
     rendered_duration = media_duration(final_short)
     (work_dir / SHORT_STORYBOARD_FILE).write_text(
         json.dumps({"episode_id": episode["episode_id"], "frames_per_second": SHORT_FRAME_RATE,
                     "duration_seconds": rendered_duration, "shots": storyboard, "context_labels": context_labels,
-                    **({"performance": performance_story, "sound_effects": cinematic_sounds,
+                    **({"performance": performance_story, "speaker_labels": dialogue_labels, "sound_effects": cinematic_sounds,
+                        "avatar_composited": bool(avatar_composited),
                         "cinematic_music": mood_cues} if cinematic.enabled(script) else {})},
                    ensure_ascii=False, indent=2) + "\n", encoding="utf-8",
     )
@@ -2626,7 +2641,7 @@ def record_narration(receipt, output, voice, levels):
             receipt["elevenlabs_model"] = voice["model"]
 
 
-def select_narrator_avatar(provider, voice_id, voice_cfg):
+def select_narrator_avatar(provider, voice_id, voice_cfg, *, cast_enabled=False):
     mode = os.environ.get("FOLIOCASE_NARRATOR_AVATAR", "auto")
     if mode == "off":
         return None
@@ -2636,6 +2651,7 @@ def select_narrator_avatar(provider, voice_id, voice_cfg):
 
     explicit = voice_cfg.get("narrator_avatars", {})
     explicit = explicit if isinstance(explicit, dict) else {}
+    matches = {**explicit, **NARRATOR_AVATARS_BY_VOICE}
     if provider == "indic":
         description = voice_cfg.get("indic_description")
         description = description.strip() if isinstance(description, str) else ""
@@ -2648,7 +2664,7 @@ def select_narrator_avatar(provider, voice_id, voice_cfg):
 
     # Match the voice that produced the audio. A provider-wide guess can be wrong after a voice change.
     voice_id = voice_id if isinstance(voice_id, str) else None
-    avatar = NARRATOR_AVATARS_BY_VOICE.get(voice_id) or explicit.get(voice_id)
+    avatar = matches.get(voice_id)
     if provider == "gtts":
         # gTTS reports no speaker ID. Use a mapping only when the Hindi voice has been auditioned.
         avatar = explicit.get("gtts")
@@ -2656,7 +2672,9 @@ def select_narrator_avatar(provider, voice_id, voice_cfg):
         if mode in AVATAR_NAMES and mode != avatar:
             print(f"[Warn] Requested {mode} avatar differs from the {avatar} voice. Using the matching avatar.",
                   flush=True)
-        return NarratorAvatar(avatar)
+        return NarratorAvatar(avatar, matches)
+    if cast_enabled:
+        return NarratorAvatar(None, matches)
     print(f"[Warn] No confirmed narrator avatar for {provider}. Continuing without the avatar.",
           flush=True)
     return None
@@ -2666,9 +2684,7 @@ def avatar_shots(scene, duration, avatar, *, start=0.0):
     base, lines = sentence_delivery(scene["narration"], scene)
     if not lines:
         return [Shot(start + duration, avatar, "calm")]
-    aliases = {"tearful": "tender", "firm": "tense", "urgent": "tense", "whisper": "tense",
-               "chuckle": "curious", "hmm": "reflective"}
-    expressions = [(aliases.get(tone or base, tone or base), len(sentence.split())) for sentence, tone in lines]
+    expressions = [(expression_for(tone or base), len(sentence.split())) for sentence, tone in lines]
     total_words = sum(weights for _, weights in expressions)
     elapsed_words = 0
     shots = []
@@ -2676,6 +2692,48 @@ def avatar_shots(scene, duration, avatar, *, start=0.0):
         elapsed_words += sum(weight for _, weight in group)
         shots.append(Shot(start + duration * elapsed_words / total_words, avatar, expression))
     return shots
+
+
+def dialogue_edit(performance, script, narrator, duration, *, blocked=()):
+    """Use recorded speaker turns for portraits and identity labels."""
+    if not any(row["speaker"] != "narrator" for row in performance):
+        return [], []
+    cast = cinematic.safe_cast(script.get("cast"))
+    matches = getattr(narrator, "voice_avatars", NARRATOR_AVATARS_BY_VOICE)
+    shots, labels = [], []
+    previous_speaker = None
+    previous_turn = None
+    cursor = 0.0
+    for row in performance:
+        speaker = row["speaker"]
+        start, stop = max(cursor, row["start_seconds"]), min(duration, row["end_seconds"])
+        if start >= stop:
+            continue
+        voice_id = row.get("voice_id") if isinstance(row.get("voice_id"), str) else None
+        avatar = getattr(narrator, "name", None) if speaker == "narrator" else matches.get(voice_id)
+        if not isinstance(avatar, str) or avatar not in AVATAR_NAMES or not narrator:
+            avatar = None
+        name = cast.get(speaker, {}).get("name")
+        if name == "Narrator":
+            name = "सूत्रधार"
+        # Keep both the portrait and tag off full-screen documentary cards.
+        edges = sorted({start, stop, *(edge for interval in blocked for edge in interval if start < edge < stop)})
+        if start > cursor:
+            keep_portrait = (shots and avatar and previous_turn == speaker and shots[-1].avatar == avatar
+                             and start - cursor <= .70 and not any(a < start and b > cursor for a, b in blocked))
+            shots.append(Shot(start, avatar if keep_portrait else None, "calm", speaking=False))
+        for left, right in zip(edges, edges[1:]):
+            visible = not any(a < right and b > left for a, b in blocked)
+            shots.append(Shot(right, avatar if visible else None, expression_for(row.get("tone"))))
+            if visible and name and speaker != previous_speaker and right - left >= .35:
+                labels.append({"kind": "dialogue_speaker", "corner": "speaker_right", "text": name,
+                               "language": "hi" if DEVANAGARI_LETTER.search(name) else "en",
+                               "speaker": speaker, "voice_id": voice_id,
+                               "start_seconds": round(left, 6), "end_seconds": round(min(right, left + 2.4), 6)})
+                previous_speaker = speaker
+        cursor = stop
+        previous_turn = speaker
+    return (shots if any(shot.avatar for shot in shots) else []), labels
 
 
 def chapter_page_turns(chapters):
@@ -2789,6 +2847,8 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
     timed_sentences = []
     timed_words = {}
     timed_performance = []
+    speaker_labels = []
+    avatar_scene_ids = []
     mood_cues = []
     cinematic_sounds = []
     cinematic_profile = cinematic.enabled(episode["script"])
@@ -2904,13 +2964,17 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
         reveal = emotion == "reveal" or (isinstance(line_cues, list) and any(
             isinstance(cue, dict) and cue.get("tone") == "reveal" for cue in line_cues
         ))
-        show_avatar = narrator and not any(row["speaker"] != "narrator" for row in performance) and (idx in {1, len(scenes)}
-                                    or (reveal and chapter not in reveal_chapters and len(reveal_chapters) < 2))
-        shots = avatar_shots(scene, clip_duration, narrator.name) if show_avatar else []
-        if show_avatar and idx not in {1, len(scenes)}:
-            reveal_chapters.add(chapter)
+        dialogue = any(row["speaker"] != "narrator" for row in performance)
+        show_avatar = narrator and (idx in {1, len(scenes)}
+                                    or ((reveal or dialogue) and chapter not in reveal_chapters and len(reveal_chapters) < 2))
         planned_cut = bumper[0] / FRAME_RATE if idx == 1 and bumper else None
         blocked = [(shot.start_frame / FRAME_RATE, shot.end_frame / FRAME_RATE) for shot in visual_shots if shot.card]
+        shots, dialogue_labels = dialogue_edit(performance, episode["script"], narrator if show_avatar else None,
+                                               clip_duration, blocked=blocked)
+        if not dialogue and show_avatar and narrator.name:
+            shots = avatar_shots(scene, clip_duration, narrator.name)
+        if shots and idx not in {1, len(scenes)}:
+            reveal_chapters.add(chapter)
         artwork = [(shot.start_frame / FRAME_RATE, shot.end_frame / FRAME_RATE,
                     None if shot.card else scene.get("visual_basis")) for shot in visual_shots]
         changes, previous_basis = artwork_transitions(artwork, previous_basis, cut=planned_cut)
@@ -2922,12 +2986,15 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
         )
         chapter_window = chapter_overlay_window(clip_duration, labels, blocked=blocked, cut=planned_cut) if new_chapter else None
         with (narrator.track(audio_path, shots, work_dir, pace=pace) if narrator else nullcontext()) as avatar_track:
-            render_scene_clip(
+            avatar_composited = render_scene_clip(
                 str(pictures[0][1]), audio_path, clip_path, clip_duration,
                 zoom_in=idx % 2 == 1, chapter=chapter if chapter_window else None, pace=pace, opening=idx == 1,
                 chapter_fade_in=idx in page_turns, chapter_fade_out=idx + 1 in page_turns, avatar_track=avatar_track,
-                shot_type=pictures[0][2], trial=trial, pictures=pictures, labels=labels, chapter_window=chapter_window,
+                shot_type=pictures[0][2], trial=trial, pictures=pictures, labels=[*labels, *dialogue_labels],
+                chapter_window=chapter_window, dialogue_avatar=dialogue,
             )
+        if avatar_composited:
+            avatar_scene_ids.append(scene_id)
         rendered_duration = media_duration(clip_path)
         hook_break = bumper if idx == 1 else None
         if idx == 1:
@@ -2966,8 +3033,18 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
             effects, moods = cinematic.timed_cues(beats, speech, performance, playback_time, scene_id=scene_id, limits=limits)
             cinematic_sounds.extend(effects)
             mood_cues.extend(moods)
+            if scene.get("emotion_phase"):
+                chapter_events[-1].setdefault("emotion_curve", []).append({
+                    "scene_id": scene_id, "phase": scene["emotion_phase"], "start_seconds": playback_time(0),
+                })
             timed_performance.append(performance_report(scene, beats, performance, playback_time, cut=limits,
                                                         voice=episode.get("resolved_narration")))
+            for label in dialogue_labels:
+                start, end = label["start_seconds"], label["end_seconds"]
+                edges = [start, *(edge for edge in limits if start < edge < end), end]
+                speaker_labels.extend({**label, "scene_id": scene_id, "start_seconds": playback_time(left),
+                                       "end_seconds": playback_time(right, ending=True)}
+                                      for left, right in zip(edges, edges[1:]))
         if chapter_window:
             chapter_events[-1]["lower_third"] = {
                 "corner": "bottom_left", "start_seconds": playback_time(chapter_window[0]),
@@ -3083,6 +3160,7 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
         "brand": brand_events, "captions_file": CAPTIONS_FILE,
         "music": music_report, "quiet_music": quiet_windows, "sound_effects": sound_plan, "context_labels": context_labels,
         **({"performance_schema_version": cinematic.VERSION, "performance": timed_performance,
+            "speaker_labels": speaker_labels, "avatar_scene_ids": avatar_scene_ids,
             "cinematic_summary": cinematic_render_summary(timed_performance, timed_shots),
             "cinematic_music": mood_cues} if cinematic_profile else {}),
     }
@@ -3678,8 +3756,9 @@ def main():
         cta_path = voice_paths[len(scenes)]
         outro_voice = voice_paths[len(scenes) + 1] if not video_id else None
         short_story_audio = voice_paths[len(scenes) + 1 + (not video_id):]
-        narrator = select_narrator_avatar(voice_provider, elevenlabs_voice_id, voice_cfg)
-        if narrator:
+        narrator = select_narrator_avatar(voice_provider, elevenlabs_voice_id, voice_cfg,
+                                          cast_enabled=cinematic.enabled(script))
+        if narrator and narrator.name:
             print(f"Narrator avatar selected: {narrator.name} ({voice_provider}).", flush=True)
         elevenlabs_commercial = os.environ.get("FOLIOCASE_ELEVENLABS_COMMERCIAL") == "true"
         title_credit = ELEVENLABS_TITLE_CREDIT if elevenlabs_voice_id and not elevenlabs_commercial else ""

@@ -1372,6 +1372,10 @@ First-half script for continuity: {json.dumps(context, ensure_ascii=False)}
         if isinstance(title, str) and title.strip() and len(title.strip()) <= 65 and title.isascii():
             first["short_story_title_en"] = title.strip()
     if performance_guidance:
+        phases = {row.get("scene_id"): row.get("emotion_phase") for row in (outline or {}).get("scenes", [])}
+        for scene in first["scenes"]:
+            if not scene.get("emotion_phase") and scene["scene_id"] in phases:
+                scene["emotion_phase"] = phases[scene["scene_id"]]
         cinematic.finalize(first, cinematic.safe_cast(first.get("cast"), second.get("cast")))
     return first
 

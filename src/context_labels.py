@@ -326,14 +326,17 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             text_width = math.ceil(.90 * card_font(size, True, hindi).getlength(message))
         except (OSError, ValueError):
             text_width = math.ceil(ImageFont.truetype("DejaVuSans-Bold.ttf", size).getlength(message) * 1.12)
-        safe_width = 420 if short else 520
+        corner = label.get("corner", "bottom_left")
+        safe_width = (165 if short else 260) if corner == "speaker_right" else (420 if short else 520)
         ratio = min(100, math.floor(100 * safe_width / max(1, text_width)))
         panel_width = min(safe_width, round(text_width * ratio / 100)) + 40
-        corner = label.get("corner", "bottom_left")
         edge = 48 if short else 74
         right = width - (91 if short else edge)
-        left = right - panel_width if corner == "top_right" else edge
-        top = (178 if short else 76) if corner.startswith("top") else (980 if short else 560)
+        left = right - panel_width if corner in {"top_right", "speaker_right"} else edge
+        if corner == "speaker_right":
+            top = 597 if short else 235
+        else:
+            top = (178 if short else 76) if corner.startswith("top") else (980 if short else 560)
         pos = rf"\an7\pos({left},{top})"
         add(0, start, end, "{" + pos + r"\fad(65,160)\1c&H251B21&\1a&H16&\p1}"
             + f"m 0 0 l {panel_width} 0 {panel_width} {strip_height} 0 {strip_height}" + r"{\p0}")

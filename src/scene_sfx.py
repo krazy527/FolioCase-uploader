@@ -263,7 +263,7 @@ class SceneSoundCache:
         self.state_id = state_id
         self.work_dir = Path(work_dir)
         self.folder = None
-        self.files = None
+        self.files = None if drive is not None else {}
         self.local = {}
         self.provenance = {}
 

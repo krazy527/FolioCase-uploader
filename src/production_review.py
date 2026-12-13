@@ -25,6 +25,7 @@ from drive_utils import (
 )
 from editorial_review import REVIEW_FILE
 from documentary_cards import SHORT_STORYBOARD_FILE
+from narrator_avatar import AVATAR_EDIT_VERSION
 from visual_pacing import STORYBOARD_FILE
 
 
@@ -95,6 +96,9 @@ def preview_source(drive, episode_folder, state_id, episode, brand, *, voice_req
         "episode": {key: value for key, value in episode.items() if key not in ("status", "youtube_upload", "duration_review")},
         "brand": brand,
         "requested_voice": voice_request or requested_voice(),
+        **({"dialogue_avatar_version": AVATAR_EDIT_VERSION,
+            "dialogue_avatar_mode": os.environ.get("FOLIOCASE_NARRATOR_AVATAR") or "auto"}
+           if script.get("presentation_profile") == "cinematic" else {}),
         **({"cast_voice_config": os.environ.get("ELEVENLABS_CAST_VOICE_IDS", "")}
            if script.get("presentation_profile") == "cinematic" and (voice_request or ["prod"])[0] != "trial" else {}),
         "episode_images": versions(episode_folder, names),

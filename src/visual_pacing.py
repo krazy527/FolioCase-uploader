@@ -85,7 +85,7 @@ class SpeechTiming:
         # unaligned run is still estimated. It cannot introduce a hard picture or sound cut.
         boundaries = [(first, start)]
         boundaries.extend(
-            (index, seconds) for index, seconds in self.starts.items()
+            (index, seconds) for index, seconds in sorted(self.starts.items())
             if first < index < last and start < seconds < end
         )
         boundaries.append((last, end))
@@ -163,7 +163,14 @@ class VisualShot:
 
 
 def shot_target(scene, opening):
-    if opening or scene_tension(scene) >= 4:
+    phase = scene.get("emotion_phase")
+    if opening or phase == "peak":
+        return 5.5
+    if phase == "relief":
+        return 11.5
+    if phase == "rising_pressure":
+        return 7
+    if scene_tension(scene) >= 4:
         return 5.5
     if scene_tension(scene) <= 2:
         return 11.5
@@ -214,12 +221,14 @@ def plan_visual_shots(scene, speech, frames, frame_rate, *, opening=False, bumpe
             by_frame[candidate[0]] = candidate
     authored = {}
     for seconds, alignment, detail in cinematic_cuts:
+        if alignment == "estimated_turn":
+            continue
         frame = math.floor(seconds * frame_rate + 1e-7)
         if frame < minimum:
             if frame <= frame_rate:
                 authored.setdefault(0, (alignment, detail))
             continue
-        if frames - frame < minimum or alignment == "estimated_turn":
+        if frames - frame < minimum:
             continue
         if bumper_cut is not None and abs(frame - bumper_cut) < 2 * frame_rate:
             if abs(frame - bumper_cut) > round(.45 * frame_rate):
@@ -236,7 +245,7 @@ def plan_visual_shots(scene, speech, frames, frame_rate, *, opening=False, bumpe
                 required.add(frame)
                 by_frame.setdefault(frame, (frame, sentence, 0))
     candidates = sorted(by_frame.values())
-    best, best_cost = (), math.inf
+    best, best_score = (), (math.inf, math.inf)
     for count in range(min(3, len(candidates)) + 1):
         for selected in combinations(candidates, count):
             stops = [0, *(item[0] for item in selected), frames]
@@ -252,9 +261,13 @@ def plan_visual_shots(scene, speech, frames, frame_rate, *, opening=False, bumpe
             # For a full-length scene, seek at least one cut if trustworthy speech allows it.
             cost += 1.0 if not count and total >= 2 * MIN_SHOT_SECONDS else count * .10
             cost -= sum(item[2] for item in selected) * .12
-            if cost < best_cost:
-                best, best_cost = selected, cost
-    if card_range and best_cost == math.inf:
+            # The pacing estimate breaks ties after preserving measured story cuts.
+            authored_count = sum(frame in authored and (not card_range or frame != card_range[0])
+                                 for frame, _, _ in selected)
+            score = (-authored_count, cost)
+            if score < best_score:
+                best, best_score = selected, score
+    if card_range and best_score[1] == math.inf:
         return plan_visual_shots(scene, speech, frames, frame_rate, opening=opening, bumper_cut=bumper_cut,
                                  cinematic_cuts=cinematic_cuts)
     framing = base_framing

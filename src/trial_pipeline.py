@@ -238,7 +238,8 @@ def trial_artwork(drive, folder, episode, brand, work_dir, choice, *, originals=
 def render_trial(episode_id="", art="reuse", scene_id=None):
     from m2_render_upload import (
         SceneSoundCache, build_noir_thumbnail, build_vertical_short, drive_card_cache,
-        narration_tracks, prepare_render_assets, render_long_video, synthesize_batch, synthesize_episode,
+        narration_tracks, prepare_render_assets, render_long_video, select_narrator_avatar, synthesize_batch,
+        synthesize_episode,
     )
     from cinematic import VERSION as PERFORMANCE_VERSION, enabled as cinematic_enabled, short_story as validated_short_story
     from documentary_cards import SHORT_STORYBOARD_FILE
@@ -321,6 +322,8 @@ def render_trial(episode_id="", art="reuse", scene_id=None):
             cta_path, outro_voice, *story_audio = audio[len(scenes):]
             sound_cache = SceneSoundCache(drive, folder, work_dir)
             card_cache = drive_card_cache(drive, folder, files, work_dir)
+            narrator = (select_narrator_avatar(voice_provider, None, brand.get("voice", {}), cast_enabled=True)
+                        if cinematic_enabled(script) else None)
 
             def resolve_trial_visuals(plans):
                 skipped = card_only_scenes(scenes, plans)
@@ -342,7 +345,7 @@ def render_trial(episode_id="", art="reuse", scene_id=None):
                 episode, scene_audio, work_dir, intro, tracks, outro_path=outro, outro_voice=outro_voice,
                 sound_cache=sound_cache, music_report=music, sfx_report=effects,
                 duration_report=runtime, trial=True, resolve_visuals=resolve_trial_visuals,
-                card_cache=card_cache,
+                card_cache=card_cache, narrator=narrator,
             )
             thumbnail = str(Path(work_dir, "thumbnail.jpg"))
             build_noir_thumbnail(str(Path(work_dir, script["thumbnail_image_file"])), thumbnail,
@@ -354,7 +357,7 @@ def render_trial(episode_id="", art="reuse", scene_id=None):
             if cinematic_enabled(script) or scene_id is not None:
                 short = build_vertical_short(episode, files, drive, scene_audio, cta_path, work_dir,
                                              tracks[0] if tracks else None, story_audio_paths=story_audio,
-                                             card_cache=card_cache, sound_cache=sound_cache)
+                                             card_cache=card_cache, sound_cache=sound_cache, narrator=narrator)
                 assets.extend([("short.mp4", short, "video/mp4"),
                                (SHORT_STORYBOARD_FILE, Path(work_dir, SHORT_STORYBOARD_FILE), "application/json")])
             for name, path, mime in assets:
