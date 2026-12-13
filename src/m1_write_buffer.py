@@ -51,7 +51,11 @@ from episode_length import (
 )
 from model_endpoints import NVIDIA_TEXT_MODEL, ModelUnavailable, ask_nvidia
 from scene_sfx import sfx_prompt
-from scene_direction import PRESERVE_BEAT_GUIDANCE, SCENE_BEAT_GUIDANCE, clean_scene_direction, scene_anchor
+from scene_direction import PRESERVE_BEAT_GUIDANCE, SCENE_BEAT_GUIDANCE, SHOT_INTENT_GUIDANCE, clean_scene_direction, scene_anchor
+from visual_pacing import AUDIO_FIRST_VERSION
+from documentary_cards import CARD_GUIDANCE, qualify_card
+from context_labels import CONTEXT_LABEL_GUIDANCE
+from editorial_badges import BADGE_GUIDANCE, STAT_PILL_GUIDANCE
 from short_story import validated_short_story
 from visual_direction import (
     ANONYMOUS_ART_VERSION,
@@ -1020,6 +1024,9 @@ def generate_hinglish_script(book, brand, *, service=None, folder_id=None, selec
     part_num = book.get("parts_done", 0) + 1
     part_total = book.get("parts_total", 1)
     source_guidance = evidence_guidance(book)
+    card_sources = source_excerpts(book)
+    card_guidance = (CARD_GUIDANCE,) if any(source["excerpt"] for source in card_sources) else ()
+    badge_guidance = (BADGE_GUIDANCE, STAT_PILL_GUIDANCE) if card_guidance else (BADGE_GUIDANCE,)
     if book.get("pilot_format") == "original_mystery" or (
         "fiction" in book["category"].casefold() and selection.retelling_allowed(book)
     ):
@@ -1238,7 +1245,8 @@ and English names and terms in Roman letters. Keep the exact book title where it
             COLD_OPEN_GUIDANCE, opening_guidance, *visual_guidance,
             STORY_PROGRESSION, opening_spine, POST_INTRO_CONTEXT, CHAPTER_BRIDGE_GUIDANCE, *angle_guidance,
             SCENE_BEAT_GUIDANCE, PREVIOUS_FRAME_GUIDANCE, EDITORIAL_PACING_GUIDANCE,
-            TITLE_REFINEMENT, CHARACTER_PORTRAIT_GUIDANCE, source_guidance, *catalog_guidance, *manual_guidance))
+            TITLE_REFINEMENT, CHARACTER_PORTRAIT_GUIDANCE, source_guidance, *catalog_guidance, *manual_guidance,
+            SHOT_INTENT_GUIDANCE, *card_guidance, CONTEXT_LABEL_GUIDANCE, *badge_guidance))
     if plan and outline:
         for scene, beat in zip(first["scenes"], outline["scenes"][:split], strict=True):
             scene["chapter"] = beat["chapter"].strip()
@@ -1308,7 +1316,8 @@ First-half script for continuity: {json.dumps(context, ensure_ascii=False)}
                               {field: first["scenes"][-1].get(field) for field in
                                ("chapter", "setting_id", "visual_basis", "visual_prompt")}, ensure_ascii=False),
                           EDITORIAL_PACING_GUIDANCE, CHARACTER_PORTRAIT_GUIDANCE, source_guidance, *catalog_guidance,
-                          short_guidance, *manual_guidance))
+                          short_guidance, *manual_guidance, SHOT_INTENT_GUIDANCE, *card_guidance,
+                          CONTEXT_LABEL_GUIDANCE, *badge_guidance))
     scenes = first["scenes"] + second["scenes"]
     if plan and outline:
         for scene, beat in zip(second["scenes"], outline["scenes"][split:], strict=True):
@@ -1339,6 +1348,8 @@ First-half script for continuity: {json.dumps(context, ensure_ascii=False)}
         if scene.get("visual_anchor") and not scene_anchor(scene):
             print(f"[Warn] Scene {scene['scene_id']} has no unique visual anchor in the final narration.", flush=True)
         clean_scene_direction(scene)
+        if "documentary_card" in scene and not qualify_card(scene, card_sources):
+            scene.pop("documentary_card")
     first["short_visual_prompts"] = [visual["visual_prompt"] for visual in first["short_visuals"]]
     story = validated_short_story({"scenes": scenes, "short_story": second.get("short_story")})
     if story and not book.get("requires_disclaimer"):
@@ -1556,7 +1567,8 @@ def check_cloudflare_artwork(output=None):
 
 
 def upload_visuals(service, folder_id, script, brand, episode_id, *, category="", prefix="", resume=False,
-                   include_short=True, scene_id=None, asset=None):
+                   include_short=True, scene_id=None, asset=None, defer_long=False, long_only=False, extra_art=None,
+                   skip_scene_ids=()):
     if asset is not None and asset not in REFRESH_ASSETS:
         raise ValueError(f"Unknown image refresh target {asset!r}.")
     if scene_id is not None and asset is not None:
@@ -1657,6 +1669,8 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, category=""
         picture, model = generate_picture(filename, prompt, seed, width, height, render_style,
                                           thumbnail=thumbnail, references=references)
         file_id = upsert_bytes(service, filename, picture, "image/jpeg", target_folder)
+        if target_folder == folder_id:
+            existing_files[filename] = file_id
         provider_counts[model] += 1
         count = len(references) if model in {CLOUDFLARE_FLUX_MODEL, CLOUDFLARE_THUMBNAIL_MODEL} else 0
         print(f"Generated {filename} with {model} ({count} image references).", flush=True)
@@ -1692,6 +1706,7 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, category=""
         fallback = fallback or script["scenes"][:3]
         short_visuals = [fallback[index % len(fallback)] for index in range(3)]
     selected_scene = next((scene for scene in script["scenes"] if scene["scene_id"] == scene_id), None)
+    long_scenes = [scene for scene in script["scenes"] if scene["scene_id"] not in skip_scene_ids]
     if scene_id is not None and selected_scene is None:
         raise ValueError(f"No scene {scene_id} in {episode_id}.")
     selected_short = REFRESH_ASSETS.index(asset) - 1 if asset in REFRESH_ASSETS[1:] else None
@@ -1704,8 +1719,12 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, category=""
     def anonymous(visual):
         return uses_anonymous_art(visual, script.get("opening_mode"), category)
 
-    targets = [selected_visual] if selected_visual is not None else [thumbnail, *script["scenes"]]
-    if selected_visual is None and include_short:
+    targets = [selected_visual] if selected_visual is not None else []
+    if selected_visual is None and not long_only:
+        targets.append(thumbnail)
+    if selected_visual is None and not defer_long:
+        targets.extend(long_scenes)
+    if selected_visual is None and include_short and not long_only:
         targets.extend(short_visuals)
     if any(anonymous(visual) for visual in targets):
         prefix = f"{prefix}{ANONYMOUS_ART_VERSION}"
@@ -1716,7 +1735,7 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, category=""
     }
     needed_cast = [character for character in cast if character["id"] in chosen_ids]
 
-    if selected_visual is None:
+    if selected_visual is None and not defer_long and not long_only:
         for character in cast:
             if character["id"] not in chosen_ids:
                 character.pop("reference", None)
@@ -1822,11 +1841,17 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, category=""
         print(f"Visuals ready: {dict(provider_counts)}, targeted refresh.", flush=True)
         return
 
-    script["thumbnail_image_file"] = save_thumbnail(f"{prefix}thumbnail_base.jpg", seed_base + 900)
+    if not long_only:
+        script["thumbnail_image_file"] = save_thumbnail(f"{prefix}thumbnail_base.jpg", seed_base + 900)
 
     previous_scene, previous_file = None, None
-    for scene in script["scenes"]:
+    for scene in (() if defer_long else long_scenes):
         index = scene["scene_id"]
+        pinned = scene.get("image_file")
+        if long_only and pinned in existing_files:
+            previous_scene, previous_file = scene, existing_files[pinned]
+            reused += 1
+            continue
         filename = f"{prefix}scene_{index:03d}.jpg"
         previous_frame = None
         if content_cache or filename not in existing_files:
@@ -1837,15 +1862,42 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, category=""
         if previous_frame and model == CLOUDFLARE_FLUX_MODEL:
             print(f"Scene {index}: reused the preceding frame for setting continuity.", flush=True)
         previous_scene = scene
-    if include_short:
+    if include_short and not long_only:
         script["short_image_files"] = []
         for index, visual in enumerate(short_visuals, start=1):
             filename = f"{prefix}short_{index:03d}.jpg"
             filename, _, _ = save_scene(visual, filename, seed_base + 100 + index, 720, 1280)
             script["short_image_files"].append(filename)
+    resolved_extra = {}
+    for scene in long_scenes:
+        index = scene["scene_id"]
+        if index not in (extra_art or {}):
+            continue
+        intent = extra_art[index]
+        # Inherit the setting, cast and redaction policy of the approved scene.
+        visual = {**scene, "visual_prompt": intent["visual_prompt"], "shot_type": intent["shot_type"]}
+        if anonymous(visual):
+            visual.pop("anonymous_subject", None)
+        try:
+            reference = None
+            if (not anonymous(scene) and cloudflare_available and CLOUDFLARE_FLUX_MODEL not in unavailable_models
+                    and scene["image_file"] in existing_files):
+                try:
+                    reference = cloudflare_image_reference(service, existing_files[scene["image_file"]])
+                except (HttpError, *VISUAL_PROVIDER_ERRORS) as error:
+                    print(f"[Warn] Additional shot for scene {index} is using its character and setting references "
+                          f"({type(error).__name__}).", flush=True)
+            filename, _, _ = save_scene(visual, f"{prefix}scene_{index:03d}_detail.jpg", seed_base + 1200 + index,
+                                        1280, 720, previous_frame=reference)
+            resolved_extra[index] = filename
+        except RuntimeError as error:
+            print(f"[Warn] Additional artwork unavailable for scene {index} ({error}). Reframing its base image.",
+                  flush=True)
+            break
     print(
         f"Visuals ready: {dict(provider_counts)}, {reused} existing episode images reused."
     )
+    return resolved_extra
 
 
 def refresh_buffered_visuals(service, buffer_id, episode_id, brand, *, scene_id=None, asset=None):
@@ -2064,16 +2116,18 @@ def main(refresh_episode=None, *, review_mode="report", selection_only=False, re
             "author": book["author"], "category": book["category"], "part": part_num,
             "parts_total": book.get("parts_total", 1), "status": "awaiting_visuals", "script": script,
             "selection": selection_notes,
+            "audio_first_visuals": AUDIO_FIRST_VERSION,
             "word_count": sum(narration_word_count(scene["narration"]) for scene in script["scenes"]),
         }
         upsert_json(service, "episode.json", package, ep_folder_id)
     if package.get("status") == "awaiting_visuals":
         if not apply_editorial_review(service, ep_folder_id, package, book, review_mode):
             return
+        package["documentary_sources"] = source_excerpts(book)
         prefix = "" if package["script"].get("visual_asset_cache") == 1 else package.get("visual_file_prefix", "")
         upload_visuals(service, ep_folder_id, package["script"], brand, episode_id,
                        category=package.get("category", ""), prefix=prefix,
-                       resume=resume_visuals)
+                       resume=resume_visuals, defer_long=package.get("audio_first_visuals") == AUDIO_FIRST_VERSION)
         package["status"] = "buffered"
         upsert_json(service, "episode.json", package, ep_folder_id)
 

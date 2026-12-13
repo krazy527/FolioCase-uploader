@@ -7,8 +7,8 @@ FolioCase makes Hindi and Hinglish videos about books. The next goal is to help 
 | Stage | What it does today |
 | --- | --- |
 | [M0 · Setup](src/m0_init.py) | Creates missing Drive state files and preserves existing channel settings, queue progress, and publication history. |
-| [M1 · Write and buffer](src/m1_write_buffer.py) | Ranks eligible books, plans the episode length, writes the scenes, runs editorial review and generates visuals. The [visual direction](src/visual_direction.py) keeps book settings and character descriptions separate from category lighting and framing. |
-| [M2 · Render and upload](src/m2_render_upload.py) | Synthesizes narration, mixes BGM and [scene effects](src/scene_sfx.py), renders a long video and a Short, and schedules them on YouTube. |
+| [M1 · Write and buffer](src/m1_write_buffer.py) | Ranks eligible books, plans the episode length, writes and reviews the script, and prepares the thumbnail and Short art. The [visual direction](src/visual_direction.py) carries the book setting and cast into the episode. |
+| [M2 · Render and upload](src/m2_render_upload.py) | Synthesizes or restores narration, plans and resolves long-video shots, mixes BGM and [scene effects](src/scene_sfx.py), and renders and schedules both videos. |
 | [M3 · Learn and refill](src/m3_autonomous_loop.py) | Syncs stats and refills the queue. [Optional analytics](src/youtube_analytics.py) records watch time, thumbnail reach and retention. M1 and M3 use comparable long-video watch data when enough exists. |
 
 Run [M0 from Actions](.github/workflows/m0_init.yml) for first-time setup or to recreate missing files in `FolioCase/state/`. Each missing file starts with defaults. M0 uses the same concurrency group as M1, M2, and M3 so only one of these workflows runs at a time.
@@ -83,20 +83,43 @@ For an editorial experiment, record one main change per episode (for example, ho
 
 ## Scene direction and beat alignment
 
-1. **Write the spoken beat.** [M1](src/m1_write_buffer.py) adds `emotion`, `tension` (1–5), `visual_anchor`, `shot_type`, and optional `music_mood` in the existing script pass. The anchor is a unique phrase copied from the final narration. Language and length repairs preserve it where possible. Editorial revisions flag conflicting visual or music cues for review.
-2. **Render the shot and performance.** [M2](src/m2_render_upload.py) uses a slow pan for wide shots, a small push for interactions, and a steady frame for close-ups. Up to four longer scenes can use a central detail crop. The crop requires an unambiguous narration anchor at the start of a sentence and a matching measured pause. Explicit delivery still leads the voice, and emotion fills in sparingly. The same shot presets can frame Short visuals.
-3. **Mix around the story.** M2 ranks all 42 catalog tracks by chapter mood and intensity, with the book category breaking ties. Voice ducking, chapter crossfades, and the option to lower the music at a quiet beat or reveal stay active. SFX retain their existing cap and timing checks.
-4. **Keep a safe fallback.** Missing or stale anchors leave the shot playable without a timed crop. Episodes without new cues use their previous behavior. Cloudflare Klein takes the saved portrait as an image reference when that character appears in a shot. Text descriptions carry through to the fallback models.
+1. **Write the spoken beat.** M1 saves `emotion`, `tension`, `visual_anchor`, `shot_type` and optional `music_mood` in the reviewed script. An optional `shot_intent` describes one distinct camera angle or action in the same setting and cast. Its anchor must match the start of a later spoken sentence.
+2. **Measure before choosing the edit.** M2 uses timestamps from new ElevenLabs narration or measured silence for cached and other voices. It puts cuts at reliable sentence starts and typically chooses 2–4 shots where the audio supports them. Hooks and high-tension beats aim for 4–6 seconds per shot. Steady explanation aims for 10–14 seconds. When speech gives no good cut point, M2 holds the image with its scene motion.
+3. **Use the image budget where it adds detail.** M2 can pan a wide shot, push in on an interaction, or crop the scene on a suitable beat. Up to four new detail images can use spare slots within the 24-image long-video budget. Saved episode artwork and character references carry through. If a detail image is unavailable, M2 reframes the scene's base image.
+4. **Inspect the final timing.** `timed_storyboard.json` lists shot and scene IDs, assets, start and end times, aligned speech, chapter starts, brand clips, and music and SFX cues. Find it in the Drive episode folder, in the production review package, or in the selected trial render folder. The logged visual changes per story minute exclude brand clips. Captions and SFX share the narration anchors, including the offset after the cold-open bumper.
 
-M1 prefers Cloudflare FLUX.2 Klein 4B for scenes, Shorts, and portraits, and Klein 9B for the thumbnail after the Workers Free plan check. A failed 9B thumbnail can use 4B, then Cloudflare Schnell. Pollinations Quest is the fallback when Cloudflare is unavailable. Saved images still get reused on retry.
+### Corner labels and evidence badges
 
-When a long-video scene has `reuse_previous_frame: true` and continues the same named setting and chapter, Klein can also use the preceding shot as a layout reference. Character portraits control identity, and the current prompt controls the new action and framing. M1 sends at most three portraits and one resized preceding frame. It reads the images from Drive without creating public links.
+M1 can mark a useful shift of date, era, relative time, or location with an exact narration cue. M2 also recognizes clear references in existing scripts, so the labels can appear on a rerender of an older episode. Wording follows the spoken language, keeping Hindi in Devanagari and English names in their original spelling. Relative phrases stay relative. A single line can combine the place and time when both are spoken together.
+
+The lower-left time/place strip animates in on the spoken beat and leaves the artwork visible. M2 uses word alignment when available and measured speech or caption timing otherwise. A short local typewriter or pen cue may play under the voice when there is room in the mix.
+
+M1 can also mark a character's first introduction with their spoken name and role, or an attribution with the spoken source name and a matching supplied excerpt. A compact, verified figure can use a top-right pill when the script selects that presentation. Longer claims still use full documentary cards. M2 adds an illustration or metaphor flag from the artwork that actually appears in the edit.
+
+A shared placement rule gives each cue reading time and reserves the subtitle and narrator areas. One corner is the default. Two may share a frame only in opposite corners and for different information. The chapter lower-third finds an open window beside the badges. All typography is composited locally over artwork. Both storyboards record each badge's corner, timing, and any linked evidence or sound.
+
+### Documentary cards
+
+M1 can add a `documentary_card` cue to the script when the book has supporting `editorial_sources` or a bundled excerpt. Each cue includes a type, an exact spoken anchor, and source-backed rows. People, places, and actions continue to use the scene's artwork and Visual Bible.
+
+| Card | When it appears |
+| --- | --- |
+| Stat | A spoken figure matches the supplied excerpt, including its unit and any qualifier such as “about.” |
+| Quote | The short wording appears verbatim in the source and is spoken in the scene. The quote displays its source attribution. |
+| Timeline | One to three dates and their events can be matched to the source and the narrated sequence. |
+| Comparison | Each side has a distinct label and its own supporting passage. Both sides have to be spoken within the same beat. |
+
+M2 holds cards as fixed shots with enough reading time. Short excerpts qualify only if they contain the complete beat. Missing evidence, ambiguous timings, and text that cannot fit the safe area fall back to the scene's artwork. The local Pillow renderer uses charcoal, cream, and crimson with Hindi or English labels. It saves separate 16:9 and 9:16 PNGs in the episode folder, keyed by the card content and template version. Trial uses the same templates. The evidence references and exact display times appear in `timed_storyboard.json` and `short_timed_storyboard.json`.
+
+M1 and M2 prefer Cloudflare FLUX.2 Klein 4B for scenes, Shorts, and portraits, and Klein 9B for the thumbnail after the Workers Free plan check. A failed 9B thumbnail can use 4B, then Cloudflare Schnell. Pollinations Quest is the fallback when Cloudflare is unavailable. The existing Actions secrets cover both stages, and saved images are reused on retry.
+
+When a long-video scene has `reuse_previous_frame: true` and continues the same named setting and chapter, Klein can also use the previous scene's base image as a layout reference. An alternate shot can use its own scene's base image. Character portraits guide identity, and the current prompt controls the action and framing. Each request can send at most three portraits and one layout reference read privately from Drive.
 
 ### Check Cloudflare and refresh one image
 
 In the M1 workflow, choose `cloudflare_check=access` to check the Workers Free subscription with the configured account and token. Choose `samples` to also generate a portrait, two linked scenes, a vertical Short image and a thumbnail. Download the `cloudflare-art-check` artifact and inspect the faces, hands, blank surfaces and continuity. The check uses a fictional subject and runs separately from episode generation. For a subscription HTTP 403, verify account-scoped **Billing Read** and that the token matches `CLOUDFLARE_ACCOUNT_ID`. An inference HTTP 403 points to the Workers AI request or model access. [Cloudflare subscription permissions](https://developers.cloudflare.com/api/accounts/subscriptions/methods/get/) · [Workers AI API setup](https://developers.cloudflare.com/workers-ai/get-started/rest-api/)
 
-M1 uses anonymous artwork for documented episodes and real-case shots. It chooses a scene-related object or empty setting for the long video, Short and thumbnail, using a controlled description. It omits stored cast descriptions and image references from those requests. Fictional casts can still use their continuity references. To replace all existing artwork for an unpublished buffered episode, run M1 with its `refresh_episode` and `refresh_asset=all`.
+The artwork generator uses anonymous images for documented episodes and real-case shots. It chooses a scene-related object or empty setting from a controlled description for the long video, Short, and thumbnail. It omits cast descriptions and image references from those requests. Fictional casts can still use their continuity references. To replace all existing artwork for an unpublished buffered episode, run M1 with its `refresh_episode` and `refresh_asset=all`.
 
 For a buffered episode awaiting upload, set `refresh_episode` and either `refresh_scene` or `refresh_asset`. The latter can select `thumbnail` or `short_1`–`short_3`. A single long-video scene refresh can read the saved preceding image when its continuity cues match. Leave the scene blank and choose `all` to replace the full visual set. M1 saves replacement files before switching the episode's image references.
 
@@ -270,17 +293,20 @@ Remove a task when its completion checks pass. Move durable settings and operati
 
 ### P2 Audio-first visual pacing
 
-- [ ] Make the audio-first handoff explicit. M1 saves the reviewed script, scene intent, Visual Bible, references and evidence links. M2 synthesizes narration, resolves a shot timeline, and then loads or generates the visuals for that timeline. Roll this out alongside [variable scene counts](#p2-flexible-episode-length). Each scene remains a narration unit with a stable ID and can contain multiple visual shots. Existing buffered episodes can start with their saved assets.
-- [ ] Use ElevenLabs `/with-timestamps` when available, or measured pauses or Whisper alignment. Map the resulting word and sentence boundaries through tempo, intro, chapter and outro offsets. Reuse existing narration anchors and caption timing where reliable. Save the timed storyboard with scene ID, shot ID, start and end times, and the visual asset so cuts, captions and effects can be checked against the same speech. Keep a scene-level hold where alignment is ambiguous. [ElevenLabs speech timing](https://elevenlabs.io/docs/api-reference/text-to-speech/convert-with-timestamps)
-- [ ] Replace long single-image holds, about 32.7 seconds per image in the audit's 13.1-minute sample, with an initial 2–4 shots per scene. Aim for 4–6-second cuts on hooks and high tension, and 10–14 seconds in steady explanations, within a flexible 4–15-second range. Test roughly 5–8 visual changes per minute where the story supports that cadence. Use new artwork, pans, reframing and detail crops as appropriate, within the existing art quota and runner budget. Preserve the Visual Bible, character continuity and chapter transitions.
+- [x] Defer long-video artwork until M2 measures the narration and resolves the shot plan. Preserve the reviewed script, setting and cast, resume from existing assets, and use the same planner in production and trial.
+- [x] Capture ElevenLabs timing in the synthesis request and map it across narration joins, tempo, and the bumper. Use measured pauses when timing is missing or incompatible with the script. Save the shot timeline alongside caption, chapter, music and SFX timing. [ElevenLabs speech timing](https://elevenlabs.io/docs/api-reference/text-to-speech/convert-with-timestamps)
+- [x] Plan 2–4 shots where speech supports the edit, use local crops and pans, and commission extra art for anchored story beats within the existing image budget.
+- [x] Render a 12-scene Compact episode locally with synthetic narration. The 8:16 video had 48 shots and 5.87 visual changes per story minute. Checks covered the bumper, chapter starts, encoded picture changes, a timed sound cue, and captions through the voiced outro.
+- [ ] Watch a live Hindi-narrated Compact or Deep Dive preview to check the 5–8 visual changes per story minute target, contrast between the hook and steady explanation, character continuity and runner time.
 
 **Done when** a sampled episode with a variable scene count renders from the M1 script and M2 audio-derived shot plan. The cuts follow speech, the opening moves faster than the explanation, and the render stays within its duration, artwork quota and runner budget. A buffered episode with saved art still resumes.
 
 ### P2 AI art and documentary cards
 
-- [ ] Give each planned visual shot an artwork or card type. Use AI art for people, places and actions. For a supported number, quote, date or contradiction, render a dark editorial card locally with Pillow or HTML-to-PNG. Support **stat** cards with units and qualifiers, **quote** cards with approved wording and attribution, **timeline** cards with dated events, and two-column comparisons with each claim labeled.
-- [ ] Bind a card to the exact narration beat and evidence reference. In a *Bad Blood* sample, use a valuation card only after verifying the figure and context. For a “tests claimed vs. independently verified” comparison, verify both counts and define what each measures. When evidence is insufficient, show a supported visual beat. Keep card typography in the local renderer to prevent artifacts like `RAPORT` and `Fust! NO`.
-- [ ] Reuse FolioCase's charcoal, cream and crimson palette. Test legibility in 16:9 and 9:16 with Hindi or English labels as appropriate, keeping text clear of captions and the narrator overlay. Hold cards long enough to read. Use the same templates in trial and production and cache the PNG by its content, template and frame format.
+- [x] Route shots to scene artwork or a local stat, attributed quote, dated timeline, or two-column comparison card.
+- [x] Bind each card to the reviewed narration, exact evidence excerpts, and a readable audio-derived hold. Record evidence and display times for long and vertical edits. The *Bad Blood* fixtures accept sourced chronology and reject a valuation whose excerpt is missing.
+- [x] Render each template in 16:9 and 9:16, check Hindi font shaping and safe areas, and verify cached assets and shot playback with local FFmpeg fixtures.
+- [ ] Watch a live book preview with sourced cards, including the vertical edit with captions and the narrator avatar.
 
 **Done when** a preview includes a readable stat or comparison card, quote card and timeline card on their spoken beats. Each card can be traced to its source, fits within the long-video and Short safe areas, and renders without an image-provider request.
 

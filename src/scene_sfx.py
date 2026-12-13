@@ -115,7 +115,7 @@ def inferred_sfx(scene):
 
 
 def plan_scene_sound(scene, duration, pauses, *, cursor, chapter_open=False, page_turn=False,
-                     page_turn_end=False, hook_cut=None, resumed=None):
+                     page_turn_end=False, hook_cut=None, resumed=None, sentence_starts=None):
     auto = "sfx" not in scene
     cue = inferred_sfx(scene) if auto else scene["sfx"]
     if cue is None or cue is False:
@@ -148,7 +148,8 @@ def plan_scene_sound(scene, duration, pauses, *, cursor, chapter_open=False, pag
         return {**row, "status": "skipped", "reason": "anchor is outside the cold open"}
     recording = RECORDINGS.get(kind)
     boundary = index + (legacy and not (recording and recording.ambient))
-    offset = measured_sentence_start(sentences, boundary, duration, pauses)
+    offset = (measured_sentence_start(sentences, boundary, duration, pauses) if sentence_starts is None
+              else sentence_starts.get(boundary))
     if offset is None:
         return {**row, "status": "skipped", "reason": "no reliable narration pause at the anchor"}
     if page_turn and (beat == "chapter" or offset < .35 or kind == "paper_flip" and index == 0):

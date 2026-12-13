@@ -108,9 +108,11 @@ class TrialTests(unittest.TestCase):
 
         def render(_, __, work_dir, *args, **kwargs):
             self.assertTrue(kwargs["trial"])
+            kwargs["resolve_visuals"]([])
             video, captions = (Path(work_dir, name) for name in ("mock.mp4", "mock.srt"))
             video.write_bytes(b"video")
             captions.write_bytes(b"captions")
+            Path(work_dir, trial.STORYBOARD_FILE).write_text("{}")
             return str(video), str(captions), ["00:00 THE CHOICE"], ""
 
         synthesize = AsyncMock(return_value=["a", "b", "c", "cta", "outro"])
@@ -137,7 +139,7 @@ class TrialTests(unittest.TestCase):
         synthesize.assert_awaited_once()
         self.assertEqual(synthesize.call_args.args[-1], "edge")
         self.assertEqual(synthesize.call_args.kwargs["cache"][-1], "trial-episode")
-        self.assertEqual([call.args[4] for call in uploads.call_args_list], ["variant"] * 3)
+        self.assertEqual([call.args[4] for call in uploads.call_args_list], ["variant"] * 4)
         self.assertEqual(writes.call_args.args[-1], "variant")
 
     def test_production_selector_skips_a_trial_copied_into_its_buffer(self):

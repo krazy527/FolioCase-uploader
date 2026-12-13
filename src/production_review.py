@@ -24,6 +24,8 @@ from drive_utils import (
     upsert_json,
 )
 from editorial_review import REVIEW_FILE
+from documentary_cards import SHORT_STORYBOARD_FILE
+from visual_pacing import STORYBOARD_FILE
 
 
 REVIEW_FOLDER = "production_review"
@@ -36,6 +38,8 @@ MEDIA_TYPES = {
     "captions.srt": "application/octet-stream",
     "voice_sample.mp3": "audio/mpeg",
     "storyboard.jpg": "image/jpeg",
+    STORYBOARD_FILE: "application/json",
+    SHORT_STORYBOARD_FILE: "application/json",
 }
 
 
@@ -154,6 +158,12 @@ def check_media(path, *, short=False, brand_ranges=()):
 
 
 def build_storyboard(scenes, directory):
+    directory = Path(directory)
+    timing = directory / STORYBOARD_FILE
+    shots = json.loads(timing.read_text(encoding="utf-8"))["shots"] if timing.is_file() else []
+    first_asset = {}
+    for shot in shots:
+        first_asset.setdefault(shot["scene_id"], shot["asset"])
     columns, tile_width, tile_height = 4, 320, 210
     board = Image.new("RGB", (columns * tile_width, ((len(scenes) + columns - 1) // columns) * tile_height),
                       color="#15131a")
@@ -161,7 +171,7 @@ def build_storyboard(scenes, directory):
     for index, scene in enumerate(scenes):
         x, y = (index % columns) * tile_width, (index // columns) * tile_height
         name = scene.get("image_file", f"scene_{index + 1:03d}.jpg")
-        with Image.open(Path(directory) / name) as picture:
+        with Image.open(directory / first_asset.get(scene["scene_id"], name)) as picture:
             board.paste(ImageOps.fit(picture.convert("RGB"), (304, 171)), (x + 8, y + 8))
         draw.text((x + 8, y + 187), f"{scene['scene_id']:02d}  {scene['chapter'][:36]}", fill="white")
     output = Path(directory) / "storyboard.jpg"

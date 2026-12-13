@@ -1,0 +1,281 @@
+import io
+import json
+import math
+import shutil
+import subprocess
+import unittest
+from urllib.error import HTTPError
+import wave
+from array import array
+from copy import deepcopy
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from PIL import Image, ImageDraw
+
+import m1_write_buffer as m1
+import m2_render_upload as m2
+from scene_direction import clean_scene_direction
+from visual_pacing import (
+    STORYBOARD_FILE, VisualShot, additional_art, measure_speech, plan_visual_shots, provider_words, spoken_tokens,
+)
+
+
+LINES = [
+    "The doctor opened the door and saw the empty room.",
+    "One letter on the table explained why everyone left.",
+    "An old clock on the wall kept counting the hours.",
+    "The young clerk remembered a promise from that morning.",
+    "The room grew quiet as the visitor turned away.",
+    "A small key in his pocket still opened the gate.",
+]
+
+
+def example_scene(index=1, *, tension=1, chapter="THE ROOM"):
+    return {
+        "scene_id": index, "chapter": chapter, "narration": " ".join(LINES), "tension": tension,
+        "shot_type": "wide", "visual_prompt": "Wide frame of an empty doctor’s office", "character_ids": [],
+        "shot_intent": {"anchor": "One letter on the table", "shot_type": "detail",
+                        "visual_prompt": "Close view of a closed letter on the wooden table"},
+    }
+
+
+def aligned_text(text, start, size):
+    tokens = list(spoken_tokens(text))
+    return [(word, start + index * size, start + (index + .8) * size)
+            for index, (word, _, _) in enumerate(tokens)]
+
+
+class TimingTests(unittest.TestCase):
+    def test_provider_characters_tags_unicode_and_tempo(self):
+        text = "[calm] दरवाज़ा खुला। अब twist शुरू हुआ।"
+        step = .16
+        words = provider_words({
+            "characters": list(text), "character_start_times_seconds": [i * step for i in range(len(text))],
+            "character_end_times_seconds": [(i + 1) * step for i in range(len(text))],
+        })
+        timing = measure_speech("दरवाज़ा खुला। अब twist शुरू हुआ।", 8, [], aligned_words=words, tempo=1.04)
+        self.assertEqual(timing.provider_sentences, {0, 1})
+        self.assertAlmostEqual(timing.starts[0], text.index("द") * step / 1.04)
+        self.assertAlmostEqual(timing.starts[1], text.index("अ") * step / 1.04)
+        self.assertEqual(timing.words[3][0], "twist")
+        cues = list(timing.captions(0, 2, 0, 8))
+        self.assertEqual([cue.text for cue in cues], ["दरवाज़ा खुला।", "अब twist शुरू हुआ।"])
+        self.assertAlmostEqual(cues[1].start, timing.starts[1])
+
+    def test_unreliable_timing_holds_existing_art(self):
+        scene = example_scene()
+        speech = measure_speech(scene["narration"], 32, [], aligned_words=[("different", 0, 1)])
+        shots = plan_visual_shots(scene, speech, 804, 25)
+        self.assertEqual(len(shots), 1)
+        self.assertEqual(shots[0].alignment, "scene_hold")
+        self.assertFalse(shots[0].intent)
+        self.assertTrue(list(speech.captions(0, 6, 0, 32)))
+
+    def test_selects_faster_cuts_for_tension_and_avoids_a_second_bumper_cut(self):
+        words = [word for index, line in enumerate(LINES) for word in aligned_text(line, index * 5.4, .36)]
+        scene = example_scene(tension=5)
+        timing = measure_speech(scene["narration"], 32.4, [], aligned_words=words)
+        self.assertEqual(len(timing.provider_sentences), 6)
+        tense = plan_visual_shots(scene, timing, 814, 25, opening=True, bumper_cut=131)
+        steady = plan_visual_shots(example_scene(), timing, 814, 25)
+        self.assertEqual(len(tense), 4)
+        self.assertLess(len(steady), len(tense))
+        self.assertEqual(sum(shot.frames for shot in tense), 814)
+        self.assertEqual(tense[1].start_frame, 131)
+        self.assertTrue(tense[1].intent)
+        self.assertTrue(all(100 <= shot.frames <= 375 for shot in tense))
+
+    def test_optional_shot_intent_needs_a_unique_later_sentence_start(self):
+        scene = example_scene()
+        clean_scene_direction(scene)
+        self.assertIn("shot_intent", scene)
+        scene["shot_intent"]["anchor"] = "on the table explained"
+        clean_scene_direction(scene)
+        self.assertNotIn("shot_intent", scene)
+
+    def test_join_keeps_trimmed_audio_and_provider_words_on_same_clock(self):
+        silence = m2.PCM_RATE // 10
+        sample = b"\xff\x3f" * (m2.PCM_RATE // 2)
+        complete = b"\0\0" * silence + sample + b"\0\0" * silence
+        frames = m2.trim_speech_edges(complete, report_trim=True)
+        with TemporaryDirectory() as directory:
+            path = Path(directory, "joined.wav")
+            offsets = m2.write_joined_voice(path, [(frames[:3], 300), (frames[:3], 0)])
+        words = m2.join_voice_timing([frames, frames], offsets, [[("one", .10, .58)], [("two", .10, .58)]])
+        self.assertAlmostEqual(words[0][1], .025, delta=1 / m2.PCM_RATE)
+        self.assertAlmostEqual(words[1][1], .825, delta=2 / m2.PCM_RATE)
+
+    def test_elevenlabs_returns_audio_and_alignment_in_one_request(self):
+        package = {"audio_base64": "YXVkaW8=", "alignment": {
+            "characters": ["a"], "character_start_times_seconds": [.1], "character_end_times_seconds": [.4],
+        }}
+        with TemporaryDirectory() as directory:
+            target = Path(directory, "voice.mp3")
+            with patch.object(m2, "elevenlabs_request", return_value=io.BytesIO(json.dumps(package).encode())) as fetch:
+                result = m2.synthesize_elevenlabs({"text": "a"}, target, "voice", api_key="test", timed=True)
+            fetch.assert_called_once()
+            self.assertIn("/with-timestamps?", fetch.call_args.args[1])
+            self.assertEqual(target.read_bytes(), b"audio")
+        self.assertEqual(result, [("a", .1, .4)])
+
+    def test_timing_endpoint_rejection_keeps_original_voice_available(self):
+        denied = HTTPError("https://example.com", 422, "timing unavailable", {}, io.BytesIO())
+        with TemporaryDirectory() as directory:
+            target = Path(directory, "voice.mp3")
+            with patch.object(m2, "elevenlabs_request", side_effect=[denied, io.BytesIO(b"audio")]) as fetch:
+                result = m2.synthesize_elevenlabs({"text": "a"}, target, "voice", api_key="test", timed=True)
+            self.assertEqual(fetch.call_count, 2)
+            self.assertNotIn("/with-timestamps?", fetch.call_args.args[1])
+            self.assertEqual(target.read_bytes(), b"audio")
+        self.assertEqual(result, [])
+
+
+class ArtworkHandoffTests(unittest.TestCase):
+    def test_deferred_base_and_optional_art_reuse_exact_cached_requests(self):
+        script = {"visual_asset_cache": 1, "scenes": [example_scene(), example_scene(2)]}
+        files = {}
+
+        def save(_, name, data, mime, folder):
+            files[name] = name
+            return name
+
+        with patch.object(m1, "cloudflare_account", return_value=("url", {})), \
+                patch.object(m1, "check_cloudflare_subscriptions"), \
+                patch.object(m1, "cloudflare_image_reference", side_effect=lambda _, name: name.encode()), \
+                patch.object(m1, "fetch_cloudflare_flux_image", return_value=b"test-art") as fetch, \
+                patch.object(m1, "list_files_in_folder", side_effect=lambda *_: dict(files)), \
+                patch.object(m1, "upsert_bytes", side_effect=save):
+            m1.upload_visuals(None, "buffer", script, {}, "ep", defer_long=True)
+            self.assertEqual(fetch.call_count, 4)
+            self.assertFalse(any("image_file" in scene for scene in script["scenes"]))
+            for _ in range(2):
+                copy = deepcopy(script)
+                extras = m1.upload_visuals(None, "buffer", copy, {}, "ep", long_only=True, resume=True,
+                                           extra_art={1: script["scenes"][0]["shot_intent"]})
+                self.assertEqual(len(extras), 1)
+                self.assertIn(extras[1], files)
+            self.assertEqual(fetch.call_count, 7)
+            self.assertEqual(copy["thumbnail_image_file"], script["thumbnail_image_file"])
+
+    def test_art_budget_and_legacy_art_download_do_not_call_providers(self):
+        scenes = [example_scene(index) for index in range(1, 25)]
+        scenes[20]["tension"] = 5
+        plan = [[VisualShot(2, 126, 300, "detail", 1, intent=scene["shot_intent"])] for scene in scenes]
+        self.assertEqual(additional_art(scenes, plan), {})
+        self.assertEqual(set(additional_art(scenes[:21], plan[:21])), {1, 2, 21})
+        episode = {"episode_id": "legacy", "script": {"scenes": [scenes[0]]}}
+        with TemporaryDirectory() as directory, patch.object(m2, "download_file") as download, \
+                patch.object(m2, "upload_visuals") as generate:
+            m2.resolve_long_art(None, "old", episode, {}, directory, {"scene_001.jpg": "existing"}, plan[:1])
+            generate.assert_not_called()
+            download.assert_called_once_with(None, "existing", str(Path(directory, "scene_001.jpg")))
+
+    def test_short_only_resume_reads_saved_long_assets_without_an_image_request(self):
+        episode = {"episode_id": "new", "audio_first_visuals": 1, "script": {"scenes": [example_scene()]}}
+        files = {STORYBOARD_FILE: "timing", "scene_001_hashed.jpg": "existing"}
+        storyboard = {"episode_id": "new", "base_assets": {"1": "scene_001_hashed.jpg"}}
+        with TemporaryDirectory() as directory, patch.object(m2, "download_file") as download, \
+                patch.object(m2, "upload_visuals") as generate, patch.object(m2, "read_json", return_value=storyboard):
+            m2.resolve_long_art(None, "buffer", episode, {}, directory, files)
+            generate.assert_not_called()
+            download.assert_called_once_with(None, "existing", str(Path(directory, "scene_001_hashed.jpg")))
+
+
+def create_voice(path, sentences, *, voiced=4.98, pause=.42):
+    rate = m2.PCM_RATE
+    unit = array("h", (round(9200 * math.sin(2 * math.pi * 232 * index / rate)) for index in range(rate)))
+    voice = (unit * math.ceil(voiced))[:round(voiced * rate)]
+    silence = array("h", [0]) * round(pause * rate)
+    with wave.open(str(path), "wb") as output:
+        output.setparams((1, 2, rate, 0, "NONE", ""))
+        for index in range(sentences):
+            if index:
+                output.writeframes(silence.tobytes())
+            output.writeframes(voice.tobytes())
+
+
+def create_brand(path, color, seconds):
+    m2.ffmpeg("-f", "lavfi", "-i", f"color={color}:s=1280x720:r=25:d={seconds}", "-f", "lavfi", "-i",
+              f"anullsrc=r={m2.PCM_RATE}:cl=stereo", "-shortest", "-c:v", "libx264", "-preset", "ultrafast",
+              "-pix_fmt", "yuv420p", "-c:a", "aac", str(path))
+
+
+@unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg and FFprobe required")
+class RenderedTimelineTests(unittest.TestCase):
+    def test_render_has_real_picture_cut_and_aligned_bumper_captions_and_chapters(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            intro, outro = root / "intro.mp4", root / "outro.mp4"
+            create_brand(intro, "green", 3.2)
+            create_brand(outro, "black", 4)
+            scenes = []
+            paths = []
+            for index, color in enumerate(("#a81728", "#207723", "#6b3349"), 1):
+                scene = example_scene(index, tension=4 if index == 1 else 2, chapter="OPENING" if index < 3 else "THE TURN")
+                scene["narration"] = " ".join(LINES[:3])
+                scene["image_file"] = f"scene_{index:03d}.jpg"
+                scenes.append(scene)
+                art = Image.new("RGB", (1280, 720), color)
+                ImageDraw.Draw(art).ellipse((520, 250, 760, 470), fill="#fff0db")
+                art.save(root / scene["image_file"])
+                paths.append(str(root / f"voice{index}.wav"))
+                create_voice(paths[-1], 3)
+            scenes[0]["hook_sentence_count"] = 1
+            scenes[0]["sfx"] = {"kind": "clock_tick", "beat": "action", "anchor": "An old clock on the wall"}
+            effect = str(root / "clock.wav")
+            create_voice(effect, 1, voiced=.35)
+            Image.new("RGB", (1280, 720), "#0d30bb").save(root / "alternate.jpg")
+            episode = {"episode_id": "fixture", "category": "Fiction", "script": {
+                "scenes": scenes, "opening_mode": next(iter(m2.OPENING_MODES)),
+            }}
+
+            def resolve(plans):
+                self.assertGreater(len(plans[0]), 1)
+                self.assertTrue(any(shot.intent for shot in plans[0]))
+                return {1: "alternate.jpg"}
+
+            video, captions, chapters, _ = m2.render_long_video(
+                episode, paths, directory, str(intro), outro_path=str(outro), trial=True, resolve_visuals=resolve,
+                sound_cache={"clock_tick": (effect, .35)},
+            )
+            timeline = json.loads((root / STORYBOARD_FILE).read_text())
+            shots = timeline["shots"]
+            bubble = timeline["brand"][0]
+            self.assertEqual(bubble["type"], "intro")
+            self.assertLess(bubble["start_seconds"], 6)
+            self.assertGreater(bubble["start_seconds"], 4)
+            alternate = next(shot for shot in shots if shot["asset"] == "alternate.jpg")
+            self.assertAlmostEqual(alternate["start_seconds"], bubble["end_seconds"], delta=1 / 25)
+            self.assertEqual(alternate["timing"], "measured_pause")
+            self.assertTrue(timeline["chapters"][1]["page_turn"])
+            self.assertIn("THE TURN", chapters[1])
+            self.assertAlmostEqual(timeline["brand"][-1]["end_seconds"], m2.media_duration(video), delta=.10)
+            srt = Path(captions).read_text()
+            self.assertIn("One letter on the table", srt.replace("\n", " "))
+            boundary = next(row["start_seconds"] for row in timeline["sentences"]
+                            if row["scene_id"] == 1 and row["sentence"] == 3)
+            self.assertAlmostEqual(timeline["sound_effects"][0]["start_seconds"], boundary, delta=.001)
+            self.assertGreater(boundary, bubble["end_seconds"])
+            for progress in srt.splitlines():
+                if " --> " in progress:
+                    left, right = progress.split(" --> ")
+                    self.assertTrue(right <= m2.format_srt_time(bubble["start_seconds"])
+                                    or left >= m2.format_srt_time(bubble["end_seconds"]))
+            # Read the actual encoded picture after the bumper and after the second cut.
+            def pixel(seconds):
+                cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-ss", str(seconds), "-i", video,
+                       "-frames:v", "1", "-vf", "crop=2:2:100:200,scale=1:1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"]
+                return subprocess.check_output(cmd)
+
+            after = pixel(alternate["start_seconds"] + .12)
+            opening = pixel(1)
+            bumper = pixel(alternate["start_seconds"] - .12)
+            self.assertGreater(after[2], after[0] * 2)
+            self.assertGreater(opening[0], opening[2] * 2)
+            self.assertGreater(bumper[1], bumper[2] * 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

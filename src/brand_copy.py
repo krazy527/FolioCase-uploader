@@ -3,7 +3,7 @@
 import re
 
 
-HINDI_TAGLINE = "हर किताब में एक राज़ है।"
+HINDI_TAGLINE = "हर किताब में एक राज है।"
 DEFAULT_SHORT_CTA = "पूरी कहानी फ़ोलियोकेस चैनल पर देखिए। " + HINDI_TAGLINE
 OUTRO_NARRATION = (
     "अगली किताब में क्या छिपा है? उसे जानने के लिए फ़ोलियोकेस को सब्सक्राइब कर लीजिए। "
@@ -12,7 +12,7 @@ OUTRO_NARRATION = (
 
 _STANDALONE_TAGLINE = re.compile(
     r"(?:^|(?<=[.!?।]))\s*(?:(?:FolioCase|फ़ोलियोकेस|फोलियोकेस)\s*[.!?।]+\s*)?"
-    r"(?:Every\s+Book\s+is\s+an\s+Investigation|हर किताब में एक राज़? है)\s*(?:[.!?।]+|$)",
+    r"(?:Every\s+Book\s+is\s+an\s+Investigation|हर किताब में एक राज है)\s*(?:[.!?।]+|$)",
     re.IGNORECASE,
 )
 
