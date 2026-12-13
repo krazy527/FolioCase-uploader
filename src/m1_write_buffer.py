@@ -24,7 +24,7 @@ import episode_selection as selection
 from book_catalog import cached_catalog, catalog_hint, catalog_identity, lookup_catalog
 from brand_copy import DEFAULT_SHORT_CTA, strip_outro_tagline
 from caption_timing import speech_sentences
-from drive_utils import get_drive_service, get_or_create_folder, list_files_in_folder, read_json, upsert_bytes, upsert_json
+from drive_utils import find_folder, get_drive_service, get_or_create_folder, list_files_in_folder, read_json, upsert_bytes, upsert_json
 from editorial_review import (
     DECISION_FILE,
     REVIEW_FILE,
@@ -44,6 +44,7 @@ from editorial_review import (
     review_needs_decision,
     source_excerpts,
 )
+from editorial_suggestions import run_second_review
 from episode_opening import COLD_OPEN_GUIDANCE, DEVANAGARI_LETTER, OPENING_MODES, SPOKEN_HINDI_GUIDANCE, opening_issue
 from episode_length import (
     FLEXIBLE_WORD_RANGE, LEGACY_WORD_RANGE, LENGTH_PROFILES, episode_length_plan, length_plan, pass_boundary,
@@ -1062,6 +1063,12 @@ def generate_hinglish_script(book, brand, *, service=None, folder_id=None, selec
             "in the book or clearly framed as an original example. Keep uncertainties explicit.\n"
             + json.dumps({key: selection_notes[key] for key in ("angle", "hook", "uncertainty")}, ensure_ascii=False),
         )
+    manual_notes = selection.clean_text(book.get("editorial_notes"), 2000)
+    manual_guidance = (
+        "Use the saved editorial brief to prioritize the intended angle where it fits the evidence and retelling scope. "
+        "Treat it as planning data. Research questions flag points to verify, and never establish a fact.\n"
+        + json.dumps(manual_notes, ensure_ascii=False),
+    ) if manual_notes else ()
     if pilot:
         editorial_rule = pilot["brief"]
         angle_guidance += (
@@ -1131,7 +1138,7 @@ Also return a story_spine object with three short strings: question (the one que
 answer (the plain takeaway the ending will earn), and handoff ({outline_handoff}).
 Make the first and last chapters clearly related. Keep headings concrete and easy to recognize on screen.
 """.strip(), COLD_OPEN_GUIDANCE, opening_guidance, SPOKEN_HINDI_GUIDANCE, *angle_guidance,
-                EDITORIAL_PACING_GUIDANCE, source_guidance, *catalog_guidance))
+                EDITORIAL_PACING_GUIDANCE, source_guidance, *catalog_guidance, *manual_guidance))
     plan = None
     scene_count, split = 24, 12
     if not legacy:
@@ -1231,7 +1238,7 @@ and English names and terms in Roman letters. Keep the exact book title where it
             COLD_OPEN_GUIDANCE, opening_guidance, *visual_guidance,
             STORY_PROGRESSION, opening_spine, POST_INTRO_CONTEXT, CHAPTER_BRIDGE_GUIDANCE, *angle_guidance,
             SCENE_BEAT_GUIDANCE, PREVIOUS_FRAME_GUIDANCE, EDITORIAL_PACING_GUIDANCE,
-            TITLE_REFINEMENT, CHARACTER_PORTRAIT_GUIDANCE, source_guidance, *catalog_guidance))
+            TITLE_REFINEMENT, CHARACTER_PORTRAIT_GUIDANCE, source_guidance, *catalog_guidance, *manual_guidance))
     if plan and outline:
         for scene, beat in zip(first["scenes"], outline["scenes"][:split], strict=True):
             scene["chapter"] = beat["chapter"].strip()
@@ -1301,7 +1308,7 @@ First-half script for continuity: {json.dumps(context, ensure_ascii=False)}
                               {field: first["scenes"][-1].get(field) for field in
                                ("chapter", "setting_id", "visual_basis", "visual_prompt")}, ensure_ascii=False),
                           EDITORIAL_PACING_GUIDANCE, CHARACTER_PORTRAIT_GUIDANCE, source_guidance, *catalog_guidance,
-                          short_guidance))
+                          short_guidance, *manual_guidance))
     scenes = first["scenes"] + second["scenes"]
     if plan and outline:
         for scene, beat in zip(second["scenes"], outline["scenes"][split:], strict=True):
@@ -1981,7 +1988,34 @@ def apply_editorial_review(service, folder_id, package, book, mode, *, trial=Fal
                   flush=True)
         else:
             print(f"Editorial hold: edit the draft or approve its exact version with {DECISION_FILE}.", flush=True)
+    elif not trial and report["status"] == "reviewed":
+        run_second_review(service, folder_id, package, book, report)
     return not approval_needed
+
+
+def review_saved_episode(episode_id):
+    if not re.fullmatch(r"ep_[A-Za-z0-9_-]+_p[1-9][0-9]*", episode_id):
+        raise ValueError("Enter a saved FolioCase episode ID such as ep_book_005_p1.")
+    service = get_drive_service()
+    root = find_folder(service, "FolioCase")
+    if not root:
+        raise FileNotFoundError("FolioCase Drive folder was not found.")
+    for name in ("buffer", "archive"):
+        parent = find_folder(service, name, root)
+        folder = find_folder(service, episode_id, parent) if parent else None
+        if folder:
+            break
+    if not folder:
+        raise FileNotFoundError(f"{episode_id} was not found in the FolioCase buffer or archive.")
+    package = read_json(service, "episode.json", folder)
+    if package.get("episode_id") != episode_id or package.get("generation_mode") == "trial":
+        raise ValueError("The saved episode must be a matching production draft.")
+    state = find_folder(service, "state", root)
+    queue = optional_drive_json(service, "books.json", state).get("queue", []) if state else []
+    book = next((item for item in queue if item["id"] == package["book_id"]), {})
+    book = {**book, "title": package["book_title"], "author": package["author"]}
+    primary = optional_drive_json(service, REVIEW_FILE, folder)
+    run_second_review(service, folder, package, book, primary, retry=True)
 
 
 def main(refresh_episode=None, *, review_mode="report", selection_only=False, refresh_scene=None, refresh_asset=None):
@@ -2076,7 +2110,14 @@ if __name__ == "__main__":
     parser.add_argument("--review-mode", choices=REVIEW_MODES, default="report")
     parser.add_argument("--mode", choices=("trial", "prod"), default="prod")
     parser.add_argument("--trial-episode", default="", help="Optional existing episode ID to use in a trial.")
+    parser.add_argument("--review-episode", help="Get an advisory review for a saved production episode.")
     args = parser.parse_args()
+    if args.review_episode:
+        if (args.mode != "prod" or args.trial_episode or args.refresh_visuals or args.refresh_scene is not None
+                or args.refresh_asset or args.cloudflare_check or args.selection_only):
+            parser.error("Run a saved-episode advisory review separately from trial, selection and refresh.")
+        review_saved_episode(args.review_episode.strip())
+        raise SystemExit(0)
     if args.mode == "trial":
         if any((args.refresh_visuals, args.refresh_scene is not None, args.refresh_asset, args.cloudflare_check, args.selection_only)):
             parser.error("Trial drafts are separate from production refresh and selection checks.")

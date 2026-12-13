@@ -33,9 +33,10 @@ export async function GET(request: NextRequest) {
       const find = (name: string) => contents.find((file) => file.name === name);
       const episodeFile = find("episode.json");
       if (!episodeFile) return NextResponse.json({ error: "episode.json not found" }, { status: 404 });
-      const [episode, review, progress] = await Promise.all([
+      const [episode, review, advisory, progress] = await Promise.all([
         getJson(episodeFile.id),
         find("editorial_review.json") ? getJson(find("editorial_review.json")!.id) : Promise.resolve(null),
+        find("editorial_suggestions.json") ? getJson(find("editorial_suggestions.json")!.id) : Promise.resolve(null),
         find("script_progress.json") ? getJson(find("script_progress.json")!.id) : Promise.resolve(null),
       ]);
       return NextResponse.json({
@@ -43,6 +44,7 @@ export async function GET(request: NextRequest) {
         files: contents,
         episode,
         review,
+        advisory,
         progress,
         episodeFileId: episodeFile.id,
       });
@@ -85,10 +87,20 @@ export async function POST(request: NextRequest) {
     const body = await request.json();
     const action = body.action as string;
     const { buffer, state } = await folders();
-    if (action === "saveEpisode" || action === "approveEpisode" || action === "refreshScene") {
+    if (action === "saveEpisode" || action === "approveEpisode" || action === "refreshScene" || action === "requestAdvisoryReview") {
       const id = body.id;
       if (typeof id !== "string" || !buffer || !(await listFiles(buffer, true)).some((folder) => folder.id === id)) {
         return NextResponse.json({ error: "Episode not found" }, { status: 404 });
+      }
+      if (action === "requestAdvisoryReview") {
+        const saved = await getNamedJson(id, "episode.json");
+        const episodeId = saved?.data?.episode_id;
+        if (typeof episodeId !== "string" || !/^ep_[A-Za-z0-9_-]+_p[1-9]\d*$/.test(episodeId) ||
+            saved?.data?.generation_mode === "trial") {
+          return NextResponse.json({ error: "Choose a saved production episode." }, { status: 400 });
+        }
+        await dispatchWorkflow("m1_write_buffer.yml", { review_episode: episodeId });
+        return NextResponse.json({ ok: true }, { status: 202 });
       }
       if (action === "saveEpisode") {
         if (!body.episode || typeof body.episode !== "object" || !Array.isArray(body.episode.script?.scenes)) {

@@ -84,7 +84,7 @@ test('workflow dispatch includes displayed defaults and edited fields', async ()
     } });
     await buttons[0].props.onClick();
     assert.deepEqual(sent[1], { workflow: 'm1_write_buffer.yml', inputs: {
-      mode: 'prod', trial_episode: '',
+      mode: 'prod', trial_episode: '', review_episode: '',
       editorial_review: 'report', refresh_episode: '', refresh_scene: '', selection_only: false,
       refresh_asset: 'all', cloudflare_check: 'samples',
     } });
@@ -93,6 +93,62 @@ test('workflow dispatch includes displayed defaults and edited fields', async ()
     await h.nodes(h.render(), (n) => n.type === 'button' && n.props.children === 'Run workflow ↗')[1].props.onClick();
     assert.equal(sent[2].inputs.retry_captions_episode, 'ep_book_005_p1');
   } finally { global.fetch = originalFetch; }
+});
+
+test('ideation accepts a standalone brief and uses only its dedicated key', async () => {
+  const { POST } = load('app/api/ideation/route.ts', {
+    '@/lib/api-auth': { requireUser: async () => ({ response: null }) },
+  });
+  const beforeFetch = global.fetch;
+  const before = process.env.GEMINI_IDEATION_API_KEY;
+  const beforeProd = process.env.GEMINI_API_KEY;
+  const calls = [];
+  process.env.GEMINI_API_KEY = 'normal-production-key';
+  const request = () => new Request('http://localhost/api/ideation', { method: 'POST', body: JSON.stringify({ brief: 'A story about an overlooked decision' }) });
+  const angle = { title: 'One Decision', hook: 'उसने मौका क्यों छोड़ा?', audiencePayoff: 'A clear way to weigh a decision',
+    beats: ['Show the choice', 'Show the consequence', 'Return to the opening'], researchQuestions: ['Is the chronology supported?'] };
+  try {
+    delete process.env.GEMINI_IDEATION_API_KEY;
+    global.fetch = async (url, init) => {
+      calls.push({ url, init });
+      if (calls.length === 1) return new Response('', { status: 429 });
+      const angles = [angle, { ...angle, title: 'An Unexpected Result', hook: 'उस फैसले के बाद क्या बदला?' },
+        { ...angle, title: 'The Cost of Waiting', hook: 'क्या इंतज़ार करना भी एक फैसला था?' }];
+      return Response.json({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify({ angles }) }] } }] });
+    };
+    assert.equal((await POST(request())).status, 503);
+    assert.equal(calls.length, 0);
+    process.env.GEMINI_IDEATION_API_KEY = 'separate-test-key';
+    const response = await POST(request());
+    assert.equal(response.status, 200);
+    const data = await response.json();
+    assert.equal(data.model, 'gemini-3.5-flash-lite');
+    assert.equal(data.angles.length, 3);
+    assert(calls[0].url.includes('gemini-3.8-flash'));
+    assert(calls.every(({ init }) => init.headers['x-goog-api-key'] === 'separate-test-key'));
+  } finally {
+    global.fetch = beforeFetch;
+    if (before === undefined) delete process.env.GEMINI_IDEATION_API_KEY; else process.env.GEMINI_IDEATION_API_KEY = before;
+    if (beforeProd === undefined) delete process.env.GEMINI_API_KEY; else process.env.GEMINI_API_KEY = beforeProd;
+  }
+});
+
+test('advisory dispatch targets the saved episode and performs no Drive write', async () => {
+  const calls = [];
+  const { POST } = load('app/api/drive/route.ts', {
+    '@/lib/api-auth': { requireUser: async () => ({ response: null }), apiError: (error) => { throw error; } },
+    '@/lib/github': { dispatchWorkflow: async (...args) => { calls.push(args); } },
+    '@/lib/drive': {
+      folioCaseRoot: async () => 'root', findFolder: async (name) => ({ id: name }), listFiles: async () => [{ id: 'episode' }],
+      getNamedJson: async () => ({ data: { episode_id: 'ep_saved_p1' } }),
+      putFile: () => { throw new Error('Advisory dispatch must not write to Drive'); },
+    },
+  });
+  const response = await POST(new Request('http://localhost/api/drive', { method: 'POST', body: JSON.stringify({
+    action: 'requestAdvisoryReview', id: 'episode', episodeName: 'ep_wrong_p1',
+  }) }));
+  assert.equal(response.status, 202);
+  assert.deepEqual(calls, [['m1_write_buffer.yml', { review_episode: 'ep_saved_p1' }]]);
 });
 
 test('quota output calculates remaining characters and drops private provider fields', () => {

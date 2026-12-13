@@ -12,6 +12,10 @@ on:
         description: 'Optional episode ID for trial mode. Blank chooses a pending book.'
         type: string
         required: false
+      review_episode:
+        description: 'Get NVIDIA suggestions for a saved episode without drafting or refreshing it.'
+        type: string
+        required: false
       refresh_episode:
         description: 'Buffered episode ID whose visuals should be regenerated'
         type: string
@@ -51,7 +55,7 @@ concurrency:
 
 jobs:
   draft-trial:
-    if: ${{ inputs.mode == 'trial' || inputs.trial_episode != '' }}
+    if: ${{ inputs.review_episode == '' && (inputs.mode == 'trial' || inputs.trial_episode != '') }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -81,8 +85,39 @@ jobs:
           fi
           python src/m1_write_buffer.py --mode trial --trial-episode "$TRIAL_EPISODE"
 
+  advisory-review:
+    if: ${{ inputs.review_episode != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install google-api-python-client==2.154.0 google-auth==2.36.0 Pillow==11.0.0 requests
+      - name: Review the saved episode
+        env:
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          GOOGLE_DRIVE_REFRESH_TOKEN: ${{ secrets.GOOGLE_DRIVE_REFRESH_TOKEN }}
+          NVIDIA_REVIEW_API_KEY: ${{ secrets.NVIDIA_REVIEW_API_KEY }}
+          NVIDIA_REVIEW_ENDPOINT: ${{ vars.NVIDIA_REVIEW_ENDPOINT }}
+          NVIDIA_REVIEW_MODEL: ${{ vars.NVIDIA_REVIEW_MODEL }}
+          REVIEW_EPISODE: ${{ inputs.review_episode }}
+          RUN_MODE: ${{ inputs.mode }}
+          OTHER_EPISODE_INPUTS: ${{ inputs.trial_episode }}${{ inputs.refresh_episode }}${{ inputs.refresh_scene }}
+          REFRESH_ASSET: ${{ inputs.refresh_asset || 'all' }}
+          CLOUDFLARE_CHECK: ${{ inputs.cloudflare_check || 'off' }}
+          SELECTION_ONLY: ${{ inputs.selection_only && 'true' || 'false' }}
+        run: |
+          if [ "$RUN_MODE" = trial ] || [ -n "$OTHER_EPISODE_INPUTS" ] || [ "$REFRESH_ASSET" != all ] || [ "$CLOUDFLARE_CHECK" != off ] || [ "$SELECTION_ONLY" = true ]; then
+            echo 'Run advisory review separately from trial, refresh and selection checks.'
+            exit 1
+          fi
+          python src/m1_write_buffer.py --review-episode "$REVIEW_EPISODE"
+
   cloudflare-check:
-    if: ${{ inputs.mode != 'trial' && inputs.trial_episode == '' && (inputs.cloudflare_check == 'access' || inputs.cloudflare_check == 'samples') }}
+    if: ${{ inputs.review_episode == '' && inputs.mode != 'trial' && inputs.trial_episode == '' && (inputs.cloudflare_check == 'access' || inputs.cloudflare_check == 'samples') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -116,7 +151,7 @@ jobs:
           if-no-files-found: ignore
 
   build-buffer:
-    if: ${{ inputs.mode != 'trial' && inputs.trial_episode == '' && (inputs.cloudflare_check == '' || inputs.cloudflare_check == 'off') }}
+    if: ${{ inputs.review_episode == '' && inputs.mode != 'trial' && inputs.trial_episode == '' && (inputs.cloudflare_check == '' || inputs.cloudflare_check == 'off') }}
     runs-on: ubuntu-latest
     timeout-minutes: 50
     steps:
@@ -141,6 +176,9 @@ jobs:
           POLLINATIONS_API_KEY: ${{ secrets.POLLINATIONS_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          NVIDIA_REVIEW_API_KEY: ${{ secrets.NVIDIA_REVIEW_API_KEY }}
+          NVIDIA_REVIEW_ENDPOINT: ${{ vars.NVIDIA_REVIEW_ENDPOINT }}
+          NVIDIA_REVIEW_MODEL: ${{ vars.NVIDIA_REVIEW_MODEL }}
           FOLIOCASE_REFRESH_EPISODE: ${{ inputs.refresh_episode }}
           FOLIOCASE_REFRESH_SCENE: ${{ inputs.refresh_scene }}
           FOLIOCASE_REFRESH_ASSET: ${{ inputs.refresh_asset || 'all' }}

@@ -176,6 +176,14 @@ The hosted NVIDIA trial and its outputs are for internal evaluation. A trial may
 
 Production uses `gpt-6.2-astra` for the outline and `gpt-6.2-sol` for the narration passes through `OPENAI_API_KEY`. Gemini covers unfinished passes when OpenAI is unavailable. M1 reuses saved, valid passes on rerun.
 
+### Optional second review and book ideation
+
+For an additional production review, set the GitHub Actions secret `NVIDIA_REVIEW_API_KEY` and the repository variable `NVIDIA_REVIEW_ENDPOINT` to your production-authorized provider's HTTPS chat-completions endpoint. `NVIDIA_REVIEW_MODEL` defaults to `nvidia/nemotron-3-ultra-550b-a55b`. Use the model ID shown by your provider if it differs. The trial key `NVIDIA_API_KEY` belongs to the trial workflow. [NVIDIA model catalog](https://build.nvidia.com/nvidia/nemotron-3-ultra-550b-a55b) · [NVIDIA API terms](https://assets.ngc.nvidia.com/products/api-catalog/legal/NVIDIA%20API%20Trial%20Terms%20of%20Service.pdf)
+
+M1 runs this after a completed primary review that cleared the draft. It saves up to six suggestions in `editorial_suggestions.json` beside `episode.json`. The existing editor controls revisions and holds. The second review records the draft fingerprint, reuses results for identical input, and reports provider errors without interrupting M1. Use **Buffer → Request second review** or the M1 `review_episode` field for an existing draft. The workflow also accepts a saved archive episode ID.
+
+For a book title or your own brief, use **Queue → New book → Generate episode ideas**. Set the server-side dashboard variable `GEMINI_IDEATION_API_KEY` to a Gemini Free Tier project key. Gemini 3.8 Flash proposes three hooks, story progressions and research questions. Gemini 3.5 Flash-Lite is the fallback. **Use in notes** copies one angle into the form. It enters `books.json` only when you save the book, and M1 reads those notes while planning. [Gemini API pricing and free tiers](https://aistudio.google.com/docs/pricing#gemini-3.8-flash)
+
 ## Open enhancement backlog
 
 Remove a task when its completion checks pass. Move durable settings and operating instructions into the relevant section above. The audit refers to a supplied *Bad Blood* draft, editorial report, logs, images and FLAC audio. Reproduce the reported media symptoms on a representative render as each task is implemented.

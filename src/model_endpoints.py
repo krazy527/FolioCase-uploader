@@ -1,4 +1,4 @@
-"""Text and image endpoints for private NVIDIA trials."""
+"""NVIDIA trial endpoints and configurable production review inference."""
 
 import base64
 import binascii
@@ -9,6 +9,7 @@ import urllib.request
 
 
 NVIDIA_TEXT_MODEL = "nvidia/nemotron-3-ultra-550b-a55b"
+NVIDIA_TRIAL_CHAT = "https://integrate.api.nvidia.com/v1/chat/completions"
 NVIDIA_IMAGE_MODELS = {
     "klein": ("black-forest-labs/flux.2-klein-4b", 4),
     "schnell": ("black-forest-labs/flux.1-schnell", 4),
@@ -20,12 +21,18 @@ class ModelUnavailable(RuntimeError):
     pass
 
 
-def post_json(url, headers, payload, *, timeout):
+class RejectRedirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def post_json(url, headers, payload, *, timeout, follow_redirects=True):
     request = urllib.request.Request(url, data=json.dumps(payload, ensure_ascii=False).encode("utf-8"), headers={
         "Content-Type": "application/json", "Accept": "application/json", **headers,
     }, method="POST")
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        opener = urllib.request.urlopen if follow_redirects else urllib.request.build_opener(RejectRedirects).open
+        with opener(request, timeout=timeout) as response:
             return json.loads(response.read(20 * 1024 * 1024 + 1))
     except urllib.error.HTTPError as error:
         error.close()
@@ -34,13 +41,16 @@ def post_json(url, headers, payload, *, timeout):
         raise ModelUnavailable(type(error).__name__) from None
 
 
-def ask_nvidia(key, model, prompt, validator, *, timeout, max_tokens):
+def ask_nvidia(key, model, prompt, validator, *, timeout, max_tokens, review_endpoint=None):
     instructions = "Follow the editorial brief and return only the requested JSON object."
-    payload = post_json("https://integrate.api.nvidia.com/v1/chat/completions", {"Authorization": f"Bearer {key}"}, {
+    request = {
         "model": model, "messages": [{"role": "system", "content": instructions}, {"role": "user", "content": prompt}],
         "max_tokens": max_tokens, "temperature": .4, "stream": False,
-        "chat_template_kwargs": {"enable_thinking": False},
-    }, timeout=timeout)
+    }
+    if review_endpoint is None:
+        request["chat_template_kwargs"] = {"enable_thinking": False}
+    payload = post_json(review_endpoint or NVIDIA_TRIAL_CHAT, {"Authorization": f"Bearer {key}"}, request,
+                        timeout=timeout, follow_redirects=review_endpoint is None)
     try:
         answer = payload["choices"][0]["message"]["content"].strip()
         if answer.startswith("```") and answer.endswith("```"):

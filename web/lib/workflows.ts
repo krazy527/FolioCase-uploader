@@ -4,6 +4,7 @@ export const workflows = {
     inputs: {
       mode: ["prod", "trial"],
       trial_episode: "text",
+      review_episode: "text",
       refresh_episode: "text",
       refresh_scene: "text",
       refresh_asset: ["all", "thumbnail", "short_1", "short_2", "short_3"],

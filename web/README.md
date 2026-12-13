@@ -34,6 +34,7 @@ Set these in Vercel and in `web/.env.local` for local development. `web/.env.exa
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_DRIVE_REFRESH_TOKEN` | Server-side Google Drive access for the FolioCase folder |
 | `ELEVENLABS_PAID_API_KEY` | Optional server-side subscription balance check |
 | `POLLINATIONS_API_KEY` | Optional server-side Quest balance check |
+| `GEMINI_IDEATION_API_KEY` | Optional server-side key from a Gemini Free Tier project for Queue → Generate episode ideas |
 
 Never prefix credentials with `NEXT_PUBLIC_`. Rotatable pipeline secrets are managed in GitHub repository Actions Secrets; GitHub secret values cannot be read back and are never included in the settings API response.
 

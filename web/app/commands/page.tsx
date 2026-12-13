@@ -12,6 +12,7 @@ type Field = { key: string; value: string | boolean; options?: string[]; bool?: 
 const workflows = [
   { file: "m1_write_buffer.yml", title: "M1 · Write buffer", description: "Draft a production episode or a private trial, or refresh saved visuals.", fields: [
     { key: "mode", value: "prod", options: ["prod", "trial"] }, { key: "trial_episode", value: "" },
+    { key: "review_episode", value: "" },
     { key: "editorial_review", value: "report", options: ["report", "revise", "enforce"] },
     { key: "refresh_episode", value: "" }, { key: "refresh_scene", value: "" }, { key: "selection_only", value: false, bool: true },
     { key: "refresh_asset", value: "all", options: ["all", "thumbnail", "short_1", "short_2", "short_3"] },

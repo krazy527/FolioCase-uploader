@@ -15,6 +15,9 @@ type EpisodePayload = {
 };
 type EpisodeResponse = { episodes?: EpisodeFolder[] } | {
   folder: EpisodeFolder; files: FileRef[]; episode: EpisodePayload; review: Record<string, unknown> | null; progress: Record<string, unknown> | null;
+  advisory?: { status: string; model: string; summary?: string; suggestions?: {
+    scene_id: number | null; category: string; priority: string; observation: string; suggested_change: string;
+  }[] } | null;
 };
 
 function mediaFor(files: FileRef[], scene: Scene, kind: "image" | "audio") {
@@ -103,11 +106,20 @@ export default function BufferPage() {
               <div className="toolbar-actions">
                 {dirty && <button className="button secondary" disabled={saving} onClick={() => { setDirty(false); void selected.refresh(); }}>Discard edits</button>}
                 <button className="button secondary" disabled={saving} onClick={() => void save()}>Save edits</button>
+                <button className="button secondary" disabled={saving || dirty} onClick={() => void action({ action: "requestAdvisoryReview" }, "Advisory review dispatched. Reopen this episode after M1 finishes.")}>Request second review</button>
                 {checkpoint?.status === "held" && checkpoint.claim_hold !== true &&
                   <button className="button primary" disabled={saving || dirty || !data.review || !checkpoint.script_sha256} onClick={() => void action({ action: "approveEpisode" }, "Editorial approval written for the current review fingerprint.")}>✓ Approve hold</button>}
               </div>
             </div>
             {review && <div className="review-summary panel"><span className="review-icon">✦</span><div><b>Editorial review · {String(review.status || "available")}</b><p>{String(review.summary || "Review findings are attached to relevant scenes below.")}</p></div><StatusPill status={String(review.status || "unknown")} /></div>}
+            {data.advisory && <section className="panel form-panel">
+              <div className="section-heading"><div><h2>Advisory review</h2><p className="muted small">{data.advisory.model}</p></div><StatusPill status={data.advisory.status} /></div>
+              {data.advisory.summary && <p>{data.advisory.summary}</p>}
+              {data.advisory.suggestions?.map((item, index) => <div className="finding" key={index}>
+                <b>{item.scene_id === null ? "Whole episode" : `Scene ${item.scene_id}`} · {item.category.replaceAll("_", " ")} · {item.priority}</b>
+                <span>{item.observation}</span><small>{item.suggested_change}</small>
+              </div>)}
+            </section>}
             {checkpoint?.claim_hold === true && <Notice tone="error">This draft needs a completed evidence review. Resolve the flagged claim or let the pending provider retry run.</Notice>}
             {duration?.status === "needs_review" && <Notice tone="error">
               {duration.reason || "This episode needs a runtime review."}{typeof measuredSeconds === "number" && ` Measured ${(measuredSeconds / 60).toFixed(1)} minutes.`} The episode is eligible again after narration, voice settings or brand clips change.

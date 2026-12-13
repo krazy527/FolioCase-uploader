@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { AppShell } from "@/components/app-shell";
 import { Loading, Notice, PageHeader, postJson, useApi } from "@/components/ui";
+import type { EpisodeAngle } from "@/app/api/ideation/route";
 
 type Book = { id: string; title: string; author: string; category: string; status: string; editorial_notes?: string; requires_disclaimer?: boolean; parts_done?: number; [key: string]: unknown };
 type QueueResponse = { books: { queue?: Book[]; [key: string]: unknown } | null; lessons: unknown };
@@ -16,7 +17,12 @@ export default function QueuePage() {
   const [lessonsText, setLessonsText] = useState<string | null>(null);
   const [editingId, setEditingId] = useState("");
   const [editDraft, setEditDraft] = useState({ title: "", author: "", category: "", editorial_notes: "" });
+  const [ideating, setIdeating] = useState(false);
+  const [ideas, setIdeas] = useState<{ input: string; model: string; angles: EpisodeAngle[] } | null>(null);
   const queue = data?.books?.queue || [];
+  const brief = { title: draft.title, author: draft.author, category: draft.category, brief: draft.editorial_notes };
+  const briefKey = JSON.stringify(brief);
+  const currentIdeas = ideas?.input === briefKey ? ideas : null;
 
   async function saveQueue(next: Book[]) {
     if (!data?.books) return;
@@ -44,6 +50,20 @@ export default function QueuePage() {
     if (await saveQueue([...queue, { ...draft, id, status: "pending", parts_total: 1, parts_done: 0 }])) {
       setDraft({ title: "", author: "", category: "", editorial_notes: "", requires_disclaimer: false });
     }
+  }
+  async function generateIdeas() {
+    setIdeating(true); setNotice(""); setFailed(false);
+    try {
+      const result = await postJson("/api/ideation", brief) as { model: string; angles: EpisodeAngle[] };
+      setIdeas({ input: briefKey, ...result });
+    } catch (cause) {
+      setFailed(true); setNotice(cause instanceof Error ? cause.message : "Could not generate ideas.");
+    } finally { setIdeating(false); }
+  }
+  function copyAngleToNotes(angle: EpisodeAngle) {
+    const picked = [`Angle — ${angle.title}`, `Hook — ${angle.hook}`, `Beats — ${angle.beats.join(" / ")}`,
+      `Verify — ${angle.researchQuestions.join(" / ")}`].join("\n");
+    setDraft({ ...draft, editorial_notes: [draft.editorial_notes.trim(), picked].filter(Boolean).join("\n\n") });
   }
 
   return <AppShell>
@@ -79,9 +99,20 @@ export default function QueuePage() {
           <label className="field-label">Title<input required value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} /></label>
           <label className="field-label">Author<input required value={draft.author} onChange={(event) => setDraft({ ...draft, author: event.target.value })} /></label>
           <label className="field-label">Category<input required value={draft.category} onChange={(event) => setDraft({ ...draft, category: event.target.value })} /></label>
-          <label className="field-label">Editorial notes<textarea rows={3} value={draft.editorial_notes} onChange={(event) => setDraft({ ...draft, editorial_notes: event.target.value })} /></label>
+          <label className="field-label">Editorial notes or episode brief<textarea rows={3} value={draft.editorial_notes} onChange={(event) => setDraft({ ...draft, editorial_notes: event.target.value })} /></label>
           <label className="check-field"><input type="checkbox" checked={draft.requires_disclaimer} onChange={(event) => setDraft({ ...draft, requires_disclaimer: event.target.checked })} /> Requires disclaimer</label>
           <button className="button primary" disabled={busy || !data?.books}>Add book</button>
+          <button type="button" className="button secondary" disabled={ideating || !!currentIdeas || (!brief.title.trim() && !brief.brief.trim())}
+            onClick={() => void generateIdeas()}>{ideating ? "Developing ideas…" : "Generate episode ideas"}</button>
+          {currentIdeas && <section aria-label="Episode ideas">
+            <h3>Episode ideas</h3><p className="muted small">{currentIdeas.model}</p>
+            {currentIdeas.angles.map((angle, index) => <div className="finding" key={index}>
+              <b>{angle.title}</b><span>{angle.hook}</span><p>{angle.audiencePayoff}</p>
+              <ol>{angle.beats.map((beat, i) => <li key={i}>{beat}</li>)}</ol>
+              <b>Research to verify</b><ul>{angle.researchQuestions.map((question, i) => <li key={i}>{question}</li>)}</ul>
+              <button type="button" className="button secondary compact" onClick={() => copyAngleToNotes(angle)}>Use in notes</button>
+            </div>)}
+          </section>}
         </form>
         <div className="panel form-panel">
           <div className="eyebrow">PERSISTENT LEARNING</div><h2>Editorial lessons</h2>
