@@ -377,6 +377,76 @@ Music shifts use the loaded catalog when a track matches the authored mood. The 
 - [x] **Render a performed dialogue beat in context.** The live Meera audition plays `"[breathless] अब कैसे मैनेज करूँ इतने पैसे? [hold] कहाँ से लाऊँ?!"` with a measured 380 ms hold. The narrator sets up the call, Meera reacts in her own voice, and the narrator returns with what the register reveals. Both formats show speaker changes and use the delivered voice to choose the portrait.
 - [x] **Use ElevenLabs when configured and preserve the existing fallbacks.** Resolve each speaker to a configured voice and model, check the budget for missing voice requests, and synthesize by speaker turn. Map editorial cues to the capabilities of the configured model. For providers without that expressive control, use clean speech, supported delivery hints, punctuation and explicit FFmpeg silence where needed. Keep Hindi pronunciation, volume and pace consistent across joins. Choose a predictable fallback per speaker or a complete single-narrator preview when the cast is unavailable, and record which route rendered.
 
+##### Backlog · Age-aware character casting and a voice catalog
+
+- [ ] **Keep the narrator and story characters distinct.** M1 can assign each fictional character a stable speaker ID and an optional voice brief with perceived age, voice presentation, Hindi/Hinglish delivery, and temperament. Use a neutral adult voice brief when the story gives no age cues. Keep the narrator's voice stable, and vary a character's performance cues as their emotion changes.
+- [ ] **Add a versioned `voice_catalog.json`.** Keep voice options in one place so a voice can be auditioned once and selected again by a readable name. Treat the age group as how the voice sounds in the audition. Mark candidates for listening review before automatic casting. Store only voice references and optional sample links in the catalog. Keep API keys in the existing secrets.
+- [ ] **Resolve and freeze the cast in M2.** Prefer an explicit speaker override, then an auditioned profile that fits the character and provider. Use a neutral compatible voice or the episode narrator as the fallback. Save the selected provider, voice reference and fallback reason per speaker. Reuse the selection for recurring dialogue, Long, Short and retries. If the selected voice becomes unavailable during synthesis, flag the affected recording for review and keep the delivery consistent for that speaker.
+
+Proposed catalog shape. Each profile has a stable ID, a name to display, a role, a voice presentation and an age impression. Provider entries hold the identifier and supported settings. An optional `sample_ref` points to an audition. The examples are candidates for testing, and `null` is an empty provider slot.
+
+```json
+{
+  "schema_version": 1,
+  "profiles": [
+    {
+      "id": "hindi_narrator_warm",
+      "name": "Hindi narrator · warm",
+      "role": "narrator",
+      "voice_presentation": "masculine",
+      "age_impression": "adult",
+      "locales": ["hi-IN"],
+      "delivery": ["warm", "conversational"],
+      "providers": {
+        "elevenlabs": null,
+        "indic_parler": {"speaker": "Rohit", "status": "candidate"},
+        "edge": {"voice_id": "hi-IN-MadhurNeural", "status": "candidate"}
+      },
+      "sample_ref": null
+    },
+    {
+      "id": "hindi_character_young_feminine",
+      "name": "Hindi character · young adult, feminine",
+      "role": "character",
+      "voice_presentation": "feminine",
+      "age_impression": "young_adult",
+      "locales": ["hi-IN"],
+      "delivery": ["clear", "expressive"],
+      "providers": {
+        "elevenlabs": null,
+        "indic_parler": {"speaker": "Divya", "status": "candidate"},
+        "edge": {"voice_id": "hi-IN-SwaraNeural", "status": "candidate"}
+      },
+      "sample_ref": null
+    },
+    {
+      "id": "hindi_character_older_masculine",
+      "name": "Hindi character · older adult, masculine",
+      "role": "character",
+      "voice_presentation": "masculine",
+      "age_impression": "older_adult",
+      "locales": ["hi-IN"],
+      "delivery": ["measured", "firm"],
+      "providers": {
+        "elevenlabs": null,
+        "indic_parler": {"speaker": "Aman", "status": "candidate"},
+        "edge": {"voice_id": "hi-IN-MadhurNeural", "rate": "-6%", "pitch": "-7Hz", "status": "candidate"}
+      },
+      "sample_ref": null
+    }
+  ]
+}
+```
+
+| Provider | Casting approach to test |
+| --- | --- |
+| ElevenLabs | Audition actual voice IDs for young adult, adult and older adult roles. Store the approved ID for each supported profile. Keep the existing `ELEVENLABS_CAST_VOICE_IDS` speaker overrides and check the cost of uncached turns before rendering. [Voice ID and synthesis options](https://elevenlabs.io/docs/api-reference/text-to-speech/convert) |
+| HF Indic Parler | FolioCase currently carries one narrator through this fallback. Test separate named Hindi speakers such as Rohit, Divya, Aman and Rani in each turn's description. Keep the speaker name fixed while changing delivery and reuse one model load per runner. Audition perceived age and measure CPU time before enabling automatic casting. [Indic Parler model card](https://huggingface.co/ai4bharat/indic-parler-tts#using-a-speaker-name) |
+| Edge TTS | Start with Madhur and Swara, then audition additional suitable voices if available. Use modest rate and pitch presets to make common roles sound distinct. Confirm by listening before assigning an age impression to any preset. [Edge voice and prosody controls](https://github.com/rany2/edge-tts#usage) |
+| gTTS | Use the single Hindi voice as the final fallback. Keep narrator setup, character attribution, punctuation and pauses so the listener can follow the handoff with one voice. [gTTS options](https://gtts.readthedocs.io/en/latest/module.html#gtts.gTTS) |
+
+**Done when** a private Hindi/Hinglish sample includes the narrator and distinguishable younger and older characters, and the team can choose their voices from the catalog after hearing short auditions. Check that the cast stays consistent across scenes and both video formats, and that missing voices keep the story understandable through fallback.
+
 #### Step 3 · Layered foley, impacts and music
 
 - [x] **Cue diegetic foley, the sounds made by the scene.** Cover a ringing phone, dropped keys, clinking coins, a sewing machine and a page turning. Pick effects only for actions that happen or are clearly implied on that beat. Reuse the existing scene SFX library, local synthesis and Drive cache where possible. Keep the asset, source, license or original generation record, trim and cue length in the episode report.
