@@ -26,13 +26,15 @@ from itertools import groupby
 from pathlib import Path
 
 import edge_tts
+import cinematic
 from googleapiclient.errors import HttpError
 from googleapiclient.http import MediaFileUpload
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
-from background_music import CatalogTrack, catalog_matches, chapter_profiles, files_with_suffix, match_filename, music_rank
+from background_music import MusicProfile, CatalogTrack, catalog_matches, chapter_profiles, files_with_suffix, match_filename, music_rank
 from brand_copy import DEFAULT_SHORT_CTA, HINDI_TAGLINE, OUTRO_NARRATION
 from caption_timing import short_cut_points, speech_sentences, timed_captions, wrap_caption
+from claim_trace import current_claim_trace
 from context_labels import (
     MAX_LONG_LABELS, MAX_SHORT_LABELS, chapter_overlay_window, plan_context_labels, schedule_label_sounds,
     write_context_ass,
@@ -71,14 +73,14 @@ from m1_write_buffer import (
 )
 from narration_delivery import (
     DELIVERY, ELEVEN_FLASH, ELEVEN_MODELS, ELEVEN_MULTILINGUAL, ELEVEN_V3,
-    elevenlabs_performance, scene_delivery, sentence_delivery, sentence_pause,
+    elevenlabs_performance, multilingual_settings, scene_delivery, sentence_delivery, sentence_pause,
 )
 from narrator_avatar import AVATAR_NAMES, NarratorAvatar, Shot
 import production_review as review
 from scene_direction import EMOTIONS, MUSIC_MOODS, SHOT_FRAMING, cue_value, emotion_delivery, scene_anchor, scene_tension
 from scene_sfx import CACHE_ERRORS, SceneSoundCache, plan_scene_sound, select_scene_sounds, silence_ranges
 from youtube_captions import CAPTIONS_FILE, attach_hinglish
-from short_story import validated_short_story
+from cinematic import short_story as validated_short_story
 from visual_pacing import (
     AUDIO_FIRST_VERSION, STORYBOARD_FILE, additional_art, card_only_scenes, measure_speech, plan_visual_shots, provider_words,
     storyboard_shots, timing_filename,
@@ -93,7 +95,9 @@ ELEVENLABS_TITLE_CREDIT = " | 11.ai"
 # The two default Hindi narrators. Other known voices are available through explicit overrides.
 ELEVENLABS_DEFAULT_VOICES = {
     "raju": "eyVoIoi3vo6sJoHOKgAc",
-    "viraj": "FmBhnvP58BK0vz65OOj7",
+    "viraj": "P1bg08DkjqiVEzOn76yG",
+    "neel": "iM24R9NjtvveWUNfcT9i", #horror
+    "niraj": "zgqefOY5FPQ3bB7OZTVR", #smooth
 }
 ELEVENLABS_OVERRIDE_AVATARS = {
     "XKY3OE9M0UolJqHLtqN5": "male",  # Maahir
@@ -103,9 +107,10 @@ ELEVENLABS_OVERRIDE_AVATARS = {
     "xXwuGLJu4s1tzhKJjHrm": "male",  # Soham
     "K24eC7JpUgk8zMtQYrpV": "male",  # Alternate Viraj
     "kvQSb3naDTi3sgHwwBC1": "female",  # Monika
+    "XcWoPxj7pwnIgM3dQnWv": "female",  # Kanika
 }
 ELEVENLABS_VOICES_BY_CATEGORY = {
-    "general": "raju",
+    "general": "viraj",
     "entrepreneurship": "raju",
     "productivity": "raju",
     "critical thinking": "raju",
@@ -720,6 +725,156 @@ async def synthesize_batch(narrations, voice_cfg, work_dir, provider, *, cache=N
     return paths
 
 
+def performance_tracks(script, include_outro=True):
+    scenes = script["scenes"]
+    tracks = [cinematic.scene_beats(script, scene) for scene in scenes]
+    tracks.extend([[]] * (1 + include_outro))
+    by_id = {scene["scene_id"]: scene for scene in scenes}
+    tracks.extend(cinematic.scene_beats(script, by_id[beat["scene_id"]], beat["narration"])
+                  for beat in validated_short_story(script))
+    return tracks
+
+
+def performance_path(path):
+    return Path(path).with_suffix(".performance.json")
+
+
+def performance_rows(units, chunks, offsets, provider):
+    return [
+        {**unit, "provider": provider, "start_seconds": (offset + leading) / PCM_RATE,
+         "end_seconds": (offset + len(data) // 2 - trailing) / PCM_RATE}
+        for unit, ((data, leading, trailing, *_), _), offset in zip(units, chunks, offsets, strict=True)
+    ]
+
+
+def read_performance(path, pace=1):
+    try:
+        rows = json.loads(performance_path(path).read_text(encoding="utf-8"))
+        return [{**row, "start_seconds": row["start_seconds"] / pace, "end_seconds": row["end_seconds"] / pace}
+                for row in rows]
+    except (OSError, ValueError, TypeError, KeyError):
+        return []
+
+
+def measured_performance(path, narration, pace):
+    rows = read_performance(path, pace)
+    if not rows or any(not isinstance(row.get("text"), str) or not isinstance(row.get("speaker"), str)
+                       for row in rows):
+        return []
+    if " ".join(row["text"] for row in rows) != cinematic.text(narration):
+        return []
+    if any(not 0 <= row["start_seconds"] < row["end_seconds"] < math.inf
+           or not row.get("beat_id") for row in rows):
+        return []
+    return rows
+
+
+def performance_report(scene, beats, performance, playback_time, *, cut=(), voice=None):
+    actual = []
+    for row in performance:
+        start, end = row["start_seconds"], row["end_seconds"]
+        edges = [start, *(edge for edge in cut if start < edge < end), end]
+        actual.extend({**row, "start_seconds": playback_time(left),
+                       "end_seconds": playback_time(right, ending=True), "timing": "measured_turn"}
+                      for left, right in zip(edges, edges[1:]))
+    teaching = {beat["beat_id"] for beat in beats if beat["purpose"] == "teaching"}
+    hook = scene.get("micro_hook")
+    return {
+        "scene_id": scene["scene_id"], "micro_hook": hook if isinstance(hook, dict) else None,
+        "timing_status": "measured_turns" if actual else "narration_alignment_only",
+        "planned_turns": [{"beat_id": beat["beat_id"], "speaker": beat["speaker"], "purpose": beat["purpose"]}
+                          for beat in beats],
+        "voice": voice, "measured_turns": actual,
+        "measured_teaching_seconds": round(sum(row["end_seconds"] - row["start_seconds"] for row in actual
+                                          if row["beat_id"] in teaching), 6) if actual else None,
+    }
+
+
+def cinematic_render_summary(performance, shots):
+    measured = [turn for scene in performance for turn in scene["measured_turns"]]
+    seconds = sum(row["end_seconds"] - row["start_seconds"] for row in measured)
+    teaching = sum(scene["measured_teaching_seconds"] or 0 for scene in performance)
+    return {
+        "measured_scenes": sum(bool(scene["measured_turns"]) for scene in performance),
+        "total_scenes": len(performance), "teaching_share_of_measured_speech": round(teaching / seconds, 4) if seconds else None,
+        "hooks_to_review": [scene["scene_id"] for scene in performance
+                           if (scene["micro_hook"] or {}).get("status") == "needs_editorial_review"
+                           or not scene["micro_hook"]],
+        "long_artwork_holds": [
+            {"scene_id": shot["scene_id"], "shot_id": shot["shot_id"],
+             "seconds": round(shot["end_seconds"] - shot["start_seconds"], 2)}
+            for shot in shots if shot["visual_type"] == "artwork" and shot["end_seconds"] - shot["start_seconds"] > 15
+        ],
+    }
+
+
+def edge_cast_voice(voice_cfg, role, tone):
+    choices = {
+        "female": ("hi-IN-SwaraNeural", "+0%", "+0Hz"),
+        "male": ("hi-IN-MadhurNeural", "+0%", "+5Hz"),
+        "male_firm": ("hi-IN-MadhurNeural", "-6%", "-7Hz"),
+    }
+    voice, rate, pitch = choices.get(role, (voice_cfg.get("voice_id", "hi-IN-MadhurNeural"),
+                                           voice_cfg.get("rate", "+4%"), voice_cfg.get("pitch", "-2Hz")))
+    adjustment = {"whisper": (-7, -3), "urgent": (7, 2), "reflective": (-6, 0), "reveal": (-3, 3),
+                  "tense": (-2, -2), "tender": (-5, 1), "curious": (1, 3), "firm": (-2, -2)}
+    speed, frequency = adjustment.get(tone, (0, 0))
+    return {**voice_cfg, "voice_id": voice, "rate": f"{int(rate[:-1]) + speed:+d}%",
+            "pitch": f"{int(pitch[:-2]) + frequency:+d}Hz"}
+
+
+async def synthesize_performance(beats, cast, voice_cfg, work_dir, audio_path, provider, *, cache=None):
+    units, chunks = [], []
+    for unit in cinematic.units(beats):
+        speaker, tone = unit["speaker"], unit["tone"]
+        cfg = edge_cast_voice(voice_cfg, cast[speaker].get("voice_role"), tone) if provider == "edge" else voice_cfg
+        spoken_voice = cfg.get("voice_id", "hi-IN-MadhurNeural") if provider == "edge" else None
+        voice_unit = {**unit, "intended_speaker": speaker, "speaker": speaker if provider == "edge" else "narrator",
+                      "voice_id": spoken_voice}
+        name = "cinematic_part_" + review.digest(
+            [cinematic.VERSION, provider, cfg, unit["text"], tone, VOICE_MASTER])[:24] + ".flac"
+        raw = Path(work_dir, name).with_suffix(".wav")
+        if not raw.is_file() and cache:
+            cached_narration(cache, name, work_dir, provider)
+        if raw.is_file():
+            try:
+                read_voice_frames(raw)
+            except (OSError, ValueError, wave.Error):
+                raw.unlink()
+        if not raw.is_file():
+            temp = raw.with_suffix(".tmp.wav")
+            await synthesize_text(unit["text"], str(temp), cfg, provider, tone, chapter_style=DELIVERY[tone].hint)
+            read_voice_frames(temp)
+            temp.replace(raw)
+            if cache:
+                drive, files, folder = cache
+                files[name] = save_voice_track(drive, folder, work_dir, name, raw)
+        chunks.append((read_voice_frames(raw, report_trim=True), unit["pause_ms"]))
+        units.append(voice_unit)
+    offsets = write_joined_voice(audio_path, ((data[:3], pause) for data, pause in chunks))
+    rows = performance_rows(units, chunks, offsets, provider)
+    performance_path(audio_path).write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
+    return rows
+
+
+async def synthesize_cinematic_batch(script, voice_cfg, work_dir, provider, *, cache=None, include_outro=True):
+    tracks = narration_tracks(script["scenes"], include_outro=include_outro, short_story=validated_short_story(script))
+    cast = cinematic.safe_cast(script.get("cast"))
+    paths = []
+    for index, (track, beats) in enumerate(zip(tracks, performance_tracks(script, include_outro), strict=True), 1):
+        slot = voice_track_slot(index, len(script["scenes"]), include_outro)
+        if beats:
+            audio = str(Path(work_dir, f"cinematic_{provider}_{slot:03d}.wav"))
+            await synthesize_performance(beats, cast, voice_cfg, work_dir, audio, provider, cache=cache)
+        else:
+            # synthesize_batch uses voice_001.wav when its slot is uncached.
+            folder = Path(work_dir, f"cinematic_{provider}_{slot:03d}")
+            folder.mkdir(exist_ok=True)
+            audio, = await synthesize_batch([track], voice_cfg, folder, provider, cache=cache, cache_slots=[slot])
+        paths.append(audio)
+    return paths
+
+
 def log_provider_failure(provider, error):
     reason = f"HTTP {error.code}" if isinstance(error, urllib.error.HTTPError) else type(error).__name__
     print(f"[Warn] {provider} narration failed ({reason}).", flush=True)
@@ -739,28 +894,54 @@ def narration_pace(durations, word_count, brand_clip_duration=INTRO_DURATION + O
     return pace
 
 
-def local_indic_episode(narrations, voice_cfg, work_dir, slots, cache):
-    names = [narration_cache_filename("indic", voice_cfg, (*track, INDIC_MODEL, HF_AUDIO_CACHE_VERSION), slot)
-             for track, slot in zip(narrations, slots, strict=True)]
+def local_indic_episode(narrations, voice_cfg, work_dir, slots, cache, script=None, *, include_outro=True):
+    beats = performance_tracks(script, include_outro) if script and cinematic.enabled(script) else [[] for _ in narrations]
+    names = [narration_cache_filename("indic", voice_cfg, (
+        *track, INDIC_MODEL, HF_AUDIO_CACHE_VERSION, *([cinematic.VERSION, directions] if directions else []),
+    ), slot) for track, slot, directions in zip(narrations, slots, beats, strict=True)]
     paths = [cached_narration(cache, name, work_dir, "Indic Parler") if cache else None for name in names]
+    if cache:
+        for path, directions in zip(paths, beats, strict=True):
+            if path and directions:
+                restore_performance_cache(cache[0], cache[1], path)
     missing = [index for index, path in enumerate(paths) if path is None]
     if missing:
         request_path = Path(work_dir) / "indic_request.json"
-        request_path.write_text(json.dumps({"texts": [narrations[index] for index in missing], "voice": voice_cfg},
-                                           ensure_ascii=False), encoding="utf-8")
+        payload = {"texts": [narrations[index] for index in missing], "voice": voice_cfg}
+        if any(beats[index] for index in missing):
+            payload.update(performances=[beats[index] for index in missing], cast=script.get("cast"))
+        request_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
         timeout = int(os.environ.get("FOLIOCASE_INDIC_TIMEOUT_SECONDS", "1200"))
         subprocess.run([sys.executable, __file__, "--indic-worker", request_path], timeout=timeout, check=True)
         for worker_index, index in enumerate(missing, start=1):
             path = os.path.join(work_dir, f"voice_{worker_index:03d}.wav")
             if cache:
                 drive, _, folder_id = cache
+                if beats[index]:
+                    upsert_json(drive, performance_path(names[index]).name, read_performance(path), folder_id)
                 save_voice_track(drive, folder_id, work_dir, names[index], path)
             paths[index] = path
     return paths
 
 
+async def run_indic_worker(payload, work_dir):
+    if "performances" not in payload:
+        await synthesize_batch(payload["texts"], payload["voice"], work_dir, "indic")
+        return
+    cast = cinematic.safe_cast(payload.get("cast"))
+    for index, (track, beats) in enumerate(zip(payload["texts"], payload["performances"], strict=True), 1):
+        target = Path(work_dir, f"voice_{index:03d}.wav")
+        if beats:
+            await synthesize_performance(beats, cast, payload["voice"], work_dir, target, "indic")
+        else:
+            narration, tone, chapter, lines = track
+            await synthesize_text(narration, str(target), payload["voice"], "indic", tone,
+                                  chapter_style=chapter, line_styles=lines)
+        print(f"indic TTS {index}/{len(payload['texts'])}", flush=True)
+
+
 def synthesize_episode(scenes, voice_cfg, work_dir, word_count, brand_clip_duration, preference,
-                       *, try_local_indic=False, include_outro=True, cache=None, short_story=()):
+                       *, try_local_indic=False, include_outro=True, cache=None, short_story=(), cinematic_script=None):
     # Keep the same narrator for all scenes and the Short. Retry the entire episode on provider failure.
     narrations = narration_tracks(scenes, include_outro=include_outro, short_story=short_story)
     scene_count = len(scenes)
@@ -771,7 +952,9 @@ def synthesize_episode(scenes, voice_cfg, work_dir, word_count, brand_clip_durat
     elif (preference == "hf-indic-parler" or try_local_indic) and not missing_actions_token:
         print(f"Starting local Indic Parler TTS ({INDIC_MODEL}).", flush=True)
         try:
-            paths = local_indic_episode(narrations, voice_cfg, work_dir, slots, cache)
+            paths = local_indic_episode(narrations, voice_cfg, work_dir, slots, cache,
+                                        **({"script": cinematic_script, "include_outro": include_outro}
+                                           if cinematic_script else {}))
             narration_pace([media_duration(path) for path in paths[:scene_count]], word_count, brand_clip_duration)
             print("Voice provider used: Indic Parler TTS.", flush=True)
             return paths, "indic"
@@ -792,7 +975,12 @@ def synthesize_episode(scenes, voice_cfg, work_dir, word_count, brand_clip_durat
     for provider, name in providers:
         try:
             print(f"Trying {name} narration.", flush=True)
-            paths = asyncio.run(synthesize_batch(narrations, voice_cfg, work_dir, provider, cache=cache, cache_slots=slots))
+            if cinematic_script and cinematic.enabled(cinematic_script):
+                paths = asyncio.run(synthesize_cinematic_batch(cinematic_script, voice_cfg, work_dir, provider,
+                                                               cache=cache, include_outro=include_outro))
+            else:
+                paths = asyncio.run(synthesize_batch(narrations, voice_cfg, work_dir, provider,
+                                                     cache=cache, cache_slots=slots))
             narration_pace([media_duration(path) for path in paths[:scene_count]], word_count, brand_clip_duration)
             print(f"Voice provider used: {name}.", flush=True)
             return paths, provider
@@ -1030,7 +1218,7 @@ def normalize_brand_clip(source, out_path):
     )
 
 
-def ambient_source(category, episode_id):
+def ambient_source(category, episode_id, mood="steady"):
     category = category.casefold()
     if any(word in category for word in ("fiction", "novel", "literature", "thriller", "mystery", "crime")):
         root, progression, minor, pad_gain = 55.0, (0, -4, -2, -5), True, .025
@@ -1041,6 +1229,12 @@ def ambient_source(category, episode_id):
     else:
         root, progression, minor, pad_gain = 58.27, (0, -5, -3, -7), False, .016
         bar = 8.4
+    if mood in {"tension", "investigative"}:
+        progression, minor, bar = (0, -1, -4, -2), True, 5.8
+    elif mood == "reflective":
+        progression, bar, pad_gain = (0, 5, -2, -5), 10.0, .014
+    elif mood == "momentum":
+        progression, bar = (0, 5, 3, -2), 5.1
     rng = random.Random(f"FolioCase:{episode_id}")
     tuning = root * 2 ** (rng.randint(-2, 2) / 12)
     roots = [tuning * 2 ** (interval / 12) for interval in progression]
@@ -1085,6 +1279,8 @@ def music_metadata(track):
 
 
 def music_input(episode, bgm):
+    if bgm and bgm.source == "cinematic_synth":
+        return "-f", "lavfi", "-i", bgm.path
     if bgm:
         return "-stream_loop", "-1", "-i", bgm.path
     return "-f", "lavfi", "-i", ambient_source(episode["category"], episode["episode_id"])
@@ -1171,6 +1367,83 @@ def music_playlist(duration, tracks, chapter_starts, chapter_music, *, category=
     return [*playlist, (duration - start, current)]
 
 
+def cinematic_music_sections(sections, episode, tracks, cues, quiet_windows, *, limit=4):
+    """Switch or lower the bed on measured beats, preserving catalog credits."""
+    cue_count = 0
+    profiles = {"tension": ("tension", 4), "investigative": ("investigative", 3),
+                "reflective": ("reflective", 2), "momentum": ("momentum", 3)}
+    category = episode.get("category", "")
+    output, start = [], 0.0
+    for length, current in sections:
+        boundary, cursor = start + length, start
+        candidates = [cue for cue in cues if cue["status"] == "planned" and start <= cue["start_seconds"] < boundary]
+        for index, cue in enumerate(candidates):
+            at, mood = cue["start_seconds"], cue["mood"]
+            next_at = candidates[index + 1]["start_seconds"] if index + 1 < len(candidates) else boundary
+            end = min(boundary, cue["end_seconds"], next_at, at + 12)
+            if cue_count >= limit or end - at < 1.5 or at < cursor:
+                cue.update(status="skipped", reason="music cue is crowded or beyond the episode budget")
+                continue
+            if mood == "quiet" or end - at < 4:
+                quiet_windows.append((at, end - at, .48 if mood == "quiet" else .24))
+                cue.update(status="bed_dip", end_seconds=round(end, 6))
+                cue_count += 1
+                continue
+            if .01 < at - cursor < 1.1 or .01 < boundary - end < 1.1:
+                cue.update(status="skipped", reason="music cue overlaps a section crossfade")
+                continue
+            profile = MusicProfile(*profiles[mood])
+            pool = [track for track in tracks if track.catalog and profile.mood in track.catalog.moods]
+            target = min(pool, key=lambda track: music_rank(track.catalog, profile, category), default=None)
+            if not target:
+                target = BackgroundMusic(ambient_source(category, episode["episode_id"], mood), "", .72,
+                                         source="cinematic_synth", filename=mood)
+            if target == current:
+                cue.update(status="current_bed_matches", end_seconds=round(end, 6), asset=music_metadata(target))
+                continue
+            if at > cursor:
+                output.append((at - cursor, current))
+            output.append((end - at, target))
+            cue.update(status="crossfade", end_seconds=round(end, 6), asset=music_metadata(target))
+            cue_count += 1
+            cursor = end
+        if boundary > cursor:
+            output.append((boundary - cursor, current))
+        start = boundary
+    return output
+
+
+def select_cinematic_effects(rows, cache, *, limit=12, occupied=()):
+    effects, used = [], []
+    groups = {"rain": "ambience", "wind": "ambience", **dict.fromkeys(cinematic.ACCENTS, "impact")}
+    ranks = {"reveal": 0, "action": 1, "ambience": 2}
+    for row in sorted((row for row in rows if row["status"] == "planned"),
+                      key=lambda row: (ranks[row["priority"]], row["start_seconds"])):
+        start = row["start_seconds"]
+        end = start + row["duration_seconds"]
+        group = groups.get(row["kind"], "foley")
+        reason = None
+        if len(effects) >= limit:
+            reason = "episode effect budget reached"
+        elif any(start < b and end > a for a, b in occupied):
+            reason = "brand or chapter-transition audio occupies this beat"
+        elif sum(start < b and end > a for a, b, _ in used) >= 3 or any(
+            kind == group and start < b + .35 and end > a - .35 for a, b, kind in used
+        ):
+            reason = "another effect already occupies this layer"
+        loaded = cache.get(row["kind"]) if cache and reason is None else None
+        if not loaded:
+            row.update(status="skipped", reason=reason or "sound asset unavailable")
+            continue
+        path, available = loaded
+        length = min(available, row["duration_seconds"])
+        effects.append((path, start, length))
+        used.append((start, start + length, group))
+        row.update(status="used", asset=Path(path).name, duration_seconds=round(length, 6),
+                   end_seconds=round(start + length, 6), provenance=getattr(cache, "provenance", {}).get(row["kind"], {}))
+    return effects
+
+
 def sound_effect_inputs(effects, first_input):
     inputs, filters = [], []
     for idx, (path, start, length) in enumerate(effects):
@@ -1185,38 +1458,46 @@ def sound_effect_inputs(effects, first_input):
     return inputs, filters
 
 
-def assemble_long_video(clip_paths, episode, duration, out_path, tracks=(), chapter_starts=(), effects=(),
-                        *, chapter_music=None, quiet_windows=(), music_report=None):
-    filelist = os.path.join(os.path.dirname(out_path), "long_concat.txt")
-    Path(filelist).write_text("".join(f"file '{path}'\n" for path in clip_paths), encoding="utf-8")
-    category = " ".join(episode.get("category", "").casefold().split())
-    sections = music_playlist(duration, tracks, chapter_starts, chapter_music, category=category)
+def music_mix_graph(voice, first, sections, episode, duration, effects, quiet_windows, *, crossfade=1.5):
     if len(sections) == 1:
         _, bgm = sections[0]
         inputs = music_input(episode, bgm)
-        graph = ducked_mix("[0:a]", "[1:a]", duration, bgm, effects, quiet_windows)
+        graph = ducked_mix(voice, f"[{first}:a]", duration, bgm, effects, quiet_windows)
         credits = bgm.credit if bgm else ""
     else:
         inputs = []
         filters = []
         used_credits = {}
-        crossfade = 1.5
         for idx, (length, track) in enumerate(sections):
-            if track.credit:
+            if track and track.credit:
                 used_credits[track.credit] = None
             inputs.extend(music_input(episode, track))
             length += crossfade if idx < len(sections) - 1 else 0
             filters.append(
-                f"{music_filter(f'[{idx + 1}:a]', track.volume)},"
+                f"{music_filter(f'[{idx + first}:a]', track.volume if track else .82)},"
                 f"atrim=duration={length:.6f},asetpts=PTS-STARTPTS[section{idx}]"
             )
             if idx > 0:
                 previous = "section0" if idx == 1 else f"blend{idx - 1}"
                 filters.append(f"[{previous}][section{idx}]acrossfade=d={crossfade}[blend{idx}]")
         filters.append(f"[blend{len(sections) - 1}]apad[music]")
-        filters.append(ducked_music("[0:a]", "[music]", duration, effects, quiet_windows))
+        filters.append(ducked_music(voice, "[music]", duration, effects, quiet_windows))
         graph = ";".join(filters)
         credits = "\n\n".join(used_credits)
+    return inputs, graph, credits
+
+
+def assemble_long_video(clip_paths, episode, duration, out_path, tracks=(), chapter_starts=(), effects=(),
+                        *, chapter_music=None, quiet_windows=(), music_report=None, mood_cues=()):
+    filelist = os.path.join(os.path.dirname(out_path), "long_concat.txt")
+    Path(filelist).write_text("".join(f"file '{path}'\n" for path in clip_paths), encoding="utf-8")
+    category = " ".join(episode.get("category", "").casefold().split())
+    sections = music_playlist(duration, tracks, chapter_starts, chapter_music, category=category)
+    quiet_windows = list(quiet_windows)
+    if mood_cues:
+        sections = cinematic_music_sections(sections, episode, tracks, mood_cues, quiet_windows)
+    inputs, graph, credits = music_mix_graph("[0:a]", 1, sections, episode, duration, effects, quiet_windows,
+                                              crossfade=.65 if mood_cues else 1.5)
     effect_inputs, effect_filters = sound_effect_inputs(effects, len(sections) + 1)
     if effects:
         graph = ";".join([*effect_filters, graph])
@@ -1327,7 +1608,7 @@ def drive_card_cache(drive, folder, files, work_dir):
 
 
 def build_vertical_short(episode, files_map, drive, audio_paths, cta_path, work_dir, bgm=None, *, narrator=None,
-                         story_audio_paths=(), card_cache=None):
+                         story_audio_paths=(), card_cache=None, sound_cache=None, voice_timing=None):
     """Render a standalone three-beat Short, or reuse the hook on older buffered episodes."""
     script = episode["script"]
     scenes = script["scenes"]
@@ -1387,6 +1668,15 @@ def build_vertical_short(episode, files_map, drive, audio_paths, cta_path, work_
     clip_paths = []
     storyboard = []
     context_labels = []
+    performance_story = []
+    mood_cues = []
+    cinematic_sounds = []
+    authored_assets = {}
+    long_storyboard = work_dir / STORYBOARD_FILE
+    if cinematic.enabled(script) and long_storyboard.is_file():
+        saved = json.loads(long_storyboard.read_text(encoding="utf-8"))
+        authored_assets = {f'{shot["scene_id"]}_{shot["intent_id"]}': shot["asset"]
+                           for shot in saved.get("shots", []) if shot.get("intent_id")}
     previous_basis = None
     cursor = 0.0
     previous_frame = 0
@@ -1412,8 +1702,38 @@ def build_vertical_short(episode, files_map, drive, audio_paths, cta_path, work_
         card = qualify_card(scene, sources, narration=segment["text"]) if not is_cta else None
         card_asset, card_range = None, None
         stat_card = None
+        authored = {}
         if not is_cta:
-            speech = measure_speech(segment["text"], duration, segment["pauses"])
+            performance = (measured_performance(segment["audio"], segment["text"], 1 / scale)
+                           if cinematic.enabled(script) else [])
+            beats = cinematic.scene_beats(script, scene, segment["text"])
+            speech = measure_speech(segment["text"], duration, segment["pauses"], performance=performance,
+                                    aligned_words=(voice_timing or {}).get(segment["audio"], ()), tempo=1 / scale)
+            for at, alignment, intent in cinematic.shot_cues(scene, speech, beats, performance):
+                frame = round(at * SHORT_FRAME_RATE)
+                if alignment == "estimated_turn" or frames - frame < 1.65 * SHORT_FRAME_RATE:
+                    continue
+                if frame <= .65 * SHORT_FRAME_RATE:
+                    authored.setdefault(0, (alignment, intent))
+                elif frame >= 1.65 * SHORT_FRAME_RATE and all(
+                    abs(point - frame) >= 1.65 * SHORT_FRAME_RATE for point in authored
+                ):
+                    authored.setdefault(frame, (alignment, intent))
+                    boundaries = sorted({frame, *(point for point in boundaries if point in (0, frames)
+                                                   or abs(point - frame) >= 1.65 * SHORT_FRAME_RATE)})
+            if cinematic.enabled(script):
+                offset = start_frame / SHORT_FRAME_RATE
+
+                def short_playback(seconds, *, ending=False):
+                    return round(offset + seconds, 6)
+
+                effects, moods = cinematic.timed_cues(beats, speech, performance, short_playback,
+                                                       scene_id=scene["scene_id"])
+                cinematic_sounds.extend(effects)
+                mood_cues.extend(moods)
+                performance_story.append(performance_report(scene, beats, performance, short_playback,
+                                                            voice=episode.get("resolved_narration")))
+                segment["captions"] = list(speech.captions(0, len(speech.sentences), 0, duration))
             if card and stat_pill_requested(scene) and key_stat_badge(card, speech.sentences):
                 stat_card, card = card, None
         if card and card_count < MAX_SHORT_CARDS:
@@ -1431,6 +1751,12 @@ def build_vertical_short(episode, files_map, drive, audio_paths, cta_path, work_
                 continue
             source, shot_type, basis = art[shot % len(art)]
             detail = (shot // len(art)) % 2 == 1
+            alignment, intent = authored.get(left, (None, None))
+            if intent:
+                candidate = authored_assets.get(intent["asset_key"])
+                if candidate and (work_dir / candidate).is_file():
+                    source = work_dir / candidate
+                shot_type, detail = intent["shot_type"], intent["shot_type"] in ("close_up", "detail")
             shot_id = len(clip_paths) + 1
             picture = str(work_dir / f"short_shot_{shot_id:03d}.jpg")
             clip = str(work_dir / f"vclip_{shot_id:03d}.mp4")
@@ -1444,6 +1770,9 @@ def build_vertical_short(episode, files_map, drive, audio_paths, cta_path, work_
                 render_vertical_silent_clip(picture, clip, end_frame - previous_frame, zoom_in=shot_id % 2 == 1,
                                             shot_type="detail" if detail else shot_type)
                 data = {"visual_type": "artwork", "asset": source.name, "visual_basis": basis}
+                if intent:
+                    data.update(intent_id=intent["asset_key"], beat_id=intent["beat_id"],
+                                anchor=intent["anchor"], timing=alignment, framing=shot_type)
             artwork.append((left / SHORT_FRAME_RATE, right / SHORT_FRAME_RATE, basis))
             storyboard.append({
                 "scene_id": scene["scene_id"] if not is_cta else None, "shot_id": f"short_{shot_id:03d}",
@@ -1471,40 +1800,54 @@ def build_vertical_short(episode, files_map, drive, audio_paths, cta_path, work_
     concat.write_text("".join(f"file '{clip}'\n" for clip in clip_paths), encoding="utf-8")
     ffmpeg("-f", "concat", "-safe", "0", "-i", str(concat), "-c", "copy", str(work_dir / "short_raw.mp4"))
     build_short_ass_captions(segments, work_dir / "short_captions.ass", episode["book_title"])
-    effects = schedule_label_sounds(context_labels, work_dir, PCM_RATE, limit=2)
+    effects = select_cinematic_effects(cinematic_sounds, sound_cache, limit=3)
+    effects.extend(schedule_label_sounds(context_labels, work_dir, PCM_RATE, limit=2,
+                                         occupied=[(start, start + length) for _, start, length in effects]))
     filters = "[0:v]ass=short_captions.ass"
     if context_labels:
         write_context_ass(work_dir / "short_context.ass", context_labels, short=True)
         filters += ",ass=short_context.ass"
-    effect_inputs, effect_filters = sound_effect_inputs(effects, 3)
+    quiet_windows = []
+    sections = cinematic_music_sections([(total_dur, bgm)], episode, (), mood_cues, quiet_windows, limit=1)
+    music_inputs, mix, _ = music_mix_graph("[narration]", 2, sections, episode, total_dur, effects, quiet_windows,
+                                          crossfade=.65)
+    effect_inputs, effect_filters = sound_effect_inputs(effects, 2 + len(sections))
     graph = ";".join([*effect_filters, "[1:a]aformat=channel_layouts=stereo[narration]",
-                      ducked_mix("[narration]", "[2:a]", total_dur, bgm, effects), f"{filters}[base]"])
-    inputs = ("-i", "short_raw.mp4", "-i", os.path.basename(short_audio), *music_input(episode, bgm), *effect_inputs)
+                      mix, f"{filters}[base]"])
+    base_inputs = ("-i", "short_raw.mp4", "-i", os.path.basename(short_audio))
+    inputs = (*base_inputs, *music_inputs, *effect_inputs)
     outputs = (
         "-map", "[video]", "-map", "[mix]",
         "-c:v", "libx264", "-threads:v", "2", "-preset", "veryfast", "-crf", "22",
         "-c:a", "aac", "-b:a", "128k", "-shortest", "-t", f"{total_dur:.3f}", "final_short.mp4",
     )
-    shots = [Shot(min(6, segments[0]["duration"]), narrator.name, "curious")] if narrator else []
+    show_avatar = narrator and not any(turn["speaker"] != "narrator" for scene in performance_story
+                                       for turn in scene["measured_turns"])
+    shots = [Shot(min(6, segments[0]["duration"]), narrator.name, "curious")] if show_avatar else []
     with (narrator.track(short_audio, shots, work_dir, short=True) if narrator else nullcontext()) as avatar_track:
         try:
-            render_with_narrator(inputs, graph, outputs, avatar_track=avatar_track, avatar_input=3 + len(effects),
+            render_with_narrator(inputs, graph, outputs, avatar_track=avatar_track, avatar_input=2 + len(sections) + len(effects),
                                  short=True, cwd=work_dir)
         except subprocess.CalledProcessError:
-            if not effects:
+            if not effects and not mood_cues:
                 raise
             print("[Warn] Short context audio mix failed. Keeping the corner labels.", flush=True)
             for label in context_labels:
                 label.pop("sound", None)
+            for row in (*cinematic_sounds, *mood_cues):
+                if row["status"] in {"used", "crossfade", "bed_dip"}:
+                    row.update(status="skipped", reason="Short scene-aware mix failed")
             graph = ("[1:a]aformat=channel_layouts=stereo[narration];"
                      f"{ducked_mix('[narration]', '[2:a]', total_dur, bgm)};{filters}[base]")
-            render_with_narrator(inputs[:-len(effect_inputs)], graph, outputs, avatar_track=avatar_track,
+            render_with_narrator((*base_inputs, *music_input(episode, bgm)), graph, outputs, avatar_track=avatar_track,
                                  avatar_input=3, short=True, cwd=work_dir)
     final_short = str(work_dir / "final_short.mp4")
     rendered_duration = media_duration(final_short)
     (work_dir / SHORT_STORYBOARD_FILE).write_text(
         json.dumps({"episode_id": episode["episode_id"], "frames_per_second": SHORT_FRAME_RATE,
-                    "duration_seconds": rendered_duration, "shots": storyboard, "context_labels": context_labels},
+                    "duration_seconds": rendered_duration, "shots": storyboard, "context_labels": context_labels,
+                    **({"performance": performance_story, "sound_effects": cinematic_sounds,
+                        "cinematic_music": mood_cues} if cinematic.enabled(script) else {})},
                    ensure_ascii=False, indent=2) + "\n", encoding="utf-8",
     )
     print(f"Vertical Short rendered: {rendered_duration:.1f}s, {len(clip_paths)} shots "
@@ -1635,6 +1978,10 @@ def select_buffered_episode(drive, buffer_id, archive_id, books_data, history_da
         if duplicate:
             print(f"Skipping previously published buffer {folder['name']}.")
             continue
+        if (episode.get("editorial_review") or {}).get("claim_hold") or not current_claim_trace(episode):
+            print(f"Skipping {folder['name']} while its claim review needs attention. "
+                  "Use M1 review_episode to review the saved draft.", flush=True)
+            continue
         held = episode.get("duration_review") or {}
         if held.get("status") == "needs_review" and held.get("input_sha256") == duration_fingerprint(
             episode, brand or {}, brand_clip_versions(drive, state_id),
@@ -1687,6 +2034,7 @@ def hf_audio_tracks(script, voice_cfg, *, include_outro=True):
     description = voice_cfg.get("indic_description") or NARRATOR
     scenes = script["scenes"]
     narrations = narration_tracks(scenes, include_outro=include_outro, short_story=validated_short_story(script))
+    beats = performance_tracks(script, include_outro)
     tracks = {}
     for index, (narration, cue, chapter_style, line_styles) in enumerate(narrations, start=1):
         inputs = [HF_AUDIO_CACHE_VERSION, INDIC_MODEL, PCM_RATE, VOICE_MASTER, description, narration, cue]
@@ -1694,9 +2042,13 @@ def hf_audio_tracks(script, voice_cfg, *, include_outro=True):
             inputs.append(chapter_style)
         if line_styles:
             inputs.append(line_styles)
+        if beats[index - 1]:
+            inputs.extend([cinematic.VERSION, beats[index - 1]])
         digest = hashlib.sha256(json.dumps(inputs, ensure_ascii=False).encode()).hexdigest()[:20]
         slot = voice_track_slot(index, len(scenes), include_outro)
-        tracks[f"hf_voice_{slot:03d}_{digest}.flac"] = (narration, cue, chapter_style, line_styles)
+        tracks[f"hf_voice_{slot:03d}_{digest}.flac"] = (
+            narration, cue, chapter_style, line_styles, *([beats[index - 1]] if beats[index - 1] else []),
+        )
     return tracks
 
 
@@ -1744,9 +2096,32 @@ def elevenlabs_audio_tracks(episode, voice_id, *, model=ELEVEN_FLASH, commercial
                       for index, beat in enumerate(short_beats))
     short_count = len(short_beats)
     by_id = {scene.get("scene_id"): scene for scene in scenes}
+    beat_tracks = performance_tracks(script, include_outro)
+    cast_voices = cinematic_cast_voices(episode, voice_id) if cinematic.enabled(script) else {}
     tracks = {}
     for index, (narration, delivery, _, _) in enumerate(narrations, start=1):
-        if model == ELEVEN_FLASH:
+        if beat_tracks[index - 1]:
+            performance = []
+            for unit in cinematic.units(beat_tracks[index - 1]):
+                speaker, tone = unit["speaker"], unit["tone"]
+                selected = cast_voices.get(speaker, voice_id)
+                if model == ELEVEN_FLASH:
+                    setting = DELIVERY[tone]
+                    payload = {"text": unit["text"], "voice_settings": {
+                        "stability": setting.stability, "speed": setting.speed, "similarity_boost": .75,
+                    }}
+                elif model == ELEVEN_V3:
+                    tag = DELIVERY[tone].tag
+                    payload = {"text": f"{tag} {unit['text']}" if tag else unit["text"],
+                               "voice_settings": {"stability": .5, "similarity_boost": .75}}
+                else:
+                    payload = {"text": unit["text"], "voice_settings": multilingual_settings(tone, tone)}
+                performance.append(({**payload, "_voice_id": selected, "_performance": {
+                    **unit, "voice_id": selected, "intended_speaker": speaker,
+                    "speaker": "narrator" if selected == voice_id else speaker,
+                }}, unit["pause_ms"]))
+            inputs = [model, PCM_RATE, ELEVENLABS_VOICE_MASTER, cinematic.VERSION, performance]
+        elif model == ELEVEN_FLASH:
             if not delivery and "?" in narration:
                 delivery = "curious"
             change_stability, change_speed = ELEVENLABS_SCENE_DELIVERY.get(delivery, (0.0, 0.0))
@@ -1786,6 +2161,29 @@ def elevenlabs_audio_tracks(episode, voice_id, *, model=ELEVEN_FLASH, commercial
     return tracks
 
 
+def cinematic_cast_voices(episode, narrator_id):
+    receipt = episode.get("youtube_upload") or {}
+    if receipt.get("youtube_video_id") and isinstance(receipt.get("cinematic_cast_voices"), dict):
+        configured = receipt["cinematic_cast_voices"]
+    elif receipt.get("youtube_video_id"):
+        configured = {}
+    else:
+        try:
+            configured = json.loads(os.environ.get("ELEVENLABS_CAST_VOICE_IDS") or "{}")
+        except ValueError:
+            print("[Warn] ELEVENLABS_CAST_VOICE_IDS is invalid JSON. Using the configured narrator.", flush=True)
+            configured = {}
+    configured = configured if isinstance(configured, dict) else {}
+    cast = cinematic.safe_cast(episode["script"].get("cast"))
+    voices = {"narrator": narrator_id}
+    for speaker, actor in cast.items():
+        if speaker == "narrator":
+            continue
+        value = configured.get(speaker, configured.get(actor["voice_role"]))
+        voices[speaker] = value if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9]{20}", value) else narrator_id
+    return voices
+
+
 def hf_voice_batches(tracks):
     batches = [[] for _ in range(HF_VOICE_SHARDS)]
     load = [0] * HF_VOICE_SHARDS
@@ -1809,8 +2207,9 @@ def restore_voice_track(drive, file_id, filename, work_dir):
 def save_voice_track(drive, folder_id, work_dir, filename, wav_path):
     flac_path = Path(work_dir) / filename
     ffmpeg("-i", str(wav_path), "-c:a", "flac", str(flac_path))
-    upsert_bytes(drive, filename, flac_path.read_bytes(), "audio/flac", folder_id)
+    file_id = upsert_bytes(drive, filename, flac_path.read_bytes(), "audio/flac", folder_id)
     print(f"Saved {filename} to Drive.", flush=True)
+    return file_id
 
 
 def elevenlabs_model_config(episode, commercial):
@@ -1851,18 +2250,25 @@ def elevenlabs_model_rates(api_key, preferred, *, can_switch):
 
 
 def elevenlabs_part_name(payload, voice_id, commercial):
-    digest = review.digest([voice_id, commercial, PCM_RATE, payload])[:24]
+    request, actor_voice = elevenlabs_voice_request(payload, voice_id)
+    digest = review.digest([actor_voice, commercial, PCM_RATE, request])[:24]
     return f"eleven_part_{digest}.flac"
 
 
 def elevenlabs_track_parts(track, voice_id, commercial):
-    if len(track) < 2:
+    if len(track) < 2 and "_performance" not in track[0][0]:
         return {}
     return {elevenlabs_part_name(payload, voice_id, commercial): payload for payload, _ in track}
 
 
+def elevenlabs_voice_request(payload, voice_id):
+    return ({key: value for key, value in payload.items() if not key.startswith("_")},
+            payload.get("_voice_id", voice_id))
+
+
 def decode_elevenlabs_part(payload, voice_id, api_key, wav, *, timed=False):
     raw = wav.with_suffix(".mp3")
+    payload, voice_id = elevenlabs_voice_request(payload, voice_id)
     words = synthesize_elevenlabs(payload, raw, voice_id, api_key=api_key, timed=timed)
     ffmpeg("-xerror", "-i", str(raw), "-ac", "1", "-ar", str(PCM_RATE), "-c:a", "pcm_s16le", str(wav))
     return words
@@ -1992,7 +2398,8 @@ def build_elevenlabs_voice():
             }
             part_paths = restore_cached(part_payloads, raw_parts=True)
             requests = [payload for name, payload in part_payloads.items() if name not in part_paths]
-            requests.extend(track[0][0] for track in missing.values() if len(track) == 1)
+            requests.extend(track[0][0] for track in missing.values()
+                            if len(track) == 1 and "_performance" not in track[0][0])
             if isinstance(max_chars, int) and max_chars > 0 and any(len(row["text"]) > max_chars for row in requests):
                 raise ValueError(f"A narration request exceeds the character limit for {model}.")
             needed = sum(math.ceil(len(payload["text"]) * factor) for payload in requests)
@@ -2010,9 +2417,11 @@ def build_elevenlabs_voice():
                 joined = wav_path.with_name("joined.wav")
                 chunks = []
                 timings = []
-                timed = filename in timed_tracks
+                units = [payload.get("_performance") for payload, _ in performance]
+                structured = all(units)
+                timed = filename in timed_tracks or structured
                 for payload, pause in performance:
-                    if len(performance) == 1:
+                    if len(performance) == 1 and not structured:
                         raw_wav = wav_path.with_name("single.wav")
                         timing = decode_elevenlabs_part(payload, voice_id, api_key, raw_wav, timed=timed)
                     else:
@@ -2032,6 +2441,9 @@ def build_elevenlabs_voice():
                     timings.append(timing)
                 offsets = write_joined_voice(joined, ((frames[:3], pause) for frames, pause in chunks))
                 ffmpeg("-i", str(joined), "-af", master, "-c:a", "pcm_s16le", str(wav_path))
+                if structured:
+                    upsert_json(drive, performance_path(filename).name,
+                                performance_rows(units, chunks, offsets, "elevenlabs"), folder_id)
                 save_voice_track(drive, folder_id, work_dir, filename, wav_path)
                 save_voice_timing(drive, folder_id, filename,
                                   join_voice_timing([frames for frames, _ in chunks], offsets, timings))
@@ -2078,23 +2490,41 @@ async def build_hf_voice_shard(shard, *, episode_id=""):
             if os.environ.get("GITHUB_ACTIONS") == "true" and not os.environ.get("HF_TOKEN", "").strip():
                 raise RuntimeError("HF parallel synthesis requires the HF_TOKEN GitHub Actions secret.")
             wav_path = (Path(work_dir) / filename).with_suffix(".wav")
-            narration, cue, chapter_style, line_styles = tracks[filename]
+            narration, cue, chapter_style, line_styles, *beats = tracks[filename]
             print(f"Generating {filename}.", flush=True)
-            await synthesize_text(
-                narration, str(wav_path), voice_cfg, "indic", cue, chapter_style=chapter_style, line_styles=line_styles,
-            )
+            if beats:
+                rows = await synthesize_performance(beats[0], cinematic.safe_cast(episode["script"].get("cast")),
+                                                    voice_cfg, work_dir, wav_path, "indic",
+                                                    cache=(drive, files, folder_id))
+                upsert_json(drive, performance_path(filename).name, rows, folder_id)
+            else:
+                await synthesize_text(
+                    narration, str(wav_path), voice_cfg, "indic", cue, chapter_style=chapter_style, line_styles=line_styles,
+                )
             save_voice_track(drive, folder_id, work_dir, filename, wav_path)
 
 
 def combine_voice_tracks(drive, files, tracks, work_dir, word_count, brand_clip_duration, provider_name,
-                         scene_count):
+                         scene_count, *, performance_folder=None):
     missing = [name for name in tracks if name not in files]
     if missing:
         raise ValueError(f"{len(missing)} {provider_name} tracks are missing for this episode.")
     paths = [restore_voice_track(drive, files[name], name, work_dir) for name in tracks]
+    if performance_folder:
+        for path in paths:
+            restore_performance_cache(drive, files, path)
     narration_pace([media_duration(path) for path in paths[:scene_count]], word_count, brand_clip_duration)
     print(f"Voice provider used: {provider_name}, {len(paths)} tracks assembled from Drive.", flush=True)
     return paths
+
+
+def restore_performance_cache(drive, files, path):
+    sidecar = performance_path(path)
+    if sidecar.name in files:
+        try:
+            download_file(drive, files[sidecar.name], str(sidecar))
+        except CACHE_ERRORS as error:
+            print(f"[Warn] Performance timing unavailable ({type(error).__name__}).", flush=True)
 
 
 def prepare_episode_voice(drive, files, episode, voice_cfg, work_dir, word_count, brand_clip_duration,
@@ -2122,6 +2552,7 @@ def prepare_episode_voice(drive, files, episode, voice_cfg, work_dir, word_count
             )
             paths = combine_voice_tracks(
                 drive, files, tracks, work_dir, word_count, brand_clip_duration, "ElevenLabs", scene_count,
+                **({"performance_folder": episode_folder_id} if cinematic.enabled(script) else {}),
             )
             return paths, "elevenlabs", voice_id
         except (HttpError, http.client.HTTPException, OSError, subprocess.SubprocessError, ValueError) as error:
@@ -2134,6 +2565,7 @@ def prepare_episode_voice(drive, files, episode, voice_cfg, work_dir, word_count
                 tracks = hf_audio_tracks(script, voice_cfg, include_outro=include_outro)
                 paths = combine_voice_tracks(
                     drive, files, tracks, work_dir, word_count, brand_clip_duration, "Indic Parler TTS", scene_count,
+                    **({"performance_folder": episode_folder_id} if cinematic.enabled(script) else {}),
                 )
                 return paths, "indic", None
             except (HttpError, http.client.HTTPException, OSError, subprocess.SubprocessError, ValueError) as error:
@@ -2146,6 +2578,7 @@ def prepare_episode_voice(drive, files, episode, voice_cfg, work_dir, word_count
         try_local_indic=preference == "auto" and bool(elevenlabs_folder), include_outro=include_outro,
         cache=(drive, files, episode_folder_id),
         short_story=validated_short_story(script),
+        **({"cinematic_script": script} if cinematic.enabled(script) else {}),
     )
     return paths, provider, None
 
@@ -2355,6 +2788,10 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
     timed_shots = []
     timed_sentences = []
     timed_words = {}
+    timed_performance = []
+    mood_cues = []
+    cinematic_sounds = []
+    cinematic_profile = cinematic.enabled(episode["script"])
     profiles = episode_music_profiles(episode)
     chapter_music = []
     sound_plan = []
@@ -2384,9 +2821,12 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
     else:
         pace = narration_pace(durations, episode.get("word_count", 0), intro_duration + outro_duration)
     reveal_chapters = set()
+    beats_by_scene = [cinematic.scene_beats(episode["script"], scene) for scene in scenes]
+    performances = [measured_performance(path, scene["narration"], pace) if cinematic_profile else []
+                    for scene, path in zip(scenes, audio_paths, strict=True)]
     timings = [measure_speech(scene["narration"], raw / pace, voice_pauses(path, raw / pace, scale=1 / pace),
-                              aligned_words=(voice_timing or {}).get(path, ()), tempo=pace)
-               for scene, raw, path in zip(scenes, durations, audio_paths, strict=True)]
+                              aligned_words=(voice_timing or {}).get(path, ()), tempo=pace, performance=performance)
+               for scene, raw, path, performance in zip(scenes, durations, audio_paths, performances, strict=True)]
     frames = [math.ceil((timing.duration + SCENE_PAD) * FRAME_RATE) for timing in timings]
     bumper = planned_hook(scenes[0], timings[0], planned=planned_opening)
     sources = episode_card_sources(episode)
@@ -2396,6 +2836,8 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
     shot_plans = []
     for index, (scene, timing, count) in enumerate(zip(scenes, timings, frames, strict=True)):
         options = {"opening": index == 0, "bumper_cut": bumper[0] if index == 0 and bumper else None}
+        if beats_by_scene[index]:
+            options["cinematic_cuts"] = cinematic.shot_cues(scene, timing, beats_by_scene[index], performances[index])
         card = qualify_card(scene, sources) if len(card_assets) < MAX_LONG_CARDS or stat_pill_requested(scene) else None
         if card and stat_pill_requested(scene) and key_stat_badge(card, timing.sentences):
             stat_cards[scene["scene_id"]] = card
@@ -2430,6 +2872,7 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
     for idx, (scene, chapter, audio_path, speech, visual_shots, count) in enumerate(rows, start=1):
         audio_duration = speech.duration
         scene_id = scene["scene_id"]
+        beats, performance = beats_by_scene[idx - 1], performances[idx - 1]
         emotion = cue_value(scene, "emotion", EMOTIONS)
         mood = cue_value(scene, "music_mood", MUSIC_MOODS)
         clip_duration = count / FRAME_RATE
@@ -2452,7 +2895,7 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
             base_assets[str(scene_id)] = image_name
         pictures = []
         for shot in visual_shots:
-            alternate = alternate_assets.get(scene_id) if shot.intent else None
+            alternate = alternate_assets.get(shot.intent.get("asset_key", scene_id)) if shot.intent else None
             framing = shot.intent["shot_type"] if alternate else shot.framing
             asset = card_assets[scene_id] if shot.card else Path(work_dir, alternate or image_name)
             pictures.append((shot, asset, framing))
@@ -2461,7 +2904,7 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
         reveal = emotion == "reveal" or (isinstance(line_cues, list) and any(
             isinstance(cue, dict) and cue.get("tone") == "reveal" for cue in line_cues
         ))
-        show_avatar = narrator and (idx in {1, len(scenes)}
+        show_avatar = narrator and not any(row["speaker"] != "narrator" for row in performance) and (idx in {1, len(scenes)}
                                     or (reveal and chapter not in reveal_chapters and len(reveal_chapters) < 2))
         shots = avatar_shots(scene, clip_duration, narrator.name) if show_avatar else []
         if show_avatar and idx not in {1, len(scenes)}:
@@ -2506,7 +2949,7 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
             before_duration = media_duration(before)
             after_duration = media_duration(after)
             resumed = cursor + before_duration + intro_duration
-        if sound_cache is not None:
+        if sound_cache is not None and not any(beat["sfx_triggers"] for beat in beats):
             cue = plan_scene_sound(
                 scene, audio_duration, speech.pauses, cursor=cursor, chapter_open=new_chapter,
                 page_turn=idx in page_turns, page_turn_end=idx + 1 in page_turns,
@@ -2518,6 +2961,13 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
             after_bumper = hook_break and (seconds > cut or seconds == cut and not ending)
             return round(resumed + seconds - cut if after_bumper else cursor + seconds, 6)
 
+        if cinematic_profile:
+            limits = (cut,) if hook_break else ()
+            effects, moods = cinematic.timed_cues(beats, speech, performance, playback_time, scene_id=scene_id, limits=limits)
+            cinematic_sounds.extend(effects)
+            mood_cues.extend(moods)
+            timed_performance.append(performance_report(scene, beats, performance, playback_time, cut=limits,
+                                                        voice=episode.get("resolved_narration")))
         if chapter_window:
             chapter_events[-1]["lower_third"] = {
                 "corner": "bottom_left", "start_seconds": playback_time(chapter_window[0]),
@@ -2587,6 +3037,10 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
     occupied.extend((event["start_seconds"], event["end_seconds"]) for event in brand_events)
     occupied.extend((event["page_turn_start_seconds"], event["start_seconds"])
                     for event in chapter_events if event.get("page_turn"))
+    story_effects = select_cinematic_effects(cinematic_sounds, sound_cache, occupied=occupied)
+    scene_effects.extend(story_effects)
+    occupied.extend((start, start + length) for _, start, length in story_effects)
+    sound_plan.extend(cinematic_sounds)
     scene_effects.extend(schedule_label_sounds(context_labels, work_dir, PCM_RATE, limit=6, occupied=occupied))
     scene_effects.sort(key=lambda effect: effect[1])
     if music_report is None:
@@ -2594,9 +3048,9 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
     try:
         music_credit = assemble_long_video(clip_paths, episode, cursor, final_mp4, tracks, chapter_starts, scene_effects,
                                            chapter_music=chapter_music, quiet_windows=quiet_windows,
-                                           music_report=music_report)
+                                           music_report=music_report, **({"mood_cues": mood_cues} if mood_cues else {}))
     except subprocess.CalledProcessError:
-        if not (scene_effects or quiet_windows or len(tracks) > 1):
+        if not (scene_effects or quiet_windows or mood_cues or len(tracks) > 1):
             raise
         print("[Warn] Scene-aware mix failed. Reassembling with the primary background track.", flush=True)
         quiet_windows.clear()
@@ -2607,6 +3061,8 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
                 cue.update(status="skipped", reason="scene-effects mix failed")
         for label in context_labels:
             label.pop("sound", None)
+        for row in mood_cues:
+            row.update(status="skipped", reason="scene-aware mix failed")
     for cue in sound_plan:
         label = f"Scene {cue['scene_id']} SFX {cue.get('kind') or 'cue'}"
         if cue["status"] == "used":
@@ -2626,6 +3082,9 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
         "sentences": timed_sentences, "words": timed_words, "chapters": chapter_events,
         "brand": brand_events, "captions_file": CAPTIONS_FILE,
         "music": music_report, "quiet_music": quiet_windows, "sound_effects": sound_plan, "context_labels": context_labels,
+        **({"performance_schema_version": cinematic.VERSION, "performance": timed_performance,
+            "cinematic_summary": cinematic_render_summary(timed_performance, timed_shots),
+            "cinematic_music": mood_cues} if cinematic_profile else {}),
     }
     Path(work_dir, STORYBOARD_FILE).write_text(json.dumps(storyboard, ensure_ascii=False, indent=2) + "\n",
                                              encoding="utf-8")
@@ -3127,10 +3586,12 @@ def resolve_long_art(drive, folder, episode, brand, work_dir, files, shot_plans=
     short_scenes.update(beat["scene_id"] for beat in validated_short_story(script))
     skipped = card_only_scenes(scenes, shot_plans) - short_scenes if shot_plans is not None else set()
     if audio_first and shot_plans is not None:
+        base_intents = {scene["scene_id"]: shots[0].intent for scene, shots in zip(scenes, shot_plans, strict=True)
+                        if shots and shots[0].intent and "asset_key" in shots[0].intent}
         alternate = upload_visuals(
             drive, folder, script, brand, episode["episode_id"], category=episode.get("category", ""),
             resume=True, include_short=False, long_only=True, extra_art=additional_art(scenes, shot_plans),
-            skip_scene_ids=skipped,
+            skip_scene_ids=skipped, **({"base_intents": base_intents} if base_intents else {}),
         )
         files.update(list_files_in_folder(drive, folder))
     if audio_first and shot_plans is None:
@@ -3139,6 +3600,12 @@ def resolve_long_art(drive, folder, episode, brand, work_dir, files, shot_plans=
         if STORYBOARD_FILE in files:
             saved = read_json(drive, STORYBOARD_FILE, folder)
             if saved.get("episode_id") == episode["episode_id"]:
+                if cinematic.enabled(script):
+                    Path(work_dir, STORYBOARD_FILE).write_text(json.dumps(saved, ensure_ascii=False), encoding="utf-8")
+                    alternate = {f'{shot["scene_id"]}_{shot["intent_id"]}': shot["asset"]
+                                 for shot in saved.get("shots", [])
+                                 if shot.get("intent_id") and shot.get("asset") in files
+                                 and Path(shot["asset"]).name == shot["asset"]}
                 for scene in scenes:
                     name = saved.get("base_assets", {}).get(str(scene["scene_id"]))
                     if name in files:
@@ -3201,6 +3668,7 @@ def main():
             episode_folder_id=ep_folder_id, include_outro=not video_id,
         )
         voice_details = voice_run_details(voice_provider, voice_cfg, elevenlabs_voice_id, receipt)
+        render_episode["resolved_narration"] = voice_details
         if fallback_review and voice_details["fallback"]:
             print(f"Narration switched to {voice_details['model']}. Saving a preview for approval.", flush=True)
         elif not review_enabled:
@@ -3220,14 +3688,14 @@ def main():
         music_mix = {}
         voice_mix, levels = {}, {}
         sound_effects = []
+        voice_timing = {
+            path: cached_voice_timing(drive, ep_folder_id, files_map, Path(path).name)
+            for path in (*audio_paths, *short_story_audio)
+        } if voice_provider == "elevenlabs" else None
         if not video_id:
             brand_ranges = [] if source else None
             music_mix["long"] = []
             runtime = {}
-            voice_timing = {
-                path: cached_voice_timing(drive, ep_folder_id, files_map, Path(path).name)
-                for path in audio_paths
-            } if voice_provider == "elevenlabs" else None
             try:
                 final_mp4, srt_path, chapter_lines, long_music_credit = render_long_video(
                     render_episode, audio_paths, work_dir, intro_path, tracks, outro_path=outro_path, narrator=narrator,
@@ -3282,6 +3750,8 @@ def main():
                 publish_at = (now + timedelta(hours=48)).strftime("%Y-%m-%dT%H:%M:%SZ")
                 upsert_bytes(drive, CAPTIONS_FILE, Path(srt_path).read_bytes(), "application/x-subrip", ep_folder_id)
                 youtube = get_youtube_service()
+                cast_voices = (cinematic_cast_voices(render_episode, elevenlabs_voice_id)
+                               if voice_provider == "elevenlabs" and cinematic.enabled(script) else None)
                 video_id = upload_video(youtube, final_mp4, publish_at=publish_at, **long_metadata)
                 receipt.update(youtube_video_id=video_id, publish_at=publish_at, captions={"status": "pending"})
                 if runtime:
@@ -3290,6 +3760,8 @@ def main():
                 receipt.setdefault("background_music_mix", {})["long"] = music_mix["long"]
                 receipt["sound_effects"] = sound_effects
                 record_narration(receipt, "long", voice_details, levels["long"])
+                if cast_voices:
+                    receipt["cinematic_cast_voices"] = cast_voices
                 upsert_json(drive, "episode.json", episode, ep_folder_id)
                 print(f"Uploaded long video {video_id}. Scheduled for {publish_at}.")
                 add_long_video_details(youtube, receipt, thumbnail, srt_path, episode["category"])
@@ -3303,6 +3775,8 @@ def main():
             final_short = build_vertical_short(
                 render_episode, files_map, drive, audio_paths, cta_path, work_dir, bgm, narrator=narrator,
                 story_audio_paths=short_story_audio, card_cache=card_cache,
+                **({"sound_cache": SceneSoundCache(drive, state_id, work_dir), "voice_timing": voice_timing}
+                   if cinematic.enabled(script) else {}),
             )
             short_storyboard = Path(work_dir, SHORT_STORYBOARD_FILE)
             upsert_bytes(drive, SHORT_STORYBOARD_FILE, short_storyboard.read_bytes(), "application/json", ep_folder_id)
@@ -3363,6 +3837,7 @@ if __name__ == "__main__":
     parser.add_argument("--mode", choices=("trial", "prod"), default="prod")
     parser.add_argument("--trial-episode", default="", help="Render an episode from the private trial folder.")
     parser.add_argument("--trial-art", choices=("reuse", "klein", "schnell", "dev", "cards"), default="reuse")
+    parser.add_argument("--trial-scene", type=int, help="Render one scene privately in Long and Short formats.")
     parser.add_argument("--hf-voice-episode", default="", help="Generate missing HF tracks for this episode ID.")
     args = parser.parse_args()
     if args.mode == "trial":
@@ -3370,9 +3845,9 @@ if __name__ == "__main__":
                 args.hf_voice_shard is not None or args.hf_voice_episode:
             parser.error("Trial rendering has its own voice and preview path.")
         from trial_pipeline import render_trial
-        render_trial(args.trial_episode.strip(), args.trial_art)
+        render_trial(args.trial_episode.strip(), args.trial_art, args.trial_scene)
         raise SystemExit(0)
-    if args.trial_episode or args.trial_art != "reuse":
+    if args.trial_episode or args.trial_art != "reuse" or args.trial_scene is not None:
         parser.error("Trial inputs require --mode trial.")
     if args.hf_voice_episode and args.hf_voice_shard is None:
         parser.error("--hf-voice-episode requires --hf-voice-shard")
@@ -3381,7 +3856,7 @@ if __name__ == "__main__":
     if args.indic_worker:
         request_path = args.indic_worker
         payload = json.loads(request_path.read_text(encoding="utf-8"))
-        asyncio.run(synthesize_batch(payload["texts"], payload["voice"], str(request_path.parent), "indic"))
+        asyncio.run(run_indic_worker(payload, str(request_path.parent)))
     elif args.elevenlabs_voice:
         try:
             ready = build_elevenlabs_voice()

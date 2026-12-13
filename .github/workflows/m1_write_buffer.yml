@@ -13,7 +13,7 @@ on:
         type: string
         required: false
       review_episode:
-        description: 'Get NVIDIA suggestions for a saved episode without drafting or refreshing it.'
+        description: 'Get advice for a saved episode or recheck the claims in a changed buffered script.'
         type: string
         required: false
       refresh_episode:
@@ -71,6 +71,7 @@ jobs:
           GOOGLE_DRIVE_REFRESH_TOKEN: ${{ secrets.GOOGLE_DRIVE_REFRESH_TOKEN }}
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
           NVIDIA_TRIAL_TEXT_MODEL: ${{ vars.NVIDIA_TRIAL_TEXT_MODEL }}
+          FOLIOCASE_PRESENTATION_PROFILE: ${{ vars.FOLIOCASE_PRESENTATION_PROFILE }}
           GEMINI_TRIAL_API_KEY: ${{ secrets.GEMINI_TRIAL_API_KEY }}
           RUN_MODE: ${{ inputs.mode }}
           TRIAL_EPISODE: ${{ inputs.trial_episode }}
@@ -88,7 +89,7 @@ jobs:
   advisory-review:
     if: ${{ inputs.review_episode != '' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -100,6 +101,8 @@ jobs:
           GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
           GOOGLE_DRIVE_REFRESH_TOKEN: ${{ secrets.GOOGLE_DRIVE_REFRESH_TOKEN }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           NVIDIA_REVIEW_API_KEY: ${{ secrets.NVIDIA_REVIEW_API_KEY }}
           NVIDIA_REVIEW_ENDPOINT: ${{ vars.NVIDIA_REVIEW_ENDPOINT }}
           NVIDIA_REVIEW_MODEL: ${{ vars.NVIDIA_REVIEW_MODEL }}
@@ -183,6 +186,7 @@ jobs:
           FOLIOCASE_REFRESH_SCENE: ${{ inputs.refresh_scene }}
           FOLIOCASE_REFRESH_ASSET: ${{ inputs.refresh_asset || 'all' }}
           FOLIOCASE_REVIEW_REQUIRED: ${{ vars.FOLIOCASE_REVIEW_REQUIRED }}
+          FOLIOCASE_PRESENTATION_PROFILE: ${{ vars.FOLIOCASE_PRESENTATION_PROFILE }}
           FOLIOCASE_EDITORIAL_REVIEW: ${{ inputs.editorial_review || vars.FOLIOCASE_EDITORIAL_REVIEW || 'report' }}
           FOLIOCASE_SELECTION_ONLY: ${{ inputs.selection_only && 'true' || 'false' }}
         run: |

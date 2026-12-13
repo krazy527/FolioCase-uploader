@@ -10,9 +10,9 @@ from pathlib import Path
 from googleapiclient.errors import HttpError
 
 from caption_timing import measured_sentence_start, speech_sentences
-from drive_utils import download_file, get_or_create_folder, list_files_in_folder, upsert_bytes, upsert_json
+from drive_utils import download_file, get_or_create_folder, list_files_in_folder, read_json, upsert_bytes, upsert_json
 from scene_direction import scene_tension
-from scene_sfx_synth import synthesize_effect
+from scene_sfx_synth import RECIPES, synthesize_effect
 
 
 MAX_SCENE_EFFECTS = 4
@@ -265,6 +265,7 @@ class SceneSoundCache:
         self.folder = None
         self.files = None
         self.local = {}
+        self.provenance = {}
 
     def get(self, kind):
         if kind not in self.local:
@@ -287,6 +288,7 @@ class SceneSoundCache:
                 download_file(self.drive, self.files[path.name], str(path))
                 length = audio_length(path)
                 if .15 <= length <= 10.1:
+                    self.provenance[kind] = read_json(self.drive, f"{name}.json", self.folder)
                     return str(path), length
             except CACHE_ERRORS as error:
                 print(f"[Warn] Cached {kind} unavailable ({type(error).__name__}). Fetching again.")
@@ -302,19 +304,24 @@ class SceneSoundCache:
             if not .15 <= length <= 10.1:
                 raise ValueError("Invalid trimmed duration")
         except CACHE_ERRORS as error:
-            print(f"[Warn] SFX {kind} skipped ({type(error).__name__}).")
-            return None
+            if not recording or kind not in RECIPES:
+                print(f"[Warn] SFX {kind} skipped ({type(error).__name__}).")
+                return None
+            recording, start = None, 0
+            length = synthesize_effect(kind, path)
+        provenance = {
+            "source": f"https://commons.wikimedia.org/wiki/File:{recording.file}" if recording
+            else "FolioCase local synthesis (src/scene_sfx_synth.py)",
+            "creator": recording.creator if recording else "FolioCase",
+            "license": recording.license if recording else "Project-generated audio",
+            "credit": recording.creator if recording else "FolioCase",
+            "clip_start_seconds": round(start, 3), "duration_seconds": round(length, 3),
+        }
+        self.provenance[kind] = provenance
         if self.folder:
             try:
                 upsert_bytes(self.drive, path.name, path.read_bytes(), "audio/wav", self.folder)
-                upsert_json(self.drive, f"{name}.json", {
-                    "source": f"https://commons.wikimedia.org/wiki/File:{recording.file}" if recording
-                    else "FolioCase local synthesis (src/scene_sfx_synth.py)",
-                    "creator": recording.creator if recording else "FolioCase",
-                    "license": recording.license if recording else "Project-generated audio",
-                    "credit": recording.creator if recording else "FolioCase",
-                    "clip_start_seconds": round(start, 3), "duration_seconds": round(length, 3),
-                }, self.folder)
+                upsert_json(self.drive, f"{name}.json", provenance, self.folder)
             except CACHE_ERRORS as error:
                 print(f"[Warn] SFX {kind} could not be saved to Drive ({type(error).__name__}).")
         return str(path), length

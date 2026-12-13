@@ -25,6 +25,21 @@ class Layer:
 
 
 RECIPES = {
+    "phone_ring": tuple(Layer(start, .31, pitch, gain, noise=.05, attack=.025, decay=1.1)
+                        for start in (0, .39, 1.02, 1.41)
+                        for pitch, gain in ((622, .70), (932, .38), (1238, .19))),
+    "keys_drop": tuple(Layer(start, .12, pitch, gain, noise=.22, cutoff=3100, end_frequency=pitch * .93)
+                       for start, pitch, gain in ((0, 1230, 1), (.045, 2110, .5), (.14, 1443, .7), (.31, 980, .24))),
+    "coins_clink": tuple(Layer(start, .24, pitch, gain, noise=.09, decay=6)
+                         for start, pitch, gain in ((0, 2080, .7), (.065, 1720, 1), (.17, 2380, .45), (.40, 1930, .34))),
+    "sewing_machine": tuple(Layer(i * .095, .10, 106 + (i % 3) * 10, .8, noise=.70, cutoff=960)
+                            for i in range(19)),
+    "reverse_cymbal": (
+        Layer(0, 1.33, 460, noise=.91, cutoff=4150, attack=1.24, end_frequency=1700, decay=.22),
+        Layer(.46, .87, 280, .46, noise=.78, cutoff=2150, attack=.79, end_frequency=470, decay=.17),
+    ),
+    "rain": (Layer(0, 3.4, 102, noise=.995, cutoff=1550, attack=.29, decay=.07),),
+    "wind": (Layer(0, 3.9, 73, noise=.98, cutoff=310, attack=.72, end_frequency=58, decay=.35),),
     "whoosh_transition": (Layer(0, .7, 110, noise=.9, cutoff=650, attack=.31, end_frequency=235, decay=2),),
     "riser_tension": (
         Layer(0, 1.55, 85, noise=.35, cutoff=550, attack=1.2, end_frequency=235, decay=1.4),

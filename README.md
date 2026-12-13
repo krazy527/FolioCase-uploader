@@ -22,7 +22,7 @@ Work through these priorities one task at a time. The checklist below records cu
 | **P0 · Production fixes** | [Music library](#p0-background-music-library) → [YouTube captions](#p0-youtube-caption-permission) → [Cloudflare artwork](#p0-cloudflare-access-and-image-quality) | Audible music with credits, a working Hindi caption track, and the intended image models and references. |
 | **P1 · Story and sound** | [Hook and spoken Hindi](#p1-cold-open-and-spoken-hindi) → [Expressive narration](#p1-expressive-narration-and-final-mix) → [Timed effects](#p1-narrative-sound-effects) → [Evidence per scene](#p1-traceable-script-claims) | A clear opening, natural voice, well-timed effects and traceable claims. |
 | **P2 · Rendering and reliability** | [Trial mode](#p2-trial-and-production-modes) → [Flexible length](#p2-flexible-episode-length) → [Audio-first shots](#p2-audio-first-visual-pacing) → [Hybrid artwork and cards](#p2-ai-art-and-documentary-cards) → [Provider reliability](#p2-dependencies-and-provider-reliability) | Low-cost previews, fewer long holds, readable facts on screen, and resumable jobs. |
-| **P3 · Learning and publishing** | [Editorial pilots](#p3-compare-two-editorial-pilots) → [Director and feedback loop](#p3-director-and-editorial-feedback-loop) → [Categories and scheduling](#p3-category-normalization-and-publishing-cadence) | Editorial decisions informed by viewer data and predictable publishing. |
+| **P3 · Cinematic pilots, learning and publishing** | [Editorial pilots](#p3-compare-two-editorial-pilots) → [Cinematic storytelling and dialogue](#p3-cinematic-storytelling-and-dialogue) → [Director and feedback loop](#p3-director-and-editorial-feedback-loop) → [Categories and scheduling](#p3-category-normalization-and-publishing-cadence) | Story-driven performance, a repeatable preview process, and editorial decisions informed by viewer data. |
 
 ## Production defaults
 
@@ -36,6 +36,10 @@ Work through these priorities one task at a time. The checklist below records cu
 ## Running the editorial review
 
 [M1 editorial review](src/editorial_review.py) runs after script and length checks and before image generation. Look for `editorial_review.json` beside `episode.json` in `FolioCase/buffer/<episode_id>/`. The report lists scene IDs, suggested fixes, evidence status and the final script fingerprint. Identical drafts reuse saved results. M1 uses the existing script credentials.
+
+The report's `claim_trace` section lists the reviewed scenes in order, including scenes with no material claims. For each material factual claim, it records the spoken sentence and exact words, its support or attribution status, and the supplied source reference, excerpt and any locator. It also records the spoken framing for original examples and links a continuing example to its introduction. The production preview carries the same report.
+
+The normal review collects this ledger in its existing model call. If an editorial rewrite changes the narration, M1 checks the affected scenes again before keeping the rewrite. For a buffered draft with a ledger, M2 checks that the reviewed narration, release text and source snapshot still match before starting new voice or render work. If those inputs were edited, M1's `review_episode` rechecks the saved draft without rewriting it or refreshing its artwork.
 
 The report's `chapter_transitions` section checks each chapter change as spoken audio. An unclear handoff names the outgoing and incoming scenes and suggests a short Hindi bridge. In `revise` mode the incoming scene can get that bridge within the same four-scene limit.
 
@@ -55,7 +59,7 @@ For scheduled M1 runs, set the optional repository variable `FOLIOCASE_EDITORIAL
 {"approved": true, "script_sha256": "<final_sha256 from editorial_review.json>"}
 ```
 
-M1 uses the same source excerpts for the outline, both writing passes, and review. It matches [bundled sources](src/editorial_sources.json) by title and author, and also accepts optional `editorial_sources` from the book's queue entry. Each source has an `id`, a `reference` such as a page or URL, an `excerpt`, and an optional `scope` note. A book without excerpts starts from one idea or interpretation with a clearly labeled original example. If one unsupported claim crosses multiple scenes, the reviewer can group those scenes for a single bounded repair.
+M1 uses the same source excerpts for the outline, both writing passes, and review. It matches [bundled sources](src/editorial_sources.json) by title and author, and also accepts optional `editorial_sources` from the book's queue entry. Each source has an `id`, a `reference`, and an `excerpt`. Optional `locator` and `scope` fields can record the page, timestamp, or limits of the source. A book without excerpts starts from one idea or interpretation with a clearly labeled original example. If one unsupported claim crosses multiple scenes, the reviewer can group those scenes for a single bounded repair.
 
 For a new selected book without excerpts, M1 automatically checks Open Library for a title-and-author match. It caches the catalog context or an empty match in the existing queue entry. The synopsis helps orient the writer to the book's theme. Documented events and material factual claims still need evidence excerpts. If the lookup is unavailable or the match is ambiguous, the original-example approach can proceed. [Open Library Search API](https://openlibrary.org/dev/docs/api/search)
 
@@ -269,7 +273,9 @@ Remove a task when its completion checks pass. Move durable settings and operati
 
 ### P1 Traceable script claims
 
-- [ ] Extend [editorial review](src/editorial_review.py) to save a source reference for each consequential scene claim about real people, events, health or finance. Include the page, timestamp or excerpt, and flag evidence gaps and attributed motives. Test a story-led outline and a concept-led outline.
+- [x] Save scene-by-scene sources and spoken anchors for material claims, detect evidence and attribution gaps, and check the way original examples are introduced.
+- [x] Validate story-led and concept-led fixtures, recheck edited scenes, and skip stale buffered claims before synthesis.
+- [ ] Inspect the first live documented and concept-led reports in Drive.
 
 **Done when** a reviewer can trace material claims in a real-case episode to supplied evidence, find unresolved claims by scene, and verify that original examples are labeled in the narration.
 
@@ -336,6 +342,103 @@ Pilot files live under `FolioCase/pilots/`, outside the scheduled upload queue. 
 The comparison uses the first seven complete Pacific-time calendar days after each video went public, with two extra processing days before reporting. It records retention around 5% of runtime, average percentage viewed, average view duration, total watch minutes, impressions and impression-weighted CTR. Watch deltas require 100 views on each video. CTR deltas require seven days of reach reports and 100 impressions with CTR on each video. Missing or small samples still support a human editorial observation. Two similarly aged videos can guide another experiment, while differences in the topic, thumbnail and audience can affect the result.
 
 **Done when** both pilots have a short comparison report and a decision to repeat, revise, or retire the format. Keep folklore, “what if?” stories, documentaries and viewer-choice episodes deferred until these two pilots have results.
+
+### P3 Cinematic storytelling and dialogue
+
+The cinematic profile is available in M1 and M2. It gives Hindi/Hinglish episodes a सूत्रधार, dialogue where the story supports it, and picture edits tied to the recorded performance. Use a private scene before enabling it for scheduled production.
+
+| Where | How to try it |
+| --- | --- |
+| New private draft | Run **M1 → mode: trial** with a pending book that has no saved trial. New trial drafts default to cinematic. |
+| One-scene audition | Run **M2 → mode: trial** and fill in `trial_scene` with the scene number. It saves a Long sample, a vertical Short and their timing reports under `FolioCase/trials`. Leave the field blank for the full trial. |
+| New production draft | Set the repository variable `FOLIOCASE_PRESENTATION_PROFILE=cinematic` or use `"presentation_profile": "cinematic"` on one pending book. Use `standard` on a book to opt it out. Existing saved drafts keep the profile they were written with. |
+| Production cast | Optionally set `ELEVENLABS_CAST_VOICE_IDS` to a JSON object keyed by speaker ID or by `female`, `male` and `male_firm`. Speaker IDs take precedence. Keep the existing ElevenLabs API secret and model configuration. |
+
+Narration stays conversational by default. Fiction and original examples framed in the spoken narration can use character voices. Documented cases use the narrator, and the claim trace remains in the review path. Concept-led books dramatize a choice and consequence, business books establish the decision and stakes, and historically grounded work builds tension through sourced chronology. Health and finance qualifications use calm narration with effects suppressed on those turns. Unlisted categories use the scene’s own register.
+
+Trial audio uses Edge TTS with distinct Hindi voices or settings for the cast. It can fall back to gTTS. Production uses the existing ElevenLabs → Indic Parler → free provider routing. An unconfigured ElevenLabs cast role falls back to the episode narrator. Indic Parler keeps the narrator’s voice while changing delivery and preserving timed pauses. When a character is audible, the narrator avatar is hidden for that scene or Short.
+
+Music shifts use the loaded catalog when a track matches the authored mood. The renderer can also crossfade to a generated score or lower the existing bed. Foley is budgeted and voice-ducked. A cue without a reliable spoken boundary is recorded as skipped. Extra production artwork stays within the audio-first picture budget.
+
+#### Step 1 · Story treatment and narrator
+
+- [x] **Use the 90/10 creative rule for the cinematic pilot.** Aim for roughly 90% or more of the running time on story, suspense, decisions, consequences and emotional connection. Aim for 10% or less on direct teaching or summary. Let the book's insight emerge through what a character tries, loses, discovers or changes. Make the 90/10 target visible in the outline and check it in the finished cut. Keep the insight, needed context and ending payoff clear in concept-led stories.
+- [x] **Cast the narrator as a सूत्रधार.** The narrator sets the mood, brings the listener into the character's predicament, guides the suspense and talks directly to the viewer in natural Devanagari Hindi with spoken English terms where they fit. Use reactions, curiosity and sympathetic questions. Reserve deliberately exaggerated, serial-style acting for earned emotional peaks. Give softer scenes enough breathing room for the bigger reactions to have an effect.
+- [x] **Write direct viewer hooks in the voice of the scene.** Examples include “फिर पता है क्या हुआ? अब आप ही बताइए दोस्तों, मीरा बेचारी क्या करेगी?” Ask the viewer to consider a choice, clue or consequence they can actually follow. Vary the wording and frequency according to the book and emotional turn, and review the result for conversational delivery.
+- [x] **Give every scene a micro-hook at the midpoint or end.** A fresh question, a contradictory clue, an unexpected cost, a decision or a partial answer must give the viewer a reason to continue. Store its beat and intended payoff in the outline. Vary the hook according to that scene's story and emotional peak. When a scene has no new turn, combine it with the next useful beat or give it a clear consequence. Check that chapter bridges orient the listener and that the final payoff fulfills the episode's opening promise.
+- [x] **Review the story before production.** Mark original scenarios before their first invented beat. Use [P1 Traceable script claims](#p1-traceable-script-claims) for consequential real-world facts and attributions. Use sourced dialogue for a real account or clearly mark a reconstruction. Use the intended emotional arc to guide the performance while preserving evidence, rights scope, spoken disclaimers and factual qualifications.
+
+#### Step 2 · Performance cues and a multi-voice cast
+
+- [x] **Put direction next to the spoken beat.** Support editorial cues such as `[hold]`, `[beat]`, `[gasp]`, `[dramatic pause]` and `[Pause]`. Support shocked, whispering or suspenseful, breathless, scared, angry and sarcastic delivery. Store intention and pause length separately from the spoken text. Give long holds and gasp-like cues a specific story purpose and bounded duration.
+- [x] **Allow an earned repetition or interruption.** For example, `"10 लाख!!!! [Pause] 10... लाख?! बाप रे! इतना पैसा कहाँ से आएगा?"` illustrates a shock beat. Author the clean words and intended repetition first, then map punctuation, silence and emphasis to the selected voice. Keep direction labels out of speech, captions and the published transcript.
+- [x] **Hand the scene from narrator to character.** Let the narrator establish the situation and give dialogue to the person making the decision. Return to the narrator for the next clue, consequence or handoff. The narrator is a dramatic anchor. Meera can have a distinct female voice capable of panic, breathlessness, vulnerability or resolve. Give the customer and landlord distinct male voices and different registers, such as everyday impatience and clipped firmness. Resolve voices by speaker ID and keep each identity consistent across scenes.
+- [ ] **Try a performed dialogue beat in context.** Meera's scared or panicked delivery can be `"[breathless] अब कैसे मैनेज करूँ इतने पैसे? [hold] कहाँ से लाऊँ?!"`. Check that the viewer understands who spoke and what changed through the setup, the words and the character reaction. Where an avatar appears, match it to the actual narrator or active speaker, with the existing caption safe area reserved.
+- [x] **Use ElevenLabs when configured and preserve the existing fallbacks.** Resolve each speaker to a configured voice and model, check the budget for missing voice requests, and synthesize by speaker turn. Map editorial cues to the capabilities of the configured model. For providers without that expressive control, use clean speech, supported delivery hints, punctuation and explicit FFmpeg silence where needed. Keep Hindi pronunciation, volume and pace consistent across joins. Choose a predictable fallback per speaker or a complete single-narrator preview when the cast is unavailable, and record which route rendered.
+
+#### Step 3 · Layered foley, impacts and music
+
+- [x] **Cue diegetic foley, the sounds made by the scene.** Cover a ringing phone, dropped keys, clinking coins, a sewing machine and a page turning. Pick effects only for actions that happen or are clearly implied on that beat. Reuse the existing scene SFX library, local synthesis and Drive cache where possible. Keep the asset, source, license or original generation record, trim and cue length in the episode report.
+- [x] **Give emotional turns an editorial accent.** At a shock or reversal, choose between a cinematic impact hit, riser, reverse cymbal or heartbeat. Allow a motivated stack, such as room tone, one foreground action and a short impact on the reveal. Size the stack and silence to the scene, leave the reveal word clear, and coordinate with the page turn, bumper, existing chapter transitions and sound cues on context labels.
+- [x] **Change ambience and BGM at the emotional turn.** Let a safe moment become suspenseful as the pressure arrives, or let the bed fall away for a reveal. Plan the mood switch in M1 and trigger it on the resolved beat in M2. Use short fades or crossfades at that point to keep the shift clean. Keep narration on top with ducking and final loudness and peak checks. Compare the denser serial-style mix with the existing sparse treatment on phone speakers.
+- [x] **Synchronize effects with the words and picture.** Give every effect a beat ID, trigger action or spoken anchor, optional offset, duration and priority. Treat a phone ring, a cut and an emotional hit as separate cues that can intentionally share a resolved time. Clip each effect to its action, leave space around dialogue and record the reason when an effect is suppressed or unavailable.
+
+#### Step 4 · Multi-shot visuals on emotional beats
+
+- [x] **Write multiple shot intents per scene.** Give each intent its own stable shot ID, framing, action, beat anchor and prompt. Change the visual when the narrator's emotion or the story action changes. In active scenes, flag 15–20 seconds of unchanged still image for a reframe or a new story image. Allow a slower hold when the listener needs to read a card, absorb a reveal or sit with the performance. Preserve the Visual Bible, consistent character appearance and 16:9 and 9:16 safe areas.
+- [ ] **Cut on the performed turn.** Begin with the authored reaction, reveal or decision. Synthesize the dialogue, then use its measured word or phrase timing to place the cut. Test the spoken stress, pause or reaction on the audio around the anchor to distinguish an emotional peak from an ordinary loud syllable. Resolve the cut, music change, SFX and caption from the same measured timeline after adding pauses, tempo changes and the bumper. If the peak is ambiguous, use the reliable spoken boundary, a reframe or a hold.
+- [ ] **Verify a three-shot Meera sequence.** On “10 लाख!” show a close-up of Meera's shocked expression. On “इतना पैसा...” cut to a detail of the passbook or phone and a red loss indicator. On “मकान मालिक ताला ठोक देगा!” cut to the closed shop door and lock. Show the final image as Meera's fear in an illustrative scene. Render readable figures and document text with the existing local cards and overlays. Reuse the prior frame or character references when they help show the same story world.
+
+#### Step 5 · Episode schema and render contract
+
+Keep stable `scene_id` values and the existing `narration` string as the clean spoken transcript. Add optional, versioned `beats` and `shots` to cinematic drafts. Each ordered beat carries `speaker`, `text`, `performance_tags`, optional pause timing, and `sfx_triggers`. Use an exact word or phrase anchor for a hold or expression change inside a beat, and a beat-level pause for a transition between speakers. Define each `speaker` in a cast map with a story role and optional visual character link. Resolve provider voice IDs from configuration. The renderer can build from the plain transcript and existing scene fields when a buffered episode has no structured beats. This excerpt shows the fields M1 and M2 share.
+
+```json
+{
+  "performance_schema_version": 1,
+  "presentation_profile": "cinematic",
+  "opening_mode": "idea",
+  "cast": {
+    "narrator": {"role": "सूत्रधार"},
+    "meera": {"name": "मीरा", "role": "shop owner", "voice_role": "female", "character_id": "char_1"},
+    "customer": {"name": "ग्राहक", "role": "customer", "voice_role": "male"},
+    "landlord": {"name": "मकान मालिक", "role": "landlord", "voice_role": "male_firm"}
+  },
+  "scenes": [
+    {
+      "scene_id": 7,
+      "visual_basis": "illustrative",
+      "narration": "एक काल्पनिक मिसाल में मीरा की दुकान पर फ़ोन बजा। अब आप ही बताइए, मीरा क्या करेगी? 10 लाख! इतना पैसा... कहाँ से लाऊँ? मकान मालिक ताला ठोक देगा!",
+      "micro_hook": {"beat_id": "s07_b03", "payoff_scene_id": 8},
+      "beats": [
+        {"beat_id": "s07_b01", "speaker": "narrator", "text": "एक काल्पनिक मिसाल में मीरा की दुकान पर फ़ोन बजा। अब आप ही बताइए, मीरा क्या करेगी?", "performance_tags": ["suspense"], "sfx_triggers": []},
+        {"beat_id": "s07_b02", "speaker": "meera", "text": "10 लाख! इतना पैसा... कहाँ से लाऊँ?", "purpose": "story", "mood": "tension", "performance_tags": ["shocked", "breathless"], "inline_cues": [{"tag": "hold", "after": "10 लाख!", "duration_ms": 380}], "sfx_triggers": [{"kind": "boom_impact", "anchor": "10 लाख!", "priority": "reveal"}]},
+        {"beat_id": "s07_b03", "speaker": "meera", "text": "मकान मालिक ताला ठोक देगा!", "performance_tags": ["scared"], "sfx_triggers": []}
+      ],
+      "shots": [
+        {"shot_id": "s07_sh01", "beat_id": "s07_b02", "anchor": "10 लाख!", "framing": "close_up", "visual_prompt": "Meera's shocked reaction in her shop"},
+        {"shot_id": "s07_sh02", "beat_id": "s07_b02", "anchor": "इतना पैसा", "framing": "detail", "visual_prompt": "Close view of a passbook beside an unlettered phone screen"},
+        {"shot_id": "s07_sh03", "beat_id": "s07_b03", "anchor": "मकान मालिक ताला ठोक देगा!", "framing": "interaction", "visual_prompt": "Meera imagines the shop's locked door"}
+      ]
+    }
+  ]
+}
+```
+
+- [x] **Validate and save the script in M1.** Verify cast links, stable scene/beat/shot IDs, hook and payoff references, the exact clean transcript, supported editorial cue types and unique spoken anchors. Keep scene-level evidence review and match the Short's excerpt to the approved spoken beats.
+- [x] **Synthesize and measure before selecting assets in M2.** Resolve and cache each speaker turn, insert controlled pauses, join clean narration, then build the final playback timeline. Use that timeline to select or reuse art, align foley and BGM, render captions and assemble Long and Shorts. Reuse the existing shot budget, local crops, BGM library and artwork fallbacks. Preserve uploader receipts and use the selected voices and captions consistently on retries.
+- [x] **Record the resolved edit.** Extend the timed storyboard and preview metadata with scene, beat and shot IDs, intended and actual speaker/voice, performance cue, hold and measured time, SFX and BGM start and stop times, selected asset and alignment confidence. Leave enough information to compare the planned emotional turn with the encoded cut. Cache by the inputs that affect each asset, so a line edit can regenerate the changed turn and its dependent timing without rebuying the entire episode.
+
+#### Verification, safeguards and follow-up improvements
+
+- [ ] **Render one private scene first.** Use the Meera sequence to check the Hindi delivery, speaker handoff, pause, effect and three image beats together. Preview it in Long and vertical formats. Check existing free trial and single-narrator fallbacks, then run the configured production voice path with a bounded sample. Compare perceived clarity and emotion on headphones and a phone speaker. Keep publishing subject to the existing review workflow.
+- [ ] **Measure production cost and failure recovery.** Compare new voice requests, artwork calls and runner time with the one-narrator baseline. Simulate a missing actor, an unsupported tag, ambiguous timing, a missing effect and a retry after partial generation. Check that completed voice and art are reused, all dialogue is still intelligible, the approved captions match the edit and the storyboards give the reasons for fallbacks.
+- [ ] **Give the director a per-chapter emotion curve.** Record setup, rising pressure, peak, relief and the next open question in the existing director-plan work. Use that curve to alternate loud and quiet beats, shape the soundtrack and spot consecutive scenes with the same hook or visual move. Include a rest or reflection beat when it helps the next payoff land. See [Director and editorial feedback loop](#p3-director-and-editorial-feedback-loop).
+- [ ] **Measure understanding alongside intensity.** Ask a fresh listener to retell the character's problem, explain the outcome and identify the speaker changes. Compare the same scene in a restrained and heightened version. For a published pilot, link retention changes to the actual micro-hook, handoff, reveal or chapter timestamps and apply the existing sample and comparable-window rules. Compare one deliberate change per pilot where feasible, and record whether to keep, adjust or remove it. See [Compare two editorial pilots](#p3-compare-two-editorial-pilots).
+
+The local regression suite encodes both aspect ratios with prerecorded test waveforms and checks measured holds, shot changes, the reveal effect and the music transition. A live voice audition and viewer check are the remaining acceptance steps.
+
+**Done when** a reviewed preview demonstrates the 90/10 story treatment, a distinct micro-hook in each scene, clear narrator-to-character dialogue, and a measurable emotional beat that aligns picture, sound and captions. The original-example framing, claim trace, voice fallback, cache reuse and existing Long/Short publishing safeguards pass their checks.
 
 ### P3 Director and editorial feedback loop
 

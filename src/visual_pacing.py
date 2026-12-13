@@ -97,7 +97,7 @@ class SpeechTiming:
                 yield Caption(cue.text, left + cue.start, left + cue.end)
 
 
-def measure_speech(text, duration, pauses, *, aligned_words=(), tempo=1):
+def measure_speech(text, duration, pauses, *, aligned_words=(), tempo=1, performance=()):
     sentences = speech_sentences(text)
     candidates = {index: measured_sentence_start(sentences, index, duration, pauses)
                   for index in range(len(sentences))}
@@ -111,6 +111,17 @@ def measure_speech(text, duration, pauses, *, aligned_words=(), tempo=1):
         if all((other_index < index) == (other_start < seconds)
                for other_index, other_start in valid if other_index != index)
     }
+    # A turn boundary comes from joined sample offsets. Use it for captions and
+    # labels when that turn also begins a unique sentence in the clean script.
+    for turn in performance:
+        turn_sentences = speech_sentences(turn["text"])
+        if turn_sentences and sentences.count(turn_sentences[0]) == 1:
+            index = sentences.index(turn_sentences[0])
+            at = turn["start_seconds"]
+            if not index or 0 <= at < duration:
+                starts[index] = at
+    starts = {index: at for index, at in starts.items() if all((other < index) == (other_at < at)
+              for other, other_at in starts.items() if other != index)}
     keys = [word for sentence in sentences for word, _, _ in spoken_tokens(sentence)]
     words = []
     if len(keys) == len(aligned_words) and all(
@@ -159,9 +170,11 @@ def shot_target(scene, opening):
     return 8.5
 
 
-def plan_visual_shots(scene, speech, frames, frame_rate, *, opening=False, bumper_cut=None, card=None):
+def plan_visual_shots(scene, speech, frames, frame_rate, *, opening=False, bumper_cut=None, card=None,
+                      cinematic_cuts=()):
     """Select up to three measured sentence cuts. Prefer a hold to a guessed alignment."""
-    minimum = MIN_SHOT_SECONDS * frame_rate
+    minimum_seconds = 2.5 if cinematic_cuts and card is None else MIN_SHOT_SECONDS
+    minimum = minimum_seconds * frame_rate
     total = frames / frame_rate
     base_framing = cue_value(scene, "shot_type", SHOT_FRAMING) or "wide"
     framing_at_cut = {
@@ -199,6 +212,21 @@ def plan_visual_shots(scene, speech, frames, frame_rate, *, opening=False, bumpe
     for candidate in candidates:
         if candidate[0] not in by_frame or candidate[2] > by_frame[candidate[0]][2]:
             by_frame[candidate[0]] = candidate
+    authored = {}
+    for seconds, alignment, detail in cinematic_cuts:
+        frame = math.floor(seconds * frame_rate + 1e-7)
+        if frame < minimum:
+            if frame <= frame_rate:
+                authored.setdefault(0, (alignment, detail))
+            continue
+        if frames - frame < minimum or alignment == "estimated_turn":
+            continue
+        if bumper_cut is not None and abs(frame - bumper_cut) < 2 * frame_rate:
+            if abs(frame - bumper_cut) > round(.45 * frame_rate):
+                continue
+            frame = bumper_cut
+        authored.setdefault(frame, (alignment, detail))
+        by_frame[frame] = (frame, None, 8)
     required = set()
     if card_range:
         left, right = card_range
@@ -215,7 +243,7 @@ def plan_visual_shots(scene, speech, frames, frame_rate, *, opening=False, bumpe
             if not required.issubset(stops):
                 continue
             lengths = [(end - start) / frame_rate for start, end in zip(stops, stops[1:])]
-            if any(seconds < MIN_SHOT_SECONDS for seconds in lengths):
+            if any(seconds < minimum_seconds for seconds in lengths):
                 continue
             targets = [shot_target(scene, opening and (bumper_cut is None or start < bumper_cut))
                        for start in stops[:-1]]
@@ -227,7 +255,8 @@ def plan_visual_shots(scene, speech, frames, frame_rate, *, opening=False, bumpe
             if cost < best_cost:
                 best, best_cost = selected, cost
     if card_range and best_cost == math.inf:
-        return plan_visual_shots(scene, speech, frames, frame_rate, opening=opening, bumper_cut=bumper_cut)
+        return plan_visual_shots(scene, speech, frames, frame_rate, opening=opening, bumper_cut=bumper_cut,
+                                 cinematic_cuts=cinematic_cuts)
     framing = base_framing
     shots = []
     choices = [(0, 0, 0), *best]
@@ -239,6 +268,11 @@ def plan_visual_shots(scene, speech, frames, frame_rate, *, opening=False, bumpe
             shots.append(VisualShot(sequence + 1, frame, last, "fixed", insert.sentence, insert.data["anchor"],
                                     alignment="provider" if insert.sentence in speech.provider_sentences else "measured_pause",
                                     card=insert.data))
+            continue
+        if frame in authored:
+            alignment, detail = authored[frame]
+            shots.append(VisualShot(sequence + 1, frame, last, detail["shot_type"], anchor=detail["anchor"],
+                                    intent=detail, alignment=alignment))
             continue
         if sequence:
             framing = framing_at_cut[sequence - 1]
@@ -252,12 +286,13 @@ def plan_visual_shots(scene, speech, frames, frame_rate, *, opening=False, bumpe
 def additional_art(scenes, shot_plans):
     """Stay within the former 24-scene artwork budget, and spend it on distinct beats first."""
     spare = max(0, min(MAX_ADDITIONAL_PICTURES, MAX_EPISODE_PICTURES - len(scenes)))
-    candidates = [(scene, shot) for scene, shots in zip(scenes, shot_plans, strict=True) for shot in shots if shot.intent]
+    candidates = [(scene, shot) for scene, shots in zip(scenes, shot_plans, strict=True) for shot in shots
+                  if shot.intent and not (shot.number == 1 and "asset_key" in shot.intent)]
     ranked = sorted(candidates, key=lambda pair: (
         -scene_tension(pair[0]), pair[0]["scene_id"], pair[1].number,
     ))
     return {
-        scene["scene_id"]: shot.intent
+        shot.intent.get("asset_key", scene["scene_id"]): shot.intent
         for scene, shot in ranked[:spare]
     }
 
@@ -289,4 +324,6 @@ def storyboard_shots(scene_id, pictures, frame_rate, *, source_start, source_end
             "timing": shot.alignment,
             **({"sentence": shot.sentence_index + 1} if shot.sentence_index is not None else {}),
             **({"anchor": shot.anchor} if shot.anchor else {}),
+            **({"intent_id": shot.intent["shot_id"], "beat_id": shot.intent["beat_id"]}
+               if shot.intent and "beat_id" in shot.intent else {}),
         }

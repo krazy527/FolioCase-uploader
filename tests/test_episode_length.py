@@ -81,7 +81,7 @@ class PlanningTests(unittest.TestCase):
                                   "youtube_title": "Title", "short_title": "Short", "youtube_description": "About this episode",
                                   "thumbnail_prompt": "A cover", "thumbnail_hook": "ONE CHOICE MATTERS", "tags": [],
                                   "scenes": scenes[:split]}
-                    elif f"scenes {split + 1}–{len(scenes)} in the scenes array" in prompt:
+                    elif f"scenes {split + 1}–{len(scenes)}" in prompt:
                         result = {"scenes": scenes[split:], "short_story": short, "short_story_title_en": "The choice"}
                     else:
                         self.fail(f"Unexpected script provider call: {prompt[:160]}")
@@ -93,6 +93,11 @@ class PlanningTests(unittest.TestCase):
                     saved.update(copy.deepcopy(value))
 
                 book = {"title": "Test", "author": "Author", "category": "Business"}
+                if minutes == 9:
+                    book["presentation_profile"] = "cinematic"
+                    for scene in scenes:
+                        scene["beats"] = [{"beat_id": "turn", "speaker": "narrator", "text": scene["narration"]}]
+                        scene["micro_hook"] = {"beat_id": "turn", "payoff_scene_id": scene["scene_id"]}
                 with patch.dict(os.environ, {"OPENAI_API_KEY": ""}), \
                         patch.object(m1, "read_json", side_effect=lambda *_: copy.deepcopy(saved)), \
                         patch.object(m1, "upsert_json", side_effect=save), patch.object(m1, "ask_gemini", side_effect=ask), \
@@ -103,6 +108,11 @@ class PlanningTests(unittest.TestCase):
                 self.assertEqual(first, second)
                 self.assertEqual(first["episode_length"]["scene_count"], len(scenes))
                 self.assertEqual([beat["scene_id"] for beat in validated_short_story(first)], short_ids)
+                if minutes == 9:
+                    self.assertEqual(first["presentation_profile"], "cinematic")
+                    self.assertIn("90% story", calls[0])
+                    self.assertIn("speaker", calls[2])
+                    self.assertEqual(first["scenes"][1]["beats"][0]["beat_id"], "turn")
 
     def test_word_repair_does_not_add_an_existing_explanation(self):
         outline = outline_for(14, [4, 4, 4, 3, 3, 3])

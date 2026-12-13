@@ -95,6 +95,8 @@ def preview_source(drive, episode_folder, state_id, episode, brand, *, voice_req
         "episode": {key: value for key, value in episode.items() if key not in ("status", "youtube_upload", "duration_review")},
         "brand": brand,
         "requested_voice": voice_request or requested_voice(),
+        **({"cast_voice_config": os.environ.get("ELEVENLABS_CAST_VOICE_IDS", "")}
+           if script.get("presentation_profile") == "cinematic" and (voice_request or ["prod"])[0] != "trial" else {}),
         "episode_images": versions(episode_folder, names),
         "brand_media": versions(state_id, {"intro.mp4", "outro.mp4", "bgm.mp3"}),
         "bgm_catalog": file_digest(CATALOG_PATH),

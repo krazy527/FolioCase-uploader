@@ -12,6 +12,10 @@ on:
         description: 'Episode ID for trial mode. Blank uses the most recently prepared trial.'
         type: string
         required: false
+      trial_scene:
+        description: 'Optional scene number for a private Long and Short sample.'
+        type: string
+        required: false
       trial_art:
         description: 'Trial artwork source. Reuse keeps saved art first. Cards uses local graphics.'
         type: choice
@@ -57,13 +61,14 @@ concurrency:
 env:
   FOLIOCASE_TTS_PROVIDER: ${{ inputs.voice_provider || 'auto' }}
   FOLIOCASE_ELEVENLABS_MODEL: ${{ vars.FOLIOCASE_ELEVENLABS_MODEL || 'auto' }}
+  ELEVENLABS_CAST_VOICE_IDS: ${{ vars.ELEVENLABS_CAST_VOICE_IDS }}
   FOLIOCASE_REVIEW_ON_VOICE_FALLBACK: ${{ vars.FOLIOCASE_REVIEW_ON_VOICE_FALLBACK }}
 
 jobs:
   render-trial:
-    if: ${{ inputs.mode == 'trial' || inputs.trial_episode != '' || (inputs.trial_art != '' && inputs.trial_art != 'reuse') }}
+    if: ${{ inputs.mode == 'trial' || inputs.trial_episode != '' || inputs.trial_scene != '' || (inputs.trial_art != '' && inputs.trial_art != 'reuse') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -73,7 +78,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg fonts-dejavu-core fonts-noto-core
-          python -m pip install google-api-python-client==2.154.0 google-auth==2.36.0 Pillow==11.0.0 requests 'edge-tts>=7.3.0'
+          python -m pip install google-api-python-client==2.154.0 google-auth==2.36.0 Pillow==11.0.0 requests 'edge-tts>=7.3.0' 'gTTS>=2.5,<3'
       - name: Render to the private Drive trial folder
         env:
           GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
@@ -82,6 +87,7 @@ jobs:
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
           RUN_MODE: ${{ inputs.mode }}
           TRIAL_EPISODE: ${{ inputs.trial_episode }}
+          TRIAL_SCENE: ${{ inputs.trial_scene }}
           TRIAL_ART: ${{ inputs.trial_art || 'reuse' }}
           PROD_ACTION: ${{ inputs.approve_preview }}${{ inputs.hf_voice_only_episode }}${{ inputs.retry_captions_episode }}
         run: |
@@ -89,10 +95,14 @@ jobs:
             echo 'Choose trial mode and leave production approval, HF audio and caption recovery blank.'
             exit 1
           fi
-          python src/m2_render_upload.py --mode trial --trial-episode "$TRIAL_EPISODE" --trial-art "$TRIAL_ART"
+          args=(--mode trial --trial-episode "$TRIAL_EPISODE" --trial-art "$TRIAL_ART")
+          if [ -n "$TRIAL_SCENE" ]; then
+            args+=(--trial-scene="$TRIAL_SCENE")
+          fi
+          python src/m2_render_upload.py "${args[@]}"
 
   retry-captions:
-    if: ${{ inputs.mode != 'trial' && inputs.trial_episode == '' && (inputs.trial_art == '' || inputs.trial_art == 'reuse') && inputs.retry_captions_episode != '' }}
+    if: ${{ inputs.mode != 'trial' && inputs.trial_episode == '' && inputs.trial_scene == '' && (inputs.trial_art == '' || inputs.trial_art == 'reuse') && inputs.retry_captions_episode != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -119,7 +129,7 @@ jobs:
           python src/youtube_captions.py "$EPISODE_ID"
 
   production-review:
-    if: ${{ inputs.mode != 'trial' && inputs.trial_episode == '' && (inputs.trial_art == '' || inputs.trial_art == 'reuse') && inputs.retry_captions_episode == '' && (inputs.approve_preview != '' || ((vars.FOLIOCASE_REVIEW_REQUIRED == 'true' || vars.FOLIOCASE_REVIEW_ON_VOICE_FALLBACK == 'true') && inputs.hf_voice_only_episode == '')) }}
+    if: ${{ inputs.mode != 'trial' && inputs.trial_episode == '' && inputs.trial_scene == '' && (inputs.trial_art == '' || inputs.trial_art == 'reuse') && inputs.retry_captions_episode == '' && (inputs.approve_preview != '' || ((vars.FOLIOCASE_REVIEW_REQUIRED == 'true' || vars.FOLIOCASE_REVIEW_ON_VOICE_FALLBACK == 'true') && inputs.hf_voice_only_episode == '')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     outputs:
@@ -150,7 +160,7 @@ jobs:
 
   elevenlabs-voice:
     needs: production-review
-    if: ${{ !cancelled() && inputs.mode != 'trial' && inputs.trial_episode == '' && (inputs.trial_art == '' || inputs.trial_art == 'reuse') && inputs.retry_captions_episode == '' && inputs.approve_preview == '' && inputs.hf_voice_only_episode == '' && (needs.production-review.result == 'skipped' || needs.production-review.outputs.render == 'true') && (inputs.voice_provider == 'auto' || inputs.voice_provider == '') }}
+    if: ${{ !cancelled() && inputs.mode != 'trial' && inputs.trial_episode == '' && inputs.trial_scene == '' && (inputs.trial_art == '' || inputs.trial_art == 'reuse') && inputs.retry_captions_episode == '' && inputs.approve_preview == '' && inputs.hf_voice_only_episode == '' && (needs.production-review.result == 'skipped' || needs.production-review.outputs.render == 'true') && (inputs.voice_provider == 'auto' || inputs.voice_provider == '') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     outputs:
@@ -204,7 +214,7 @@ jobs:
 
   hf-voice:
     needs: [production-review, elevenlabs-voice]
-    if: ${{ !cancelled() && inputs.mode != 'trial' && inputs.trial_episode == '' && (inputs.trial_art == '' || inputs.trial_art == 'reuse') && inputs.retry_captions_episode == '' && inputs.approve_preview == '' && (needs.production-review.result == 'skipped' || needs.production-review.outputs.render == 'true') && (inputs.hf_voice_only_episode != '' || inputs.voice_provider == 'hf-parallel' || ((inputs.voice_provider == 'auto' || inputs.voice_provider == '') && needs.elevenlabs-voice.outputs.folder_id == '')) }}
+    if: ${{ !cancelled() && inputs.mode != 'trial' && inputs.trial_episode == '' && inputs.trial_scene == '' && (inputs.trial_art == '' || inputs.trial_art == 'reuse') && inputs.retry_captions_episode == '' && inputs.approve_preview == '' && (needs.production-review.result == 'skipped' || needs.production-review.outputs.render == 'true') && (inputs.hf_voice_only_episode != '' || inputs.voice_provider == 'hf-parallel' || ((inputs.voice_provider == 'auto' || inputs.voice_provider == '') && needs.elevenlabs-voice.outputs.folder_id == '')) }}
     name: HF voice ${{ matrix.shard }}/8
     runs-on: ubuntu-latest
     timeout-minutes: 85
@@ -251,7 +261,7 @@ jobs:
 
   render-and-upload:
     needs: [production-review, elevenlabs-voice, hf-voice]
-    if: ${{ !cancelled() && inputs.mode != 'trial' && inputs.trial_episode == '' && (inputs.trial_art == '' || inputs.trial_art == 'reuse') && inputs.retry_captions_episode == '' && inputs.approve_preview == '' && inputs.hf_voice_only_episode == '' && (needs.production-review.result == 'skipped' || needs.production-review.outputs.render == 'true') && (inputs.voice_provider != 'hf-parallel' || needs.hf-voice.result == 'success') }}
+    if: ${{ !cancelled() && inputs.mode != 'trial' && inputs.trial_episode == '' && inputs.trial_scene == '' && (inputs.trial_art == '' || inputs.trial_art == 'reuse') && inputs.retry_captions_episode == '' && inputs.approve_preview == '' && inputs.hf_voice_only_episode == '' && (needs.production-review.result == 'skipped' || needs.production-review.outputs.render == 'true') && (inputs.voice_provider != 'hf-parallel' || needs.hf-voice.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
