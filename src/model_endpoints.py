@@ -12,6 +12,7 @@ import cost_receipt as cost
 
 NVIDIA_TEXT_MODEL = "nvidia/nemotron-3-ultra-550b-a55b"
 NVIDIA_TRIAL_CHAT = "https://integrate.api.nvidia.com/v1/chat/completions"
+NVIDIA_HOSTED_ADVISORY_FALLBACK = "qwen/qwen3.5-122b-a10b"
 NVIDIA_IMAGE_MODELS = {
     "klein": ("black-forest-labs/flux.2-klein-4b", 4),
     "schnell": ("black-forest-labs/flux.1-schnell", 4),
@@ -20,9 +21,10 @@ NVIDIA_IMAGE_MODELS = {
 
 
 class ModelUnavailable(RuntimeError):
-    def __init__(self, message, *, retryable=False):
+    def __init__(self, message, *, retryable=False, transport_failure=False):
         super().__init__(message)
-        self.retryable = retryable
+        self.retryable = retryable or transport_failure
+        self.transport_failure = transport_failure
 
 
 class RejectRedirects(urllib.request.HTTPRedirectHandler):
@@ -40,9 +42,12 @@ def post_json(url, headers, payload, *, timeout, follow_redirects=True):
             return json.loads(response.read(20 * 1024 * 1024 + 1))
     except urllib.error.HTTPError as error:
         error.close()
-        raise ModelUnavailable(f"HTTP {error.code}", retryable=error.code in {502, 503, 504}) from None
+        raise ModelUnavailable(f"HTTP {error.code}", transport_failure=error.code in {502, 503, 504}) from None
     except (OSError, ValueError, http.client.HTTPException) as error:
-        raise ModelUnavailable(type(error).__name__, retryable=isinstance(error, (TimeoutError, ConnectionError))) from None
+        reason = error.reason if isinstance(error, urllib.error.URLError) else error
+        if isinstance(reason, (TimeoutError, ConnectionError)):
+            raise ModelUnavailable(type(reason).__name__, transport_failure=True) from None
+        raise ModelUnavailable(type(error).__name__) from None
 
 
 def ask_nvidia(key, model, prompt, validator, *, timeout, max_tokens, review_endpoint=None):
@@ -51,7 +56,8 @@ def ask_nvidia(key, model, prompt, validator, *, timeout, max_tokens, review_end
         "model": model, "messages": [{"role": "system", "content": instructions}, {"role": "user", "content": prompt}],
         "max_tokens": max_tokens, "temperature": .4, "stream": False,
     }
-    if review_endpoint is None or (model == NVIDIA_TEXT_MODEL and review_endpoint.rstrip("/") == NVIDIA_TRIAL_CHAT):
+    if review_endpoint is None or (review_endpoint.rstrip("/") == NVIDIA_TRIAL_CHAT
+                                   and model in {NVIDIA_TEXT_MODEL, NVIDIA_HOSTED_ADVISORY_FALLBACK}):
         request["chat_template_kwargs"] = {"enable_thinking": False}
     usage_row = cost.text_attempt("NVIDIA", model)
     payload = post_json(review_endpoint or NVIDIA_TRIAL_CHAT, {"Authorization": f"Bearer {key}"}, request,

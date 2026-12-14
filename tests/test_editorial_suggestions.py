@@ -1,8 +1,10 @@
 import copy
+import io
 import json
 import os
 import unittest
 from unittest.mock import patch
+from urllib.error import URLError
 
 import m1_write_buffer as m1
 import model_endpoints
@@ -78,8 +80,48 @@ class AdvisoryTests(unittest.TestCase):
         self.assertEqual(report["suggestions"], suggestions()["suggestions"])
         self.assertEqual(post.call_count, 2)
         for call in post.call_args_list:
+            self.assertEqual(call.args[2]["model"], model_endpoints.NVIDIA_TEXT_MODEL)
             self.assertEqual(call.args[2]["chat_template_kwargs"], {"enable_thinking": False})
             self.assertFalse(call.kwargs["follow_redirects"])
+
+    def test_hosted_ultra_timeout_recovers_with_a_different_model_on_the_same_endpoint(self):
+        output = {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(suggestions())}}]}
+        with (
+            patch.dict(os.environ, {**self.env, "NVIDIA_REVIEW_ENDPOINT": model_endpoints.NVIDIA_TRIAL_CHAT}),
+            patch("editorial_suggestions.read_json", side_effect=FileNotFoundError),
+            patch("editorial_suggestions.upsert_json"),
+            patch("editorial_suggestions.time.sleep"),
+            patch("editorial_suggestions.time.monotonic", side_effect=[0, 40]),
+            patch.object(model_endpoints.urllib.request, "build_opener") as opener,
+        ):
+            send = opener.return_value.open
+            send.side_effect = [URLError(TimeoutError()), io.BytesIO(json.dumps(output).encode())]
+            report = run_second_review(None, "episode", draft(), {}, {})
+        calls = send.call_args_list
+        self.assertEqual([json.loads(call.args[0].data)["model"] for call in calls],
+                         [model_endpoints.NVIDIA_TEXT_MODEL, model_endpoints.NVIDIA_HOSTED_ADVISORY_FALLBACK])
+        self.assertEqual([call.kwargs["timeout"] for call in calls], [40, 48])
+        for call in calls:
+            self.assertEqual(call.args[0].full_url, model_endpoints.NVIDIA_TRIAL_CHAT)
+            self.assertEqual(call.args[0].get_header("Authorization"), "Bearer production-key")
+            self.assertEqual(json.loads(call.args[0].data)["chat_template_kwargs"], {"enable_thinking": False})
+        self.assertEqual(report["status"], "reviewed")
+        self.assertEqual(report["model"], model_endpoints.NVIDIA_HOSTED_ADVISORY_FALLBACK)
+        self.assertEqual(report["suggestions"], suggestions()["suggestions"])
+
+    def test_custom_endpoint_keeps_its_configured_model_after_a_timeout(self):
+        with (
+            patch.dict(os.environ, {**self.env, "NVIDIA_REVIEW_MODEL": "deployment-model"}),
+            patch("editorial_suggestions.read_json", side_effect=FileNotFoundError),
+            patch("editorial_suggestions.upsert_json"),
+            patch("editorial_suggestions.time.sleep"),
+            patch("editorial_suggestions.ask_nvidia", side_effect=[
+                ModelUnavailable("TimeoutError", transport_failure=True), suggestions(),
+            ]) as provider,
+        ):
+            report = run_second_review(None, "episode", draft(), {}, {})
+        self.assertEqual([call.args[1] for call in provider.call_args_list], ["deployment-model", "deployment-model"])
+        self.assertEqual(report["model"], "deployment-model")
 
     def test_truncated_advisory_exposes_the_actual_reason(self):
         with (
