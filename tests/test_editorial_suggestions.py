@@ -63,6 +63,28 @@ class AdvisoryTests(unittest.TestCase):
             self.assertEqual(run_second_review(None, "episode", draft(), {}, {}, retry=True)["status"], "reviewed")
         self.assertEqual(provider.call_count, 2)
 
+    def test_explicit_retry_gives_nvidia_a_new_attempt_without_losing_cached_advice(self):
+        saved = {}
+        with (
+            patch.dict(os.environ, self.env),
+            patch("editorial_suggestions.read_json", side_effect=lambda *_: copy.deepcopy(saved)),
+            patch("editorial_suggestions.upsert_json", side_effect=lambda _, __, data, ___: saved.update(data)),
+            patch("editorial_suggestions.ask_nvidia", side_effect=[
+                ModelUnavailable("TimeoutError", transport_failure=True),
+                ModelUnavailable("TimeoutError", transport_failure=True),
+                suggestions(),
+            ]) as provider,
+        ):
+            def fallback(_prompt, _validate, _timeout):
+                return suggestions(), "gemini"
+
+            initial = run_second_review(None, "episode", draft(), {}, {}, fallback=fallback)
+            self.assertEqual(initial["model"], "gemini")
+            self.assertEqual(run_second_review(None, "episode", draft(), {}, {}, retry=True), initial)
+            recovered = run_second_review(None, "episode", draft(), {}, {}, retry=True)
+        self.assertEqual(recovered["model"], model_endpoints.NVIDIA_TEXT_MODEL)
+        self.assertEqual([call.kwargs["timeout"] for call in provider.call_args_list], [90, 90, 90])
+
     def test_hosted_nemotron_disables_thinking_and_uses_gemini_for_invalid_answers(self):
         output = {"choices": [{"message": {"content": None, "reasoning_content": "internal"}}]}
         with (
@@ -102,7 +124,7 @@ class AdvisoryTests(unittest.TestCase):
             send.side_effect = failure
             report = run_second_review(None, "episode", draft(), {}, {}, fallback=m1.advisory_fallback())
         send.assert_called_once()
-        self.assertEqual(send.call_args.kwargs["timeout"], 35)
+        self.assertEqual(send.call_args.kwargs["timeout"], 90)
         self.assertEqual(send.call_args.args[0].get_header("Authorization"), "Bearer production-key")
         gemini.assert_called_once()
         self.assertEqual(openai.call_args.args[:2], ("openai-key", m1.OPENAI_SCRIPT_MODEL))

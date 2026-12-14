@@ -16,6 +16,7 @@ from model_endpoints import NVIDIA_TEXT_MODEL, ModelUnavailable, ask_nvidia
 
 SUGGESTIONS_FILE = "editorial_suggestions.json"
 REVIEW_REQUEST_VERSION = 2
+NVIDIA_ADVISORY_TIMEOUT = 180
 TEXT_LIMIT = 650
 CATEGORIES = ("hook", "clarity", "pacing", "chapter_transition", "payoff", "evidence", "delivery", "visual", "packaging")
 
@@ -62,13 +63,14 @@ def display_summary(text):
 
 
 def request_suggestions(key, model, endpoint, prompt, scene_ids, *, fallback=None):
-    deadline = time.monotonic() + (120 if fallback else 90)
+    # Give NVIDIA more time without reducing the budget for the existing recovery path.
+    deadline = time.monotonic() + NVIDIA_ADVISORY_TIMEOUT + (85 if fallback else 30)
 
     def validate(answer):
         validate_suggestions(answer, scene_ids)
 
     try:
-        response = ask_nvidia(key, model, prompt, validate, timeout=35 if fallback else 60,
+        response = ask_nvidia(key, model, prompt, validate, timeout=NVIDIA_ADVISORY_TIMEOUT,
                               max_tokens=2800, review_endpoint=endpoint)
         return response, model
     except ModelUnavailable as error:
@@ -130,16 +132,27 @@ PRIMARY FINDINGS: {json.dumps(existing_issues, ensure_ascii=False, sort_keys=Tru
         except FileNotFoundError:
             saved = {}
         status = saved.get("status")
-        if saved.get("input_sha256") == fingerprint and (
-            status == "reviewed" or (status == "unavailable" and not retry and saved.get("fallback_available") == bool(fallback))
-        ):
+        same_input = saved.get("input_sha256") == fingerprint
+        cached_review = same_input and status == "reviewed"
+        retry_nvidia = retry and cached_review and saved.get("model") != model
+        cached_failure = same_input and status == "unavailable" and saved.get("fallback_available") == bool(fallback)
+        if (cached_review and not retry_nvidia) or (cached_failure and not retry):
             cost.cache_hit("text")
             print(f"Reusing advisory review status: {saved.get('status')}.", flush=True)
             return saved
+        if retry_nvidia:
+            print("Retrying NVIDIA and keeping the existing advisory if it is still unavailable.", flush=True)
+
+            def saved_fallback(_prompt, _validate, _timeout):
+                cost.cache_hit("text")
+                return saved, saved["model"]
+
+            fallback = saved_fallback
         report = {"status": "pending", "model": model, "input_sha256": fingerprint,
                   "script_sha256": review_fingerprint(reviewable_script(episode))}
         report["fallback_available"] = bool(fallback)
-        upsert_json(drive, SUGGESTIONS_FILE, report, folder)
+        if not retry_nvidia:
+            upsert_json(drive, SUGGESTIONS_FILE, report, folder)
         ids = {scene["scene_id"] for scene in episode["script"]["scenes"]}
         try:
             response, delivered_model = request_suggestions(key, model, endpoint, prompt, ids, fallback=fallback)
