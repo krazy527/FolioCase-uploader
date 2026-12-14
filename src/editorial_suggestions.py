@@ -18,6 +18,7 @@ from model_endpoints import (
 
 SUGGESTIONS_FILE = "editorial_suggestions.json"
 REVIEW_REQUEST_VERSION = 2
+TEXT_LIMIT = 650
 CATEGORIES = ("hook", "clarity", "pacing", "chapter_transition", "payoff", "evidence", "delivery", "visual", "packaging")
 
 
@@ -34,14 +35,21 @@ def validate_suggestions(result, scene_ids):
             raise ValueError("Each suggestion needs scene_id (use null for the whole episode)")
         scene = item["scene_id"]
         for field in ("observation", "suggested_change"):
-            if not isinstance(item.get(field), str) or not item[field].strip() or len(item[field]) > 650:
+            if not isinstance(item.get(field), str) or not item[field].strip() or len(item[field]) > TEXT_LIMIT:
                 raise ValueError(f"Supply a concise {field}")
         if scene is not None and (type(scene) is not int or scene not in scene_ids):
             raise ValueError("Use an existing scene ID or null for the whole episode")
         if item.get("category") not in CATEGORIES or item.get("priority") not in ("high", "medium", "low"):
             raise ValueError("Use a known category and priority")
-    if len(result["summary"]) > 650:
-        raise ValueError("Supply a concise summary")
+
+
+def display_summary(text):
+    summary = " ".join(text.split())
+    if len(summary) <= TEXT_LIMIT:
+        return summary
+    prefix = summary[:TEXT_LIMIT - 1]
+    # Only the display summary is shortened; the individual suggestions are stored intact.
+    return (prefix.rpartition(" ")[0] or prefix) + "…"
 
 
 def request_suggestions(key, model, endpoint, prompt, scene_ids, *, fallback_model=None):
@@ -58,7 +66,7 @@ def request_suggestions(key, model, endpoint, prompt, scene_ids, *, fallback_mod
         remaining = deadline - time.monotonic()
         if not error.retryable or remaining <= 5:
             raise
-        next_model = fallback_model if fallback_model and error.transport_failure else model
+        next_model = fallback_model or model
         print(f"[Warn] NVIDIA advisory first attempt ({model}): {error}. Trying {next_model} once.", flush=True)
         time.sleep(2)
         if not error.transport_failure:
@@ -133,7 +141,7 @@ PRIMARY FINDINGS: {json.dumps(existing_issues, ensure_ascii=False, sort_keys=Tru
             report.update(status="unavailable", summary=f"Advisory provider unavailable ({error}).", suggestions=[])
             print(f"[Warn] NVIDIA advisory ({model}): {error}.", flush=True)
         else:
-            report.update(status="reviewed", model=delivered_model, summary=response["summary"].strip(), suggestions=[
+            report.update(status="reviewed", model=delivered_model, summary=display_summary(response["summary"]), suggestions=[
                 {field: item[field] for field in ("scene_id", "category", "priority", "observation", "suggested_change")}
                 for item in response["suggestions"]
             ])

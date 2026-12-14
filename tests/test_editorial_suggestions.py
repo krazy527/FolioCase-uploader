@@ -63,7 +63,7 @@ class AdvisoryTests(unittest.TestCase):
             self.assertEqual(run_second_review(None, "episode", draft(), {}, {}, retry=True)["status"], "reviewed")
         self.assertEqual(provider.call_count, 2)
 
-    def test_hosted_nemotron_disables_thinking_and_retries_missing_final_text(self):
+    def test_hosted_nemotron_disables_thinking_and_uses_fallback_for_invalid_answers(self):
         outputs = [
             {"choices": [{"message": {"content": None, "reasoning_content": "internal"}}]},
             {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(suggestions())}}]},
@@ -79,8 +79,9 @@ class AdvisoryTests(unittest.TestCase):
         self.assertEqual(report["status"], "reviewed")
         self.assertEqual(report["suggestions"], suggestions()["suggestions"])
         self.assertEqual(post.call_count, 2)
+        self.assertEqual([call.args[2]["model"] for call in post.call_args_list],
+                         [model_endpoints.NVIDIA_TEXT_MODEL, model_endpoints.NVIDIA_HOSTED_ADVISORY_FALLBACK])
         for call in post.call_args_list:
-            self.assertEqual(call.args[2]["model"], model_endpoints.NVIDIA_TEXT_MODEL)
             self.assertEqual(call.args[2]["chat_template_kwargs"], {"enable_thinking": False})
             self.assertFalse(call.kwargs["follow_redirects"])
 
@@ -108,6 +109,24 @@ class AdvisoryTests(unittest.TestCase):
         self.assertEqual(report["status"], "reviewed")
         self.assertEqual(report["model"], model_endpoints.NVIDIA_HOSTED_ADVISORY_FALLBACK)
         self.assertEqual(report["suggestions"], suggestions()["suggestions"])
+
+    def test_an_overlong_summary_keeps_valid_suggestions_without_another_request(self):
+        response = suggestions()
+        response["summary"] = ("दुकान का शुरुआती संकट थोड़ा और साफ़ सुनना चाहिए। " * 20).strip()
+        output = {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(response)}}]}
+        with (
+            patch.dict(os.environ, {**self.env, "NVIDIA_REVIEW_ENDPOINT": model_endpoints.NVIDIA_TRIAL_CHAT}),
+            patch("editorial_suggestions.read_json", side_effect=FileNotFoundError),
+            patch("editorial_suggestions.upsert_json"),
+            patch.object(model_endpoints, "post_json", return_value=output) as post,
+        ):
+            report = run_second_review(None, "episode", draft(), {}, {})
+        post.assert_called_once()
+        self.assertEqual(report["status"], "reviewed")
+        self.assertEqual(report["model"], model_endpoints.NVIDIA_TEXT_MODEL)
+        self.assertEqual(report["suggestions"], response["suggestions"])
+        self.assertLessEqual(len(report["summary"]), 650)
+        self.assertTrue(response["summary"].startswith(report["summary"].removesuffix("…")))
 
     def test_custom_endpoint_keeps_its_configured_model_after_a_timeout(self):
         with (
