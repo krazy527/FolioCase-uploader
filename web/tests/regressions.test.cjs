@@ -170,13 +170,16 @@ test('scene repair sends the finding and editor direction, tries a fallback mode
     if (calls.length === 1) return new Response(null, { status: 503 });
     return Response.json({ candidates: [{ finishReason: 'STOP', content: { parts: [
       { thought: true, text: 'internal' },
-      { text: JSON.stringify({ segments: ['एक काल्पनिक मिसाल में फोन बजा।', 'क्या हुआ?'], summary: 'Added a fiction cue.' }) },
+      { text: JSON.stringify({ patches: [{ segment: 1, before: 'फोन बजा।', after: 'एक काल्पनिक मिसाल में फोन बजा।' }],
+        summary: 'Added a fiction cue.' }) },
     ] } }] });
   };
-  const generate = () => POST(new Request('http://localhost/api/scene-repair', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(packet),
+  const generate = (body = packet) => POST(new Request('http://localhost/api/scene-repair', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   }));
   try {
+    assert.equal((await generate({ ...packet, quotedLine: 'यह लाइन अब नहीं है।' })).status, 409);
+    assert.equal(calls.length, 0);
     const response = await generate();
     assert.equal(response.status, 200);
     assert.deepEqual(await response.json(), { model: 'gemini-3.8-flash',
@@ -189,7 +192,7 @@ test('scene repair sends the finding and editor direction, tries a fallback mode
       assert.equal(scene.issue, packet.issue);
       assert.equal(scene.instruction, packet.instruction);
       assert.deepEqual(scene.segments, packet.segments);
-      assert.equal(request.generationConfig.responseJsonSchema.properties.segments.maxItems, 2);
+      assert.equal(request.generationConfig.responseJsonSchema.properties.patches.items.properties.segment.maximum, 2);
       assert.equal(init.body.includes('fallback-key'), false);
     }
     delete process.env.GEMINI_IDEATION_API_KEY;
@@ -201,6 +204,19 @@ test('scene repair sends the finding and editor direction, tries a fallback mode
     if (before[1] === undefined) delete process.env.GEMINI_API_KEY; else process.env.GEMINI_API_KEY = before[1];
     global.fetch = before[2];
   }
+});
+
+test('localized repair preserves other sentences and rejects stale, repeated or broader rewrites', () => {
+  const { applyScenePatches } = load('lib/scene-repair.ts');
+  const original = ['मीरा की दुकान खाली थी। अचानक फोन बजा।', 'क्या हुआ?'];
+  const patch = { segment: 1, before: 'अचानक फोन बजा।', after: 'तभी फोन बजा।' };
+  assert.deepEqual(applyScenePatches(original, [patch], 'अचानक फोन बजा।'), ['मीरा की दुकान खाली थी। तभी फोन बजा।', 'क्या हुआ?']);
+  assert.equal(applyScenePatches(original, [patch], 'दुकान खाली थी'), null);
+  assert.equal(applyScenePatches(original, [{ ...patch, before: original[0] }]), null);
+  assert.equal(applyScenePatches(['फोन बजा। फिर फोन बजा।'], [{ ...patch, before: 'फोन बजा' }]), null);
+  assert.equal(applyScenePatches(original, [patch, patch]), null);
+  assert.equal(applyScenePatches(original, [{ ...patch, segment: 2, before: 'क्या हुआ?', after: '' }]), null);
+  assert.deepEqual(applyScenePatches(original, []), original);
 });
 
 test('applying a repair closes the modal and stages it until the toolbar save', () => {

@@ -3,6 +3,8 @@
 import math
 import re
 
+from episode_opening import EXPLICIT_EXAMPLE_CUE
+from narration_delivery import COLD_OPEN_TONE
 from scene_direction import EMOTION_PHASES, SHOT_FRAMING
 from short_story import validated_short_story
 from visual_pacing import spoken_tokens
@@ -10,7 +12,7 @@ from visual_pacing import spoken_tokens
 
 VERSION = 1
 ID = re.compile(r"[a-z][a-z0-9_]{0,31}")
-LABEL = re.compile(r"काल्पनिक|कल्पना कीजिए|कल्पना करें|मान लीजिए|सोचिए अगर|\b(?:fictional example|imagine|suppose)\b", re.I)
+LABEL = re.compile(rf"{EXPLICIT_EXAMPLE_CUE}|काल्पनिक|कल्पना कीजिए|कल्पना करें|मान लीजिए|सोचिए अगर|\b(?:fictional example|imagine|suppose)\b", re.I)
 TAG = re.compile(r"\[[^\[\]\n]+\]")
 TONES = {
     "shocked": "reveal", "whisper": "whisper", "whispering": "whisper", "suspense": "tense",
@@ -31,8 +33,8 @@ GROUNDED_DELIVERY_GUIDANCE = (
     "Give the narrator the grounded register of a Hindi documentary or conversational podcast. "
     "Carry tension through the next specific decision, clue, or consequence. "
     "Use precise reactions and a short pause or emphasis on the reveal itself. "
-    "Keep routine links conversational. Avoid stacked exclamations, repeated gasp cues, "
-    "or a loud reaction on a beat that already carries the stakes. "
+    "Open with a projected, energetic question or consequence; then settle into your grounded voice. "
+    "Keep routine links conversational. Avoid stacked exclamations or repeated gasp cues. "
     "Fictional character emotion should fit the listener's understanding of what just changed."
 )
 FOLEY = {"phone_ring", "keys_drop", "coins_clink", "sewing_machine", "paper_flip", "door_close",
@@ -353,7 +355,8 @@ def units(beats):
         left = 0
         for end, pause in sorted(splits.items()):
             result.append({"beat_id": beat["beat_id"], "speaker": beat["speaker"], "text": words[left:end].strip(),
-                           "tone": next((TONES[tag] for tag in beat.get("performance_tags", []) if tag in TONES), "calm"),
+                           "tone": COLD_OPEN_TONE if beat.get("cold_open") else
+                           next((TONES[tag] for tag in beat.get("performance_tags", []) if tag in TONES), "calm"),
                            "pause_ms": pause})
             left = end
     return result

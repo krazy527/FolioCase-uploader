@@ -8,6 +8,7 @@ from unittest.mock import patch
 import m1_write_buffer as m1
 import m2_render_upload as m2
 from episode_length import DurationNeedsReview, episode_length_plan, flexible_pace, pass_boundary
+from episode_opening import opening_issue
 from short_story import validated_short_story
 
 
@@ -39,6 +40,16 @@ def episode_for(book_id, scene_count=12):
 
 
 class PlanningTests(unittest.TestCase):
+    def test_idea_opening_accepts_natural_fiction_labels_without_one_fixed_line(self):
+        action = " मीरा के पास दुकान का किराया देने के लिए एक दिन बचा। अब वो पैसे कहाँ से लाएगी? मीरा दुकान की मालकिन है।"
+        for cue in ("एक काल्पनिक मिसाल में,", "ये कहानी हमने गढ़ी है:", "इस कल्पित कहानी में,"):
+            scene = {"hook_sentence_count": 2, "narration": cue + action}
+            self.assertEqual(opening_issue(scene, "idea"), "")
+            self.assertIn("source-supported", opening_issue(scene, "documented"))
+        self.assertIn("mark the original example", opening_issue(
+            {"hook_sentence_count": 2, "narration": action.strip()}, "idea",
+        ))
+
     def test_profiles_limit_scene_count_and_repeated_beats(self):
         for minutes, sizes, profile in ((8, [3] * 4, "Compact"), (11.5, [3] * 6, "Standard"),
                                         (15, [3, 3, 3, 4, 3, 3, 3], "Deep Dive")):
@@ -71,6 +82,12 @@ class PlanningTests(unittest.TestCase):
                          for number in short_ids]
                 saved = {"passes": {}}
                 calls = []
+                aired_question = "फ़ैसला बदलने के बाद उसने दुकान पर लौटकर क्या देखा?"
+
+                def repair_opening(first_scenes, *_):
+                    opening = first_scenes[0]
+                    lead, rest = opening["narration"].split("।", 1)
+                    opening.update(narration=f"{lead}। {aired_question} {rest.strip()}", hook_sentence_count=2)
 
                 def ask(prompt, validator, **kwargs):
                     calls.append(prompt)
@@ -104,7 +121,7 @@ class PlanningTests(unittest.TestCase):
                 with patch.dict(os.environ, {"OPENAI_API_KEY": ""}), \
                         patch.object(m1, "read_json", side_effect=lambda *_: copy.deepcopy(saved)), \
                         patch.object(m1, "upsert_json", side_effect=save), patch.object(m1, "ask_gemini", side_effect=ask), \
-                        patch.object(m1, "repair_cold_open"), patch.object(m1, "opening_issue", return_value=None):
+                        patch.object(m1, "repair_cold_open", side_effect=repair_opening), patch.object(m1, "opening_issue", return_value=None):
                     first = m1.generate_hinglish_script(
                         book, {"tagline": "Story"}, service="drive", folder_id="episode",
                         recent_example_names=["Meera"],
@@ -115,6 +132,8 @@ class PlanningTests(unittest.TestCase):
                     )
                 self.assertEqual(len(calls), 3)
                 self.assertTrue(any("Meera" in prompt for prompt in calls))
+                self.assertEqual(first["story_spine"]["question"], aired_question)
+                self.assertIn(f'"question": "{aired_question}"', calls[2])
                 self.assertEqual(first, second)
                 self.assertEqual(first["episode_length"]["scene_count"], len(scenes))
                 self.assertEqual([scene["scene_id"] for scene in first["scenes"]],

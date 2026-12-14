@@ -58,6 +58,22 @@ def meera_episode():
 
 
 class CinematicContractTests(unittest.TestCase):
+    def test_cold_open_projects_only_the_opening_narrator_turn(self):
+        episode = audition_episode()
+        script = episode["script"]
+        scene = script["scenes"][0]
+        beats = m2.performance_tracks(script)[0]
+        units = cinematic.units(beats)
+        original = cinematic.units(cinematic.scene_beats(script, scene))
+        self.assertEqual(units[0]["tone"], m2.COLD_OPEN_TONE)
+        self.assertEqual([unit for unit in units if unit["speaker"] == "meera"],
+                         [unit for unit in original if unit["speaker"] == "meera"])
+        _, lines = m2.sentence_delivery(scene["narration"], scene, opening=True)
+        self.assertEqual(lines[0][1], m2.COLD_OPEN_TONE)
+        self.assertNotIn(m2.COLD_OPEN_TONE, [tone for _, tone in lines[2:]])
+        v3 = m2.elevenlabs_performance(scene["narration"], scene, m2.ELEVEN_V3, opening=True)
+        self.assertTrue(v3[0][0]["text"].startswith("[excited]"))
+
     def test_captions_remain_in_order_with_turn_and_pause_boundaries(self):
         sentences = ["दुकान पर फ़ोन बजा।", "दस लाख देने हैं।", "अब क्या होगा?"]
         speech = SpeechTiming(sentences, {2: 4, 0: 0, 1: 2}, [], 6, [], frozenset())

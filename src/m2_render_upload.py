@@ -74,7 +74,7 @@ from m1_write_buffer import (
     upload_visuals,
 )
 from narration_delivery import (
-    DELIVERY, ELEVEN_FLASH, ELEVEN_MODELS, ELEVEN_MULTILINGUAL, ELEVEN_V3,
+    COLD_OPEN_TONE, DELIVERY, ELEVEN_FLASH, ELEVEN_MODELS, ELEVEN_MULTILINGUAL, ELEVEN_V3,
     elevenlabs_performance, multilingual_settings, scene_delivery, sentence_delivery, sentence_pause,
 )
 from narrator_avatar import AVATAR_NAMES, NarratorAvatar, Shot, expression_for
@@ -526,8 +526,10 @@ def write_joined_voice(path, chunks):
 async def synthesize_text(text, audio_path, voice_cfg, provider="indic", delivery="", *,
                           chapter_style="", line_styles=()):
     # Gemini takes one request per scene and receives its line instructions separately.
+    hook_hint = DELIVERY[COLD_OPEN_TONE].hint
+    use_line_styles = provider == "indic" or (provider == "edge" and hook_hint in line_styles)
     chunks = [(text, 0, "")] if provider == "gemini" else speech_chunks(
-        text, sentence_styles=line_styles if provider == "indic" else (),
+        text, sentence_styles=line_styles if use_line_styles else (),
     )
     with tempfile.TemporaryDirectory(prefix="speech_", dir=Path(audio_path).parent) as scratch:
         scratch = Path(scratch)
@@ -556,11 +558,15 @@ async def synthesize_text(text, audio_path, voice_cfg, provider="indic", deliver
                     synthesize_gemini(spoken_text, raw, " ".join(filter(None, (chapter_style, style, beats))),
                                       voice=voice_cfg.get("gemini_voice", GEMINI_NARRATOR))
                 elif provider == "edge":
+                    rate = voice_cfg.get("rate", EDGE_NARRATOR["rate"])
+                    pitch = voice_cfg.get("pitch", EDGE_NARRATOR["pitch"])
+                    if line_style == hook_hint or delivery == COLD_OPEN_TONE:
+                        rate = f"{int(rate[:-1]) + 8:+d}%"
+                        pitch = f"{int(pitch[:-2]) + 5:+d}Hz"
                     communicator = edge_tts.Communicate(
                         spoken_text,
                         voice_cfg.get("voice_id", EDGE_NARRATOR["voice_id"]),
-                        rate=voice_cfg.get("rate", EDGE_NARRATOR["rate"]),
-                        pitch=voice_cfg.get("pitch", EDGE_NARRATOR["pitch"]),
+                        rate=rate, pitch=pitch,
                         connect_timeout=10,
                         receive_timeout=20,
                     )
@@ -650,8 +656,8 @@ def narration_tracks(scenes, *, include_outro=True, short_story=(), adaptive=Tru
                 cue = candidate if candidate in SCENE_DELIVERY_STYLES else ""
             narration = scene["narration"]
             line_styles = indic_line_styles(narration, scene.get("line_delivery"))
-            if adaptive:
-                _, lines = sentence_delivery(narration, scene)
+            if adaptive or not tracks:
+                _, lines = sentence_delivery(narration, scene, opening=not tracks)
                 hints = [INDIC_LINE_STYLES.get(tone, DELIVERY[tone].hint) if tone else "" for _, tone in lines]
                 if any(hints):
                     line_styles = hints
@@ -660,10 +666,10 @@ def narration_tracks(scenes, *, include_outro=True, short_story=(), adaptive=Tru
     if include_outro:
         tracks.append((OUTRO_NARRATION, "", "", []))
     by_id = {scene.get("scene_id"): scene for scene in scenes}
-    for beat in short_story:
+    for index, beat in enumerate(short_story):
         text = beat["narration"]
         scene = by_id.get(beat["scene_id"], {"chapter_delivery": "curious"})
-        base, lines = sentence_delivery(text, scene, excerpt=True)
+        base, lines = sentence_delivery(text, scene, excerpt=True, opening=index == 0)
         hints = [DELIVERY[tone].hint if tone else "" for _, tone in lines]
         tracks.append((text, base, DELIVERY[base].hint, hints if any(hints) else []))
     return tracks
@@ -735,11 +741,17 @@ async def synthesize_batch(narrations, voice_cfg, work_dir, provider, *, cache=N
 
 def performance_tracks(script, include_outro=True):
     scenes = script["scenes"]
-    tracks = [cinematic.scene_beats(script, scene) for scene in scenes]
+    def track(scene, excerpt=None, *, opening):
+        beats = cinematic.scene_beats(script, scene, excerpt)
+        if opening and beats and beats[0]["speaker"] == "narrator" and beats[0]["purpose"] == "story":
+            beats[0]["cold_open"] = True
+        return beats
+
+    tracks = [track(scene, opening=index == 0) for index, scene in enumerate(scenes)]
     tracks.extend([[]] * (1 + include_outro))
     by_id = {scene["scene_id"]: scene for scene in scenes}
-    tracks.extend(cinematic.scene_beats(script, by_id[beat["scene_id"]], beat["narration"])
-                  for beat in validated_short_story(script))
+    tracks.extend(track(by_id[beat["scene_id"]], beat["narration"], opening=index == 0)
+                  for index, beat in enumerate(validated_short_story(script)))
     return tracks
 
 
@@ -1157,9 +1169,18 @@ def fixed_card_filter(frames, width, height, frame_rate):
     return f"zoompan=z=1:x=0:y=0:d={frames}:s={width}x{height}:fps={frame_rate},setsar=1"
 
 
+def opening_voice_lift(seconds):
+    """Lift only the opening speech, easing back to the normal mix over its final second."""
+    if seconds < .05:
+        return ""
+    fade = min(1.2, seconds / 2)
+    return (f",volume='if(isnan(t),1,1+0.58*clip(({seconds:.3f}-t)/{fade:.3f},0,1))':eval=frame"
+            ",alimiter=limit=0.90:level=false:latency=true")
+
+
 def render_scene_clip(img_path, audio_path, clip_path, duration, zoom_in=True, chapter=None, pace=1.0, opening=False,
                       *, chapter_fade_in=False, chapter_fade_out=False, avatar_track=None, shot_type="",
-                      trial=False, pictures=(), labels=(), chapter_window=None, dialogue_avatar=False):
+                      trial=False, pictures=(), labels=(), chapter_window=None, dialogue_avatar=False, hook_seconds=0):
     frames = round(duration * FRAME_RATE)
     extra_inputs = []
     if len(pictures) > 1:
@@ -1193,7 +1214,7 @@ def render_scene_clip(img_path, audio_path, clip_path, duration, zoom_in=True, c
         write_context_ass(Path(work_dir, "scene_context.ass"), labels)
         picture += ",ass=scene_context.ass"
     audio = f"[1:a]atempo={pace:.6f},aresample={PCM_RATE},aformat=channel_layouts=stereo"
-    audio += ",apad"
+    audio += opening_voice_lift(hook_seconds) + ",apad"
     effects = ""
     if chapter_fade_in:
         effects += f",fade=t=in:n={CHAPTER_FADE_FRAMES}"
@@ -1907,7 +1928,8 @@ def build_vertical_short(episode, files_map, drive, audio_paths, cta_path, work_
     music_inputs, mix, _ = music_mix_graph("[narration]", 2, sections, episode, total_dur, effects, quiet_windows,
                                           crossfade=.65)
     effect_inputs, effect_filters = sound_effect_inputs(effects, 2 + len(sections))
-    graph = ";".join([*effect_filters, "[1:a]aformat=channel_layouts=stereo[narration]",
+    short_voice = f"[1:a]aformat=channel_layouts=stereo{opening_voice_lift(min(10, segments[0]['duration']))}[narration]"
+    graph = ";".join([*effect_filters, short_voice,
                       mix, f"{filters}[base]"])
     base_inputs = ("-i", "short_raw.mp4", "-i", os.path.basename(short_audio))
     inputs = (*base_inputs, *music_inputs, *effect_inputs)
@@ -1931,7 +1953,7 @@ def build_vertical_short(episode, files_map, drive, audio_paths, cta_path, work_
             for row in (*cinematic_sounds, *mood_cues):
                 if row["status"] in {"used", "crossfade", "bed_dip"}:
                     row.update(status="skipped", reason="Short scene-aware mix failed")
-            graph = ("[1:a]aformat=channel_layouts=stereo[narration];"
+            graph = (f"{short_voice};"
                      f"{ducked_mix('[narration]', '[2:a]', total_dur, bgm)};{filters}[base]")
             avatar_composited = render_with_narrator(
                 (*base_inputs, *music_input(episode, bgm)), graph, outputs, avatar_track=avatar_track,
@@ -2208,6 +2230,9 @@ def elevenlabs_audio_tracks(episode, voice_id, *, model=ELEVEN_FLASH, commercial
     cast_voices = cinematic_cast_voices(episode, voice_id) if cinematic.enabled(script) else {}
     tracks = {}
     for index, (narration, delivery, _, _) in enumerate(narrations, start=1):
+        long_opening = index == 1
+        short_opening = bool(short_count and index == len(narrations) - short_count + 1)
+        opening = long_opening or short_opening
         if beat_tracks[index - 1]:
             performance = []
             for unit in cinematic.units(beat_tracks[index - 1]):
@@ -2229,7 +2254,7 @@ def elevenlabs_audio_tracks(episode, voice_id, *, model=ELEVEN_FLASH, commercial
                     "speaker": "narrator" if selected == voice_id else speaker,
                 }}, unit["pause_ms"]))
             inputs = [model, PCM_RATE, ELEVENLABS_VOICE_MASTER, cinematic.VERSION, performance]
-        elif model == ELEVEN_FLASH:
+        elif model == ELEVEN_FLASH and not opening:
             if not delivery and "?" in narration:
                 delivery = "curious"
             change_stability, change_speed = ELEVENLABS_SCENE_DELIVERY.get(delivery, (0.0, 0.0))
@@ -2256,8 +2281,10 @@ def elevenlabs_audio_tracks(episode, voice_id, *, model=ELEVEN_FLASH, commercial
                 scene = by_id.get(beat["scene_id"], {"chapter_delivery": "curious"})
             else:
                 scene = {"chapter_delivery": "tender"}
-            performance = elevenlabs_performance(narration, scene, model, excerpt=excerpt, before=before, after=after)
-            inputs = [model, voice_id, PCM_RATE, ELEVENLABS_VOICE_MASTER, performance]
+            performance = elevenlabs_performance(narration, scene, model, excerpt=excerpt, before=before, after=after,
+                                                 opening=opening)
+            master = ELEVENLABS_FLASH_MASTER if model == ELEVEN_FLASH else ELEVENLABS_VOICE_MASTER
+            inputs = [model, voice_id, PCM_RATE, master, performance]
         if commercial:
             # Audio generated on a Free subscription is for noncommercial uploads.
             inputs.append("commercial")
@@ -3069,6 +3096,11 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
         show_avatar = narrator and (idx in {1, len(scenes)}
                                     or ((reveal or dialogue) and chapter not in reveal_chapters and len(reveal_chapters) < 2))
         planned_cut = bumper[0] / FRAME_RATE if idx == 1 and bumper else None
+        hook_seconds = 0
+        if idx == 1:
+            count = scene.get("hook_sentence_count")
+            hook_boundary = speech.starts.get(count if type(count) is int and count in (1, 2) else 1, 10)
+            hook_seconds = min(HOOK_TARGET_SECONDS, planned_cut or hook_boundary, speech.duration)
         blocked = [(shot.start_frame / FRAME_RATE, shot.end_frame / FRAME_RATE) for shot in visual_shots if shot.card]
         shots, dialogue_labels = dialogue_edit(performance, episode["script"], narrator if show_avatar else None,
                                                clip_duration, blocked=blocked)
@@ -3092,7 +3124,7 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
                 zoom_in=idx % 2 == 1, chapter=chapter if chapter_window else None, pace=pace, opening=idx == 1,
                 chapter_fade_in=idx in page_turns, chapter_fade_out=idx + 1 in page_turns, avatar_track=avatar_track,
                 shot_type=pictures[0][2], trial=trial, pictures=pictures, labels=[*labels, *dialogue_labels],
-                chapter_window=chapter_window, dialogue_avatar=dialogue,
+                chapter_window=chapter_window, dialogue_avatar=dialogue, hook_seconds=hook_seconds,
             )
         if avatar_composited:
             avatar_scene_ids.append(scene_id)

@@ -8,7 +8,7 @@ from urllib.error import HTTPError, URLError
 
 import m1_write_buffer as m1
 import model_endpoints
-from editorial_suggestions import SUGGESTIONS_FILE, run_second_review, validate_suggestions
+from editorial_suggestions import NVIDIA_ADVISORY_TIMEOUT, SUGGESTIONS_FILE, run_second_review, validate_suggestions
 from model_endpoints import ModelUnavailable
 
 
@@ -83,7 +83,7 @@ class AdvisoryTests(unittest.TestCase):
             self.assertEqual(run_second_review(None, "episode", draft(), {}, {}, retry=True), initial)
             recovered = run_second_review(None, "episode", draft(), {}, {}, retry=True)
         self.assertEqual(recovered["model"], model_endpoints.NVIDIA_TEXT_MODEL)
-        self.assertEqual([call.kwargs["timeout"] for call in provider.call_args_list], [90, 90, 90])
+        self.assertEqual([call.kwargs["timeout"] for call in provider.call_args_list], [NVIDIA_ADVISORY_TIMEOUT] * 3)
 
     def test_hosted_nemotron_disables_thinking_and_uses_gemini_for_invalid_answers(self):
         output = {"choices": [{"message": {"content": None, "reasoning_content": "internal"}}]}
@@ -124,7 +124,7 @@ class AdvisoryTests(unittest.TestCase):
             send.side_effect = failure
             report = run_second_review(None, "episode", draft(), {}, {}, fallback=m1.advisory_fallback())
         send.assert_called_once()
-        self.assertEqual(send.call_args.kwargs["timeout"], 90)
+        self.assertEqual(send.call_args.kwargs["timeout"], NVIDIA_ADVISORY_TIMEOUT)
         self.assertEqual(send.call_args.args[0].get_header("Authorization"), "Bearer production-key")
         gemini.assert_called_once()
         self.assertEqual(openai.call_args.args[:2], ("openai-key", m1.OPENAI_SCRIPT_MODEL))

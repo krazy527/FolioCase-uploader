@@ -159,6 +159,9 @@ Use familiar spoken Hindi, one thought per sentence, and brief sentences when th
 Explain a necessary English term in everyday Hindi at first use. When a concept is abstract,
 show one concrete example before stating the principle. Reuse the same example if it carries the
 argument forward. Avoid stacks of names, side stories, unexplained terms and chains of questions.
+Keep an invented illustration and the book's storyline separate. At any switch, identify which
+story the listener is hearing. Do not use one character's experience to claim that another person
+felt the same thing, or turn one example's outcome into a rule about everyone.
 Build suspense from a real choice or consequence. Use plain, direct reactions and simple cause
 and effect instead of vague claims that something shocking is about to happen.
 """.strip()
@@ -1056,7 +1059,8 @@ Keep {batch_min}-{batch_max} words total across the group (about {target} words 
 Start every narration in Devanagari and write every Hindi word in Devanagari. English names
 and selected English terms may stay in Roman script. Translate any English-only lines into Hindi.
 Example narration: "लेकिन असली twist अभी बाकी था। अब कहानी बदलने वाली थी।"
-Preserve each scene's purpose and order. Add concrete examples and consequences where useful.
+Preserve each scene's purpose and order. Expand an existing decision, reaction or consequence
+when more detail is useful. Do not add a new example, character, event or factual claim just to meet the word target.
 Preserve the final scene's callback to the opening if this group includes it. {editorial_rule}
 Return only JSON with a "scenes" array containing scene_id and narration in input order.
 Input scenes: {json.dumps(sources, ensure_ascii=False)}
@@ -1205,6 +1209,13 @@ def story_spine(first, outline):
             value = proposed.get(field)
             if isinstance(value, str) and value.strip():
                 spine[field] = " ".join(value.split())[:240]
+    # The recorded hook outranks the outline and any pre-repair story-spine wording.
+    if isinstance(first, dict) and first.get("scenes"):
+        opening = first["scenes"][0]
+        if type(count := opening.get("hook_sentence_count")) is int and count in (1, 2):
+            sentences = speech_sentences(opening.get("narration", ""))
+            if len(sentences) > count and "?" in sentences[count - 1]:
+                spine["question"] = sentences[count - 1]
     return {key: value for key, value in spine.items() if value}
 
 
@@ -1536,9 +1547,6 @@ and English names and terms in Roman letters. Keep the exact book title where it
     if plan and outline:
         for scene, beat in zip(first["scenes"], outline["scenes"][:split], strict=True):
             scene["chapter"] = beat["chapter"].strip()
-    spine = story_spine(first, outline)
-    if spine:
-        first["story_spine"] = spine
     proposed_bible = normalize_visual_bible(first.get("visual_bible"))
     if locked_bible:
         additions = [row for row in proposed_bible.get("settings", [])
@@ -1555,6 +1563,9 @@ and English names and terms in Roman letters. Keep the exact book title where it
     first["characters"] = merge_book_cast(first["characters"], locked_cast)
     repair_narration_language(first["scenes"], book["title"], progress=progress, stage="first_half_language")
     repair_cold_open(first["scenes"], opening_mode, source_guidance, progress)
+    spine = story_spine(first, outline)
+    if spine:
+        first["story_spine"] = spine
     first["opening_mode"] = opening_mode
     if pilot and pilot["label"] not in first["scenes"][1]["narration"]:
         context = first["scenes"][1]
@@ -1569,7 +1580,10 @@ and English names and terms in Roman letters. Keep the exact book title where it
         + json.dumps(first.get("visual_bible", {}), ensure_ascii=False)
     )
     story_context = (
-        "Use this story spine from the opening. If a field is unavailable, infer it from the last first-half beats.\n"
+        "Answer this actual spoken hook question; it takes precedence over the planned question in the outline. "
+        "If the planned takeaway no longer answers it, resolve the dilemma the listener actually heard. "
+        "Continue from the last event actually narrated in the first half. Keep the main character, motive, "
+        "and fictional or documented framing consistent; do not restart the example.\n"
         + json.dumps(spine, ensure_ascii=False)
     )
     continuation = 'Continue the first half. Return only {"scenes":[...]} for scenes 13-24.'

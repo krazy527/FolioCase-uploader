@@ -322,6 +322,8 @@ Flag unmarked original examples or speculation, unsupported attributions/factual
 questions for detailed retellings. A public-domain flag is only a claim, not rights proof. Use
 blocker only for a material issue that should stop production, especially a factual or rights
 problem. Never claim to have researched the book; only use the supplied excerpts as evidence.
+Do not raise a sourcing finding solely because the narration identifies the book by its supplied
+title and author. Check any additional assertion about the book or author against the excerpts.
 Read each excerpt alongside its scope. Scope notes limit interpretation and do not supply new evidence.
 Court summaries, testimony and allegations have different scope. Preserve attribution, and require
 support for any added motive, timing, or causal link.

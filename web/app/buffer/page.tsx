@@ -5,12 +5,13 @@ import Image from "next/image";
 import { AppShell } from "@/components/app-shell";
 import { SceneRepairDialog } from "@/components/scene-repair-dialog";
 import { Loading, Notice, PageHeader, postJson, StatusPill, useApi } from "@/components/ui";
-import { alignedSceneBeats, type Scene, type SceneFinding } from "@/lib/scene-repair";
+import { alignedSceneBeats, narrationText, type Scene, type SceneFinding } from "@/lib/scene-repair";
 
 type EpisodeFolder = { id: string; name: string; modifiedTime?: string };
 type FileRef = { id: string; name: string; mimeType?: string };
 type EpisodePayload = {
-  script?: { scenes?: Scene[]; episode_length?: { profile: string; target_minutes: number } };
+  script?: { scenes?: Scene[]; opening_mode?: string; story_spine?: Record<string, unknown>;
+    episode_length?: { profile: string; target_minutes: number } };
   duration_review?: { status: string; reason?: string; natural_seconds?: number; duration_seconds?: number };
   [key: string]: unknown;
 };
@@ -87,6 +88,9 @@ export default function BufferPage() {
 
   function repairButton(scene: Scene | undefined, finding: SceneFinding) {
     if (!scene?.narration?.trim() || !finding.issue) return null;
+    if (finding.quotedLine && !narrationText(scene.narration).includes(narrationText(finding.quotedLine))) {
+      return <small>Quoted line has changed. Recheck this finding against the current draft.</small>;
+    }
     return <div className="finding-actions">
       {applied.includes(finding.key) && <small>Applied to draft · needs recheck</small>}
       <button type="button" className="button compact secondary" disabled={saving}
@@ -171,9 +175,11 @@ export default function BufferPage() {
                 <div className="scene-top"><span className="scene-number">SCENE {String(scene.scene_id).padStart(2, "0")}</span><b>{String(scene.chapter || "Untitled chapter")}</b><span className="scene-spacer" /><button className="button compact secondary" disabled={saving || dirty} onClick={() => void action({ action: "refreshScene", scene: scene.scene_id }, `Scene ${scene.scene_id} image refresh dispatched.`)}>↻ Refresh image</button></div>
                 {sceneIssues.map((issue, itemIndex) => <div className={`finding ${issue.severity === "blocker" ? "blocker" : ""}`} key={`${issue.id || itemIndex}`}>
                   <b>{String(issue.severity || "finding")} · {String(issue.kind || "editorial")}</b><span>{String(issue.issue || issue.summary || "Editorial finding")}</span>{typeof issue.suggested_fix === "string" && <small>Suggested: {issue.suggested_fix}</small>}
-                  {repairButton(scene, {
+                  {issue.scene_id === scene.scene_id && repairButton(scene, {
                     key: `editorial-${scene.scene_id}-${itemIndex}`, label: `${issue.severity || "Finding"} · ${issue.kind || "editorial"}`,
                     issue: String(issue.issue || issue.summary || ""), suggestion: typeof issue.suggested_fix === "string" ? issue.suggested_fix : "",
+                    quotedLine: typeof (issue.claim_trace as { spoken?: unknown } | undefined)?.spoken === "string"
+                      ? (issue.claim_trace as { spoken: string }).spoken : undefined,
                   })}
                 </div>)}
                 <div className="scene-content">
@@ -200,6 +206,9 @@ export default function BufferPage() {
             {repair && <SceneRepairDialog key={repair.finding.key} scene={repair.scene} finding={repair.finding}
               previous={scenes[scenes.indexOf(repair.scene) - 1]?.narration}
               next={scenes[scenes.indexOf(repair.scene) + 1]?.narration} sources={data.episode.documentary_sources}
+              episode={{ title: typeof data.episode.book_title === "string" ? data.episode.book_title : undefined,
+                author: typeof data.episode.author === "string" ? data.episode.author : undefined,
+                openingMode: data.episode.script?.opening_mode, spine: data.episode.script?.story_spine }}
               onClose={() => setRepair(null)} onApply={applyRepair} />}
           </> : null}
       </section>

@@ -60,7 +60,7 @@ class Shot:
 
 
 EXPRESSION_ALIASES = {"tearful": "tender", "firm": "tense", "urgent": "tense",
-                      "whisper": "tense", "chuckle": "curious", "hmm": "reflective"}
+                      "whisper": "tense", "chuckle": "curious", "hmm": "reflective", "cold_open": "reveal"}
 
 
 def expression_for(tone):

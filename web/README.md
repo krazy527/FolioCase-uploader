@@ -104,7 +104,7 @@ ElevenLabs shows remaining characters (`character_limit - character_count`) and 
 
 ## Review and upload behavior
 
-- For a scene-linked editorial or advisory finding, open **Repair with Gemini**, optionally add a direction, then compare and edit the proposal before choosing **Apply to draft**. Repeat for other findings and use **Save edits** in the toolbar to write to Drive. Suggestions do not clear editorial holds; recheck the saved script. The web Free Tier key is preferred when configured.
+- For a scene-linked editorial or advisory finding, open **Repair with Gemini**, optionally add a direction, then compare and edit the proposal before choosing **Apply to draft**. Gemini proposes small replacements against exact current phrases instead of rewriting the scene. If a review's quoted phrase has already changed, recheck it before asking for another repair. Repeat for other findings and use **Save edits** in the toolbar to write to Drive. Suggestions do not clear editorial holds; recheck the saved script. The web Free Tier key is preferred when configured.
 - Unsaved scene edits disable approval/regeneration and episode switching. Save or discard them first. Saving changed narration/prompts invalidates the old editorial checkpoint; rerun editorial review before approving that script.
 - Editorial approval writes a decision only when the stored held checkpoint and report fingerprints match. It does not auto-dispatch M1/M2.
 - BGM and SFX accept drag-and-drop or file selection, one file at a time per request, up to 3 MB each. Use Drive directly for larger library files.

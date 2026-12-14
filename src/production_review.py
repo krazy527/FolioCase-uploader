@@ -36,7 +36,7 @@ REVIEW_FOLDER = "production_review"
 MANIFEST_FILE = "preview.json"
 APPROVED_MANIFEST_FILE = "approved_preview.json"
 MOBILE_THUMBNAIL = "thumbnail_160px.jpg"
-REVIEW_VERSION = 5
+REVIEW_VERSION = 6
 MEDIA_TYPES = {
     "episode.mp4": "video/mp4",
     "short.mp4": "video/mp4",

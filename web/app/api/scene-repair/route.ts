@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireUser } from "@/lib/api-auth";
-import { NARRATION_LIMIT, REPAIR_INSTRUCTION_LIMIT, narrationText } from "@/lib/scene-repair";
+import { applyScenePatches, NARRATION_LIMIT, REPAIR_INSTRUCTION_LIMIT, narrationText } from "@/lib/scene-repair";
 
 export const runtime = "nodejs";
 export const maxDuration = 30;
@@ -13,10 +13,15 @@ spoken disclaimers and chapter handoff. Use conversational Devanagari Hindi with
 Do not insert speaker names as labels, stage directions or cue tags. Mark invented examples before their first invented beat.
 Do not invent sources, quotes, figures or factual details. Keep book events distinct from invented examples. Remove or
 narrow a disputed factual detail if supplied excerpts do not support it. Never turn a real claim into fiction to bypass review.
-Return the same number of narration segments in the same order; segment boundaries represent existing speaker turns
-when speakers are supplied. Copy any unaffected segment exactly. Return the complete segments, not excerpts or a diff.
-Give a short, specific summary of the actual change. If the issue cannot be addressed in this narration, leave it unchanged
-and explain what still needs an editor or a source.`;
+Preserve the episode's question and payoff. Neighboring scenes are context, not targets. If the issue actually
+starts in another scene, say which scene needs attention rather than repeating a disclosure or rewriting the story here.
+Return at most two small patches for this finding. Each patch has segment (1-based), before (a unique exact phrase
+from that segment, at most one sentence), and after (replacement for that phrase; empty only for a deletion).
+For a reported exact quote, patch that quote or the sentence containing it. To prepend a fictional cue, replace the
+opening phrase with the cue followed by the same phrase. Do not change speaker turns or return full rewritten segments.
+If Scene 1 has a marked hook, keep its sentence boundary, direct question and context bridge. Never edit protected lines.
+Return a short summary of what changed. Use an empty patches array and explain what still needs an editor or source
+if this finding cannot be solved by a localized narration edit.`;
 
 export async function POST(request: NextRequest) {
   const auth = await requireUser();
@@ -41,29 +46,48 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Scene repair needs a server-side Gemini key. Set GEMINI_IDEATION_API_KEY or GEMINI_API_KEY." }, { status: 503 });
   }
   const brief = (value: unknown, max: number) => typeof value === "string" ? value.trim().slice(0, max) : "";
+  const original = segments.map((segment) => narrationText(segment.text));
+  const quote = narrationText(brief(body.quotedLine, 550));
+  if (quote && !original.join(" ").includes(quote)) {
+    return NextResponse.json({ error: "This quoted line no longer matches the scene. Recheck the finding before applying another repair." }, { status: 409 });
+  }
   const data = {
     sceneId: body.sceneId,
     chapter: brief(body.chapter, 180),
     issue: body.issue.trim(),
+    quotedLine: quote,
     suggestedFix: brief(body.suggestedFix, 1_500),
     instruction: brief(body.instruction, REPAIR_INSTRUCTION_LIMIT),
     context: { previous: brief(body.previous, 450), next: brief(body.next, 450) },
+    episode: { title: brief(body.episode?.title, 220), author: brief(body.episode?.author, 160),
+      openingMode: brief(body.episode?.openingMode, 50), question: brief(body.episode?.spine?.question, 350),
+      answer: brief(body.episode?.spine?.answer, 350), handoff: brief(body.episode?.spine?.handoff, 350) },
+    visualBasis: brief(body.visualBasis, 60),
+    hookSentenceCount: body.sceneId === 1 && [1, 2].includes(body.hookSentenceCount) ? body.hookSentenceCount as number : null,
+    protectedLines: Array.isArray(body.protectedLines) ? body.protectedLines.slice(0, 7)
+      .map((line: unknown) => narrationText(brief(line, 2_000))).filter((line: string) => line && original.join(" ").includes(line)) : [],
     sources: Array.isArray(body.sources) ? body.sources.slice(0, 8).flatMap((source: unknown) => {
       if (!source || typeof source !== "object") return [];
       const record = source as Record<string, unknown>;
       const excerpt = brief(record.excerpt, 1_000);
       return excerpt ? [{ reference: brief(record.reference, 300), scope: brief(record.scope, 450), excerpt }] : [];
     }) : [],
-    segments: segments.map(({ text, speaker }) => ({ speaker, text })),
+    segments: segments.map(({ speaker }, index) => ({ speaker, text: original[index] })),
   };
   const schema = {
-    type: "object", required: ["segments", "summary"],
+    type: "object", required: ["patches", "summary"],
     properties: {
-      segments: { type: "array", minItems: segments.length, maxItems: segments.length, items: { type: "string" } },
+      patches: { type: "array", maxItems: 2, items: {
+        type: "object", required: ["segment", "before", "after"], properties: {
+          segment: { type: "integer", minimum: 1, maximum: segments.length },
+          before: { type: "string" }, after: { type: "string" },
+        },
+      } },
       summary: { type: "string" },
     },
   };
   let rateLimited = false;
+  let rejectedPatch = false;
   const deadline = AbortSignal.any([request.signal, AbortSignal.timeout(25_000)]);
   for (const model of models) {
     if (deadline.aborted) break;
@@ -92,14 +116,27 @@ export async function POST(request: NextRequest) {
         .filter((part: { thought?: boolean }) => !part.thought)
         .map((part: { text?: string }) => part.text ?? "").join("");
       const result = JSON.parse(answer);
-      if (!Array.isArray(result?.segments) || result.segments.length !== segments.length ||
-          result.segments.some((part: unknown) => typeof part !== "string" || !part.trim()) ||
-          result.segments.join(" ").length > NARRATION_LIMIT ||
-          typeof result.summary !== "string" || !result.summary.trim()) continue;
-      return NextResponse.json({ model, segments: result.segments.map(narrationText), summary: result.summary.trim().slice(0, 800) });
+      if (typeof result?.summary !== "string" || !result.summary.trim()) continue;
+      const revised = applyScenePatches(original, result.patches, quote);
+      if (!revised || data.protectedLines.some((line: string) => !revised.join(" ").includes(line))) {
+        rejectedPatch = true;
+        continue;
+      }
+      const hookSentenceCount = data.hookSentenceCount;
+      if (hookSentenceCount) {
+        const hook = (text: string) => (text.match(/[^।!?]+[।!?]+|[^।!?]+$/gu) || []).slice(0, hookSentenceCount).join("").trim();
+        if (hook(original.join(" ")).endsWith("?") && !hook(revised.join(" ")).endsWith("?")) {
+          rejectedPatch = true;
+          continue;
+        }
+      }
+      return NextResponse.json({ model, segments: revised, summary: result.summary.trim().slice(0, 800) });
     } catch {
       // A failed request or malformed model output can still recover with the other model.
     }
+  }
+  if (rejectedPatch) {
+    return NextResponse.json({ error: "Gemini did not return an exact edit that preserves the scene's protected lines and hook. No changes were applied." }, { status: 422 });
   }
   return NextResponse.json({ error: rateLimited
     ? "Gemini reached a request limit. Try again later or edit the scene manually."

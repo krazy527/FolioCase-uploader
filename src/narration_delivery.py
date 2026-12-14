@@ -17,7 +17,13 @@ class Delivery:
     speed: float
 
 
+COLD_OPEN_TONE = "cold_open"
 DELIVERY = {
+    COLD_OPEN_TONE: Delivery(
+        "Start immediately with a noticeably louder, energized and projected storyteller voice. "
+        "Hit the concrete stake and lift the final question; stay clear, then return to a conversational level.",
+        "[excited]", .34, .62, 1.06,
+    ),
     "calm": Delivery("Explain this conversationally, with an even pace.", "", .49, .20, .99),
     "curious": Delivery("Lift the question gently, as if following a clue.", "[curious]", .43, .32, .99),
     "reveal": Delivery("Slow slightly and stress the one detail that changes the story.", "[surprised]", .37, .43, .95),
@@ -31,7 +37,7 @@ DELIVERY = {
     "hmm": Delivery("Sound momentarily thoughtful, then carry on at the same pace.", "[thoughtful]", .46, .26, .96),
     "whisper": Delivery("Lower the voice briefly while keeping the words distinct.", "[whispers]", .42, .34, .95),
 }
-LINE_TONES = frozenset(DELIVERY) - {"calm", "hmm"}
+LINE_TONES = frozenset(DELIVERY) - {"calm", "hmm", COLD_OPEN_TONE}
 ELEVEN_FLASH = "eleven_flash_v2_5"
 ELEVEN_MULTILINGUAL = "eleven_multilingual_v2"
 ELEVEN_V3 = "eleven_v3"
@@ -79,7 +85,7 @@ def marked_line_tones(narration, cues, *, allowed=LINE_TONES):
     return result
 
 
-def sentence_delivery(narration, scene, *, excerpt=False):
+def sentence_delivery(narration, scene, *, excerpt=False, opening=False):
     base = scene_delivery(scene)
     original = scene.get("narration", narration)
     marks = marked_line_tones(original, scene.get("line_delivery"))
@@ -97,6 +103,10 @@ def sentence_delivery(narration, scene, *, excerpt=False):
             if "?" in sentence and len(sentence.split()) >= 5:
                 marks[index] = "curious"
                 break
+    if opening:
+        count = len(sentences) if excerpt else scene.get("hook_sentence_count")
+        count = min(len(sentences), count if type(count) is int and count in (1, 2) else 1)
+        marks[:count] = [COLD_OPEN_TONE] * count
     return base, list(zip(sentences, marks, strict=True))
 
 
@@ -117,9 +127,9 @@ def multilingual_settings(base, tone):
     }
 
 
-def elevenlabs_performance(narration, scene, model, *, excerpt=False, before="", after=""):
+def elevenlabs_performance(narration, scene, model, *, excerpt=False, before="", after="", opening=False):
     """Produce speech payloads and join pauses without modifying the script or captions."""
-    base, lines = sentence_delivery(narration, scene, excerpt=excerpt)
+    base, lines = sentence_delivery(narration, scene, excerpt=excerpt, opening=opening)
     if not lines:
         raise ValueError("Narration is empty")
     if model == ELEVEN_V3:
@@ -140,7 +150,7 @@ def elevenlabs_performance(narration, scene, model, *, excerpt=False, before="",
     # Keep a very short interjection attached to nearby speech so it cannot create a sharp join.
     for index in range(len(groups) - 1, -1, -1):
         tone, text = groups[index]
-        if len(groups) == 1 or len(text.split()) >= 7:
+        if len(groups) == 1 or len(text.split()) >= 7 or tone == COLD_OPEN_TONE:
             continue
         if index:
             previous_tone, previous = groups[index - 1]
@@ -152,11 +162,13 @@ def elevenlabs_performance(narration, scene, model, *, excerpt=False, before="",
     performance = []
     for index, (tone, text) in enumerate(groups):
         payload = {"text": text, "voice_settings": multilingual_settings(base, tone)}
+        if model == ELEVEN_FLASH:
+            payload["voice_settings"].pop("style")
         previous = groups[index - 1][1] if index else before
         following = groups[index + 1][1] if index + 1 < len(groups) else after
-        if previous:
+        if previous and model != ELEVEN_FLASH:
             payload["previous_text"] = " ".join(previous.split()[-24:])
-        if following:
+        if following and model != ELEVEN_FLASH:
             payload["next_text"] = " ".join(following.split()[:24])
         performance.append((payload, sentence_pause(text) if index + 1 < len(groups) else 0))
     return performance

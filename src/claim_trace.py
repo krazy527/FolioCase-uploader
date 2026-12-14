@@ -6,6 +6,7 @@ import re
 
 from caption_timing import speech_sentences
 from documentary_cards import clean, normalized, source_passage, units, value_parts
+from episode_opening import EXPLICIT_EXAMPLE_CUE
 
 
 TRACE_VERSION = 1
@@ -25,7 +26,7 @@ ATTRIBUTION = re.compile(
 )
 ORIGINAL_LABEL = re.compile(
     r"\b(?:imagine|suppose|hypothetical|fictional|fiction|invented example)\b|"
-    r"काल्पनिक|कल्पना|मान (?:लीजिए|लो|लें)|मिसाल (?:लीजिए|लेते हैं)", re.IGNORECASE,
+    rf"{EXPLICIT_EXAMPLE_CUE}|काल्पनिक|कल्पना|मान (?:लीजिए|लो|लें)|मिसाल (?:लीजिए|लेते हैं)", re.IGNORECASE,
 )
 
 TRACE_GUIDANCE = """
@@ -47,6 +48,9 @@ attribution. Chronology or behavior alone does not establish somebody's motive. 
 an editor note is not evidence. List each material claim separately, including claims repeated in a
 later scene. Leave claims empty for scenes with no such assertions. Fictional story beats, clearly
 marked original examples and explicitly framed interpretation are not factual claims.
+Routine identification of the book by the exact title and author supplied in book metadata is not
+a material claim for this inventory. This exception does not cover quotations, publication history,
+events in the book, or what the author intended or said; review those separately.
 
 For example, set status to not_present if no original illustration occurs. If the scene introduces
 an original example, set labeled only where the spoken words mark it as imagined before the example

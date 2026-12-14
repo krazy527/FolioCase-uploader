@@ -13,7 +13,11 @@ HYPOTHETICAL_START = re.compile(
     r"""imagine\b|suppose\b|what if\b)""",
     re.IGNORECASE,
 )
-EXAMPLE_LABEL = re.compile(r"^\W*(?:एक\s+|इस\s+)?काल्पनिक\s+(?:मिसाल|उदाहरण)")
+EXPLICIT_EXAMPLE_CUE = (
+    r"(?:(?:एक\s+|इस\s+|यह\s+|ये\s+)?(?:काल्पनिक|कल्पित|गढ़ी हुई)\s+(?:मिसाल|उदाहरण|कहानी|किस्सा|दृश्य)"
+    r"|(?:यह\s+|ये\s+|इस\s+)?(?:कहानी|किस्सा|मिसाल)\s+(?:(?:हमने|मैंने)\s+)?(?:गढ़[ीा]\s+(?:है|हुआ है|हुई है)|काल्पनिक\s+है))"
+)
+EXAMPLE_LABEL = re.compile(rf"^\W*{EXPLICIT_EXAMPLE_CUE}")
 
 SPOKEN_HINDI_GUIDANCE = """
 Write for one Hindi-speaking listener. Use everyday Hindi in Devanagari and familiar English
@@ -45,9 +49,10 @@ OPENING_MODES = {
         "is unavailable. Keep invented examples out of the documented cold open."
     ),
     "idea": (
-        "Use an original, clearly labeled illustrative example. Start with “एक काल्पनिक मिसाल में,” "
-        "and go straight to the person's decision or consequence. The label must be in the hook itself "
-        "so a listener hears it before the bumper. Keep illustrative events and figures separate from "
+        "Use an original, clearly labeled illustrative example. Vary the short spoken cue to suit the story; "
+        "for example, ‘इस कल्पित कहानी में’ or ‘ये कहानी हमने गढ़ी है—’. Weave it into the first line and "
+        "go straight to the decision or consequence; do not use a stock intro across episodes or a separate preamble. "
+        "Make the fiction clear before the first invented beat. Keep illustrative events and figures separate from "
         "claims about the author, book, or real events."
     ),
     "fiction": (
@@ -71,7 +76,7 @@ def opening_issue(scene, mode):
     if mode == "documented" and any(EXAMPLE_LABEL.match(sentence) for sentence in sentences[:count]):
         return "Use the source-supported incident in a documented cold open."
     if mode == "idea" and not EXAMPLE_LABEL.match(hook):
-        return "Label the original example in the hook itself using ‘एक काल्पनिक मिसाल में’."
+        return "Clearly mark the original example in the opening line before its first invented beat; vary the wording naturally."
     if not DEVANAGARI_LETTER.search(hook) or not DEVANAGARI_LETTER.search(bridge):
         return "The hook and its following context bridge both need spoken Devanagari Hindi."
     if not hook.rstrip("""”’"')""").endswith("?") or hook.count("?") != 1:

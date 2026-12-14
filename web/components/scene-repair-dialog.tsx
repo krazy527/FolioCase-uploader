@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { alignedSceneBeats, narrationText, NARRATION_LIMIT, REPAIR_INSTRUCTION_LIMIT,
-  type Scene, type SceneFinding, type SceneRepair } from "@/lib/scene-repair";
+  type RepairContext, type Scene, type SceneFinding, type SceneRepair } from "@/lib/scene-repair";
 
 type Props = {
   scene: Scene;
@@ -10,11 +10,12 @@ type Props = {
   previous?: string;
   next?: string;
   sources: unknown;
+  episode: RepairContext;
   onClose: () => void;
   onApply: (segments: string[]) => void;
 };
 
-export function SceneRepairDialog({ scene, finding, previous, next, sources, onClose, onApply }: Props) {
+export function SceneRepairDialog({ scene, finding, previous, next, sources, episode, onClose, onApply }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const pending = useRef<AbortController | null>(null);
   const [instruction, setInstruction] = useState("");
@@ -47,6 +48,8 @@ export function SceneRepairDialog({ scene, finding, previous, next, sources, onC
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           sceneId: scene.scene_id, chapter: scene.chapter, issue: finding.issue.slice(0, 2_000),
+          quotedLine: finding.quotedLine, episode, visualBasis: scene.visual_basis, hookSentenceCount: scene.hook_sentence_count,
+          protectedLines: [...beats.filter((beat) => beat.purpose === "qualification").map((beat) => beat.text), scene.visual_anchor],
           suggestedFix: finding.suggestion, instruction, segments: original,
           previous: previous?.slice(-450), next: next?.slice(0, 450), sources,
         }),
