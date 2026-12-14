@@ -88,6 +88,8 @@ class EditorialTests(unittest.TestCase):
         self.assertNotEqual(result["final_sha256"], fingerprint)
 
     def test_episode_wide_blocker_repairs_description_without_scene_targets(self):
+        with self.assertRaisesRegex(ValueError, "corrected metadata fields"):
+            review.validate_revision([], [], metadata_required=True)
         package = draft()
         issue = finding(scene_id=None)
         report = {"status": "reviewed", "final_sha256": review.review_fingerprint(review.review_input(package, {})),

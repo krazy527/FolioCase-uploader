@@ -194,17 +194,19 @@ class TraceResumeTests(unittest.TestCase):
         self.assertEqual(report["revision_status"], "claim_recheck_rejected")
         self.assertEqual(report["claim_trace"]["counts"]["evidence_gaps"], 0)
 
-    def test_existing_blocker_repair_regenerates_the_trace_for_its_final_narration(self):
+    def test_explicit_retry_accepts_a_bare_scene_array_and_regenerates_the_trace(self):
         text = "कंपनी ने सभी ग्राहकों को 20 प्रतिशत मुनाफ़े की गारंटी दी।"
         episode = make_episode([text])
         initial = answer(row(1, claim(text, kind="finance", status="gap")))
         _, report = review.build_review(episode, {}, reviewed(initial), "report", lambda _: None)
+        report["blocker_repair"] = {"status": "unchanged"}
         corrected = "आइए अब इस सवाल को रिकॉर्ड के आधार पर समझें।"
         progress = Mock()
 
         def run(stage, prompt, validate, **kwargs):
+            self.assertFalse(kwargs["reuse_saved"])
             if stage == "editorial_blocker_revision":
-                result = {"scenes": [{"scene_id": 1, "narration": corrected, "reason": "Removed", "asset_review": []}]}
+                result = [{"scene_id": 1, "narration": corrected, "reason": "Removed", "asset_review": []}]
             else:
                 result = {**answer(row(1)), "blocker_checks": [
                     {"id": 1, "resolved": True, "reason": "Removed", "resolution": "removed"},
@@ -213,7 +215,11 @@ class TraceResumeTests(unittest.TestCase):
             return result
 
         progress.run.side_effect = run
-        script, updated = review.repair_blockers(episode, {}, report, progress, lambda _: None, claims_only=True)
+        self.assertEqual(review.repair_blockers(episode, {}, report, progress, lambda _: None), (episode["script"], report))
+        progress.run.assert_not_called()
+        script, updated = review.repair_blockers(
+            episode, {}, report, progress, lambda _: None, claims_only=True, retry_unchanged=True,
+        )
         self.assertEqual(script["scenes"][0]["narration"], corrected)
         self.assertFalse(review.has_claim_blockers(updated))
         self.assertNotEqual(report["claim_trace"]["input_sha256"], updated["claim_trace"]["input_sha256"])
@@ -317,6 +323,7 @@ class TraceResumeTests(unittest.TestCase):
         run.assert_called_once()
         self.assertEqual(run.call_args.args[-1], "revise")
         self.assertFalse(run.call_args.kwargs.get("saved", False))
+        self.assertTrue(run.call_args.kwargs["retry_unchanged"])
         advisory.assert_not_called()
         visuals.assert_not_called()
 

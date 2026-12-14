@@ -72,10 +72,10 @@ class GeminiReliabilityTests(unittest.TestCase):
                 ):
             m1.ask_gemini(
                 "test", lambda result: result["scenes"],
-                models=("existing-model",), api_key="fake-token",
+                models=("existing-model",), api_key="fake-token", stage="editorial_revision",
             )
         self.assertIn(
-            "TypeError: list indices must be integers or slices, not str",
+            "existing-model editorial_revision failed (TypeError: list indices must be integers or slices, not str",
             output.getvalue(),
         )
 

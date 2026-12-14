@@ -583,7 +583,7 @@ def choose_next_episode(service, state_id, buffer_id, books_data, history, archi
 
 
 def ask_gemini(prompt, validator, *, timeout=GEMINI_PASS_TIMEOUT, api_key=None,
-               models=None, temperature=None):
+               models=None, temperature=None, stage=None):
     key = (os.environ.get("GEMINI_API_KEY", "") if api_key is None else api_key).strip()
     if not key:
         raise RuntimeError("Set GEMINI_API_KEY to run Gemini script generation.")
@@ -593,6 +593,7 @@ def ask_gemini(prompt, validator, *, timeout=GEMINI_PASS_TIMEOUT, api_key=None,
     generation = {"responseMimeType": "application/json", "maxOutputTokens": 16384}
     if temperature is not None:
         generation["temperature"] = temperature
+    pass_name = stage or "script pass"
     failures = {}
     last_error = None
     validation_feedback = ""
@@ -661,7 +662,7 @@ def ask_gemini(prompt, validator, *, timeout=GEMINI_PASS_TIMEOUT, api_key=None,
                     validation_feedback = str(error)[:300]
                     retry_models[model] = time.monotonic()
                 reason = f"HTTP {error.code}" if isinstance(error, urllib.error.HTTPError) else script_error_detail(error)
-                print(f"[Warn] {model} script pass failed ({reason}).", flush=True)
+                print(f"[Warn] {model} {pass_name} failed ({reason}).", flush=True)
                 failures[model] = reason
                 last_error = error
         if attempt or not retry_models:
@@ -670,7 +671,7 @@ def ask_gemini(prompt, validator, *, timeout=GEMINI_PASS_TIMEOUT, api_key=None,
                   if ready_at < deadline}
         if not models:
             break
-        print("Retrying Gemini after a temporary failure or invalid response.", flush=True)
+        print(f"Retrying Gemini for {pass_name} after a temporary failure or invalid response.", flush=True)
     details = " | ".join(f"{model}: {error}" for model, error in failures.items())
     raise RuntimeError(f"Gemini could not produce a valid script pass ({details})") from last_error
 
@@ -762,7 +763,7 @@ class ScriptProgress:
         self.save()
 
     def run(self, stage, prompt, validator, *, model=OPENAI_SCRIPT_MODEL, timeout=GEMINI_PASS_TIMEOUT,
-            max_output_tokens=9500, prompt_additions=(), gemini_outline=False):
+            max_output_tokens=9500, prompt_additions=(), gemini_outline=False, reuse_saved=True):
         fingerprint = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
         compatible_fingerprints = {fingerprint}
         # New editorial guidance can reuse responses already paid for and validated.
@@ -771,7 +772,7 @@ class ScriptProgress:
             fingerprint = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
             compatible_fingerprints.add(fingerprint)
         cached = self.state["passes"].get(stage)
-        if cached and cached["prompt_sha256"] in compatible_fingerprints:
+        if reuse_saved and cached and cached["prompt_sha256"] in compatible_fingerprints:
             try:
                 result = deepcopy(cached["result"])
                 validator(result)
@@ -826,9 +827,9 @@ class ScriptProgress:
                 key = os.environ.get("GEMINI_TRIAL_API_KEY", "").strip()
                 if not key:
                     raise RuntimeError("Trial text needs an available NVIDIA_API_KEY or GEMINI_TRIAL_API_KEY.")
-                result = ask_gemini(prompt, validator, timeout=timeout, api_key=key)
+                result = ask_gemini(prompt, validator, timeout=timeout, api_key=key, stage=stage)
             else:
-                result = ask_gemini(prompt, validator, timeout=timeout)
+                result = ask_gemini(prompt, validator, timeout=timeout, stage=stage)
         except RuntimeError:
             if stage != "outline":
                 raise
@@ -2180,7 +2181,7 @@ def refresh_buffered_visuals(service, buffer_id, episode_id, brand, *, scene_id=
 
 
 def apply_editorial_review(service, folder_id, package, book, mode, *, trial=False, saved=False,
-                           brand=None, recent_example_names=()):
+                           brand=None, recent_example_names=(), retry_unchanged=False):
     previous_review = package.get("editorial_review", {})
 
     def validate_draft(script):
@@ -2261,7 +2262,7 @@ def apply_editorial_review(service, folder_id, package, book, mode, *, trial=Fal
             progress = progress or (ScriptProgress(service, folder_id, trial=True) if trial else ScriptProgress(service, folder_id))
             script, updated = repair_blockers(
                 package, book, report, progress, validate_draft,
-                claims_only=mode != "enforce",
+                claims_only=mode != "enforce", retry_unchanged=retry_unchanged,
             )
             if updated is not report:
                 report = updated
@@ -2360,6 +2361,8 @@ def apply_editorial_review(service, folder_id, package, book, mode, *, trial=Fal
         cleared = sorted({check["scene_id"] for check in repair.get("checks", []) if check["resolved"]})
         print(f"Automatic blocker repair: {repair['status']}; blockers cleared in scenes: {cleared or 'none'}.",
               flush=True)
+        if repair.get("reason"):
+            print(f"Automatic blocker repair detail: {repair['reason']}", flush=True)
     if approval_needed:
         for issue in blockers:
             location = f"Scene {issue['scene_id']}" if issue["scene_id"] is not None else "Whole episode"
@@ -2429,7 +2432,8 @@ def review_saved_episode(episode_id, *, retry_held=False):
         if not book.get("editorial_sources"):
             book["editorial_sources"] = package.get("documentary_sources", [])
         print("Retrying the primary editorial review for the held draft.", flush=True)
-        if apply_editorial_review(service, folder, package, book, checkpoint.get("mode", "revise")):
+        if apply_editorial_review(service, folder, package, book, checkpoint.get("mode", "revise"),
+                                  retry_unchanged=True):
             print("Editorial hold cleared. The next production run can prepare this draft's visuals.", flush=True)
         return
     if location == "buffer" and package.get("status") == "buffered" and not package.get("youtube_upload"):

@@ -369,15 +369,24 @@ EDITORIAL DATA:
 """
 
 
+def revision_payload(result):
+    # A bare scene array carries the same data as a scene-only revision object.
+    return {"scenes": result} if isinstance(result, list) else result
+
+
 def validate_revision(result, target_ids, *, metadata_required=False):
-    scenes = result["scenes"]
-    if [scene["scene_id"] for scene in scenes] != target_ids:
+    result = revision_payload(result)
+    if not isinstance(result, dict):
+        raise ValueError('Return a JSON object with a "scenes" array')
+    scenes = result.get("scenes")
+    if (not isinstance(scenes, list) or not all(isinstance(scene, dict) for scene in scenes)
+            or [scene.get("scene_id") for scene in scenes] != target_ids):
         raise ValueError("Revision must return exactly the selected scene IDs in order")
     for scene in scenes:
-        if type(scene["scene_id"]) is not int or not short_text(scene["narration"], 1000):
+        if type(scene["scene_id"]) is not int or not short_text(scene.get("narration"), 1000):
             raise ValueError("Revised scenes need a valid ID and narration")
-        fields = scene["asset_review"]
-        if not isinstance(fields, list) or not set(fields).issubset(ASSET_FIELDS):
+        fields = scene.get("asset_review")
+        if not isinstance(fields, list) or any(not isinstance(field, str) or field not in ASSET_FIELDS for field in fields):
             raise ValueError("Unexpected asset review field")
     metadata = result.get("metadata", {})
     if (not isinstance(metadata, dict) or not set(metadata).issubset(REVIEW_METADATA_FIELDS)
@@ -406,6 +415,7 @@ def affected_assets(scene, narration):
 
 
 def apply_revision(script, revisions, validate_draft):
+    revisions = revision_payload(revisions)
     candidate = dict(script)
     candidate["scenes"] = list(script["scenes"])
     candidate.update(revisions.get("metadata", {}))
@@ -575,7 +585,7 @@ def is_example_blocker(issue):
 
 
 def blocker_repair_targets(report, *, claims_only=False):
-    if report.get("status") != "reviewed" or report.get("blocker_repair", {}).get("status") in {"reviewed", "unchanged"}:
+    if report.get("status") != "reviewed":
         return []
     blockers = [issue for issue in report["issues"] if issue["severity"] == "blocker"]
     rights_scenes = {scene_id for issue in blockers if issue["kind"] == "rights"
@@ -596,10 +606,13 @@ def blocker_repair_targets(report, *, claims_only=False):
     return targets
 
 
-def repair_blockers(package, book, report, progress, validate_draft, *, claims_only=False):
+def repair_blockers(package, book, report, progress, validate_draft, *, claims_only=False, retry_unchanged=False):
     """Try one targeted repair and require an explicit recheck of each edited blocker."""
     script = package["script"]
-    if report.get("blocker_repair", {}).get("status") in {"reviewed", "unchanged"}:
+    prior_status = report.get("blocker_repair", {}).get("status")
+    # A rebuilt review may have lost the previous no-op status while the cached repair still exists.
+    fresh_attempt = retry_unchanged and prior_status in (None, "unchanged")
+    if prior_status in {"reviewed", "unchanged"} and not fresh_attempt:
         return script, report
     target_ids = blocker_repair_targets(report, claims_only=claims_only)
     episode_blockers = [
@@ -622,7 +635,7 @@ def repair_blockers(package, book, report, progress, validate_draft, *, claims_o
             lambda answer: validate_revision(
                 answer, target_ids, metadata_required=bool(episode_blockers),
             ),
-            timeout=100, max_output_tokens=5000,
+            timeout=100, max_output_tokens=5000, reuse_saved=not fresh_attempt,
             prompt_additions=(
                 "For this blocker repair, replace the earlier instruction to preserve disputed claims. "
                 "Remove unsupported specifics, implied motives, or unsafe advice while keeping the scene's "
@@ -651,6 +664,7 @@ def repair_blockers(package, book, report, progress, validate_draft, *, claims_o
         }
     if not changed_ids and not metadata_changed:
         attempt["status"] = "unchanged"
+        attempt["reason"] = "No candidate edits were accepted for verification."
         return script, report
 
     candidate_payload = review_input({**package, "script": candidate}, book)
@@ -724,6 +738,7 @@ def repair_blockers(package, book, report, progress, validate_draft, *, claims_o
         result = progress.run(
             "editorial_blocker_verification", prompt, validate_recheck,
             timeout=145 if trace_required else 100, max_output_tokens=11500 if trace_required else 4500,
+            reuse_saved=not fresh_attempt,
         )
     except RuntimeError:
         attempt["status"] = "verification_unavailable"
@@ -740,6 +755,7 @@ def repair_blockers(package, book, report, progress, validate_draft, *, claims_o
     resolved = {check["id"] for check in attempt["checks"] if check["resolved"]}
     if not resolved:
         attempt["status"] = "unchanged"
+        attempt["reason"] = "Independent verification did not clear any checked blocker."
         return script, report
     attempt["status"] = "reviewed"
     report.pop("revision_status", None)
