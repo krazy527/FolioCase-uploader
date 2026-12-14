@@ -3,11 +3,12 @@
 import { useMemo, useState } from "react";
 import Image from "next/image";
 import { AppShell } from "@/components/app-shell";
+import { SceneRepairDialog } from "@/components/scene-repair-dialog";
 import { Loading, Notice, PageHeader, postJson, StatusPill, useApi } from "@/components/ui";
+import { alignedSceneBeats, type Scene, type SceneFinding } from "@/lib/scene-repair";
 
 type EpisodeFolder = { id: string; name: string; modifiedTime?: string };
 type FileRef = { id: string; name: string; mimeType?: string };
-type Scene = Record<string, unknown> & { scene_id: number; chapter?: string; narration?: string; visual_prompt?: string };
 type EpisodePayload = {
   script?: { scenes?: Scene[]; episode_length?: { profile: string; target_minutes: number } };
   duration_review?: { status: string; reason?: string; natural_seconds?: number; duration_seconds?: number };
@@ -15,6 +16,7 @@ type EpisodePayload = {
 };
 type EpisodeResponse = { episodes?: EpisodeFolder[] } | {
   folder: EpisodeFolder; files: FileRef[]; episode: EpisodePayload; review: Record<string, unknown> | null; progress: Record<string, unknown> | null;
+  editRevision?: string;
   advisory?: { status: string; model: string; summary?: string; suggestions?: {
     scene_id: number | null; category: string; priority: string; observation: string; suggested_change: string;
   }[] } | null;
@@ -35,6 +37,8 @@ export default function BufferPage() {
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [repair, setRepair] = useState<{ scene: Scene; finding: SceneFinding } | null>(null);
+  const [applied, setApplied] = useState<string[]>([]);
   const folders = useApi<{ episodes: EpisodeFolder[] }>("/api/drive?action=buffer");
   const episodeUrl = selectedId ? `/api/drive?action=episode&id=${encodeURIComponent(selectedId)}` : "";
   const selected = useApi<EpisodeResponse>(episodeUrl);
@@ -63,12 +67,40 @@ export default function BufferPage() {
     return map;
   }, [issues]);
 
+  function applyRepair(segments: string[]) {
+    if (!repair || !data) return;
+    if (!scenes.includes(repair.scene)) {
+      setRepair(null);
+      setFailed(true);
+      setMessage("This scene changed while the repair was open. Open the finding again to use the latest text.");
+      return;
+    }
+    const beats = alignedSceneBeats(repair.scene);
+    const edited = { ...repair.scene, narration: segments.join(" "),
+      ...(beats.length ? { beats: beats.map((beat, index) => ({ ...beat, text: segments[index] })) } : {}) };
+    const updated = scenes.map((scene) => scene === repair.scene ? edited : scene);
+    selected.setData({ ...data, episode: { ...data.episode, script: { ...data.episode.script, scenes: updated } } });
+    setApplied((keys) => [...keys, repair.finding.key]);
+    setDirty(true);
+    setRepair(null);
+  }
+
+  function repairButton(scene: Scene | undefined, finding: SceneFinding) {
+    if (!scene?.narration?.trim() || !finding.issue) return null;
+    return <div className="finding-actions">
+      {applied.includes(finding.key) && <small>Applied to draft · needs recheck</small>}
+      <button type="button" className="button compact secondary" disabled={saving}
+        onClick={() => setRepair({ scene, finding })}>Repair with Gemini</button>
+    </div>;
+  }
+
   async function save() {
     if (!data) return;
     setSaving(true); setMessage(""); setFailed(false);
     try {
-      await postJson("/api/drive", { action: "saveEpisode", id: data.folder.id, episode: data.episode });
+      await postJson("/api/drive", { action: "saveEpisode", id: data.folder.id, episode: data.episode, editRevision: data.editRevision });
       setDirty(false);
+      setApplied([]);
       await selected.refresh();
       setMessage("Episode edits saved to Drive. Changed scripts need a new editorial review before approval.");
     } catch (error) { setFailed(true); setMessage(error instanceof Error ? error.message : "Save failed"); }
@@ -94,7 +126,7 @@ export default function BufferPage() {
       <aside className="episode-rail panel">
         <div className="section-heading"><div><div className="eyebrow">DRIVE BUFFER</div><h2>Episodes</h2></div><span className="count-chip">{folders.data?.episodes.length || 0}</span></div>
         {!folders.data?.episodes.length ? <div className="empty-state">No buffered episodes found.</div> :
-          folders.data.episodes.map((folder) => <button key={folder.id} disabled={saving || dirty} className={`episode-item ${folder.id === selectedId ? "selected" : ""}`} onClick={() => { setSelectedId(folder.id); setDirty(false); setMessage(""); }}>
+          folders.data.episodes.map((folder) => <button key={folder.id} disabled={saving || dirty} className={`episode-item ${folder.id === selectedId ? "selected" : ""}`} onClick={() => { setSelectedId(folder.id); setDirty(false); setApplied([]); setMessage(""); }}>
             <span className="episode-bullet">◉</span><span><b>{folder.name}</b><small>{folder.modifiedTime ? new Date(folder.modifiedTime).toLocaleDateString() : "Episode draft"}</small></span><span className="chevron">›</span>
           </button>)}
       </aside>
@@ -104,7 +136,7 @@ export default function BufferPage() {
             <div className="episode-toolbar panel">
               <div><div className="eyebrow">SELECTED DRAFT</div><h2>{data.folder.name}</h2><p>{lengthPlan && `${lengthPlan.profile} · ${lengthPlan.target_minutes} min target · `}{scenes.length} scenes · {issues.length} findings · {progressPasses.length} progress checkpoints · Last modified {data.folder.modifiedTime ? new Date(data.folder.modifiedTime).toLocaleString() : "unknown"}</p></div>
               <div className="toolbar-actions">
-                {dirty && <button className="button secondary" disabled={saving} onClick={() => { setDirty(false); void selected.refresh(); }}>Discard edits</button>}
+                {dirty && <button className="button secondary" disabled={saving} onClick={() => { setDirty(false); setApplied([]); void selected.refresh(); }}>Discard edits</button>}
                 <button className="button secondary" disabled={saving} onClick={() => void save()}>Save edits</button>
                 <button className="button secondary" disabled={saving || dirty} onClick={() => void action({ action: "requestAdvisoryReview" }, "Advisory review dispatched. Reopen this episode after M1 finishes.")}>Request second review</button>
                 {checkpoint?.status === "held" && checkpoint.claim_hold !== true &&
@@ -118,6 +150,10 @@ export default function BufferPage() {
               {data.advisory.suggestions?.map((item, index) => <div className="finding" key={index}>
                 <b>{item.scene_id === null ? "Whole episode" : `Scene ${item.scene_id}`} · {item.category.replaceAll("_", " ")} · {item.priority}</b>
                 <span>{item.observation}</span><small>{item.suggested_change}</small>
+                {repairButton(scenes.find((scene) => scene.scene_id === item.scene_id), {
+                  key: `advisory-${index}`, issue: item.observation, label: `Advisory · ${item.category}`,
+                  suggestion: item.suggested_change,
+                })}
               </div>)}
             </section>}
             {checkpoint?.claim_hold === true && <Notice tone="error">This draft needs a completed evidence review. Resolve the flagged claim or let the pending provider retry run.</Notice>}
@@ -135,6 +171,10 @@ export default function BufferPage() {
                 <div className="scene-top"><span className="scene-number">SCENE {String(scene.scene_id).padStart(2, "0")}</span><b>{String(scene.chapter || "Untitled chapter")}</b><span className="scene-spacer" /><button className="button compact secondary" disabled={saving || dirty} onClick={() => void action({ action: "refreshScene", scene: scene.scene_id }, `Scene ${scene.scene_id} image refresh dispatched.`)}>↻ Refresh image</button></div>
                 {sceneIssues.map((issue, itemIndex) => <div className={`finding ${issue.severity === "blocker" ? "blocker" : ""}`} key={`${issue.id || itemIndex}`}>
                   <b>{String(issue.severity || "finding")} · {String(issue.kind || "editorial")}</b><span>{String(issue.issue || issue.summary || "Editorial finding")}</span>{typeof issue.suggested_fix === "string" && <small>Suggested: {issue.suggested_fix}</small>}
+                  {repairButton(scene, {
+                    key: `editorial-${scene.scene_id}-${itemIndex}`, label: `${issue.severity || "Finding"} · ${issue.kind || "editorial"}`,
+                    issue: String(issue.issue || issue.summary || ""), suggestion: typeof issue.suggested_fix === "string" ? issue.suggested_fix : "",
+                  })}
                 </div>)}
                 <div className="scene-content">
                   <div className="scene-fields">
@@ -157,6 +197,10 @@ export default function BufferPage() {
                 </div>
               </article>;
             })}
+            {repair && <SceneRepairDialog key={repair.finding.key} scene={repair.scene} finding={repair.finding}
+              previous={scenes[scenes.indexOf(repair.scene) - 1]?.narration}
+              next={scenes[scenes.indexOf(repair.scene) + 1]?.narration} sources={data.episode.documentary_sources}
+              onClose={() => setRepair(null)} onApply={applyRepair} />}
           </> : null}
       </section>
     </div>}

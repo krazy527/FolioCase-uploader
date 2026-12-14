@@ -9,6 +9,7 @@ from googleapiclient.errors import HttpError
 from httplib2 import Response
 
 import drive_utils as drive
+import editorial_review
 import m1_write_buffer as m1
 import m3_autonomous_loop as m3
 
@@ -24,6 +25,30 @@ def gemini_response(text):
 
 
 class GeminiReliabilityTests(unittest.TestCase):
+    def test_editorial_schema_survives_fallback_and_overloaded_model_is_deprioritized(self):
+        unavailable = HTTPError("https://example.invalid", 503, "Unavailable", {}, io.BytesIO())
+        review = {"summary": "Checked.", "issues": [], "chapter_transitions": [], "claim_trace": []}
+        schema = editorial_review.review_response_schema()
+        cooldowns = {}
+        with (
+            patch.object(m1.urllib.request, "urlopen", side_effect=[
+                unavailable, gemini_response(json.dumps(review)), gemini_response(json.dumps(review)),
+            ]) as request,
+            patch.object(m1.time, "monotonic", return_value=10),
+        ):
+            for _ in range(2):
+                self.assertEqual(m1.ask_gemini(
+                    "test", lambda result: editorial_review.validate_review(result, set(), []),
+                    models=("preferred", "backup"), api_key="fake-token", schema=schema, model_cooldowns=cooldowns,
+                ), review)
+        requests = [call.args[0] for call in request.call_args_list]
+        self.assertEqual([item.full_url.split("/")[-1] for item in requests],
+                         ["preferred:generateContent", "backup:generateContent", "backup:generateContent"])
+        for item in requests:
+            generation = json.loads(item.data)["generationConfig"]
+            self.assertEqual(generation["responseJsonSchema"]["required"],
+                             ["summary", "issues", "chapter_transitions", "claim_trace"])
+
     def test_429_honors_server_delay_and_keeps_key_in_header(self):
         throttled = HTTPError("https://example.invalid", 429, "Throttled", {"Retry-After": "8"}, io.BytesIO())
         with (
@@ -38,6 +63,22 @@ class GeminiReliabilityTests(unittest.TestCase):
             self.assertEqual(call.args[0].get_header("X-goog-api-key"), "fake-token")
             self.assertNotIn("fake-token", call.args[0].full_url)
         wait.assert_called_once_with(8)
+
+    def test_gemini_retries_a_rejected_schema_in_json_mode_with_the_same_validator(self):
+        rejected = HTTPError("https://example.invalid", 400, "Invalid argument", {}, io.BytesIO(
+            b'{"error":{"message":"Response schema is too complex"}}',
+        ))
+        validate = Mock()
+        with patch.object(m1.urllib.request, "urlopen", side_effect=[
+            rejected, gemini_response('{"ok": true}'),
+        ]) as request:
+            self.assertEqual(m1.ask_gemini("test", validate, models=("existing-model",), api_key="fake-token",
+                                          schema={"type": "object"}), {"ok": True})
+        validate.assert_called_once_with({"ok": True})
+        first, second = [json.loads(call.args[0].data)["generationConfig"] for call in request.call_args_list]
+        self.assertIn("responseJsonSchema", first)
+        self.assertNotIn("responseJsonSchema", second)
+        self.assertEqual(second["responseMimeType"], "application/json")
 
     def test_retry_info_beyond_budget_does_not_send_another_request(self):
         payload = {"error": {"details": [{

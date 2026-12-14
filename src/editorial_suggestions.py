@@ -3,6 +3,7 @@
 import http.client
 import json
 import os
+import time
 from urllib.parse import urlsplit
 
 from googleapiclient.errors import HttpError
@@ -14,6 +15,7 @@ from model_endpoints import NVIDIA_TEXT_MODEL, ModelUnavailable, ask_nvidia
 
 
 SUGGESTIONS_FILE = "editorial_suggestions.json"
+REVIEW_REQUEST_VERSION = 2
 CATEGORIES = ("hook", "clarity", "pacing", "chapter_transition", "payoff", "evidence", "delivery", "visual", "packaging")
 
 
@@ -26,16 +28,37 @@ def validate_suggestions(result, scene_ids):
     for item in items:
         if not isinstance(item, dict):
             raise ValueError("Expected a suggestion object")
+        if "scene_id" not in item:
+            raise ValueError("Each suggestion needs scene_id (use null for the whole episode)")
         scene = item["scene_id"]
         for field in ("observation", "suggested_change"):
             if not isinstance(item.get(field), str) or not item[field].strip() or len(item[field]) > 650:
                 raise ValueError(f"Supply a concise {field}")
         if scene is not None and (type(scene) is not int or scene not in scene_ids):
             raise ValueError("Use an existing scene ID or null for the whole episode")
-        if item["category"] not in CATEGORIES or item["priority"] not in ("high", "medium", "low"):
+        if item.get("category") not in CATEGORIES or item.get("priority") not in ("high", "medium", "low"):
             raise ValueError("Use a known category and priority")
     if len(result["summary"]) > 650:
         raise ValueError("Supply a concise summary")
+
+
+def request_suggestions(key, model, endpoint, prompt, scene_ids):
+    deadline = time.monotonic() + 90
+
+    def validate(answer):
+        validate_suggestions(answer, scene_ids)
+
+    try:
+        return ask_nvidia(key, model, prompt, validate, timeout=60, max_tokens=2800, review_endpoint=endpoint)
+    except ModelUnavailable as error:
+        remaining = deadline - time.monotonic()
+        if not error.retryable or remaining <= 5:
+            raise
+        print(f"[Warn] NVIDIA advisory first attempt ({model}): {error}. Retrying once.", flush=True)
+        time.sleep(2)
+        prompt += ("\nReturn a complete JSON object with summary and suggestions. "
+                   "Use all required fields; do not output reasoning or Markdown.")
+        return ask_nvidia(key, model, prompt, validate, timeout=remaining - 2, max_tokens=2800, review_endpoint=endpoint)
 
 
 def run_second_review(drive, folder, episode, book, primary, *, retry=False):
@@ -70,13 +93,14 @@ observation and suggested_change. Keep the summary and each text under 650 chara
 DRAFT AND SUPPLIED SOURCES: {json.dumps(payload, ensure_ascii=False, sort_keys=True)}
 PRIMARY FINDINGS: {json.dumps(existing_issues, ensure_ascii=False, sort_keys=True)}
 """
-    fingerprint = review_fingerprint([endpoint, model, prompt])
+    fingerprint = review_fingerprint([REVIEW_REQUEST_VERSION, endpoint, model, prompt])
     try:
         try:
             saved = read_json(drive, SUGGESTIONS_FILE, folder)
         except FileNotFoundError:
             saved = {}
-        if saved.get("input_sha256") == fingerprint and (saved.get("status") == "reviewed" or not retry):
+        status = saved.get("status")
+        if saved.get("input_sha256") == fingerprint and (status == "reviewed" or (status == "unavailable" and not retry)):
             cost.cache_hit("text")
             print(f"Reusing advisory review status: {saved.get('status')}.", flush=True)
             return saved
@@ -85,10 +109,10 @@ PRIMARY FINDINGS: {json.dumps(existing_issues, ensure_ascii=False, sort_keys=Tru
         upsert_json(drive, SUGGESTIONS_FILE, report, folder)
         ids = {scene["scene_id"] for scene in episode["script"]["scenes"]}
         try:
-            response = ask_nvidia(key, model, prompt, lambda answer: validate_suggestions(answer, ids),
-                                 timeout=90, max_tokens=2800, review_endpoint=endpoint)
+            response = request_suggestions(key, model, endpoint, prompt, ids)
         except ModelUnavailable as error:
             report.update(status="unavailable", summary=f"Advisory provider unavailable ({error}).", suggestions=[])
+            print(f"[Warn] NVIDIA advisory ({model}): {error}.", flush=True)
         else:
             report.update(status="reviewed", summary=response["summary"].strip(), suggestions=[
                 {field: item[field] for field in ("scene_id", "category", "priority", "observation", "suggested_change")}

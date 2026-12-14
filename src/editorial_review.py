@@ -30,6 +30,55 @@ REVIEW_METADATA_FIELDS = frozenset({
 })
 
 
+def response_object(*, optional=None, **required):
+    return {"type": "object", "properties": {**required, **(optional or {})}, "required": list(required)}
+
+
+def response_array(items, **limits):
+    return {"type": "array", "items": items, **limits}
+
+
+_TEXT = {"type": "string"}
+_ID = {"type": "integer"}
+_SOURCE = response_object(source_id=_TEXT, passage=_TEXT)
+_CLAIM_TRACE = response_array(response_object(
+    scene_id=_ID,
+    claims=response_array(response_object(kind=_TEXT, sentence=_ID, spoken=_TEXT, status=_TEXT, reason=_TEXT,
+                                          evidence=response_array(_SOURCE, maxItems=3))),
+    example=response_object(status=_TEXT, optional={"sentence": _ID, "label_sentence": _ID, "label": _TEXT,
+                                                     "spoken": _TEXT, "from_scene_id": _ID}),
+))
+_ISSUES = response_array(response_object(
+    scene_id={"type": ["integer", "null"]}, kind=_TEXT, severity=_TEXT, issue=_TEXT, suggested_fix=_TEXT,
+    evidence=response_object(status=_TEXT, optional=_SOURCE["properties"]),
+    optional={"related_scene_ids": response_array(_ID, maxItems=MAX_REVISED_SCENES - 1)},
+), maxItems=MAX_ISSUES)
+_TRANSITIONS = response_array(response_object(scene_id=_ID, status=_TEXT, context=_TEXT,
+                                               optional={"suggested_bridge": _TEXT}))
+_BLOCKER_CHECKS = response_array(response_object(
+    id=_ID, resolved={"type": "boolean"}, reason=_TEXT, optional={"resolution": _TEXT, **_SOURCE["properties"]},
+))
+_REVISED_SCENES = response_array(response_object(
+    scene_id=_ID, narration=_TEXT, asset_review=response_array(_TEXT), optional={"reason": _TEXT},
+))
+
+
+def review_response_schema(*, trace=True, verification=False):
+    fields = {"summary": _TEXT, "issues": _ISSUES, "chapter_transitions": _TRANSITIONS}
+    if trace:
+        fields["claim_trace"] = _CLAIM_TRACE
+    if verification:
+        fields["blocker_checks"] = _BLOCKER_CHECKS
+    return response_object(**fields)
+
+
+def revision_response_schema(*, metadata=False):
+    fields = {"scenes": _REVISED_SCENES}
+    if metadata:
+        fields["metadata"] = response_object(optional=dict.fromkeys(sorted(REVIEW_METADATA_FIELDS), _TEXT))
+    return response_object(**fields)
+
+
 def short_text(value, limit):
     return " ".join(value.split())[:limit] if isinstance(value, str) else ""
 
@@ -497,7 +546,7 @@ def recheck_changed_claims(package, book, progress, script, trace, changed_ids):
         + json.dumps(data, ensure_ascii=False, sort_keys=True)
     )
     result = progress.run("editorial_claim_recheck", prompt, lambda answer: normalize_trace(answer, scenes, sources),
-                          timeout=95, max_output_tokens=4200)
+                          timeout=95, max_output_tokens=4200, gemini_schema=response_object(claim_trace=_CLAIM_TRACE))
     updates = {scene["scene_id"]: scene for scene in normalize_trace(result, scenes, sources)}
     rows = [updates.get(scene["scene_id"], scene) for scene in trace["scenes"]]
     return claim_trace_report(candidate, sources, rows)
@@ -528,7 +577,7 @@ def build_review(package, book, progress, mode, validate_draft, *, revise=True):
 
     try:
         result = progress.run("editorial_review", editor_prompt(payload, boundaries) + "\n" + TRACE_GUIDANCE, validate,
-                              timeout=145, max_output_tokens=10500)
+                              timeout=145, max_output_tokens=10500, gemini_schema=review_response_schema())
     except RuntimeError:
         report.update(status="unavailable", summary="The configured providers did not return a valid editorial review.")
         store_claim_trace(report, claim_trace_report(package, sources))
@@ -541,7 +590,7 @@ def build_review(package, book, progress, mode, validate_draft, *, revise=True):
         try:
             revisions = progress.run("editorial_revision", revision_prompt(payload, report["issues"], target_ids),
                                      lambda answer: validate_revision(answer, target_ids),
-                                     timeout=100, max_output_tokens=4000)
+                                     timeout=100, max_output_tokens=4000, gemini_schema=revision_response_schema())
         except RuntimeError:
             report["revision_status"] = "unavailable"
         else:
@@ -636,6 +685,7 @@ def repair_blockers(package, book, report, progress, validate_draft, *, claims_o
                 answer, target_ids, metadata_required=bool(episode_blockers),
             ),
             timeout=100, max_output_tokens=5000, reuse_saved=not fresh_attempt,
+            gemini_schema=revision_response_schema(metadata=bool(episode_blockers)),
             prompt_additions=(
                 "For this blocker repair, replace the earlier instruction to preserve disputed claims. "
                 "Remove unsupported specifics, implied motives, or unsafe advice while keeping the scene's "
@@ -739,6 +789,7 @@ def repair_blockers(package, book, report, progress, validate_draft, *, claims_o
             "editorial_blocker_verification", prompt, validate_recheck,
             timeout=145 if trace_required else 100, max_output_tokens=11500 if trace_required else 4500,
             reuse_saved=not fresh_attempt,
+            gemini_schema=review_response_schema(trace=trace_required, verification=True),
         )
     except RuntimeError:
         attempt["status"] = "verification_unavailable"

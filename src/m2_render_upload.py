@@ -98,12 +98,12 @@ GEMINI_TTS_MODEL = "gemini-3.8-flash-lite-tts"
 ELEVENLABS_TITLE_CREDIT = " | 11.ai"
 ELEVENLABS_VOICES_BY_CATEGORY = {
     "general": "viraj",
-    "entrepreneurship": "raju",
-    "productivity": "raju",
-    "critical thinking": "raju",
-    "personal finance": "raju",
-    "psychology": "raju",
-    "philosophy": "raju",
+    "entrepreneurship": "niraj",
+    "productivity": "niraj",
+    "critical thinking": "niraj",
+    "personal finance": "niraj",
+    "psychology": "niraj",
+    "philosophy": "niraj",
     "philosophical fiction": "viraj",
     "fiction": "viraj",
     "romance": "viraj",

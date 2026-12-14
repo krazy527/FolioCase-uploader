@@ -34,7 +34,8 @@ Set these in Vercel and in `web/.env.local` for local development. `web/.env.exa
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_DRIVE_REFRESH_TOKEN` | Server-side Google Drive access for the FolioCase folder |
 | `ELEVENLABS_PAID_API_KEY` | Optional server-side subscription balance check |
 | `POLLINATIONS_API_KEY` | Optional server-side Quest balance check |
-| `GEMINI_IDEATION_API_KEY` | Optional server-side key from a Gemini Free Tier project for Queue → Generate episode ideas |
+| `GEMINI_IDEATION_API_KEY` | Optional server-side key from a Gemini Free Tier project for Queue ideas and Buffer scene repair |
+| `GEMINI_API_KEY` | Optional server-side fallback for Buffer scene repair when the dedicated key is absent; quota and billing follow that key's project |
 
 Never prefix credentials with `NEXT_PUBLIC_`. Rotatable pipeline secrets are managed in GitHub repository Actions Secrets; GitHub secret values cannot be read back and are never included in the settings API response.
 
@@ -103,6 +104,7 @@ ElevenLabs shows remaining characters (`character_limit - character_count`) and 
 
 ## Review and upload behavior
 
+- For a scene-linked editorial or advisory finding, open **Repair with Gemini**, optionally add a direction, then compare and edit the proposal before choosing **Apply to draft**. Repeat for other findings and use **Save edits** in the toolbar to write to Drive. Suggestions do not clear editorial holds; recheck the saved script. The web Free Tier key is preferred when configured.
 - Unsaved scene edits disable approval/regeneration and episode switching. Save or discard them first. Saving changed narration/prompts invalidates the old editorial checkpoint; rerun editorial review before approving that script.
 - Editorial approval writes a decision only when the stored held checkpoint and report fingerprints match. It does not auto-dispatch M1/M2.
 - BGM and SFX accept drag-and-drop or file selection, one file at a time per request, up to 3 MB each. Use Drive directly for larger library files.

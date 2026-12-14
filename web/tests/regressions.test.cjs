@@ -12,7 +12,11 @@ function load(relative, mocks = {}) {
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true, target: ts.ScriptTarget.ES2022 },
   }).outputText;
   const mod = { exports: {} };
-  const localRequire = (name) => Object.hasOwn(mocks, name) ? mocks[name] : require(name);
+  const localRequire = (name) => {
+    if (Object.hasOwn(mocks, name)) return mocks[name];
+    if (name === '@/lib/scene-repair') return load('lib/scene-repair.ts');
+    return require(name);
+  };
   new Function('require', 'module', 'exports', source)(localRequire, mod, mod.exports);
   return mod.exports;
 }
@@ -27,7 +31,7 @@ function harness(relative, apiData, extraMocks = {}) {
     Notice: 'notice', Loading: 'loading', PageHeader: 'header', StatusPill: 'status',
   };
   const page = load(relative, {
-    react: { useState: (initial) => { const i = cursor++; if (!(i in states)) states[i] = initial; return [states[i], (v) => { states[i] = typeof v === 'function' ? v(states[i]) : v; }]; } },
+    react: { useMemo: (build) => build(), useState: (initial) => { const i = cursor++; if (!(i in states)) states[i] = initial; return [states[i], (v) => { states[i] = typeof v === 'function' ? v(states[i]) : v; }]; } },
     '@/components/ui': ui,
     '@/components/app-shell': { AppShell: 'shell' },
     ...extraMocks,
@@ -149,6 +153,119 @@ test('advisory dispatch targets the saved episode and performs no Drive write', 
   }) }));
   assert.equal(response.status, 202);
   assert.deepEqual(calls, [['m1_write_buffer.yml', { review_episode: 'ep_saved_p1' }]]);
+});
+
+test('scene repair sends the finding and editor direction, tries a fallback model, and returns only the proposal', async () => {
+  const { POST } = load('app/api/scene-repair/route.ts', {
+    '@/lib/api-auth': { requireUser: async () => ({ response: null }) },
+  });
+  const before = [process.env.GEMINI_IDEATION_API_KEY, process.env.GEMINI_API_KEY, global.fetch];
+  process.env.GEMINI_IDEATION_API_KEY = 'dedicated-key';
+  process.env.GEMINI_API_KEY = 'fallback-key';
+  const calls = [];
+  const packet = { sceneId: 2, issue: 'Unlabeled example', instruction: 'Keep the dialogue intact.',
+    segments: [{ text: 'फोन बजा।', speaker: 'narrator' }, { text: 'क्या हुआ?', speaker: 'meera' }] };
+  global.fetch = async (url, init) => {
+    calls.push([url, init]);
+    if (calls.length === 1) return new Response(null, { status: 503 });
+    return Response.json({ candidates: [{ finishReason: 'STOP', content: { parts: [
+      { thought: true, text: 'internal' },
+      { text: JSON.stringify({ segments: ['एक काल्पनिक मिसाल में फोन बजा।', 'क्या हुआ?'], summary: 'Added a fiction cue.' }) },
+    ] } }] });
+  };
+  const generate = () => POST(new Request('http://localhost/api/scene-repair', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(packet),
+  }));
+  try {
+    const response = await generate();
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { model: 'gemini-3.8-flash',
+      segments: ['एक काल्पनिक मिसाल में फोन बजा।', 'क्या हुआ?'], summary: 'Added a fiction cue.' });
+    assert.equal(calls.length, 2);
+    for (const [, init] of calls) {
+      assert.equal(init.headers['x-goog-api-key'], 'dedicated-key');
+      const request = JSON.parse(init.body);
+      const scene = JSON.parse(request.contents[0].parts[0].text);
+      assert.equal(scene.issue, packet.issue);
+      assert.equal(scene.instruction, packet.instruction);
+      assert.deepEqual(scene.segments, packet.segments);
+      assert.equal(request.generationConfig.responseJsonSchema.properties.segments.maxItems, 2);
+      assert.equal(init.body.includes('fallback-key'), false);
+    }
+    delete process.env.GEMINI_IDEATION_API_KEY;
+    const fallback = await generate();
+    assert.equal(fallback.status, 200);
+    assert.equal(calls.at(-1)[1].headers['x-goog-api-key'], 'fallback-key');
+  } finally {
+    if (before[0] === undefined) delete process.env.GEMINI_IDEATION_API_KEY; else process.env.GEMINI_IDEATION_API_KEY = before[0];
+    if (before[1] === undefined) delete process.env.GEMINI_API_KEY; else process.env.GEMINI_API_KEY = before[1];
+    global.fetch = before[2];
+  }
+});
+
+test('applying a repair closes the modal and stages it until the toolbar save', () => {
+  const scene = { scene_id: 2, narration: 'फोन बजा। क्या हुआ?', visual_prompt: 'Phone',
+    beats: [{ beat_id: 'phone', speaker: 'narrator', text: 'फोन बजा।' },
+      { beat_id: 'reaction', speaker: 'meera', text: 'क्या हुआ?' }] };
+  const folder = { id: 'episode', name: 'ep_book_010_p1' };
+  let current = { folder, files: [], episode: { script: { scenes: [scene] } }, editRevision: 'original',
+    review: { issues: [{ id: 1, scene_id: 2, issue: 'Original example not labeled' }] } };
+  const writes = [];
+  const h = harness('app/buffer/page.tsx', null, {
+    'next/image': { __esModule: true, default: 'image' },
+    '@/components/scene-repair-dialog': { SceneRepairDialog: 'scene-repair' },
+    '@/components/ui': {
+      Loading: 'loading', Notice: 'notice', PageHeader: 'header', StatusPill: 'status',
+      useApi: (url) => ({ data: url.includes('action=buffer') ? { episodes: [folder] } : current,
+        setData: (value) => { current = value; }, refresh: async () => {} }),
+      postJson: async (_, payload) => { writes.push(payload); },
+    },
+  });
+  const button = (label) => h.nodes(h.render(), (node) => node.type === 'button' && node.props.children === label)[0];
+  h.nodes(h.render(), (node) => node.type === 'button' && node.props.className?.includes('episode-item'))[0].props.onClick();
+  button('Repair with Gemini').props.onClick();
+  const modal = h.nodes(h.render(), (node) => node.type === 'scene-repair')[0];
+  assert.equal(modal.props.finding.issue, 'Original example not labeled');
+  modal.props.onApply(['एक काल्पनिक मिसाल में फोन बजा।', 'क्या हुआ?']);
+  assert.equal(h.nodes(h.render(), (node) => node.type === 'scene-repair').length, 0);
+  assert.equal(writes.length, 0);
+  assert.equal(current.episode.script.scenes[0].beats[1].speaker, 'meera');
+  button('Save edits').props.onClick();
+  assert.equal(writes[0].editRevision, 'original');
+  assert.equal(writes[0].episode.script.scenes[0].narration, 'एक काल्पनिक मिसाल में फोन बजा। क्या हुआ?');
+});
+
+test('final scene save preserves beat speakers and cues, invalidates review, and rejects stale saves', async () => {
+  const writes = [];
+  const scene = { scene_id: 1, narration: 'फोन बजा। क्या हुआ?', visual_prompt: 'Close-up of a phone',
+    beats: [{ beat_id: 'phone', speaker: 'narrator', text: 'फोन बजा।', pause_after_ms: 180 },
+      { beat_id: 'reaction', speaker: 'meera', text: 'क्या हुआ?', performance_tags: ['tense'] }],
+    shots: [{ beat_id: 'phone', anchor: 'फोन बजा।' }] };
+  const stored = { editorial_review: { script_sha256: 'old-review', claim_hold: true },
+    script: { cast: { meera: { name: 'मीरा' } }, scenes: [scene] } };
+  const { GET, POST } = load('app/api/drive/route.ts', {
+    '@/lib/api-auth': { requireUser: async () => ({ response: null }), apiError: (error) => { throw error; } },
+    '@/lib/github': {},
+    '@/lib/drive': {
+      folioCaseRoot: async () => 'root', findFolder: async (name) => ({ id: name }),
+      listFiles: async (_, folder) => folder ? [{ id: 'episode' }] : [{ id: 'file', name: 'episode.json' }],
+      getJson: async () => stored, getNamedJson: async () => ({ data: stored }),
+      putFile: async (_, __, value) => { writes.push(JSON.parse(value)); },
+    },
+  });
+  const { NextRequest } = require('next/server');
+  const snapshot = await (await GET(new NextRequest('http://localhost/api/drive?action=episode&id=episode'))).json();
+  const edited = { ...scene, narration: 'एक काल्पनिक मिसाल में फोन बजा। क्या हुआ?',
+    beats: [{ ...scene.beats[0], text: 'एक काल्पनिक मिसाल में फोन बजा।', speaker: 'wrong-role' }, scene.beats[1]] };
+  const save = (editRevision) => POST(new Request('http://localhost/api/drive', { method: 'POST',
+    body: JSON.stringify({ id: 'episode', action: 'saveEpisode', episode: { script: { scenes: [edited] } }, editRevision }) }));
+  assert.equal((await save('invalid-revision')).status, 409);
+  assert.equal(writes.length, 0);
+  assert.equal((await save(snapshot.editRevision)).status, 200);
+  assert.deepEqual(writes[0].script.scenes[0], { ...scene, narration: edited.narration,
+    beats: [{ ...scene.beats[0], text: edited.beats[0].text }, scene.beats[1]] });
+  assert.deepEqual(writes[0].script.cast, stored.script.cast);
+  assert.deepEqual(writes[0].editorial_review, { script_sha256: null, claim_hold: true });
 });
 
 test('quota output calculates remaining characters and drops private provider fields', () => {

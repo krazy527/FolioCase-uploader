@@ -583,20 +583,26 @@ def choose_next_episode(service, state_id, buffer_id, books_data, history, archi
 
 
 def ask_gemini(prompt, validator, *, timeout=GEMINI_PASS_TIMEOUT, api_key=None,
-               models=None, temperature=None, stage=None):
+               models=None, temperature=None, stage=None, schema=None, model_cooldowns=None):
     key = (os.environ.get("GEMINI_API_KEY", "") if api_key is None else api_key).strip()
     if not key:
         raise RuntimeError("Set GEMINI_API_KEY to run Gemini script generation.")
     headers = {"Content-Type": "application/json", "x-goog-api-key": key}
-    deadline = time.monotonic() + timeout
-    models = dict.fromkeys(GEMINI_MODELS if models is None else models, 0)
+    started = time.monotonic()
+    deadline = started + timeout
+    models = GEMINI_MODELS if models is None else models
+    cooldowns = {} if model_cooldowns is None else model_cooldowns
+    models = dict.fromkeys(sorted(models, key=lambda model: max(started, cooldowns.get(model, 0))), 0)
     generation = {"responseMimeType": "application/json", "maxOutputTokens": 16384}
+    if schema is not None:
+        generation["responseJsonSchema"] = schema
     if temperature is not None:
         generation["temperature"] = temperature
     pass_name = stage or "script pass"
     failures = {}
     last_error = None
     validation_feedback = ""
+    schema_rejected = set()
     for attempt in range(2):
         retry_models = {}
         for model, ready_at in models.items():
@@ -615,9 +621,12 @@ def ask_gemini(prompt, validator, *, timeout=GEMINI_PASS_TIMEOUT, api_key=None,
                         "\n\nA previous answer was rejected by the validator. Correct this issue "
                         f"while fulfilling the original request: {validation_feedback}"
                     )
+                settings = generation
+                if model in schema_rejected:
+                    settings = {name: value for name, value in generation.items() if name != "responseJsonSchema"}
                 body = json.dumps({
                     "contents": [{"parts": [{"text": request_prompt}]}],
-                    "generationConfig": generation,
+                    "generationConfig": settings,
                 }, ensure_ascii=False).encode("utf-8")
                 url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
                 request = urllib.request.Request(url, data=body, headers=headers, method="POST")
@@ -637,9 +646,26 @@ def ask_gemini(prompt, validator, *, timeout=GEMINI_PASS_TIMEOUT, api_key=None,
                 cost.tokens(usage_row, answer=answer)
                 result = json.loads(answer)
                 validator(result)
+                cooldowns.pop(model, None)
+                if stage:
+                    print(f"{stage}: {model} returned a validated response.", flush=True)
                 return result
             except (OSError, http.client.HTTPException, *SCRIPT_PASS_ERRORS) as error:
+                schema_error = False
                 if isinstance(error, urllib.error.HTTPError):
+                    if error.code == 503:
+                        # Prefer the other model for subsequent passes, without dropping this fallback.
+                        cooldowns[model] = time.monotonic() + 60
+                    if error.code == 400 and schema is not None and model not in schema_rejected:
+                        # A schema rejected by the API can fall back to JSON mode, still using the same validator.
+                        try:
+                            message = json.loads(error.read(8192)).get("error", {}).get("message", "")
+                            if isinstance(message, str) and "schema" in message.casefold():
+                                schema_error = True
+                                schema_rejected.add(model)
+                                retry_models[model] = time.monotonic()
+                        except (OSError, http.client.HTTPException, *SCRIPT_PASS_ERRORS):
+                            pass
                     if error.code in GEMINI_RETRYABLE_STATUS:
                         hint = retry_after_seconds(error.headers)
                         if hint is None and error.code == 429:
@@ -661,7 +687,11 @@ def ask_gemini(prompt, validator, *, timeout=GEMINI_PASS_TIMEOUT, api_key=None,
                 elif isinstance(error, SCRIPT_PASS_ERRORS):
                     validation_feedback = str(error)[:300]
                     retry_models[model] = time.monotonic()
-                reason = f"HTTP {error.code}" if isinstance(error, urllib.error.HTTPError) else script_error_detail(error)
+                if isinstance(error, urllib.error.HTTPError):
+                    detail = ": response schema rejected" if schema_error else ""
+                    reason = f"HTTP {error.code}{detail}"
+                else:
+                    reason = script_error_detail(error)
                 print(f"[Warn] {model} {pass_name} failed ({reason}).", flush=True)
                 failures[model] = reason
                 last_error = error
@@ -743,6 +773,7 @@ class ScriptProgress:
         self.service = service
         self.folder_id = folder_id
         self.trial = trial
+        self.gemini_cooldowns = {}
         self.key = "" if trial else os.environ.get("OPENAI_API_KEY", "").strip()
         try:
             self.state = read_json(service, SCRIPT_PROGRESS_FILE, folder_id) if folder_id else {"passes": {}}
@@ -763,7 +794,7 @@ class ScriptProgress:
         self.save()
 
     def run(self, stage, prompt, validator, *, model=OPENAI_SCRIPT_MODEL, timeout=GEMINI_PASS_TIMEOUT,
-            max_output_tokens=9500, prompt_additions=(), gemini_outline=False, reuse_saved=True):
+            max_output_tokens=9500, prompt_additions=(), gemini_outline=False, reuse_saved=True, gemini_schema=None):
         fingerprint = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
         compatible_fingerprints = {fingerprint}
         # New editorial guidance can reuse responses already paid for and validated.
@@ -827,9 +858,11 @@ class ScriptProgress:
                 key = os.environ.get("GEMINI_TRIAL_API_KEY", "").strip()
                 if not key:
                     raise RuntimeError("Trial text needs an available NVIDIA_API_KEY or GEMINI_TRIAL_API_KEY.")
-                result = ask_gemini(prompt, validator, timeout=timeout, api_key=key, stage=stage)
+                result = ask_gemini(prompt, validator, timeout=timeout, api_key=key, stage=stage, schema=gemini_schema,
+                                    model_cooldowns=self.gemini_cooldowns)
             else:
-                result = ask_gemini(prompt, validator, timeout=timeout, stage=stage)
+                result = ask_gemini(prompt, validator, timeout=timeout, stage=stage, schema=gemini_schema,
+                                    model_cooldowns=self.gemini_cooldowns)
         except RuntimeError:
             if stage != "outline":
                 raise

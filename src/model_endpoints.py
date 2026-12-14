@@ -20,7 +20,9 @@ NVIDIA_IMAGE_MODELS = {
 
 
 class ModelUnavailable(RuntimeError):
-    pass
+    def __init__(self, message, *, retryable=False):
+        super().__init__(message)
+        self.retryable = retryable
 
 
 class RejectRedirects(urllib.request.HTTPRedirectHandler):
@@ -38,9 +40,9 @@ def post_json(url, headers, payload, *, timeout, follow_redirects=True):
             return json.loads(response.read(20 * 1024 * 1024 + 1))
     except urllib.error.HTTPError as error:
         error.close()
-        raise ModelUnavailable(f"HTTP {error.code}") from None
+        raise ModelUnavailable(f"HTTP {error.code}", retryable=error.code in {502, 503, 504}) from None
     except (OSError, ValueError, http.client.HTTPException) as error:
-        raise ModelUnavailable(type(error).__name__) from None
+        raise ModelUnavailable(type(error).__name__, retryable=isinstance(error, (TimeoutError, ConnectionError))) from None
 
 
 def ask_nvidia(key, model, prompt, validator, *, timeout, max_tokens, review_endpoint=None):
@@ -49,7 +51,7 @@ def ask_nvidia(key, model, prompt, validator, *, timeout, max_tokens, review_end
         "model": model, "messages": [{"role": "system", "content": instructions}, {"role": "user", "content": prompt}],
         "max_tokens": max_tokens, "temperature": .4, "stream": False,
     }
-    if review_endpoint is None:
+    if review_endpoint is None or (model == NVIDIA_TEXT_MODEL and review_endpoint.rstrip("/") == NVIDIA_TRIAL_CHAT):
         request["chat_template_kwargs"] = {"enable_thinking": False}
     usage_row = cost.text_attempt("NVIDIA", model)
     payload = post_json(review_endpoint or NVIDIA_TRIAL_CHAT, {"Authorization": f"Bearer {key}"}, request,
@@ -58,15 +60,28 @@ def ask_nvidia(key, model, prompt, validator, *, timeout, max_tokens, review_end
         usage = payload.get("usage") or {}
         usage = usage if isinstance(usage, dict) else {}
         cost.tokens(usage_row, usage.get("prompt_tokens"), usage.get("completion_tokens"), prompt=instructions + "\n" + prompt)
-        answer = payload["choices"][0]["message"]["content"].strip()
-        cost.tokens(usage_row, answer=answer)
-        if answer.startswith("```") and answer.endswith("```"):
-            answer = answer.split("\n", 1)[1][:-3].strip()
+        choice = payload["choices"][0]
+        if choice.get("finish_reason") == "length":
+            raise ModelUnavailable(f"response hit the {max_tokens}-token limit")
+        content = choice["message"].get("content")
+        if not isinstance(content, str) or not content.strip():
+            raise ModelUnavailable("no final answer text in chat completion", retryable=True)
+        answer = content.strip()
+    except (ValueError, KeyError, TypeError, IndexError, AttributeError) as error:
+        raise ModelUnavailable(f"invalid chat completion envelope ({type(error).__name__})") from None
+    cost.tokens(usage_row, answer=answer)
+    if answer.startswith("```") and answer.endswith("```") and "\n" in answer:
+        answer = answer.split("\n", 1)[1][:-3].strip()
+    try:
         result = json.loads(answer)
+    except json.JSONDecodeError as error:
+        raise ModelUnavailable(f"invalid answer JSON (line {error.lineno}, column {error.colno})", retryable=True) from None
+    try:
         validator(result)
         return result
     except (ValueError, KeyError, TypeError, IndexError, AttributeError) as error:
-        raise ModelUnavailable(f"invalid script response ({type(error).__name__})") from None
+        detail = " ".join(str(error).split())[:160] if isinstance(error, ValueError) else type(error).__name__
+        raise ModelUnavailable(f"answer failed validation ({detail})", retryable=True) from None
 
 
 def nvidia_art(key, choice, prompt, seed):

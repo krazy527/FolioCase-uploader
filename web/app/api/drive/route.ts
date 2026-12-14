@@ -3,9 +3,16 @@ import { NextRequest, NextResponse } from "next/server";
 import { apiError, requireUser } from "@/lib/api-auth";
 import { ensureFolder, findFolder, folioCaseRoot, getJson, getNamedJson, listFiles, putFile } from "@/lib/drive";
 import { dispatchWorkflow, githubFetch, repositoryPath } from "@/lib/github";
+import { savedSceneBeats, type Scene } from "@/lib/scene-repair";
 
 export const runtime = "nodejs";
 export const maxDuration = 30;
+
+function sceneEditRevision(scenes: unknown) {
+  const fields = Array.isArray(scenes)
+    ? scenes.map((scene) => [scene?.scene_id, scene?.narration, scene?.visual_prompt, scene?.beats]) : [];
+  return createHash("sha256").update(JSON.stringify(fields)).digest("hex");
+}
 
 async function folders() {
   const root = await folioCaseRoot();
@@ -47,6 +54,7 @@ export async function GET(request: NextRequest) {
         advisory,
         progress,
         episodeFileId: episodeFile.id,
+        editRevision: sceneEditRevision((episode as { script?: { scenes?: unknown } })?.script?.scenes),
       });
     }
     if (action === "queue") {
@@ -123,22 +131,30 @@ export async function POST(request: NextRequest) {
         if (invalidEdit) {
           return NextResponse.json({ error: "Scene edits are invalid or no longer match the saved episode." }, { status: 409 });
         }
-        const edits = edited as Array<{ scene_id: number; narration: string; visual_prompt: string }>;
+        if (body.editRevision !== undefined && body.editRevision !== sceneEditRevision(scenes)) {
+          return NextResponse.json({ error: "This script changed in Drive since it was opened. Copy any unsaved edits before reloading." }, { status: 409 });
+        }
+        const edits = edited as Scene[];
+        const updatedScenes = (scenes as Scene[]).map((scene, index) => ({
+          ...scene,
+          narration: edits[index].narration,
+          visual_prompt: edits[index].visual_prompt,
+          beats: savedSceneBeats(scene, edits[index]),
+        }));
+        const changed = (scenes as Scene[]).some((scene, index) => {
+          const next = updatedScenes[index];
+          return scene.narration !== next.narration || scene.visual_prompt !== next.visual_prompt ||
+            JSON.stringify(scene.beats) !== JSON.stringify(next.beats);
+        });
         const updated = {
           ...stored.data,
           editorial_review: {
             ...stored.data.editorial_review,
-            script_sha256: scenes.some((scene: Record<string, unknown>, index: number) =>
-              scene.narration !== edits[index].narration || scene.visual_prompt !== edits[index].visual_prompt)
-              ? null : stored.data.editorial_review?.script_sha256,
+            script_sha256: changed ? null : stored.data.editorial_review?.script_sha256,
           },
           script: {
             ...stored.data.script,
-            scenes: scenes.map((scene: Record<string, unknown>, index: number) => ({
-              ...scene,
-              narration: edits[index].narration,
-              visual_prompt: edits[index].visual_prompt,
-            })),
+            scenes: updatedScenes,
           },
         };
         await putFile(id, "episode.json", JSON.stringify(updated, null, 2), "application/json");

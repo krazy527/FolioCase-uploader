@@ -1,9 +1,11 @@
 import copy
+import json
 import os
 import unittest
 from unittest.mock import patch
 
 import m1_write_buffer as m1
+import model_endpoints
 from editorial_suggestions import SUGGESTIONS_FILE, run_second_review, validate_suggestions
 from model_endpoints import ModelUnavailable
 
@@ -58,6 +60,43 @@ class AdvisoryTests(unittest.TestCase):
             self.assertEqual(run_second_review(None, "episode", draft(), {}, {})["status"], "unavailable")
             self.assertEqual(run_second_review(None, "episode", draft(), {}, {}, retry=True)["status"], "reviewed")
         self.assertEqual(provider.call_count, 2)
+
+    def test_hosted_nemotron_disables_thinking_and_retries_missing_final_text(self):
+        outputs = [
+            {"choices": [{"message": {"content": None, "reasoning_content": "internal"}}]},
+            {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(suggestions())}}]},
+        ]
+        with (
+            patch.dict(os.environ, {**self.env, "NVIDIA_REVIEW_ENDPOINT": model_endpoints.NVIDIA_TRIAL_CHAT}),
+            patch("editorial_suggestions.read_json", side_effect=FileNotFoundError),
+            patch("editorial_suggestions.upsert_json"),
+            patch("editorial_suggestions.time.sleep"),
+            patch.object(model_endpoints, "post_json", side_effect=outputs) as post,
+        ):
+            report = run_second_review(None, "episode", draft(), {}, {})
+        self.assertEqual(report["status"], "reviewed")
+        self.assertEqual(report["suggestions"], suggestions()["suggestions"])
+        self.assertEqual(post.call_count, 2)
+        for call in post.call_args_list:
+            self.assertEqual(call.args[2]["chat_template_kwargs"], {"enable_thinking": False})
+            self.assertFalse(call.kwargs["follow_redirects"])
+
+    def test_truncated_advisory_exposes_the_actual_reason(self):
+        with (
+            patch.dict(os.environ, self.env),
+            patch("editorial_suggestions.read_json", side_effect=FileNotFoundError),
+            patch("editorial_suggestions.upsert_json"),
+            patch.object(model_endpoints, "post_json", return_value={
+                "choices": [{"finish_reason": "length", "message": {"content": "{\"summ"}}],
+            }) as post,
+            patch("builtins.print") as log,
+        ):
+            result = run_second_review(None, "episode", draft(), {}, {})
+        self.assertEqual(result["status"], "unavailable")
+        self.assertIn("2800-token limit", result["summary"])
+        self.assertTrue(any("2800-token limit" in call.args[0] for call in log.call_args_list))
+        self.assertNotIn("chat_template_kwargs", post.call_args.args[2])
+        post.assert_called_once()
 
     def test_trial_key_cannot_enable_a_production_review(self):
         with patch.dict(os.environ, {"NVIDIA_API_KEY": "trial-key"}, clear=True), \
