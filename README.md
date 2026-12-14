@@ -13,6 +13,8 @@ FolioCase makes Hindi and Hinglish videos about books. The next goal is to help 
 
 Run [M0 from Actions](.github/workflows/m0_init.yml) for first-time setup or to recreate missing files in `FolioCase/state/`. Each missing file starts with defaults. M0 uses the same concurrency group as M1, M2, and M3 so only one of these workflows runs at a time.
 
+For the full stage flow, Drive data movement, external services, and M1 component interactions, see the [detailed architecture diagram](.github/modernize/assessment/engines/facts/architecture-diagram.md).
+
 ## Enhancement roadmap
 
 The checklist records implementation and live verification separately. A checked local fixture or private audition covers the evidence named in that item. Use these phases to decide what to work on next.
