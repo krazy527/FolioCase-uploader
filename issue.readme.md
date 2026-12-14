@@ -1,6 +1,6 @@
 # M1 script-generation failure: `ep_book_009_p1`
 
-**Status:** Root cause identified; fix validated locally (144 tests pass, 7 skipped)  
+**Status:** Root cause identified; fix validated locally and merged (152 tests pass, 7 skipped). A later live M1 `prod`/`report` run on `main` (`49331097002`, sha `9d50edd`) completed successfully.  
 **Run:** `49269085729` · job `build-buffer` (`151582390009`)  
 **Reported episode:** `ep_book_009_p1` — *Never Split the Difference*  
 **Mode in run log:** `prod`, editorial review mode `report`
@@ -61,9 +61,10 @@ recoverable outline failure, separate from the fatal second-half shape mismatch.
 - Regression coverage exercises a bare-array second-half response and checks that
   provider validation logs preserve useful error details.
 
-The fix is in the workspace; it has not been pushed to the workflow branch. After it is
-deployed, rerun the normal M1 production (`prod`) workflow. M1 can reuse the saved,
-validated outline/first-half passes and regenerate the failed second half. The
+The fix is committed and running on `main` (see the status above). Rerun the normal M1
+production (`prod`) workflow if the episode still needs its second half regenerated. M1
+can reuse the saved, validated outline/first-half passes and regenerate the failed second
+half. The
 `review_episode` input is for the saved-episode advisory/recheck path, not this
 script-generation path.
 
