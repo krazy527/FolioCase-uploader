@@ -73,6 +73,21 @@ class TrialTests(unittest.TestCase):
         self.assertEqual(writer.call_count, 2)
         self.assertEqual([call.args[0] for call in fallback.call_args_list], ["first", "second"])
 
+    def test_independent_verification_can_use_openai_after_writer_fallback(self):
+        with (
+            patch.dict(os.environ, {"OPENAI_API_KEY": "production-key"}),
+            patch.object(m1, "ask_openai", return_value={"verified": True}) as openai,
+            patch.object(m1, "ask_gemini", return_value={"draft": True}) as gemini,
+        ):
+            progress = m1.ScriptProgress(None, None)
+            progress.use_gemini()
+            self.assertEqual(progress.run("first_half", "draft", lambda _: None), {"draft": True})
+            self.assertEqual(progress.run("editorial_blocker_verification", "review", lambda _: None),
+                             {"verified": True})
+            self.assertTrue(progress.state["gemini_only"])
+        openai.assert_called_once()
+        gemini.assert_called_once()
+
     def test_copy_keeps_production_state_read_only(self):
         source = episode()
         source["youtube_upload"] = {"youtube_video_id": "already-live"}

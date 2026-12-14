@@ -153,10 +153,14 @@ def chapter_boundaries(scenes):
 
 
 def validate_review(result, scene_ids, boundaries):
+    if not isinstance(result, dict):
+        raise ValueError("Return one JSON object with summary, issues and chapter_transitions")
     issues = result.get("issues")
     if not short_text(result.get("summary"), 500) or not isinstance(issues, list) or len(issues) > MAX_ISSUES:
         raise ValueError(f"Return a summary and at most {MAX_ISSUES} issues")
     for issue in issues:
+        if not isinstance(issue, dict) or not {"kind", "severity", "scene_id", "issue", "suggested_fix"} <= issue.keys():
+            raise ValueError("Each issue must be an object with kind, severity, scene_id, issue and suggested_fix")
         kind, severity, scene_id = issue["kind"], issue["severity"], issue["scene_id"]
         if kind not in ISSUE_KINDS or severity not in SEVERITIES:
             raise ValueError("Invalid issue kind or severity")
@@ -169,15 +173,16 @@ def validate_review(result, scene_ids, boundaries):
             raise ValueError("Related scenes must be distinct scene IDs with a primary scene")
         if any(not isinstance(issue[key], str) or not issue[key].strip() for key in ("issue", "suggested_fix")):
             raise ValueError("Each issue needs an explanation and a suggested fix")
-        evidence = issue["evidence"]
-        if evidence["status"] not in ("unverified", "supported", "not_applicable"):
-            raise ValueError("Invalid evidence status")
-    transitions = result["chapter_transitions"]
+        evidence = issue.get("evidence")
+        if not isinstance(evidence, dict) or evidence.get("status") not in ("unverified", "supported", "not_applicable"):
+            raise ValueError("Each issue needs an evidence object with status: unverified, supported or not_applicable")
+    transitions = result.get("chapter_transitions")
     expected = [item["scene_id"] for item in boundaries]
-    if not isinstance(transitions, list) or [item["scene_id"] for item in transitions] != expected:
+    if (not isinstance(transitions, list) or not all(isinstance(item, dict) for item in transitions)
+            or [item.get("scene_id") for item in transitions] != expected):
         raise ValueError("Review each chapter change using the listed incoming scene IDs, in order")
     for item in transitions:
-        if type(item["scene_id"]) is not int or item["status"] not in ("clear", "needs_bridge"):
+        if type(item["scene_id"]) is not int or item.get("status") not in ("clear", "needs_bridge"):
             raise ValueError("Invalid chapter transition result")
         if not short_text(item.get("context"), 220):
             raise ValueError("Each chapter transition needs a short context note")
@@ -552,21 +557,40 @@ def build_review(package, book, progress, mode, validate_draft, *, revise=True):
     return script, report
 
 
+def broken_example_roots(report):
+    roots = {}
+    previous_id = None
+    for row in report.get("claim_trace", {}).get("scenes", []):
+        scene_id, example = row["scene_id"], row["example"]
+        if example["status"] == "unlabeled":
+            # Broken continuations retain their predecessor in the saved trace.
+            predecessor = example.get("from_scene_id")
+            roots[scene_id] = roots.get(predecessor, scene_id) if predecessor == previous_id else scene_id
+        previous_id = scene_id
+    return roots
+
+
+def is_example_blocker(issue):
+    return issue.get("claim_trace", {}).get("kind") == "original_example"
+
+
 def blocker_repair_targets(report, *, claims_only=False):
     if report.get("status") != "reviewed" or report.get("blocker_repair", {}).get("status") in {"reviewed", "unchanged"}:
         return []
     blockers = [issue for issue in report["issues"] if issue["severity"] == "blocker"]
     rights_scenes = {scene_id for issue in blockers if issue["kind"] == "rights"
                      for scene_id in [issue["scene_id"], *issue.get("related_scene_ids", [])]}
+    example_roots = broken_example_roots(report)
     targets = []
     for issue in blockers:
         if claims_only and not is_claim_blocker(issue):
             continue
         primary = issue["scene_id"]
         related = issue.get("related_scene_ids", [])
-        if primary is None or rights_scenes.intersection([primary, *related]):
+        target = example_roots.get(primary, primary) if is_example_blocker(issue) else primary
+        if target is None or rights_scenes.intersection([primary, target, *related]):
             continue
-        group = list(dict.fromkeys([*targets, primary, *related]))
+        group = list(dict.fromkeys([*targets, target, *related]))
         if len(group) <= MAX_REVISED_SCENES:
             targets = group
     return targets
@@ -605,7 +629,10 @@ def repair_blockers(package, book, report, progress, validate_draft, *, claims_o
                 "story function and any required disclaimer. Use supplied source excerpts for factual "
                 "corrections. Never invent an event, source, quote, citation, or permission. Adding "
                 "'allegedly' does not justify an unsupported claim. If the disputed content cannot be "
-                "removed or safely corrected within the scene, return the original and explain why.",
+                "removed or safely corrected within the scene, return the original and explain why. "
+                "For an original example, establish the fictional setup in spoken narration before "
+                "its first invented beat. Keep established book events and real claims distinct; "
+                "do not relabel them as invented to clear a blocker.",
             ),
         )
     except RuntimeError:
@@ -628,12 +655,14 @@ def repair_blockers(package, book, report, progress, validate_draft, *, claims_o
 
     candidate_payload = review_input({**package, "script": candidate}, book)
     boundaries = chapter_boundaries(candidate_payload["script"]["scenes"])
+    example_roots = broken_example_roots(report)
     checked = [issue for issue in blockers
                if (
                    issue["scene_id"] is None and metadata_changed
                    or issue["scene_id"] in target_ids
                    and set(issue.get("related_scene_ids", [])).issubset(target_ids)
                    and changed_ids.intersection([issue["scene_id"], *issue.get("related_scene_ids", [])])
+                   or is_example_blocker(issue) and example_roots.get(issue["scene_id"]) in changed_ids
                )]
     expected_ids = [issue["id"] for issue in checked]
     sources = {source["id"]: source for source in candidate_payload["book"]["sources"]}
@@ -641,41 +670,60 @@ def repair_blockers(package, book, report, progress, validate_draft, *, claims_o
 
     def validate_recheck(result):
         validate_review(result, {scene["scene_id"] for scene in candidate["scenes"]}, boundaries)
+        examples = {}
         if trace_required:
-            normalize_trace(result, candidate["scenes"], list(sources.values()))
-        checks = result["blocker_checks"]
-        if [check["id"] for check in checks] != expected_ids:
+            candidate_episode = {**package, "script": candidate}
+            rows = normalize_trace(result, candidate["scenes"], list(sources.values()))
+            trace = claim_trace_report(candidate_episode, list(sources.values()), rows)
+            examples = {row["scene_id"]: row["example"] for row in trace["scenes"]}
+        checks = result.get("blocker_checks")
+        if (not isinstance(checks, list) or not all(isinstance(check, dict) for check in checks)
+                or [check.get("id") for check in checks] != expected_ids):
             raise ValueError("Return one check for each listed blocker in order")
-        if any(type(check["id"]) is not int or type(check["resolved"]) is not bool
+        if any(type(check["id"]) is not int or type(check.get("resolved")) is not bool
                or not short_text(check["reason"], 300) for check in checks):
             raise ValueError("Each blocker check needs a boolean resolution and a reason")
         for issue, check in zip(checked, checks, strict=True):
-            if check["resolved"] and is_claim_blocker(issue) and check.get("resolution") != "removed":
-                evidence = verified_evidence(check, sources)
-                if check.get("resolution") != "supported" or evidence["status"] == "unverified":
-                    raise ValueError("A corrected claim needs a source ID and exact supporting passage")
+            if not check["resolved"] or not is_claim_blocker(issue):
+                continue
+            scene_id, resolution = issue["scene_id"], check.get("resolution")
+            if is_example_blocker(issue):
+                example = examples.get(scene_id, {})
+                status = example.get("status")
+                if resolution == "framed" and status in {"labeled", "continued"}:
+                    if scene_id in changed_ids or example.get("label_scene_id") in changed_ids:
+                        continue
+                if resolution == "removed" and scene_id in changed_ids and status == "not_present":
+                    continue
+                raise ValueError(
+                    "Resolve an original example as framed with a verified spoken cue, or as removed from an edited scene"
+                )
+            if resolution != "removed" and (resolution != "supported"
+                                             or verified_evidence(check, sources)["status"] == "unverified"):
+                raise ValueError("A corrected claim needs a source ID and exact supporting passage")
 
     try:
         prompt = editor_prompt(candidate_payload, boundaries)
         if trace_required:
             prompt += "\n" + TRACE_GUIDANCE
+        prompt += (
+            "\n\nReturn one JSON object, not a bare array. Include all review fields requested above "
+            f"plus blocker_checks, an array with one entry per listed blocker in this exact ID order: {expected_ids}. "
+            "Each entry must have id (integer), resolved (boolean), and a brief reason. "
+            "Check every listed blocker, including its primary and related scenes, even if you do not "
+            "repeat it in issues. Check the title, description, Short and thumbnail hook for the same "
+            "claim. Report new problems in issues. "
+            "For a resolved factual blocker use resolution: removed if the unverified assertion is gone, "
+            "or resolution: supported with source_id and an exact supplied passage for a corrected claim. "
+            "Adding a qualification to an unsupported allegation does not resolve it. "
+            "For a trace issue of kind original_example use resolution: framed if the final trace proves "
+            "a spoken introduction or a verified continuation from it, or removed if the invented material "
+            "was removed. A clearly labeled fictional example does not need a factual citation.\n"
+            + json.dumps(checked, ensure_ascii=False, sort_keys=True)
+        )
         result = progress.run(
             "editorial_blocker_verification", prompt, validate_recheck,
             timeout=145 if trace_required else 100, max_output_tokens=11500 if trace_required else 4500,
-            prompt_additions=(
-                "Independently review the current script and also return blocker_checks with one object "
-                "per listed blocker in order, containing id, resolved (boolean), and a brief reason. "
-                "A blocker clears only when the new narration actually removes the problem or corrects it "
-                "with supplied evidence, and the visuals and story still fit. Check its primary and all "
-                "related scenes for the claim. A qualified or attributed "
-                "version of the same unsupported allegation remains a blocker. Check every listed issue, "
-                "even if you do not repeat it in issues. Also report newly introduced problems. For a "
-                "resolved unverified evidence blocker add resolution: removed if no disputed assertion "
-                "remains, or resolution: supported with source_id and an exact supporting passage if the "
-                "corrected assertion remains. Check titles, description, Short and thumbnail hook for "
-                "the same claim before clearing it.\n"
-                + json.dumps(checked, ensure_ascii=False, sort_keys=True),
-            ),
         )
     except RuntimeError:
         attempt["status"] = "verification_unavailable"

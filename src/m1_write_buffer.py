@@ -747,7 +747,8 @@ class ScriptProgress:
             self.state = read_json(service, SCRIPT_PROGRESS_FILE, folder_id) if folder_id else {"passes": {}}
         except FileNotFoundError:
             self.state = {"passes": {}}
-        if not trial and self.state.get("openai_pending"):
+        self.interrupted_openai = self.state.get("openai_pending")
+        if not trial and self.interrupted_openai:
             print("[Warn] A previous OpenAI pass did not reach Drive. Using Gemini for unfinished passes.")
             self.use_gemini()
 
@@ -802,7 +803,9 @@ class ScriptProgress:
                     print(f"{stage}: {text_model}.", flush=True)
                     return self.record(stage, fingerprint, result, provider=text_model)
 
-        if self.key and not self.state.get("gemini_only"):
+        # A writing failure must not lock independent blocker verification to Gemini.
+        independent_check = stage == "editorial_blocker_verification" and self.interrupted_openai != stage
+        if self.key and (independent_check or not self.state.get("gemini_only")):
             # Persist the attempt before calling OpenAI in case the process dies before saving its answer.
             self.state["openai_pending"] = stage
             self.save()
@@ -1099,15 +1102,19 @@ def normalize_thumbnail_hook(value):
 
 
 def validate_outline(result, *, legacy=False):
+    if not isinstance(result, dict):
+        raise ValueError("Return one JSON object for the outline")
     for field in ("opening_hook", "viewer_question", "thumbnail_angle"):
-        if not result[field].strip():
-            raise ValueError(f"Episode outline is missing {field}")
-    scenes = result["scenes"]
-    if (not scenes or any(type(scene["scene_id"]) is not int for scene in scenes)
+        if not isinstance(result.get(field), str) or not result[field].strip():
+            raise ValueError(f"Episode outline needs a non-empty text value for {field}")
+    scenes = result.get("scenes")
+    if (not isinstance(scenes, list) or not scenes
+            or any(not isinstance(scene, dict) or type(scene.get("scene_id")) is not int for scene in scenes)
             or [scene["scene_id"] for scene in scenes] != list(range(1, len(scenes) + 1))):
         raise ValueError("Expected sequential outline scene IDs beginning at 1")
-    if any(not scene["chapter"].strip() or not scene["beat"].strip() for scene in scenes):
-        raise ValueError("Each outline scene needs a chapter and a beat")
+    if any(not isinstance(scene.get(field), str) or not scene[field].strip()
+           for scene in scenes for field in ("chapter", "beat")):
+        raise ValueError("Each outline scene needs text values for chapter and beat")
     if legacy:
         if len(scenes) != 24:
             raise ValueError("Expected 24 scene beats for the saved legacy outline")
@@ -1349,7 +1356,7 @@ Design a cold-open dilemma, escalating chapter beats and a payoff that answers t
 Anchor the outline in the book's actual ideas and use original relatable Indian examples when suitable.
 {outline_shape}
 """.strip(), lambda result: validate_outline(result, legacy=legacy), model=OPENAI_OUTLINE_MODEL,
-            timeout=90, max_output_tokens=2400, gemini_outline=bool(pilot) or not legacy,
+            timeout=120, max_output_tokens=4800, gemini_outline=bool(pilot) or not legacy,
             prompt_additions=(STORY_PROGRESSION, f"""
 Plan one concrete opening action and its immediate stake, then build a chain of decisions and consequences.
 Also return a story_spine object with three short strings: question (the one question from that hook),
@@ -2394,7 +2401,7 @@ def prepare_title_packaging(service, folder, package, brand):
     print(f"Saved three title alternatives to {TITLE_PACKAGING_FILE}.", flush=True)
 
 
-def review_saved_episode(episode_id):
+def review_saved_episode(episode_id, *, retry_held=False):
     if not re.fullmatch(r"ep_[A-Za-z0-9_-]+_p[1-9][0-9]*", episode_id):
         raise ValueError("Enter a saved FolioCase episode ID such as ep_book_005_p1.")
     service = get_drive_service()
@@ -2416,6 +2423,15 @@ def review_saved_episode(episode_id):
     queue = optional_drive_json(service, "books.json", state).get("queue", []) if state else []
     book = next((item for item in queue if item["id"] == package["book_id"]), {})
     book = {**book, "title": package["book_title"], "author": package["author"]}
+    checkpoint = package.get("editorial_review", {})
+    if (retry_held and location == "buffer" and package.get("status") == "awaiting_visuals"
+            and not package.get("youtube_upload") and checkpoint.get("status") == "held"):
+        if not book.get("editorial_sources"):
+            book["editorial_sources"] = package.get("documentary_sources", [])
+        print("Retrying the primary editorial review for the held draft.", flush=True)
+        if apply_editorial_review(service, folder, package, book, checkpoint.get("mode", "revise")):
+            print("Editorial hold cleared. The next production run can prepare this draft's visuals.", flush=True)
+        return
     if location == "buffer" and package.get("status") == "buffered" and not package.get("youtube_upload"):
         if not current_claim_trace(package) or package.get("editorial_review", {}).get("claim_hold"):
             if not book.get("editorial_sources"):
@@ -2541,14 +2557,14 @@ if __name__ == "__main__":
     parser.add_argument("--review-mode", choices=REVIEW_MODES, default="report")
     parser.add_argument("--mode", choices=("trial", "prod"), default="prod")
     parser.add_argument("--trial-episode", default="", help="Optional existing episode ID to use in a trial.")
-    parser.add_argument("--review-episode", help="Get an advisory review for a saved production episode.")
+    parser.add_argument("--review-episode", help="Review a saved episode. Use --review-mode revise to retry a held draft.")
     args = parser.parse_args()
     cost.start("m1", args.mode)
     if args.review_episode:
         if (args.mode != "prod" or args.trial_episode or args.refresh_visuals or args.refresh_scene is not None
                 or args.refresh_asset or args.cloudflare_check or args.selection_only):
             parser.error("Run a saved-episode advisory review separately from trial, selection and refresh.")
-        review_saved_episode(args.review_episode.strip())
+        review_saved_episode(args.review_episode.strip(), retry_held=args.review_mode == "revise")
         raise SystemExit(0)
     if args.mode == "trial":
         if any((args.refresh_visuals, args.refresh_scene is not None, args.refresh_asset, args.cloudflare_check, args.selection_only)):

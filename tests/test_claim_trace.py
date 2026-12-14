@@ -219,6 +219,47 @@ class TraceResumeTests(unittest.TestCase):
         self.assertNotEqual(report["claim_trace"]["input_sha256"], updated["claim_trace"]["input_sha256"])
         self.assertEqual(updated["claim_trace"]["scenes"][0]["claims"], [])
 
+    def test_one_verified_spoken_label_can_clear_a_chain_without_rewriting_the_other_scenes(self):
+        first = "एक दुकानदार ने पुरानी रसीद निकाली।"
+        closing = "कंपनी ने 20 प्रतिशत मुनाफ़े की गारंटी दी।"
+        lines = [first, *["अगले दिन उसने फिर रसीद देखी।"] * 5, closing]
+        episode = make_episode(lines, mode="idea")
+        continuations = [
+            row(scene_id, example={"status": "continued", "sentence": 1, "from_scene_id": scene_id - 1})
+            for scene_id in range(2, 7)
+        ]
+        unframed = row(1, example={"status": "unlabeled", "sentence": 1, "spoken": first})
+        gap = row(7, claim(closing, kind="finance", status="gap"))
+        original = answer(unframed, *continuations, gap)
+        _, report = review.build_review(episode, {}, reviewed(original), "report", lambda _: None)
+        revised_line = "एक काल्पनिक मिसाल में, " + first
+        framed = row(1, example={"status": "labeled", "sentence": 1, "label_sentence": 1,
+                                 "label": "एक काल्पनिक मिसाल में", "spoken": first})
+        checks = [{"id": index, "resolved": True, "reason": "The example now has an opening cue.",
+                   "resolution": "framed"} for index in range(1, 7)]
+        progress = Mock()
+
+        def run(stage, prompt, validate, **kwargs):
+            if stage == "editorial_blocker_revision":
+                self.assertEqual(review.blocker_repair_targets(report, claims_only=True), [1, 7])
+                result = {"scenes": [
+                    {"scene_id": 1, "narration": revised_line, "reason": "Framed", "asset_review": []},
+                    {"scene_id": 7, "narration": closing, "reason": "No verified correction", "asset_review": []},
+                ]}
+            else:
+                with self.assertRaisesRegex(ValueError, "verified spoken cue"):
+                    validate({**answer(row(1), *continuations, gap), "blocker_checks": checks})
+                result = {**answer(framed, *continuations, gap), "blocker_checks": checks}
+            validate(result)
+            return result
+
+        progress.run.side_effect = run
+        revised, verified = review.repair_blockers(episode, {}, report, progress, lambda _: None, claims_only=True)
+        self.assertEqual([scene["narration"] for scene in revised["scenes"]], [revised_line, *lines[1:]])
+        self.assertEqual(verified["claim_trace"]["counts"]["unlabeled_examples"], 0)
+        self.assertEqual([issue["scene_id"] for issue in verified["issues"]], [7])
+        self.assertTrue(review.has_claim_blockers(verified))
+
     def test_buffer_check_reuses_traced_art_changes_and_skips_edited_narration(self):
         old = make_episode(["रिपोर्ट में यह पुराना ब्योरा है।"])
         trace = claim_trace_report(old, [], normalize_trace(answer(row(1)), old["script"]["scenes"], []))
@@ -254,6 +295,30 @@ class TraceResumeTests(unittest.TestCase):
             m1.review_saved_episode(episode["episode_id"])
         self.assertTrue(run.call_args.kwargs["saved"])
         advisory.assert_not_called()
+
+    def test_saved_review_can_retry_a_held_draft_without_starting_visuals(self):
+        episode = make_episode(["यह रुका हुआ दृश्य है।"])
+        episode.update(status="awaiting_visuals", editorial_review={"status": "held", "mode": "revise"})
+        lookup = {"FolioCase": "root", "buffer": "buffer", episode["episode_id"]: "episode", "state": "state"}
+        with (
+            patch.object(m1, "get_drive_service", return_value=None),
+            patch.object(m1, "find_folder", side_effect=lambda service, name, *parent: lookup.get(name)),
+            patch.object(m1, "read_json", return_value=episode),
+            patch.object(m1, "optional_drive_json", return_value={}),
+            patch.object(m1, "apply_editorial_review", return_value=True) as run,
+            patch.object(m1, "run_second_review") as advisory,
+            patch.object(m1, "upload_visuals") as visuals,
+        ):
+            m1.review_saved_episode(episode["episode_id"])
+            advisory.assert_called_once()
+            run.assert_not_called()
+            advisory.reset_mock()
+            m1.review_saved_episode(episode["episode_id"], retry_held=True)
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[-1], "revise")
+        self.assertFalse(run.call_args.kwargs.get("saved", False))
+        advisory.assert_not_called()
+        visuals.assert_not_called()
 
 
 if __name__ == "__main__":

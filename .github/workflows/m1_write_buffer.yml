@@ -13,7 +13,7 @@ on:
         type: string
         required: false
       review_episode:
-        description: 'Get advice for a saved episode or recheck the claims in a changed buffered script.'
+        description: 'Review a saved episode. Choose editorial_review=revise to retry a held draft.'
         type: string
         required: false
       refresh_episode:
@@ -113,6 +113,7 @@ jobs:
           NVIDIA_REVIEW_ENDPOINT: ${{ vars.NVIDIA_REVIEW_ENDPOINT }}
           NVIDIA_REVIEW_MODEL: ${{ vars.NVIDIA_REVIEW_MODEL }}
           REVIEW_EPISODE: ${{ inputs.review_episode }}
+          EDITORIAL_MODE: ${{ inputs.editorial_review || 'report' }}
           RUN_MODE: ${{ inputs.mode }}
           OTHER_EPISODE_INPUTS: ${{ inputs.trial_episode }}${{ inputs.refresh_episode }}${{ inputs.refresh_scene }}
           REFRESH_ASSET: ${{ inputs.refresh_asset || 'all' }}
@@ -123,7 +124,7 @@ jobs:
             echo 'Run advisory review separately from trial, refresh and selection checks.'
             exit 1
           fi
-          python src/m1_write_buffer.py --review-episode "$REVIEW_EPISODE"
+          python src/m1_write_buffer.py --review-episode "$REVIEW_EPISODE" --review-mode "$EDITORIAL_MODE"
 
   cloudflare-check:
     if: ${{ inputs.review_episode == '' && inputs.mode != 'trial' && inputs.trial_episode == '' && (inputs.cloudflare_check == 'access' || inputs.cloudflare_check == 'samples') }}
