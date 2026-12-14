@@ -38,11 +38,14 @@ Remove a task when its completion checks pass. Move durable settings and operati
 - [x] Keep documentary artwork anonymous across scenes, Shorts and thumbnails, including refreshes of older buffered scripts. Use controlled artwork prompts and keep identifiable portraits available for fictional casts.
 - [ ] Check a documented preview for a resolved unsupported claim, a source-backed claim that remains, and artwork that matches the spoken beats. Check that the next eligible draft proceeds when a claim stays held.
 
+**Done when** a held draft removes or corrects an unsupported claim, keeps supported claims, uses artwork that matches the spoken beats, and the next eligible draft proceeds when a claim stays held.
+
 ### P0 Cloudflare access and image quality
 
 - [x] Separate subscription diagnostics from inference diagnostics. Keep the Workers Free gate, Klein 4B for scenes, Shorts and portraits, and Klein 9B for the thumbnail. Log the model and reference count for successful assets. Preserve the fallbacks to Klein 4B, Cloudflare Schnell and the Quest-only Pollinations route. [Klein 4B](https://developers.cloudflare.com/workers-ai/models/flux-2-klein-4b/) · [Klein 9B](https://developers.cloudflare.com/workers-ai/models/flux-2-klein-9b/)
 - [x] Direct image prompts toward blank unprinted props and simple hand framing. Keep the thumbnail's left headline area empty and tell Klein to preserve setting geometry from the previous frame while cleaning any visible lettering. Support separate refreshes for one scene, thumbnail or Short image.
-- [ ] Complete the live `cloudflare_check=samples` run and inspect the downloaded images. If the affected episode is still buffered, refresh and review the relevant `scene_001.jpg`, `scene_002.jpg` and `short_003.jpg` replacements. Check actual output for the reported garbled text and distorted hands.
+- [x] Complete the live `cloudflare_check=samples` run. The 2026-12-14 run ([49363612416](https://github.com/krazy527/FolioCase-uploader/actions/runs/49363612416)) cleared the Workers Free gate in about a second and finished the five samples inside the 10-minute job budget. It saved `portrait.jpg`, `scene_01.jpg`, `scene_02.jpg` and `short.jpg` on Klein 4B and `thumbnail.jpg` on Klein 9B, each on the first attempt. The logged reference counts were 0 for the portrait, 1 for both scenes and the Short image, and 1 for the thumbnail. All five images are attached to the artifact.
+- [ ] Inspect the downloaded artifact for faces, hands, blank surfaces and the linked-scene continuity. If the affected episode is still buffered, refresh and review the relevant `scene_001.jpg`, `scene_002.jpg` and `short_003.jpg` replacements. The run cleared the route check, but the human image review is outstanding.
 
 **Done when** a sampled scene pair and thumbnail use the expected routes, continuity is visible where requested, and sampled long and Short images have believable hands and clean surfaces.
 
