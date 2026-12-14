@@ -79,7 +79,8 @@ class PlanningTests(unittest.TestCase):
                     elif "with metadata" in prompt or f"scenes 1-{split} and metadata" in prompt:
                         result = {"characters": [], "short_visuals": [{"visual_prompt": "A room", "character_ids": []}] * 3,
                                   "youtube_title": "Title", "short_title": "Short", "youtube_description": "About this episode",
-                                  "thumbnail_prompt": "A cover", "thumbnail_hook": "ONE CHOICE MATTERS", "tags": [],
+                                  "thumbnail_prompt": "A cover", "thumbnail_hook": "ONE CHOICE MATTERS",
+                                  "example_character_names": [], "tags": [],
                                   "scenes": scenes[:split]}
                     elif f"scenes {split + 1}-{len(scenes)}" in prompt:
                         result = {"scenes": scenes[split:], "short_story": short, "short_story_title_en": "The choice"}
@@ -102,9 +103,16 @@ class PlanningTests(unittest.TestCase):
                         patch.object(m1, "read_json", side_effect=lambda *_: copy.deepcopy(saved)), \
                         patch.object(m1, "upsert_json", side_effect=save), patch.object(m1, "ask_gemini", side_effect=ask), \
                         patch.object(m1, "repair_cold_open"), patch.object(m1, "opening_issue", return_value=None):
-                    first = m1.generate_hinglish_script(book, {"tagline": "Story"}, service="drive", folder_id="episode")
-                    second = m1.generate_hinglish_script(book, {"tagline": "Story"}, service="drive", folder_id="episode")
+                    first = m1.generate_hinglish_script(
+                        book, {"tagline": "Story"}, service="drive", folder_id="episode",
+                        recent_example_names=["Meera"],
+                    )
+                    second = m1.generate_hinglish_script(
+                        book, {"tagline": "Story"}, service="drive", folder_id="episode",
+                        recent_example_names=["Meera"],
+                    )
                 self.assertEqual(len(calls), 3)
+                self.assertTrue(any("Meera" in prompt for prompt in calls))
                 self.assertEqual(first, second)
                 self.assertEqual(first["episode_length"]["scene_count"], len(scenes))
                 self.assertEqual([beat["scene_id"] for beat in validated_short_story(first)], short_ids)
