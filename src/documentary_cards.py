@@ -19,10 +19,10 @@ from scene_direction import sentence_anchor_index
 CARD_GUIDANCE = """
 For a few especially clear sourced narration beats, optionally add one documentary_card to the
 scene JSON. Use at most three per writing pass. Fields: type (stat, quote, timeline, comparison),
-anchor (3–9 exact words copied from the start of the spoken sentence), sentences (1–3 consecutive
+anchor (3-9 exact words copied from the start of the spoken sentence), sentences (1-3 consecutive
 spoken sentences starting at the anchor), and rows. Each row needs source_id and passage, one
 entire short source excerpt or a complete sentence from it copied verbatim. Check its scope.
-Use one row for stat or quote, 1–3 chronological rows for timeline, and two separately sourced
+Use one row for stat or quote, 1-3 chronological rows for timeline, and two separately sourced
 rows for comparison. Stat: label (exact words from passage) and value (number with its currency,
 unit and qualifier together as written). Quote: quote (exact short quote in passage; the production
 renderer uses the supplied source reference for attribution). Timeline: value (date as written)
@@ -114,7 +114,7 @@ def source_passage(source, passage):
 
 
 def source_attribution(reference):
-    label = reference.split("https://", 1)[0].split("http://", 1)[0].strip(" —–;-")
+    label = reference.split("https://", 1)[0].split("http://", 1)[0].strip(" —-;-")
     return label or reference
 
 
@@ -154,7 +154,7 @@ def dates_event(passage, value):
         before, after = passage[:match.start()], passage[match.end():]
         if (re.search(r"\b(?:in|on|during)\s+$", before) or
                 re.match(r"\s+(?:में|को|के दौरान)(?=\W|$)", after) or
-                not before.strip() and re.match(r"\s*[:—–]", after)):
+                not before.strip() and re.match(r"\s*[:—-]", after)):
             return True
     return False
 

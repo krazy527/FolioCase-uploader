@@ -76,12 +76,12 @@ class PlanningTests(unittest.TestCase):
                     calls.append(prompt)
                     if prompt.startswith("Plan a FolioCase"):
                         result = outline
-                    elif "with metadata" in prompt or f"scenes 1–{split} and metadata" in prompt:
+                    elif "with metadata" in prompt or f"scenes 1-{split} and metadata" in prompt:
                         result = {"characters": [], "short_visuals": [{"visual_prompt": "A room", "character_ids": []}] * 3,
                                   "youtube_title": "Title", "short_title": "Short", "youtube_description": "About this episode",
                                   "thumbnail_prompt": "A cover", "thumbnail_hook": "ONE CHOICE MATTERS", "tags": [],
                                   "scenes": scenes[:split]}
-                    elif f"scenes {split + 1}–{len(scenes)}" in prompt:
+                    elif f"scenes {split + 1}-{len(scenes)}" in prompt:
                         result = {"scenes": scenes[split:], "short_story": short, "short_story_title_en": "The choice"}
                     else:
                         self.fail(f"Unexpected script provider call: {prompt[:160]}")

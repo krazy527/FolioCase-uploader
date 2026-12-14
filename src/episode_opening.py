@@ -28,7 +28,7 @@ Use this same spoken wording in the audio and captions.
 COLD_OPEN_GUIDANCE = """
 Design one cold open with three beats in this order. Open inside a crisis, choice, or paradox
 already in motion. Give one concrete detail that makes the stake matter. End with one direct
-question the final scene will answer. Aim for about 18–25 spoken words or 15 seconds. Put all three
+question the final scene will answer. Aim for about 18-25 spoken words or 15 seconds. Put all three
 beats in the first one or two complete sentences of Scene 1 and end with a question mark. Return
 hook_sentence_count as 1 or 2 in Scene 1. Start in Devanagari. Skip textbook openers such as
 “मान लीजिए”, “सोचिए” or “Imagine”, greetings, generic teasers and requests to keep watching.
@@ -77,5 +77,5 @@ def opening_issue(scene, mode):
     if not hook.rstrip("""”’"')""").endswith("?") or hook.count("?") != 1:
         return "End the hook with one direct question that the episode will answer."
     if not 12 <= len(hook.split()) <= 32:
-        return "Keep the hook close to 18–25 spoken words, within 12–32 words."
+        return "Keep the hook close to 18-25 spoken words, within 12-32 words."
     return ""

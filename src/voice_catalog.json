@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "providers": {
+    "elevenlabs": {
+      "default_narrator": "raju",
+      "voices": [
+        {"id": "raju", "display_name": "Raju", "voice_ref": "eyVoIoi3vo6sJoHOKgAc", "gender": "male", "language": "hi-IN", "roles": ["narrator"]},
+        {"id": "viraj", "display_name": "Viraj", "voice_ref": "P1bg08DkjqiVEzOn76yG", "gender": "male", "language": "hi-IN", "roles": ["narrator"]},
+        {"id": "neel", "display_name": "Neel", "voice_ref": "iM24R9NjtvveWUNfcT9i", "gender": "male", "language": "hi-IN", "roles": ["narrator"], "style": "suspense"},
+        {"id": "niraj", "display_name": "Niraj", "voice_ref": "zgqefOY5FPQ3bB7OZTVR", "gender": "male", "language": "hi-IN", "roles": ["narrator"], "style": "smooth"},
+        {"id": "maahir", "display_name": "Maahir", "voice_ref": "XKY3OE9M0UolJqHLtqN5", "gender": "male", "language": "hi-IN", "roles": ["male"], "casting_enabled": false},
+        {"id": "amit", "display_name": "Amit Gupta", "voice_ref": "g0k4YO6pc9QkUXdyUT52", "gender": "male", "language": "hi-IN", "roles": ["male"], "casting_enabled": false},
+        {"id": "mahadev", "display_name": "Mahadev", "voice_ref": "m6ofebWe5rKGL9fZXmGE", "gender": "male", "language": "hi-IN", "roles": ["male_firm"], "casting_enabled": false},
+        {"id": "aravinda", "display_name": "Aravinda", "voice_ref": "SMQ9Cz6R2KznIR4Fr825", "gender": "male", "language": "hi-IN", "roles": ["male"], "casting_enabled": false},
+        {"id": "soham", "display_name": "Soham", "voice_ref": "xXwuGLJu4s1tzhKJjHrm", "gender": "male", "language": "hi-IN", "roles": ["male"], "casting_enabled": false},
+        {"id": "viraj_alt", "display_name": "Alternate Viraj", "voice_ref": "K24eC7JpUgk8zMtQYrpV", "gender": "male", "language": "hi-IN", "roles": ["male"], "casting_enabled": false},
+        {"id": "monika", "display_name": "Monika", "voice_ref": "kvQSb3naDTi3sgHwwBC1", "gender": "female", "language": "hi-IN", "roles": ["female"], "casting_enabled": false},
+        {"id": "kanika", "display_name": "Kanika", "voice_ref": "XcWoPxj7pwnIgM3dQnWv", "gender": "female", "language": "hi-IN", "roles": ["female"], "casting_enabled": false}
+      ]
+    },
+    "edge": {
+      "default_narrator": "madhur_narrator",
+      "voices": [
+        {"id": "madhur_narrator", "display_name": "Madhur", "voice_ref": "hi-IN-MadhurNeural", "gender": "male", "language": "hi-IN", "roles": ["narrator"], "rate": "+4%", "pitch": "-2Hz"},
+        {"id": "swara", "display_name": "Swara", "voice_ref": "hi-IN-SwaraNeural", "gender": "female", "language": "hi-IN", "roles": ["female"], "perceived_age": "adult", "style": "conversational", "rate": "+0%", "pitch": "+0Hz", "casting_enabled": true},
+        {"id": "madhur_character", "display_name": "Madhur", "voice_ref": "hi-IN-MadhurNeural", "gender": "male", "language": "hi-IN", "roles": ["male"], "perceived_age": "adult", "style": "conversational", "rate": "+0%", "pitch": "+5Hz", "casting_enabled": true},
+        {"id": "madhur_firm", "display_name": "Madhur (firm)", "voice_ref": "hi-IN-MadhurNeural", "gender": "male", "language": "hi-IN", "roles": ["male_firm"], "style": "firm", "rate": "-6%", "pitch": "-7Hz", "casting_enabled": true}
+      ]
+    },
+    "indic": {
+      "default_narrator": "rohit",
+      "voices": [
+        {"id": "rohit", "display_name": "Rohit", "voice_ref": "Rohit", "gender": "male", "language": "hi-IN", "roles": ["narrator"], "description": "Rohit speaks conversational Hindi with clear pronunciation and a warm, expressive voice. His pitch lifts with curiosity, he stresses key words and slows at a revelation. Very clear audio."}
+      ]
+    },
+    "gemini": {
+      "default_narrator": "charon",
+      "voices": [
+        {"id": "charon", "display_name": "Charon", "voice_ref": "Charon", "gender": "male", "language": "hi-IN", "roles": ["narrator"]}
+      ]
+    },
+    "gtts": {
+      "default_narrator": "hindi",
+      "voices": [
+        {"id": "hindi", "display_name": "Hindi", "voice_ref": "hi", "language": "hi", "roles": ["narrator"]}
+      ]
+    }
+  }
+}

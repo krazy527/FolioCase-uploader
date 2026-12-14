@@ -19,7 +19,7 @@ from visual_pacing import spoken_tokens
 CONTEXT_LABEL_VERSION = 2
 CONTEXT_LABEL_GUIDANCE = """
 Add context_labels to a scene when a small on-screen note would help viewers locate an event or
-follow a jump in time or place. Each item has anchor (3–9 consecutive words copied uniquely from
+follow a jump in time or place. Each item has anchor (3-9 consecutive words copied uniquely from
 the spoken sentence) and time and/or place. Copy each supplied value verbatim from that same
 sentence, with its time relationship intact. A date, year, era, relative jump, city, or country
 can work. If both are significant and spoken together, include both in one item. Keep names
@@ -46,7 +46,7 @@ RELATIVE = re.compile(
 )
 ERA_YEAR = re.compile(
     r"(?<!\w)(?:(?:before|after|around|since|by|year|from|between|the early|the late|early|late|सन|सन्|वर्ष)\s+)?"
-    r"(?:1[5-9]|20|21)\d{2}(?:s|(?:\s*(?:–|—|-|से|\bto\b|\band\b)\s*(?:1[5-9]|20|21)\d{2}(?:\s+तक)?)|"
+    r"(?:1[5-9]|20|21)\d{2}(?:s|(?:\s*(?:-|—|-|से|\bto\b|\band\b)\s*(?:1[5-9]|20|21)\d{2}(?:\s+तक)?)|"
     r"(?:\s+(?:से पहले|के बाद|के आसपास|तक|का दशक|के दशक में)))?(?!\w)", re.I,
 )
 YEAR_CONTEXT = re.compile(r"(?:\b(?:in|during|since|before|after|by|year|from)\s*|(?:सन|सन्|वर्ष)\s*)$", re.I)

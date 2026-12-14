@@ -82,6 +82,8 @@ from scene_direction import EMOTIONS, MUSIC_MOODS, SHOT_FRAMING, cue_value, emot
 from scene_sfx import CACHE_ERRORS, SceneSoundCache, plan_scene_sound, select_scene_sounds, silence_ranges
 from youtube_captions import CAPTIONS_FILE, attach_hinglish
 from cinematic import short_story as validated_short_story
+from short_story import short_call_to_action, validated_short_bridge
+from voice_catalog import CATALOG, CATALOG_PATH, character_voice, default_narrator, edge_settings, registered_voice
 from visual_pacing import (
     AUDIO_FIRST_VERSION, STORYBOARD_FILE, additional_art, card_only_scenes, measure_speech, plan_visual_shots, provider_words,
     storyboard_shots, timing_filename,
@@ -93,23 +95,6 @@ FONT_HINDI_PATH = "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf"
 INDIC_MODEL = "ai4bharat/indic-parler-tts"
 GEMINI_TTS_MODEL = "gemini-3.8-flash-lite-tts"
 ELEVENLABS_TITLE_CREDIT = " | 11.ai"
-# The two default Hindi narrators. Other known voices are available through explicit overrides.
-ELEVENLABS_DEFAULT_VOICES = {
-    "raju": "eyVoIoi3vo6sJoHOKgAc",
-    "viraj": "P1bg08DkjqiVEzOn76yG",
-    "neel": "iM24R9NjtvveWUNfcT9i", #horror
-    "niraj": "zgqefOY5FPQ3bB7OZTVR", #smooth
-}
-ELEVENLABS_OVERRIDE_AVATARS = {
-    "XKY3OE9M0UolJqHLtqN5": "male",  # Maahir
-    "g0k4YO6pc9QkUXdyUT52": "male",  # Amit Gupta
-    "m6ofebWe5rKGL9fZXmGE": "male",  # Mahadev
-    "SMQ9Cz6R2KznIR4Fr825": "male",  # Aravinda
-    "xXwuGLJu4s1tzhKJjHrm": "male",  # Soham
-    "K24eC7JpUgk8zMtQYrpV": "male",  # Alternate Viraj
-    "kvQSb3naDTi3sgHwwBC1": "female",  # Monika
-    "XcWoPxj7pwnIgM3dQnWv": "female",  # Kanika
-}
 ELEVENLABS_VOICES_BY_CATEGORY = {
     "general": "viraj",
     "entrepreneurship": "raju",
@@ -135,11 +120,8 @@ ELEVENLABS_CATEGORY_KEYWORDS = {
     "productivity": {"productivity", "habits", "habit"},
 }
 NARRATOR_AVATARS_BY_VOICE = {
-    **dict.fromkeys(ELEVENLABS_DEFAULT_VOICES.values(), "male"),
-    **ELEVENLABS_OVERRIDE_AVATARS,
-    "hi-IN-MadhurNeural": "male",
-    "hi-IN-SwaraNeural": "female",
-    "Charon": "male",
+    **{voice["voice_ref"]: voice["gender"] for provider in CATALOG.values() for voice in provider["voices"]
+       if voice.get("gender") in {"male", "female"}},
     "Rohit": "male",
     "Aman": "male",
     "Divya": "female",
@@ -148,10 +130,10 @@ NARRATOR_AVATARS_BY_VOICE = {
 
 HF_VOICE_SHARDS = 8
 HF_AUDIO_CACHE_VERSION = 2
-NARRATOR = (
-    "Rohit speaks conversational Hindi with clear pronunciation and a warm, expressive voice. "
-    "His pitch lifts with curiosity, he stresses key words and slows at a revelation. Very clear audio."
-)
+NARRATOR = default_narrator("indic")["description"]
+EDGE_NARRATOR = edge_settings(default_narrator("edge"))
+GEMINI_NARRATOR = default_narrator("gemini")["voice_ref"]
+GTTS_LANGUAGE = default_narrator("gtts")["voice_ref"]
 STORYTELLING_STYLE = (
     "Speak to one listener as if sharing a story. Let connected thoughts flow at a natural pace. "
     "Give turning points a change of pace and stress the words that matter."
@@ -349,7 +331,7 @@ def speech_chunks(text, max_words=MAX_SPEECH_CHUNK_WORDS, *, sentence_styles=())
             # Give the model a clause boundary when a sentence needs to span two requests.
             cut = next((
                 end for end in range(max_words, max(0, max_words - 9), -1)
-                if words[end - 1].endswith((",", ":", "—", "–"))
+                if words[end - 1].endswith((",", ":", "—", "-"))
             ), max_words)
             chunks.append((" ".join(words[:cut]), 65, current_style))
             words = words[cut:]
@@ -414,7 +396,7 @@ def synthesize_indic(text, path, description):
     soundfile.write(path, audio.float().cpu().numpy().reshape(-1), model.config.sampling_rate)
 
 
-def synthesize_gemini(text, path, style=""):
+def synthesize_gemini(text, path, style="", *, voice=GEMINI_NARRATOR):
     key = os.environ["GEMINI_TTS_FREE_API_KEY"].strip()
     body = json.dumps({
         "model": GEMINI_TTS_MODEL,
@@ -428,7 +410,7 @@ def synthesize_gemini(text, path, style=""):
             }],
         }]}],
         "response_format": {"type": "audio", "mime_type": "audio/wav"},
-        "generation_config": {"speech_config": [{"voice": "Charon"}]},
+        "generation_config": {"speech_config": [{"voice": voice}]},
     }).encode()
     request = urllib.request.Request(
         "https://generativelanguage.googleapis.com/v1beta/interactions",
@@ -568,20 +550,22 @@ async def synthesize_text(text, audio_path, voice_cfg, provider="indic", deliver
                     beats = " ".join(
                         f"Sentence {number}. {hint}" for number, hint in enumerate(line_styles, 1) if hint
                     )
-                    synthesize_gemini(spoken_text, raw, " ".join(filter(None, (chapter_style, style, beats))))
+                    synthesize_gemini(spoken_text, raw, " ".join(filter(None, (chapter_style, style, beats))),
+                                      voice=voice_cfg.get("gemini_voice", GEMINI_NARRATOR))
                 elif provider == "edge":
                     communicator = edge_tts.Communicate(
                         spoken_text,
-                        voice_cfg.get("voice_id", "hi-IN-MadhurNeural"),
-                        rate=voice_cfg.get("rate", "+4%"),
-                        pitch=voice_cfg.get("pitch", "-2Hz"),
+                        voice_cfg.get("voice_id", EDGE_NARRATOR["voice_id"]),
+                        rate=voice_cfg.get("rate", EDGE_NARRATOR["rate"]),
+                        pitch=voice_cfg.get("pitch", EDGE_NARRATOR["pitch"]),
                         connect_timeout=10,
                         receive_timeout=20,
                     )
                     await asyncio.wait_for(communicator.save(str(raw)), timeout=35)
                 else:
                     from gtts import gTTS
-                    await asyncio.to_thread(gTTS(spoken_text, lang="hi", timeout=(8, 18)).save, str(raw))
+                    language = voice_cfg.get("gtts_language", GTTS_LANGUAGE)
+                    await asyncio.to_thread(gTTS(spoken_text, lang=language, timeout=(8, 18)).save, str(raw))
                 ffmpeg("-i", str(raw), "-ac", "1", "-ar", str(PCM_RATE), "-f", "s16le", str(pcm))
             data = pcm.read_bytes()
             if len(data) < PCM_RATE // 5:
@@ -631,7 +615,7 @@ async def synthesize_text(text, audio_path, voice_cfg, provider="indic", deliver
         ffmpeg("-i", str(joined), "-af", master, "-c:a", "pcm_s16le", audio_path)
 
 
-def narration_tracks(scenes, *, include_outro=True, short_story=(), adaptive=True):
+def narration_tracks(scenes, *, include_outro=True, short_story=(), adaptive=True, short_cta=DEFAULT_SHORT_CTA):
     tracks = []
     used = 0
     for _, chapter in groupby(scenes, key=lambda scene: scene.get("chapter")):
@@ -669,7 +653,7 @@ def narration_tracks(scenes, *, include_outro=True, short_story=(), adaptive=Tru
                 if any(hints):
                     line_styles = hints
             tracks.append((narration, cue, chapter_style, line_styles))
-    tracks.append((DEFAULT_SHORT_CTA, "", "", []))
+    tracks.append((short_cta, "", "", []))
     if include_outro:
         tracks.append((OUTRO_NARRATION, "", "", []))
     by_id = {scene.get("scene_id"): scene for scene in scenes}
@@ -687,8 +671,27 @@ def voice_track_slot(index, scene_count, include_outro):
     return index + (not include_outro and index > scene_count + 1)
 
 
+def speech_voice_config(voice_cfg):
+    return {key: value for key, value in voice_cfg.items() if key != "episode_edge_cast"}
+
+
+def provider_voice_cache_key(provider, config):
+    if provider == "edge":
+        return [[key, value] for key, value in EDGE_NARRATOR.items() if key not in config]
+    if provider == "indic" and not config.get("indic_description"):
+        return [NARRATOR]
+    if provider == "gemini":
+        return [config.get("gemini_voice", GEMINI_NARRATOR)]
+    if provider == "gtts":
+        return [config.get("gtts_language", GTTS_LANGUAGE)]
+    return []
+
+
 def narration_cache_filename(provider, voice_cfg, track, slot):
-    digest = review.digest([REVIEW_VOICE_CACHE_VERSION, provider, voice_cfg, VOICE_MASTER, *track])[:20]
+    config = speech_voice_config(voice_cfg)
+    digest = review.digest([
+        REVIEW_VOICE_CACHE_VERSION, provider, config, VOICE_MASTER, *provider_voice_cache_key(provider, config), *track,
+    ])[:20]
     return f"review_{provider}_{slot:03d}_{digest}.flac"
 
 
@@ -809,18 +812,34 @@ def cinematic_render_summary(performance, shots):
     }
 
 
-def edge_cast_voice(voice_cfg, role, tone):
-    choices = {
-        "female": ("hi-IN-SwaraNeural", "+0%", "+0Hz"),
-        "male": ("hi-IN-MadhurNeural", "+0%", "+5Hz"),
-        "male_firm": ("hi-IN-MadhurNeural", "-6%", "-7Hz"),
-    }
-    voice, rate, pitch = choices.get(role, (voice_cfg.get("voice_id", "hi-IN-MadhurNeural"),
-                                           voice_cfg.get("rate", "+4%"), voice_cfg.get("pitch", "-2Hz")))
+def edge_cast_settings(voice_cfg, actor):
+    preset = character_voice("edge", actor)
+    if preset:
+        return edge_settings(preset)
+    return {key: voice_cfg.get(key, default) for key, default in EDGE_NARRATOR.items()}
+
+
+def episode_voice_config(episode, voice_cfg):
+    if not cinematic.enabled(episode["script"]):
+        return voice_cfg
+    receipt = episode.get("youtube_upload") or {}
+    saved = receipt.get("narration", {}).get("long", {}) if receipt.get("youtube_video_id") else {}
+    voice_cfg = {**voice_cfg, **saved.get("narrator_settings", {})}
+    if edge_cast := saved.get("edge_cast"):
+        return {**voice_cfg, **edge_cast["narrator"], "episode_edge_cast": edge_cast}
+    return {**voice_cfg, "episode_edge_cast": {
+        speaker: edge_cast_settings(voice_cfg, actor)
+        for speaker, actor in cinematic.safe_cast(episode["script"].get("cast")).items()
+    }}
+
+
+def edge_cast_voice(voice_cfg, actor, tone, *, saved=None):
+    settings = saved or edge_cast_settings(voice_cfg, actor)
+    voice, rate, pitch = (settings[key] for key in ("voice_id", "rate", "pitch"))
     adjustment = {"whisper": (-7, -3), "urgent": (7, 2), "reflective": (-6, 0), "reveal": (-3, 3),
                   "tense": (-2, -2), "tender": (-5, 1), "curious": (1, 3), "firm": (-2, -2)}
     speed, frequency = adjustment.get(tone, (0, 0))
-    return {**voice_cfg, "voice_id": voice, "rate": f"{int(rate[:-1]) + speed:+d}%",
+    return {**speech_voice_config(voice_cfg), "voice_id": voice, "rate": f"{int(rate[:-1]) + speed:+d}%",
             "pitch": f"{int(pitch[:-2]) + frequency:+d}Hz"}
 
 
@@ -828,12 +847,15 @@ async def synthesize_performance(beats, cast, voice_cfg, work_dir, audio_path, p
     units, chunks = [], []
     for unit in cinematic.units(beats):
         speaker, tone = unit["speaker"], unit["tone"]
-        cfg = edge_cast_voice(voice_cfg, cast[speaker].get("voice_role"), tone) if provider == "edge" else voice_cfg
-        spoken_voice = cfg.get("voice_id", "hi-IN-MadhurNeural") if provider == "edge" else None
+        saved = voice_cfg.get("episode_edge_cast", {}).get(speaker)
+        cfg = (edge_cast_voice(voice_cfg, cast[speaker], tone, saved=saved)
+               if provider == "edge" else speech_voice_config(voice_cfg))
+        spoken_voice = cfg.get("voice_id", EDGE_NARRATOR["voice_id"]) if provider == "edge" else None
         voice_unit = {**unit, "intended_speaker": speaker, "speaker": speaker if provider == "edge" else "narrator",
                       "voice_id": spoken_voice}
         name = "cinematic_part_" + review.digest(
-            [cinematic.VERSION, provider, cfg, unit["text"], tone, VOICE_MASTER])[:24] + ".flac"
+            [cinematic.VERSION, provider, cfg, unit["text"], tone, VOICE_MASTER, *provider_voice_cache_key(provider, cfg)]
+        )[:24] + ".flac"
         raw = Path(work_dir, name).with_suffix(".wav")
         if not raw.is_file() and cache:
             cached_narration(cache, name, work_dir, provider)
@@ -859,7 +881,9 @@ async def synthesize_performance(beats, cast, voice_cfg, work_dir, audio_path, p
 
 
 async def synthesize_cinematic_batch(script, voice_cfg, work_dir, provider, *, cache=None, include_outro=True):
-    tracks = narration_tracks(script["scenes"], include_outro=include_outro, short_story=validated_short_story(script))
+    story = validated_short_story(script)
+    tracks = narration_tracks(script["scenes"], include_outro=include_outro, short_story=story,
+                              short_cta=short_call_to_action(validated_short_bridge(script, story)))
     cast = cinematic.safe_cast(script.get("cast"))
     paths = []
     for index, (track, beats) in enumerate(zip(tracks, performance_tracks(script, include_outro), strict=True), 1):
@@ -891,7 +915,7 @@ def narration_pace(durations, word_count, brand_clip_duration=INTRO_DURATION + O
         raise ValueError("The intro and outro leave no room for narration within 15 minutes")
     pace = speech_seconds / (target - overhead)
     if not .78 <= pace <= 1.22:
-        raise ValueError(f"Narration length {speech_seconds:.1f}s is outside the usable range for a 13–15 minute episode")
+        raise ValueError(f"Narration length {speech_seconds:.1f}s is outside the usable range for a 13-15 minute episode")
     return pace
 
 
@@ -942,9 +966,10 @@ async def run_indic_worker(payload, work_dir):
 
 
 def synthesize_episode(scenes, voice_cfg, work_dir, word_count, brand_clip_duration, preference,
-                       *, try_local_indic=False, include_outro=True, cache=None, short_story=(), cinematic_script=None):
+                       *, try_local_indic=False, include_outro=True, cache=None, short_story=(), cinematic_script=None,
+                       short_cta=DEFAULT_SHORT_CTA):
     # Keep the same narrator for all scenes and the Short. Retry the entire episode on provider failure.
-    narrations = narration_tracks(scenes, include_outro=include_outro, short_story=short_story)
+    narrations = narration_tracks(scenes, include_outro=include_outro, short_story=short_story, short_cta=short_cta)
     scene_count = len(scenes)
     slots = [voice_track_slot(index, scene_count, include_outro) for index in range(1, len(narrations) + 1)]
     missing_actions_token = os.environ.get("GITHUB_ACTIONS") == "true" and not os.environ.get("HF_TOKEN", "").strip()
@@ -1619,6 +1644,7 @@ def build_vertical_short(episode, files_map, drive, audio_paths, cta_path, work_
     scenes = script["scenes"]
     story = validated_short_story(script)
     standalone = bool(story and len(story_audio_paths) == len(story))
+    bridge = validated_short_bridge(script, story) if standalone else None
     if standalone:
         by_id = {scene["scene_id"]: index for index, scene in enumerate(scenes)}
         segments = [{"text": beat["narration"], "audio": path, "scene_index": by_id[beat["scene_id"]]}
@@ -1629,7 +1655,7 @@ def build_vertical_short(episode, files_map, drive, audio_paths, cta_path, work_
             media_duration(audio_paths[0]) + media_duration(audio_paths[1]) + media_duration(cta_path) <= 57.5
         ):
             segments.append({"text": scenes[1]["narration"], "audio": audio_paths[1], "scene_index": 1})
-    segments.append({"text": DEFAULT_SHORT_CTA, "audio": cta_path, "scene_index": 0})
+    segments.append({"text": short_call_to_action(bridge), "audio": cta_path, "scene_index": 0})
     work_dir = Path(work_dir)
     raw_durations = [media_duration(segment["audio"]) for segment in segments]
     raw_total = sum(raw_durations)
@@ -1861,6 +1887,7 @@ def build_vertical_short(episode, files_map, drive, audio_paths, cta_path, work_
     (work_dir / SHORT_STORYBOARD_FILE).write_text(
         json.dumps({"episode_id": episode["episode_id"], "frames_per_second": SHORT_FRAME_RATE,
                     "duration_seconds": rendered_duration, "shots": storyboard, "context_labels": context_labels,
+                    **({"short_bridge": bridge} if bridge else {}),
                     **({"performance": performance_story, "speaker_labels": dialogue_labels, "sound_effects": cinematic_sounds,
                         "avatar_composited": bool(avatar_composited),
                         "cinematic_music": mood_cues} if cinematic.enabled(script) else {})},
@@ -2049,7 +2076,9 @@ def find_episode_for_hf_audio(drive, episode_id):
 def hf_audio_tracks(script, voice_cfg, *, include_outro=True):
     description = voice_cfg.get("indic_description") or NARRATOR
     scenes = script["scenes"]
-    narrations = narration_tracks(scenes, include_outro=include_outro, short_story=validated_short_story(script))
+    story = validated_short_story(script)
+    narrations = narration_tracks(scenes, include_outro=include_outro, short_story=story,
+                                 short_cta=short_call_to_action(validated_short_bridge(script, story)))
     beats = performance_tracks(script, include_outro)
     tracks = {}
     for index, (narration, cue, chapter_style, line_styles) in enumerate(narrations, start=1):
@@ -2088,13 +2117,14 @@ def select_elevenlabs_voice(episode):
         book_id = (episode.get("book_id") or "").strip().casefold()
         category = " ".join((episode.get("category") or "").casefold().split())
         profile = elevenlabs_category_profile(category)
+        preset = registered_voice("elevenlabs", ELEVENLABS_VOICES_BY_CATEGORY.get(profile))
         voice_id = (
             voices.get(book_id)
             or voices.get(category)
             or voices.get(profile)
-            or ELEVENLABS_DEFAULT_VOICES.get(ELEVENLABS_VOICES_BY_CATEGORY.get(profile))
+            or (preset or {}).get("voice_ref")
             or os.environ.get("ELEVENLABS_VOICE_ID", "").strip()
-            or ELEVENLABS_DEFAULT_VOICES["raju"]
+            or default_narrator("elevenlabs")["voice_ref"]
         )
     if not isinstance(voice_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", voice_id.strip()):
         raise ValueError("Add a saved ElevenLabs voice ID to the M2 voice mapping or set ELEVENLABS_VOICE_ID.")
@@ -2107,7 +2137,8 @@ def elevenlabs_audio_tracks(episode, voice_id, *, model=ELEVEN_FLASH, commercial
     stability, speed = ELEVENLABS_CATEGORY_DELIVERY.get(category, (0.52, 0.98))
     scenes = script["scenes"]
     short_beats = validated_short_story(script)
-    narrations = narration_tracks(scenes, include_outro=include_outro, adaptive=model != ELEVEN_FLASH)
+    narrations = narration_tracks(scenes, include_outro=include_outro, adaptive=model != ELEVEN_FLASH,
+                                 short_cta=short_call_to_action(validated_short_bridge(script, short_beats)))
     narrations.extend((beat["narration"], "curious" if index == 0 else "", "", [])
                       for index, beat in enumerate(short_beats))
     short_count = len(short_beats)
@@ -2195,7 +2226,8 @@ def cinematic_cast_voices(episode, narrator_id):
     for speaker, actor in cast.items():
         if speaker == "narrator":
             continue
-        value = configured.get(speaker, configured.get(actor["voice_role"]))
+        preset = character_voice("elevenlabs", actor) if not receipt.get("youtube_video_id") else None
+        value = configured.get(speaker, configured.get(actor["voice_role"], (preset or {}).get("voice_ref")))
         voices[speaker] = value if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9]{20}", value) else narrator_id
     return voices
 
@@ -2485,7 +2517,7 @@ async def build_hf_voice_shard(shard, *, episode_id=""):
             print(f"Episode {episode['episode_id']} is ready to archive. HF voice job {shard} skipped.")
             return
 
-    voice_cfg = brand.get("voice", {})
+    voice_cfg = episode_voice_config(episode, brand.get("voice", {}))
     tracks = hf_audio_tracks(
         episode["script"], voice_cfg,
         include_outro=bool(episode_id) or not episode.get("youtube_upload", {}).get("youtube_video_id"),
@@ -2589,11 +2621,12 @@ def prepare_episode_voice(drive, files, episode, voice_cfg, work_dir, word_count
                     raise
                 print(f"[Warn] Could not use parallel Indic Parler tracks: {error}", flush=True)
 
+    story = validated_short_story(script)
     paths, provider = synthesize_episode(
         script["scenes"], voice_cfg, work_dir, word_count, brand_clip_duration, preference,
         try_local_indic=preference == "auto" and bool(elevenlabs_folder), include_outro=include_outro,
         cache=(drive, files, episode_folder_id),
-        short_story=validated_short_story(script),
+        short_story=story, short_cta=short_call_to_action(validated_short_bridge(script, story)),
         **({"cinematic_script": script} if cinematic.enabled(script) else {}),
     )
     return paths, provider, None
@@ -2617,11 +2650,11 @@ def voice_run_details(provider, voice_cfg, elevenlabs_voice_id, receipt=None):
         speaker = re.match(r"\s*(Rohit|Aman|Divya|Rani|Bikram)\b", description, re.IGNORECASE)
         voice = speaker.group(1).capitalize() if speaker else None
     elif provider == "gemini":
-        model, voice = GEMINI_TTS_MODEL, "Charon"
+        model, voice = GEMINI_TTS_MODEL, voice_cfg.get("gemini_voice", GEMINI_NARRATOR)
     elif provider == "edge":
-        model, voice = "edge-tts", voice_cfg.get("voice_id", "hi-IN-MadhurNeural")
+        model, voice = "edge-tts", voice_cfg.get("voice_id", EDGE_NARRATOR["voice_id"])
     else:
-        model, voice = "gTTS", None
+        model, voice = "gTTS", voice_cfg.get("gtts_language", GTTS_LANGUAGE)
     requested_model = os.environ.get("FOLIOCASE_ELEVENLABS_MODEL")
     model_fallback = provider == "elevenlabs" and requested_model in ELEVEN_MODELS and requested_model != model
     return {
@@ -2659,9 +2692,9 @@ def select_narrator_avatar(provider, voice_id, voice_cfg, *, cast_enabled=False)
         speaker = re.match(r"\s*(Rohit|Aman|Divya|Rani)\b", description, re.IGNORECASE)
         voice_id = speaker.group(1).capitalize() if speaker else description or "Rohit"
     elif provider == "edge":
-        voice_id = voice_cfg.get("voice_id", "hi-IN-MadhurNeural")
+        voice_id = voice_cfg.get("voice_id", EDGE_NARRATOR["voice_id"])
     elif provider == "gemini":
-        voice_id = "Charon"
+        voice_id = voice_cfg.get("gemini_voice", GEMINI_NARRATOR)
 
     # Match the voice that produced the audio. A provider-wide guess can be wrong after a voice change.
     voice_id = voice_id if isinstance(voice_id, str) else None
@@ -3178,18 +3211,18 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
         measurements = {"natural_seconds": round(natural_seconds, 2), "duration_seconds": round(final_duration, 2),
                         "pace": round(pace, 4)}
         if not MIN_RUNTIME_SECONDS <= final_duration <= MAX_RUNTIME_SECONDS:
-            raise DurationNeedsReview("Encoded video is outside the 8–15 minute delivery window.",
+            raise DurationNeedsReview("Encoded video is outside the 8-15 minute delivery window.",
                                       stage="encoded", **measurements)
         (low, high), _, _ = LENGTH_PROFILES[plan["profile"]]
         within_profile = low * 60 <= final_duration <= high * 60
         if not within_profile:
             print(f"Natural delivery finished at {final_duration / 60:.2f} min, outside the {plan['profile']} "
-                  "target band and within the 8–15 min delivery window.", flush=True)
+                  "target band and within the 8-15 min delivery window.", flush=True)
         if duration_report is not None:
             duration_report.update(status="ready", profile=plan["profile"], target_minutes=plan["target_minutes"],
                                    scene_count=len(scenes), within_profile=within_profile, **measurements)
     elif episode.get("word_count", 0) >= 1800 and not 780 <= final_duration <= 900:
-        raise RuntimeError(f"Rendered video is {final_duration / 60:.1f} minutes. Expected 13–15 minutes.")
+        raise RuntimeError(f"Rendered video is {final_duration / 60:.1f} minutes. Expected 13-15 minutes.")
     print(f"Final long video assembled ({final_duration / 60:.1f} mins).")
     return final_mp4, srt_path, chapter_lines, music_credit
 
@@ -3268,7 +3301,7 @@ def long_upload_metadata(episode, brand, chapter_lines, *, title_credit=""):
     hindi_suffix = f" ({hook})" if hook else ""
     if hindi_suffix and base_title.endswith(hindi_suffix):
         base_title = base_title[:-len(hindi_suffix)].rstrip()
-    title = base_title[:title_room - len(hindi_suffix)].rstrip(" :–—|-") + hindi_suffix + suffix
+    title = base_title[:title_room - len(hindi_suffix)].rstrip(" :-—|-") + hindi_suffix + suffix
 
     description = (
         f"{description_opening(episode)}\n\nChapters:\n"
@@ -3345,6 +3378,26 @@ def add_long_video_details(youtube, receipt, thumbnail, srt, category):
         ).execute()
     except Exception as error:
         print(f"[Warn] Playlist insert skipped: {error}")
+
+
+def announce_short_release(receipt):
+    long_id, short_id = receipt["youtube_video_id"], receipt["short_video_id"]
+    print(f"Short {short_id} scheduled for {receipt['short_publish_at']}; related long video {long_id}.", flush=True)
+    summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if not summary_path:
+        return
+    try:
+        with open(summary_path, "a", encoding="utf-8") as summary:
+            print("\n### Shorts Related Video\n", file=summary)
+            print(f"- Long target [`{long_id}`](https://www.youtube.com/watch?v={long_id}) · "
+                  f"scheduled {receipt['publish_at']}", file=summary)
+            print(f"- Short [`{short_id}`](https://studio.youtube.com/video/{short_id}/edit) · "
+                  f"scheduled {receipt['short_publish_at']}", file=summary)
+            print("\nOnce the long video is public or unlisted, add it as the Short’s Related Video in Studio. "
+                  "Verify the target before the Short goes public. After verifying, you can add "
+                  "“पूरा एपिसोड इस शॉर्ट के Related Video में देखिए।” to the Short description.", file=summary)
+    except OSError as error:
+        print(f"[Warn] Could not write the Shorts release summary ({type(error).__name__}).", flush=True)
 
 
 def finalize_episode(drive, state_id, episode, folder_id, buffer_id, archive_id):
@@ -3611,6 +3664,8 @@ def release_preview(drive, inputs, preview, *, review_folder=None):
             receipt["voice_provider"] = preview["metadata"]["voice_provider"]
             if preview["metadata"].get("elevenlabs_voice_id"):
                 receipt["elevenlabs_voice_id"] = preview["metadata"]["elevenlabs_voice_id"]
+            if preview["metadata"].get("cinematic_cast_voices"):
+                receipt["cinematic_cast_voices"] = preview["metadata"]["cinematic_cast_voices"]
             if "long" in voice:
                 record_narration(receipt, "long", voice["long"], levels.get("long"))
         upsert_json(drive, "episode.json", episode, episode_folder)
@@ -3636,6 +3691,7 @@ def release_preview(drive, inputs, preview, *, review_folder=None):
         receipt.update(short_video_id=short_id, short_publish_at=short_publish_at, short_status="uploaded")
         episode["status"] = "uploaded"
         upsert_json(drive, "episode.json", episode, episode_folder)
+        announce_short_release(receipt)
         finalize_episode(drive, state_id, episode, episode_folder, buffer_id, archive_id)
 
 
@@ -3653,6 +3709,10 @@ def pending_review(drive, inputs, approval_code=""):
     voice_request = preview["metadata"].get("voice_request") if preview and (approval_code or approved) else None
     source = review.preview_source(drive, episode_folder, state_id, episode, brand, voice_request=voice_request)
     current = preview and preview["source_sha256"] == source
+    if current and not (approval_code or approved):
+        catalog_checksum = preview["metadata"].get("voice_catalog_checksum")
+        if catalog_checksum:
+            current = catalog_checksum == review.file_digest(CATALOG_PATH)
     if approved:
         uploaded_long = receipt.get("youtube_video_id")
         approved_preview = review.preview_for_approval(preview, approved)
@@ -3773,9 +3833,8 @@ def main():
         finalize_episode(drive, state_id, episode, ep_folder_id, buffer_id, archive_id)
         return
 
-    voice_cfg = brand.get("voice", {})
     script = episode["script"]
-    short_cta = DEFAULT_SHORT_CTA
+    voice_cfg = episode_voice_config(episode, brand.get("voice", {}))
     with tempfile.TemporaryDirectory(prefix="foliocase_") as work_dir:
         files_map = list_files_in_folder(drive, ep_folder_id)
         card_cache = drive_card_cache(drive, ep_folder_id, files_map, work_dir)
@@ -3797,6 +3856,32 @@ def main():
             episode_folder_id=ep_folder_id, include_outro=not video_id,
         )
         voice_details = voice_run_details(voice_provider, voice_cfg, elevenlabs_voice_id, receipt)
+        cast_voices = None
+        if cinematic.enabled(script):
+            cast = cinematic.safe_cast(script.get("cast"))
+            if voice_provider == "elevenlabs":
+                cast_voices = cinematic_cast_voices(episode, elevenlabs_voice_id)
+                delivered = cast_voices
+            elif voice_provider == "edge":
+                voice_details["edge_cast"] = voice_cfg["episode_edge_cast"]
+                delivered = {speaker: preset["voice_id"] for speaker, preset in voice_details["edge_cast"].items()}
+            else:
+                delivered = dict.fromkeys(cast, voice_details["voice"])
+                voice_details["narrator_settings"] = {
+                    "indic": {"indic_description": voice_cfg.get("indic_description") or NARRATOR},
+                    "gemini": {"gemini_voice": voice_details["voice"]},
+                    "gtts": {"gtts_language": voice_details["voice"]},
+                }[voice_provider]
+            voice_details["cast"] = {
+                speaker: {"role": actor.get("voice_role", "narrator"), "voice_ref": delivered.get(speaker),
+                          **({"fallback_reason": "narrator-only provider"}
+                             if speaker != "narrator" and voice_provider not in {"elevenlabs", "edge"}
+                             else {"fallback_reason": "uses episode narrator"}
+                             if speaker != "narrator" and (
+                                 voice_provider == "elevenlabs" and delivered[speaker] == elevenlabs_voice_id
+                             ) else {})}
+                for speaker, actor in cast.items()
+            }
         render_episode["resolved_narration"] = voice_details
         if fallback_review and voice_details["fallback"]:
             print(f"Narration switched to {voice_details['model']}. Saving a preview for approval.", flush=True)
@@ -3882,8 +3967,6 @@ def main():
                 publish_at = (now + timedelta(hours=48)).strftime("%Y-%m-%dT%H:%M:%SZ")
                 upsert_bytes(drive, CAPTIONS_FILE, Path(srt_path).read_bytes(), "application/x-subrip", ep_folder_id)
                 youtube = get_youtube_service()
-                cast_voices = (cinematic_cast_voices(render_episode, elevenlabs_voice_id)
-                               if voice_provider == "elevenlabs" and cinematic.enabled(script) else None)
                 video_id = upload_video(youtube, final_mp4, publish_at=publish_at, **long_metadata)
                 receipt.update(youtube_video_id=video_id, publish_at=publish_at, captions={"status": "pending"})
                 receipt["packaging"] = {
@@ -3915,7 +3998,9 @@ def main():
                    if cinematic.enabled(script) else {}),
             )
             short_storyboard = Path(work_dir, SHORT_STORYBOARD_FILE)
-            upsert_bytes(drive, SHORT_STORYBOARD_FILE, short_storyboard.read_bytes(), "application/json", ep_folder_id)
+            storyboard_bytes = short_storyboard.read_bytes()
+            upsert_bytes(drive, SHORT_STORYBOARD_FILE, storyboard_bytes, "application/json", ep_folder_id)
+            short_bridge = json.loads(storyboard_bytes).get("short_bridge")
             levels["short"] = measure_mix(final_short)
             voice_mix["short"] = voice_details
             music_mix["short"] = primary_music
@@ -3923,7 +4008,7 @@ def main():
             print(f"BGM Short: {primary_music['source']} ({label}).", flush=True)
             short_title = short_upload_title(episode, title_credit, standalone=bool(short_story_audio))
             short_description = (
-                f"{short_cta}\n\n"
+                f"{short_call_to_action(short_bridge)}\n\n"
                 f"Book: {episode['book_title']} by {episode['author']}\n"
                 f"#Shorts #FolioCase #BookSummaryHindi #{episode['category'].replace(' ', '')}"
             )
@@ -3941,6 +4026,11 @@ def main():
                     background_music=primary_music, background_music_mix=music_mix,
                     narration=voice_mix, audio_mix=levels, voice_request=review.requested_voice(),
                 )
+                if short_bridge:
+                    preview_metadata["short_bridge"] = short_bridge
+                if cast_voices:
+                    preview_metadata["cinematic_cast_voices"] = cast_voices
+                preview_metadata["voice_catalog_checksum"] = review.file_digest(CATALOG_PATH)
                 review.save_preview(drive, ep_folder_id, episode, source, preview_media, preview_metadata, qa)
                 return
             long_date = datetime.fromisoformat(receipt["publish_at"].replace("Z", "+00:00"))
@@ -3956,9 +4046,10 @@ def main():
             receipt.update(short_video_id=short_id, short_publish_at=short_publish_at, short_status="uploaded")
             receipt.setdefault("background_music_mix", {})["short"] = music_mix["short"]
             record_narration(receipt, "short", voice_details, levels["short"])
-            print(f"Uploaded Short {short_id}. Scheduled for {short_publish_at}.")
         episode["status"] = "uploaded"
         upsert_json(drive, "episode.json", episode, ep_folder_id)
+        if receipt.get("short_status") == "uploaded":
+            announce_short_release(receipt)
         finalize_episode(drive, state_id, episode, ep_folder_id, buffer_id, archive_id)
 
 

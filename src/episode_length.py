@@ -23,7 +23,7 @@ def episode_length_plan(target_minutes, scene_count, reason):
     profile = "Compact" if target_minutes <= 10 else "Standard" if target_minutes < 13 else "Deep Dive"
     _, (min_scenes, max_scenes), _ = LENGTH_PROFILES[profile]
     if not min_scenes <= scene_count <= max_scenes:
-        raise ValueError(f"{profile} needs {min_scenes}–{max_scenes} scene beats")
+        raise ValueError(f"{profile} needs {min_scenes}-{max_scenes} scene beats")
     if not isinstance(reason, str) or not reason.strip():
         raise ValueError("Explain why this episode needs this length")
     min_words, max_words = FLEXIBLE_WORD_RANGE
@@ -73,7 +73,7 @@ def flexible_pace(durations, brand_seconds, scene_pad, frame_rate):
         return pace, natural
     direction = "too short" if natural < MIN_RUNTIME_SECONDS else "too long"
     raise DurationNeedsReview(
-        f"Narration is {direction} for 8–15 minutes within the allowed tempo adjustment.",
+        f"Narration is {direction} for 8-15 minutes within the allowed tempo adjustment.",
         stage="narration", natural_seconds=round(natural, 2),
         estimated_seconds=round(estimated, 2), pace=round(pace, 4),
     )

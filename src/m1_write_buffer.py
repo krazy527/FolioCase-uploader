@@ -61,7 +61,7 @@ from visual_pacing import AUDIO_FIRST_VERSION
 from documentary_cards import CARD_GUIDANCE, qualify_card
 from context_labels import CONTEXT_LABEL_GUIDANCE
 from editorial_badges import BADGE_GUIDANCE, STAT_PILL_GUIDANCE
-from short_story import validated_short_story
+from short_story import BRIDGE_GUIDANCE, validated_short_bridge, validated_short_story
 from visual_direction import (
     ANONYMOUS_ART_VERSION,
     ANONYMOUS_VISUAL_GUIDANCE,
@@ -86,7 +86,7 @@ GEMINI_MODELS = ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite")
 GEMINI_RETRYABLE_STATUS = {408, 500, 502, 503, 504}
 GEMINI_PASS_TIMEOUT = 300
 NARRATION_REPAIR_TIMEOUT = 120
-OPENAI_OUTLINE_MODEL = "gpt-6.2-astra"
+OPENAI_OUTLINE_MODEL = "gpt-6.2-sol"
 OPENAI_SCRIPT_MODEL = "gpt-6.2-sol"
 OPENAI_REQUEST_TIMEOUT = 180
 SCRIPT_PROGRESS_FILE = "script_progress.json"
@@ -128,10 +128,10 @@ a reveal, or an emotional moment. Keep connected lines close in energy, pace, an
 """.strip()
 LINE_DELIVERY_GUIDANCE = """
 For a moment that needs a small change of expression within a scene, optionally add line_delivery
-as an array with up to two objects. Each object has "start" (copy the first 4–8 words of a complete
+as an array with up to two objects. Each object has "start" (copy the first 4-8 words of a complete
 sentence exactly from narration), "tone" ("curious", "reveal", "tense", "reflective", "tender",
 "firm", "urgent", "tearful", or "chuckle"),
-and "sentences" (1–3 consecutive sentences from that start). Use one sentence for a single line or
+and "sentences" (1-3 consecutive sentences from that start). Use one sentence for a single line or
 up to three for a thought that spans a paragraph. Give each cue a unique starting phrase, and keep
 the spans separate. Leave most lines in the chapter's underlying mood. Keep all cues out of narration.
 """.strip()
@@ -166,7 +166,7 @@ POST_INTRO_CONTEXT = """
 In Scene 1, set hook_sentence_count to 1 or 2, the number of complete spoken sentences
 that finish the cold open. Put a natural stop there for the short FolioCase bumper.
 Immediately after that sentence boundary, write a context bridge of one or two short sentences
-(about 14–22 words total). Start from the decision or surprising detail the listener just heard.
+(about 14-22 words total). Start from the decision or surprising detail the listener just heard.
 Name the book or the main person only as needed to orient them, then say what question this story
 will answer or why the answer matters. Follow the bridge with the first real event or example
 in the same scene. This should feel like continuing the story at a comfortable pace.
@@ -227,11 +227,11 @@ Hindi title hook concise and avoid repeating the same phrase in both fields.
 """.strip()
 
 SHORT_STORY_GUIDANCE = """
-Alongside scenes 13–24, return short_story as three objects with scene_id and narration, and
+Alongside scenes 13-24, return short_story as three objects with scene_id and narration, and
 short_story_title_en as an all-English title under 65 characters. Build a standalone Short with
 a concrete hook, a turn, and one payoff. Choose three distinct scenes in chronological order
 from the complete episode. Copy one or two consecutive complete sentences verbatim from each
-selected scene, 6–34 words per beat and 36–78 words total. Each beat must contain Devanagari.
+selected scene, 6-34 words per beat and 36-78 words total. Each beat must contain Devanagari.
 Choose sentences a listener can follow without the long-video intro or any missing setup. Keep
 any hypothetical example label and exact factual attribution. The uploader adds its own CTA.
 """.strip()
@@ -693,7 +693,7 @@ def scene_list(result, start, end, character_ids, *, require_devanagari=True):
     if not scenes or any(type(scene["scene_id"]) is not int for scene in scenes) or (
         [scene["scene_id"] for scene in scenes] != list(range(start, end + 1))
     ):
-        raise ValueError(f"Expected scenes {start}–{end} in order")
+        raise ValueError(f"Expected scenes {start}-{end} in order")
     for scene in scenes:
         for field in ("chapter", "narration", "visual_prompt"):
             if not scene[field].strip():
@@ -740,7 +740,7 @@ def repair_narration_batch(affected, book_title, word_range, progress, stage, cl
     length_instruction = "Keep each scene close to its original spoken length."
     if word_range is not None:
         min_words, max_words = word_range
-        length_instruction += f" All rewritten narrations together must contain {min_words}–{max_words} words."
+        length_instruction += f" All rewritten narrations together must contain {min_words}-{max_words} words."
 
     def validate_repair(result):
         revisions = result["scenes"]
@@ -803,7 +803,7 @@ def revise_narration_length(batch, budget, book_title, editorial_rule, progress,
     sources = [{key: scene[key] for key in ("scene_id", "chapter", "narration")} for scene in batch]
     revision = progress.run(stage, f"""
 Expand or trim the spoken Hindi narration for these scenes about {book_title!r}.
-Keep {batch_min}–{batch_max} words total across the group (about {target} words per scene).{adjustment}
+Keep {batch_min}-{batch_max} words total across the group (about {target} words per scene).{adjustment}
 Start every narration in Devanagari and write every Hindi word in Devanagari. English names
 and selected English terms may stay in Roman script. Translate any English-only lines into Hindi.
 Example narration: "लेकिन असली twist अभी बाकी था। अब कहानी बदलने वाली थी।"
@@ -871,8 +871,8 @@ def fit_episode_word_count(scenes, book_title, editorial_rule, progress, *, plan
             if (not plan and index == len(batches)) or gap(revised_total) >= gap(total):
                 raise ValueError(
                     f"Revision would leave the episode at {revised_total} words. "
-                    f"Aim for {budget[0]}–{budget[1]} words in this batch to bring the episode to "
-                    f"{min_words}–{max_words} words."
+                    f"Aim for {budget[0]}-{budget[1]} words in this batch to bring the episode to "
+                    f"{min_words}-{max_words} words."
                 )
 
         additions = ()
@@ -900,7 +900,7 @@ def fit_episode_word_count(scenes, book_title, editorial_rule, progress, *, plan
         print(f"[Warn] Narration has {total} words after length review. M2 will check its measured runtime.",
               flush=True)
     else:
-        raise ValueError(f"Episode narration has {total} words. Expected {min_words}–{max_words}.")
+        raise ValueError(f"Episode narration has {total} words. Expected {min_words}-{max_words}.")
 
 
 def normalize_thumbnail_hook(value):
@@ -933,7 +933,7 @@ def validate_outline(result, *, legacy=False):
     chapters = [scene["chapter"].strip() for scene in scenes]
     changes = sum(left != right for left, right in zip(chapters, chapters[1:])) + 1
     if not min_chapters <= changes == len(set(chapters)) <= max_chapters:
-        raise ValueError(f"{plan['profile']} needs {min_chapters}–{max_chapters} distinct consecutive chapters")
+        raise ValueError(f"{plan['profile']} needs {min_chapters}-{max_chapters} distinct consecutive chapters")
     if len({" ".join(scene["beat"].casefold().split()).rstrip(".") for scene in scenes}) != len(scenes):
         raise ValueError("Each scene must contribute a distinct beat")
 
@@ -1101,7 +1101,7 @@ def generate_hinglish_script(book, brand, *, service=None, folder_id=None, selec
         progress.state["length_mode"] = "legacy" if old_passes else "flexible"
         progress.save()
     legacy = progress.state["length_mode"] == "legacy"
-    chapter_rule = "Use 6–8 chapters" if legacy else "Use the planned chapters"
+    chapter_rule = "Use 6-8 chapters" if legacy else "Use the planned chapters"
     common = f"""
 Write a thriller-documentary Hinglish episode for FolioCase, covering "{book['title']}" by {book['author']},
 category {book['category']}.
@@ -1112,7 +1112,7 @@ Example JSON field: {{"narration":"लेकिन असली twist अभी 
 Check each narration field before returning JSON. The cold open in Scene 1 must follow the same rule.
 Write conversational Hindi with varied sentence length. Use commas for breath, questions when genuine, and relatable
 Indian examples. {editorial_rule}
-{chapter_rule} across the full episode with crisp, 2–4-word, uppercase English headings. Reuse the
+{chapter_rule} across the full episode with crisp, 2-4-word, uppercase English headings. Reuse the
 exact heading for consecutive scenes in a chapter. Write visual prompts in English.
 Only when the first line naturally calls for a reaction, add an optional delivery field to the
 scene: "chuckle" for gentle amusement, "tearful" for grief, or "hmm" for hesitation. Use these
@@ -1122,15 +1122,15 @@ Return only JSON. Scene fields: scene_id (int), chapter, narration, visual_promp
 Give concrete visual directions with contrast and a focal subject. Include no typography in the image.
 Identify recurring characters via their IDs in the character_ids array. Use [] for abstract scenes.
 """.strip()
-    outline_shape = """Plan 24 scenes over 6–8 chapters with 2–4-word uppercase English headings.
+    outline_shape = """Plan 24 scenes over 6-8 chapters with 2-4-word uppercase English headings.
 Keep each beat to one short sentence and leave full narration to the writer.
 Return only JSON with opening_hook, viewer_question, thumbnail_angle and scenes
 (an array of 24 objects with scene_id, chapter, beat).""" if legacy else """Choose the shortest length that earns the promised answer. A single idea or straightforward story can be
-Compact (8–10 minutes, 12–16 scenes, 4–5 chapters). A story with several necessary turns can be Standard
-(over 10 and under 13 minutes, 16–20 scenes, 5–7 chapters). Choose Deep Dive (13–15 minutes, 20–24 scenes,
-6–8 chapters) only if distinct supported developments are needed to earn the payoff. A famous or long
+Compact (8-10 minutes, 12-16 scenes, 4-5 chapters). A story with several necessary turns can be Standard
+(over 10 and under 13 minutes, 16-20 scenes, 5-7 chapters). Choose Deep Dive (13-15 minutes, 20-24 scenes,
+6-8 chapters) only if distinct supported developments are needed to earn the payoff. A famous or long
 book alone is no reason to go longer. Every chapter advances the story. Keep each beat to one short
-sentence and use sequential scene IDs from 1, with contiguous 2–4-word uppercase headings.
+sentence and use sequential scene IDs from 1, with contiguous 2-4-word uppercase headings.
 Return only JSON with target_minutes (a number in half-minute increments), length_reason (the specific
 story scope that warrants the length), opening_hook, viewer_question, thumbnail_angle and scenes
 (objects with scene_id, chapter, beat)."""
@@ -1171,11 +1171,11 @@ Make the first and last chapters clearly related. Keep headings concrete and eas
         scene_count = plan["scene_count"]
         split = pass_boundary(outline["scenes"]) if outline else scene_count // 2
         _, _, (min_chapters, max_chapters) = LENGTH_PROFILES[plan["profile"]]
-        common += (f"\nUse {min_chapters}–{max_chapters} chapters total across {scene_count} scenes. "
+        common += (f"\nUse {min_chapters}-{max_chapters} chapters total across {scene_count} scenes. "
                    f"The episode is planned as {plan['profile']} at about {plan['target_minutes']} minutes. "
                    "Develop each beat once. Move to a new decision or consequence instead of repeating an explanation.")
         print(f"Episode plan: {plan['profile']}, {plan['target_minutes']} minutes, {scene_count} scenes, "
-              f"{plan['word_range'][0]}–{plan['word_range'][1]} words. {plan['reason']}", flush=True)
+              f"{plan['word_range'][0]}-{plan['word_range'][1]} words. {plan['reason']}", flush=True)
     outline_context = ""
     if outline:
         outline_context = (
@@ -1205,16 +1205,16 @@ Make the first and last chapters clearly related. Keep headings concrete and eas
             raise ValueError("Expected a list of tags")
         scene_list(result, 1, split, ids, require_devanagari=False)
 
-    first_request = "Generate ONLY scenes 1–12 and metadata. Aim for 950–1,050 words across these 12 scenes."
+    first_request = "Generate ONLY scenes 1-12 and metadata. Aim for 950-1,050 words across these 12 scenes."
     opening_spine = OPENING_AND_SPINE
     if plan:
         first_low, first_high = (round(limit * split / scene_count) for limit in plan["word_range"])
-        first_request = f"Generate ONLY scenes 1–{split} and metadata. Aim for {first_low}–{first_high} spoken words."
+        first_request = f"Generate ONLY scenes 1-{split} and metadata. Aim for {first_low}-{first_high} spoken words."
         opening_spine = OPENING_AND_SPINE.replace("Scene 12 that makes Scene 13", f"Scene {split} that makes Scene {split + 1}")
-    print(f"Generating metadata and scenes 1–{split}.")
+    print(f"Generating metadata and scenes 1-{split}.")
     first = progress.run("first_half", f"""{common}{outline_context}
 {first_request}
-Scene 1 has about 65–80 words in total, including the brief cold open, the post-bumper context
+Scene 1 has about 65-80 words in total, including the brief cold open, the post-bumper context
 bridge, and the start of the story. Show the telling detail near the centre of the first image.
 Scene 2 advances what happened or what the listener learned. {disclaimer}
 Write the titles and description in natural Hinglish. Consider three long titles: one led by the
@@ -1235,17 +1235,17 @@ Return these top-level keys:
 youtube_title (under 68 chars), short_title (under 65 chars), youtube_description, tags,
 thumbnail_prompt (one striking subject or concrete visual metaphor that captures this episode's central dilemma),
 thumbnail_character_id (a recurring character ID when that character is the focal subject, otherwise null),
-thumbnail_hook (3–4 uppercase English words, e.g. "TIME RUNS OUT". Make it specific to the central dilemma),
-short_cta (12–18 words directing viewers to the related video link above the title.
+thumbnail_hook (3-4 uppercase English words, e.g. "TIME RUNS OUT". Make it specific to the central dilemma),
+short_cta (12-18 words directing viewers to the related video link above the title.
 Use Devanagari for Hindi words, as in "{LEGACY_SHORT_CTA}"),
 short_visuals (three objects with visual_prompt and character_ids, composed vertically),
-characters (0–3 objects with id and appearance; use char_1, char_2 and char_3 in that order,
+characters (0-3 objects with id and appearance; use char_1, char_2 and char_3 in that order,
 only for figures that recur. Write a stable English appearance description including approximate age,
 build, skin tone, face shape, hair, clothing and a distinguishing detail),
 scenes (array).
 """, validate_first, **performance_budget, prompt_additions=("""
 For the long-video upload, start youtube_title with the book name and use a short English subtitle
-if it helps explain the episode. Also return youtube_title_hindi_hook as 2–4 Hindi words in
+if it helps explain the episode. Also return youtube_title_hindi_hook as 2-4 Hindi words in
 Devanagari that describe this episode's dilemma (for example, "आख़िरी सवाल"). Keep the Hindi hook
 in that separate field. The uploader will add the hook and channel name to the title.
 Write both opening lines of youtube_description in natural Hinglish, with Hindi in Devanagari
@@ -1256,7 +1256,8 @@ and English names and terms in Roman letters. Keep the exact book title where it
             STORY_PROGRESSION, opening_spine, POST_INTRO_CONTEXT, CHAPTER_BRIDGE_GUIDANCE, *angle_guidance,
             SCENE_BEAT_GUIDANCE, PREVIOUS_FRAME_GUIDANCE, EDITORIAL_PACING_GUIDANCE,
             TITLE_REFINEMENT, CHARACTER_PORTRAIT_GUIDANCE, source_guidance, *catalog_guidance, *manual_guidance,
-            SHOT_INTENT_GUIDANCE, *card_guidance, CONTEXT_LABEL_GUIDANCE, *badge_guidance, *performance_guidance))
+            SHOT_INTENT_GUIDANCE, *card_guidance, CONTEXT_LABEL_GUIDANCE, *badge_guidance, *performance_guidance,
+            *((cinematic.VOICE_BRIEF_GUIDANCE,) if performance_guidance else ())))
     if plan and outline:
         for scene, beat in zip(first["scenes"], outline["scenes"][:split], strict=True):
             scene["chapter"] = beat["chapter"].strip()
@@ -1296,8 +1297,8 @@ and English names and terms in Roman letters. Keep the exact book title where it
         "Use this story spine from the opening. If a field is unavailable, infer it from the last first-half beats.\n"
         + json.dumps(spine, ensure_ascii=False)
     )
-    continuation = 'Continue the first half. Return only {"scenes":[...]} for scenes 13–24.'
-    second_budget = "950–1,100"
+    continuation = 'Continue the first half. Return only {"scenes":[...]} for scenes 13-24.'
+    second_budget = "950-1,100"
     handoff_guidance = ENDING_AND_HANDOFF
     short_guidance = SHORT_STORY_GUIDANCE
     if plan:
@@ -1307,17 +1308,17 @@ and English names and terms in Roman letters. Keep the exact book title where it
         adjustment = (first_low + first_high) // 2 - first_words
         limit = second_low // 5
         adjustment = max(-limit, min(limit, adjustment))
-        second_budget = f"{second_low + adjustment}–{second_high + adjustment}"
-        continuation = f"Continue the first half. Write only scenes {split + 1}–{scene_count} in the scenes array."
+        second_budget = f"{second_low + adjustment}-{second_high + adjustment}"
+        continuation = f"Continue the first half. Write only scenes {split + 1}-{scene_count} in the scenes array."
         handoff_guidance = ENDING_AND_HANDOFF.replace("Scene 13", f"Scene {split + 1}")
-        short_guidance = SHORT_STORY_GUIDANCE.replace("13–24", f"{split + 1}–{scene_count}")
+        short_guidance = SHORT_STORY_GUIDANCE.replace("13-24", f"{split + 1}-{scene_count}")
     if performance_guidance:
-        continuation = f"Continue the first half with scenes {split + 1}–{scene_count}, cast and Short metadata."
+        continuation = f"Continue the first half with scenes {split + 1}-{scene_count}, cast and Short metadata."
     cast_continuity = (
         "Reuse the existing speaker IDs and voice roles when these characters return. "
         + json.dumps(cinematic.safe_cast(first.get("cast")), ensure_ascii=False),
     ) if performance_guidance else ()
-    print(f"Generating scenes {split + 1}–{scene_count}.")
+    print(f"Generating scenes {split + 1}-{scene_count}.")
     second = progress.run("second_half", f"""{common}{outline_context}
 {continuation}
 Aim for {second_budget} spoken words in this half. Return to the opening moment in the final scene and show how its meaning has changed. Close with a concrete takeaway and a viewer question.
@@ -1334,7 +1335,8 @@ First-half script for continuity: {json.dumps(context, ensure_ascii=False)}
                                ("chapter", "setting_id", "visual_basis", "visual_prompt")}, ensure_ascii=False),
                           EDITORIAL_PACING_GUIDANCE, CHARACTER_PORTRAIT_GUIDANCE, source_guidance, *catalog_guidance,
                           short_guidance, *manual_guidance, SHOT_INTENT_GUIDANCE, *card_guidance,
-                          CONTEXT_LABEL_GUIDANCE, *badge_guidance, *performance_guidance, *cast_continuity))
+                          CONTEXT_LABEL_GUIDANCE, *badge_guidance, *performance_guidance, *cast_continuity,
+                          BRIDGE_GUIDANCE, *((cinematic.VOICE_BRIEF_GUIDANCE,) if performance_guidance else ())))
     scenes = first["scenes"] + second["scenes"]
     if plan and outline:
         for scene, beat in zip(second["scenes"], outline["scenes"][split:], strict=True):
@@ -1380,6 +1382,13 @@ First-half script for continuity: {json.dumps(context, ensure_ascii=False)}
             if not scene.get("emotion_phase") and scene["scene_id"] in phases:
                 scene["emotion_phase"] = phases[scene["scene_id"]]
         cinematic.finalize(first, cinematic.safe_cast(first.get("cast"), second.get("cast")))
+    if "short_bridge" in second:
+        first["short_bridge"] = second["short_bridge"]
+        bridge = validated_short_bridge(first, cinematic.short_story(first))
+        if bridge:
+            first["short_bridge"] = bridge
+        else:
+            del first["short_bridge"]
     return first
 
 

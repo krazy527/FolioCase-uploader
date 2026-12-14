@@ -212,6 +212,36 @@ class CinematicContractTests(unittest.TestCase):
             episode["youtube_upload"] = {"youtube_video_id": "existing", "cinematic_cast_voices": {"meera": "M" * 20}}
             self.assertEqual(m2.cinematic_cast_voices(episode, narrator_id)["meera"], "M" * 20)
 
+    def test_catalog_matches_age_and_style_after_an_explicit_cast_override(self):
+        episode = meera_episode()
+        cast = episode["script"]["cast"]
+        cast["meera"].update(perceived_age="older_adult", style="firm")
+        self.assertEqual(cinematic.safe_cast(cast)["meera"]["perceived_age"], "older_adult")
+        base = {"casting_enabled": True, "language": "hi-IN", "roles": ["female"]}
+        voices = [
+            {**base, "voice_ref": "Y" * 20, "perceived_age": "young_adult"},
+            {**base, "voice_ref": "O" * 20, "perceived_age": "older_adult", "style": "firm"},
+        ]
+        with patch.dict(m2.CATALOG["elevenlabs"], {"voices": voices}):
+            with patch.dict(os.environ, {"ELEVENLABS_CAST_VOICE_IDS": "{}"}):
+                resolved = m2.cinematic_cast_voices(episode, "N" * 20)
+                self.assertEqual(resolved["meera"], "O" * 20)
+                self.assertEqual(resolved["customer"], "N" * 20)
+            with patch.dict(os.environ, {"ELEVENLABS_CAST_VOICE_IDS": json.dumps({"meera": "X" * 20})}):
+                self.assertEqual(m2.cinematic_cast_voices(episode, "N" * 20)["meera"], "X" * 20)
+
+    def test_edge_retry_keeps_the_saved_cast_and_narrator_settings(self):
+        episode = meera_episode()
+        initial = m2.episode_voice_config(episode, {})
+        saved = initial["episode_edge_cast"]
+        self.assertEqual(saved["meera"]["voice_id"], "hi-IN-SwaraNeural")
+        self.assertNotEqual(saved["customer"]["pitch"], saved["landlord"]["pitch"])
+        episode["youtube_upload"] = {"youtube_video_id": "long", "narration": {"long": {"edge_cast": saved}}}
+        with patch.object(m2, "character_voice", side_effect=AssertionError("recatalogued a saved cast")):
+            resumed = m2.episode_voice_config(episode, {"voice_id": "different", "rate": "+0%"})
+        self.assertEqual(resumed["episode_edge_cast"], saved)
+        self.assertEqual(resumed["voice_id"], saved["narrator"]["voice_id"])
+
     def test_unmeasured_and_protected_boundaries_do_not_cue_foley(self):
         scene = meera_episode()["script"]["scenes"][0]
         speech = measure_speech(scene["narration"], 23, [])

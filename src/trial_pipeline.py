@@ -242,6 +242,8 @@ def render_trial(episode_id="", art="reuse", scene_id=None):
         synthesize_episode,
     )
     from cinematic import VERSION as PERFORMANCE_VERSION, enabled as cinematic_enabled, short_story as validated_short_story
+    from short_story import short_call_to_action, validated_short_bridge
+    from voice_catalog import CATALOG_PATH
     from documentary_cards import SHORT_STORYBOARD_FILE
 
     if episode_id and not EPISODE_ID.fullmatch(episode_id):
@@ -288,7 +290,8 @@ def render_trial(episode_id="", art="reuse", scene_id=None):
         }
         signature = review.digest([TRIAL_VERSION, AUDIO_FIRST_VERSION, TEMPLATE_VERSION, CONTEXT_LABEL_VERSION,
                                    art, bool(os.environ.get("NVIDIA_API_KEY")),
-                                   art_versions, *((PERFORMANCE_VERSION, scene_id) if cinematic_enabled(script)
+                                   art_versions, review.file_digest(CATALOG_PATH),
+                                   *((PERFORMANCE_VERSION, scene_id) if cinematic_enabled(script)
                                                    or scene_id is not None else ()),
                                    review.preview_source(
             drive, folder, state, episode, brand, voice_request=["trial", "edge"],
@@ -307,9 +310,11 @@ def render_trial(episode_id="", art="reuse", scene_id=None):
         else:
             files = list_files_in_folder(drive, folder)
             if cinematic_enabled(script):
+                story = validated_short_story(script)
                 audio, voice_provider = synthesize_episode(scenes, brand.get("voice", {}), work_dir, 0, 0, "edge-tts",
                                                            cinematic_script=script, cache=(drive, files, folder),
-                                                           short_story=validated_short_story(script))
+                                                           short_story=story,
+                                                           short_cta=short_call_to_action(validated_short_bridge(script, story)))
                 episode["resolved_narration"] = {"provider": voice_provider}
             else:
                 voice_provider = "edge"

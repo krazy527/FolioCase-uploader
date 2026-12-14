@@ -137,7 +137,7 @@ export function updatePayload(current: VideoResource, input: Record<string, unkn
   if (input.edit === "metadata") {
     if (typeof input.title !== "string" || !input.title.trim() || [...input.title].length > 100 || /[<>]/.test(input.title) ||
         typeof input.description !== "string" || Buffer.byteLength(input.description, "utf8") > 5000 || /[<>]/.test(input.description)) {
-      throw new YouTubeError("Title must be 1–100 characters; description up to 5,000 UTF-8 bytes. Neither may contain < or >.", 400);
+      throw new YouTubeError("Title must be 1-100 characters; description up to 5,000 UTF-8 bytes. Neither may contain < or >.", 400);
     }
     const snippet: Record<string, unknown> = { title: input.title.trim(), description: input.description, categoryId: current.snippet.categoryId };
     for (const key of ["tags", "defaultLanguage", "defaultAudioLanguage"] as const) {

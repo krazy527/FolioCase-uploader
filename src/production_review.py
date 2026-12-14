@@ -145,7 +145,7 @@ def check_media(path, *, short=False, brand_ranges=()):
     duration = float(report["format"]["duration"])
     minimum, maximum = (5, 180) if short else (8 * 60, 20 * 60)
     if not minimum <= duration <= maximum:
-        raise ValueError(f"{Path(path).name} duration {duration:.1f}s is outside {minimum}–{maximum}s.")
+        raise ValueError(f"{Path(path).name} duration {duration:.1f}s is outside {minimum}-{maximum}s.")
     decoded = subprocess.run([
         "ffmpeg", "-nostdin", "-hide_banner", "-xerror", "-i", str(path),
         "-vf", "blackdetect=d=2.5:pix_th=0.045", "-af", "silencedetect=n=-48dB:d=5",

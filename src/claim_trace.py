@@ -16,7 +16,7 @@ MATERIAL_UNITS = {"dollars", "rupees", "€", "£", "percent", "million", "billi
 METADATA_FIELDS = (
     "youtube_title", "youtube_title_hindi_hook", "youtube_description", "youtube_description_hi",
     "youtube_description_en", "thumbnail_hook", "short_story_title_en", "short_title",
-    "short_title_en", "short_story", "short_cta",
+    "short_title_en", "short_story", "short_cta", "short_bridge",
 )
 ATTRIBUTION = re.compile(
     r"\b(?:according to|said|told|testified|wrote|stated|reported|claimed|alleged|recalled|described)\b|"

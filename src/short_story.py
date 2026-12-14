@@ -1,6 +1,22 @@
-"""Keep the Short's three spoken beats traceable to the final long script."""
+"""Keep the Short's spoken beats and follow-up traceable to the long script."""
 
+import re
+
+from brand_copy import DEFAULT_SHORT_CTA, HINDI_TAGLINE
 from caption_timing import speech_sentences
+from episode_opening import DEVANAGARI_LETTER, EXAMPLE_LABEL
+
+
+BRIDGE_CTA = "इसका जवाब फ़ोलियोकेस पर पूरी कहानी में देखिए।"
+BRIDGE_GUIDANCE = """
+Optionally return short_bridge with question, answer_scene_id, and answer_excerpt.
+Keep the Short's own payoff intact. Pick one specific new follow-up about a choice or consequence
+raised by the Short. The long script must directly answer it in a scene or full sentence you left
+out of the Short. Write a single natural question in Devanagari Hindi, 6-15 words, ending in ?.
+Copy that exact full answer sentence from the long narration and preserve any fiction framing or
+qualification. Avoid adding claims, figures, advice, URLs, or mentioning a link or button.
+If there is no earned follow-up, omit short_bridge.
+""".strip()
 
 
 def validated_short_story(script):
@@ -29,3 +45,35 @@ def validated_short_story(script):
         previous_id = scene_id
     words = sum(len(beat["narration"].split()) for beat in result)
     return result if 36 <= words <= 78 else []
+
+
+def validated_short_bridge(script, story):
+    bridge = script.get("short_bridge")
+    if not story or not isinstance(bridge, dict):
+        return None
+    if script.get("opening_mode") == "idea" and not EXAMPLE_LABEL.match(story[0]["narration"]):
+        return None
+    question = bridge.get("question")
+    if not isinstance(question, str):
+        return None
+    question = " ".join(question.split())
+    if (not 6 <= len(question.split()) <= 15 or len(question) > 120
+            or not DEVANAGARI_LETTER.search(question) or not question.endswith("?")
+            or re.search(r"[\d।.!<>\[\]#]|\?.+|\b(?:link|click|tap)\b|लिंक|क्लिक|टैप", question, re.I)):
+        return None
+    scene_id, answer = bridge.get("answer_scene_id"), bridge.get("answer_excerpt")
+    if type(scene_id) is not int or not isinstance(answer, str):
+        return None
+    answer = " ".join(answer.split())
+    source = next((scene["narration"] for scene in script["scenes"] if scene["scene_id"] == scene_id), "")
+    short_sentences = {sentence for beat in story for sentence in speech_sentences(beat["narration"])}
+    if (len(answer) < 12 or answer.rstrip('”’"\'').endswith("?") or answer not in speech_sentences(source)
+            or answer in short_sentences or question in short_sentences):
+        return None
+    return {"question": question, "answer_scene_id": scene_id, "answer_excerpt": answer}
+
+
+def short_call_to_action(bridge):
+    if bridge:
+        return f"{bridge['question']} {BRIDGE_CTA} {HINDI_TAGLINE}"
+    return DEFAULT_SHORT_CTA

@@ -226,6 +226,11 @@ Check that original examples are identified before their dialogue. Keep sourced 
 explanations and disclaimers clear even during a dramatic moment. Treat dramatic acting as subjective direction.
 """.strip() if cinematic.enabled(payload["script"]) else ""
     opening_guidance = OPENING_MODES.get(mode, "") if isinstance(mode, str) else ""
+    short_bridge_guidance = (
+        "Check that short_bridge.question follows the Short's own payoff, preserves its framing, and is "
+        "answered by the cited long-video sentence without introducing a new claim.\n"
+        if payload["script"].get("short_bridge") else ""
+    )
     scene_count = len(payload["script"]["scenes"])
     draft = {**payload, "script": {**payload["script"], "scenes": numbered_trace_scenes(payload["script"]["scenes"])}}
     return f"""Independently review this complete {scene_count}-scene FolioCase draft before it is recorded.
@@ -261,7 +266,7 @@ unsupported claims about health, finance or real events, as major or blocker evi
 minor for incidental details without material consequences. Review the long and Short narration,
 titles, description and thumbnail hook for these claims. If a claim needs a fix outside long-scene
 narration, use null for episode scope and name the affected fields. Write complete explanations and fixes.
-When a scene openly presents an original example or an interpretation, assess its framing and
+{short_bridge_guidance}When a scene openly presents an original example or an interpretation, assess its framing and
 distinguish it from a claim about what actually happened or what the author expressly said.
 Quote an exact excerpt with its source_id to mark a claim supported. Otherwise mark a material
 unsupported claim unverified. Use not_applicable for ordinary writing issues. Do not rewrite.

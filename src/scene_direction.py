@@ -21,13 +21,13 @@ DELIVERY_BY_EMOTION = {
 SCENE_BEAT_GUIDANCE = """
 For each scene add emotion (calm, curious, tense, reflective, reveal, or tender), tension (an integer
 from 1 to 5), shot_type (wide, interaction, close_up, or detail), and visual_anchor. visual_anchor
-is 3–9 consecutive words copied exactly and uniquely from the narration. It points to the visible
+is 3-9 consecutive words copied exactly and uniquely from the narration. It points to the visible
 action or detail, in one spoken sentence. For a timed detail or quiet moment, copy words from
 the beginning of that sentence. Put that action in visual_prompt. Do not add text or
 lettering to the image. For an occasional detail shot, place the detail in the center so a
 subtle crop can reveal it. Only use detail when there is something concrete to notice.
 Keep the existing delivery and chapter_delivery fields. Use calm, low tension scenes between turns.
-Reserve tension 4–5 for earned reveals or consequences. At the first scene of a meaningful new
+Reserve tension 4-5 for earned reveals or consequences. At the first scene of a meaningful new
 chapter, optionally set music_mood to steady, subtle_suspense, tension, investigative, momentum,
 reflective, or triumph. For a quiet key beat
 set music_mood to quiet so the music can drop under the narration. Omit it elsewhere.
@@ -35,7 +35,7 @@ For each supplied vertical Short visual, also pick a shot_type. Keep SFX sparse 
 """.strip()
 SHOT_INTENT_GUIDANCE = """
 For a meaningful second visual in a long scene, optionally add one shot_intent object with
-anchor, visual_prompt and shot_type. Copy 3–9 unique words from the start of a later spoken
+anchor, visual_prompt and shot_type. Copy 3-9 unique words from the start of a later spoken
 sentence into anchor. Describe only the new framing or visible action already supported by the
 narration, in the same setting, period and cast. Use this for a real visual change, such as
 cutting from a room to the decisive object on the table. Omit shot_intent if a reframe is enough,

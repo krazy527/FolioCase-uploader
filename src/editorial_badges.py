@@ -11,7 +11,7 @@ from scene_direction import anchor_offset
 
 
 BADGE_GUIDANCE = """
-Add editorial_badges only where a small note would help the viewer. Each cue uses anchor, 3–9
+Add editorial_badges only where a small note would help the viewer. Each cue uses anchor, 3-9
 consecutive words copied uniquely from its spoken sentence. For the first introduction of a
 key person, use type "character" and copy name and role exactly as spoken in that sentence.
 Keep the role they had at that point in the story. For a claim the narration explicitly

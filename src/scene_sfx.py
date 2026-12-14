@@ -63,7 +63,7 @@ def sfx_prompt():
     editorial = ", ".join(f"{kind} for {' or '.join(beats)}" for kind, beats in EDITORIAL_EFFECTS.items())
     return (
         "For at most two important scenes in this half, optionally include an sfx object with kind, beat "
-        "and anchor. Copy the first 4–8 words of the exact sentence where the moment starts into anchor. "
+        "and anchor. Copy the first 4-8 words of the exact sentence where the moment starts into anchor. "
         "That sentence may occur anywhere in the scene. Use beat=action only for audible activity or atmosphere "
         f"actually described: {actions}. Reserve editorial accents for the real narrative turn: {editorial}; "
         "paper_flip can also mark a chapter boundary. A chapter cue belongs at the first sentence of the "

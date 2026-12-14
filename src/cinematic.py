@@ -20,6 +20,13 @@ TONES = {
 PAUSES = {"hold": 380, "beat": 210, "pause": 290, "dramatic_pause": 490, "gasp": 290}
 MOODS = {"steady", "quiet", "tension", "investigative", "reflective", "momentum"}
 ACTORS = {"female", "male", "male_firm"}
+VOICE_AGES = {"teen", "young_adult", "adult", "older_adult"}
+VOICE_STYLES = {"conversational", "warm", "firm", "calm", "energetic", "formal", "smooth", "suspense"}
+VOICE_BRIEF_GUIDANCE = (
+    "For each fictional cast entry, optionally add perceived_age (teen, young_adult, adult, older_adult) "
+    "and style (conversational, warm, firm, calm, energetic, formal, smooth, suspense). "
+    "Use the character's sustained register. Keep scene emotions in performance_tags. Leave uncertain fields out."
+)
 FOLEY = {"phone_ring", "keys_drop", "coins_clink", "sewing_machine", "paper_flip", "door_close",
          "footsteps", "clock_tick", "drawer_slide", "keyboard_typing", "rain", "wind"}
 ACCENTS = {"boom_impact", "riser_tension", "reverse_cymbal", "heartbeat_low"}
@@ -133,6 +140,9 @@ def safe_cast(*records):
             name, story_role = text(value.get("name")), text(value.get("role"))
             if role and 0 < len(name) <= 45 and 0 < len(story_role) <= 65:
                 cast[key] = {"name": name, "role": story_role, "voice_role": role}
+                for field, allowed in (("perceived_age", VOICE_AGES), ("style", VOICE_STYLES)):
+                    if trait := choice(value.get(field), allowed):
+                        cast[key][field] = trait
                 link = value.get("character_id")
                 if isinstance(link, str) and re.fullmatch(r"char_[1-3]", link):
                     cast[key]["character_id"] = link

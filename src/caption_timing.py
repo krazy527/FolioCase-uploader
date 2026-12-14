@@ -62,7 +62,7 @@ def caption_phrases(text, *, short=False):
                 phrases.append(" ".join(chunk))
                 chunk = []
             chunk.append(word)
-            if len(chunk) >= 3 and word.endswith((",", ":", "—", "–")) and len(words) - index > 2:
+            if len(chunk) >= 3 and word.endswith((",", ":", "—", "-")) and len(words) - index > 2:
                 phrases.append(" ".join(chunk))
                 chunk = []
         if chunk:
