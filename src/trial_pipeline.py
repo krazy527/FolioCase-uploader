@@ -12,6 +12,7 @@ from PIL import Image, ImageDraw, ImageFont
 from googleapiclient.errors import HttpError
 
 import production_review as review
+import cost_receipt as cost
 from book_catalog import cached_catalog, lookup_catalog
 from drive_utils import (
     download_file, find_folder, get_drive_service, get_or_create_folder, list_file_metadata, list_files_in_folder,
@@ -81,11 +82,15 @@ def prepare_trial(episode_id="", *, reuse_only=False):
 
     folder = find_folder(drive, episode_id, trials)
     episode = optional_drive_json(drive, "episode.json", folder) if folder else {}
+    if episode:
+        cost.bind(episode_id, drive, folder)
+        cost.cache_hit("text")
     if not episode:
         source = production_source(drive, root, episode_id)
         if not source and (reuse_only or not book):
             raise ValueError(f"No saved production story found for {episode_id}. Prepare it with M1 in trial mode.")
         folder = folder or get_or_create_folder(drive, episode_id, trials)
+        cost.bind(episode_id, drive, folder)
         if source:
             origin, saved = source
             fields = ("episode_id", "book_title", "book_id", "author", "category", "part", "word_count", "script",
@@ -172,6 +177,7 @@ def trial_artwork(drive, folder, episode, brand, work_dir, choice, *, originals=
         if model_filename:
             model_path = Path(work_dir, model_filename)
             if model_filename in files:
+                cost.cache_hit("art")
                 return model_filename, f"nvidia/{model}"
             if key:
                 try:
@@ -199,10 +205,13 @@ def trial_artwork(drive, folder, episode, brand, work_dir, choice, *, originals=
                     picture = fitted_jpeg(path.read_bytes(), 1280, 720)
                 except (HttpError, OSError, ValueError):
                     return asset(visual, None, slot, False)
+                cost.cache_hit("art")
             else:
                 picture = documentary_card(chapter, anchor)
             path.write_bytes(picture)
             upsert_bytes(drive, filename, picture, "image/jpeg", folder)
+        else:
+            cost.cache_hit("art")
         return filename, kind
 
     sources = {}
@@ -263,6 +272,7 @@ def render_trial(episode_id="", art="reuse", scene_id=None):
     episode = read_json(drive, "episode.json", folder)
     if episode.get("generation_mode") != "trial" or episode.get("episode_id") != episode_id:
         raise ValueError("The selected folder does not contain this trial episode.")
+    cost.bind(episode_id, drive, folder)
 
     with tempfile.TemporaryDirectory(prefix="foliocase_trial_") as work_dir:
         script = episode["script"]
@@ -306,6 +316,7 @@ def render_trial(episode_id="", art="reuse", scene_id=None):
         checksums = manifest.get("checksums", {})
         if (manifest.get("source_sha256") == signature and required <= output.keys() and required <= checksums.keys()
                 and all(checksums[name] == output[name].get("md5Checksum") for name in required)):
+            cost.cache_hit("preview")
             print("Reusing the cached trial preview.", flush=True)
         else:
             files = list_files_in_folder(drive, folder)

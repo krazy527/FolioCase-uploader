@@ -59,6 +59,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
+      - name: Start cost receipt clock
+        run: |
+          printf "FOLIOCASE_JOB_STARTED_AT=%s\nFOLIOCASE_JOB_BUDGET_MINUTES=%s\n" "$(date +%s)" "25" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
@@ -91,6 +94,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: Start cost receipt clock
+        run: |
+          printf "FOLIOCASE_JOB_STARTED_AT=%s\nFOLIOCASE_JOB_BUDGET_MINUTES=%s\n" "$(date +%s)" "10" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
@@ -124,6 +130,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: Start cost receipt clock
+        run: |
+          printf "FOLIOCASE_JOB_STARTED_AT=%s\nFOLIOCASE_JOB_BUDGET_MINUTES=%s\n" "$(date +%s)" "10" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
@@ -158,6 +167,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 50
     steps:
+      - name: Start cost receipt clock
+        run: |
+          printf "FOLIOCASE_JOB_STARTED_AT=%s\nFOLIOCASE_JOB_BUDGET_MINUTES=%s\n" "$(date +%s)" "50" >> "$GITHUB_ENV"
       - name: Checkout repository
         uses: actions/checkout@v4
 

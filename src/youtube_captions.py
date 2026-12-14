@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory
 from googleapiclient.errors import HttpError
 from googleapiclient.http import MediaFileUpload
 
+import cost_receipt as cost
 from drive_utils import download_file, find_folder, get_drive_service, get_youtube_service, list_files_in_folder, read_json, upsert_json
 
 
@@ -52,6 +53,7 @@ def retry_episode_captions(episode_id):
     receipt = episode.get("youtube_upload") or {}
     if episode.get("episode_id") != episode_id or not receipt.get("youtube_video_id"):
         raise ValueError(f"{episode_id} has no saved long-video YouTube ID.")
+    cost.bind(episode_id, drive, folder)
     file_id = list_files_in_folder(drive, folder).get(CAPTIONS_FILE)
     if not file_id:
         raise FileNotFoundError(f"{episode_id} has no saved {CAPTIONS_FILE} from its original render.")
@@ -66,4 +68,5 @@ def retry_episode_captions(episode_id):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("episode_id")
+    cost.start("m2", "prod")
     retry_episode_captions(parser.parse_args().episode_id.strip())

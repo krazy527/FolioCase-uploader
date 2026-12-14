@@ -21,6 +21,7 @@ from googleapiclient.errors import HttpError
 from PIL import Image, ImageOps
 
 import cinematic
+import cost_receipt as cost
 import episode_selection as selection
 from book_catalog import cached_catalog, catalog_hint, catalog_identity, lookup_catalog
 from brand_copy import DEFAULT_SHORT_CTA, strip_outro_tagline
@@ -61,7 +62,7 @@ from model_endpoints import NVIDIA_TEXT_MODEL, ModelUnavailable, ask_nvidia
 from retry_timing import retry_after_seconds
 from scene_sfx import sfx_prompt
 from scene_direction import PRESERVE_BEAT_GUIDANCE, SCENE_BEAT_GUIDANCE, SHOT_INTENT_GUIDANCE, clean_scene_direction, scene_anchor
-from visual_pacing import AUDIO_FIRST_VERSION
+from visual_pacing import AUDIO_FIRST_VERSION, MAX_EPISODE_PICTURES
 from documentary_cards import CARD_GUIDANCE, qualify_card
 from context_labels import CONTEXT_LABEL_GUIDANCE
 from editorial_badges import BADGE_GUIDANCE, STAT_PILL_GUIDANCE
@@ -495,11 +496,20 @@ def ask_gemini(prompt, validator, *, timeout=GEMINI_PASS_TIMEOUT, api_key=None,
                 }, ensure_ascii=False).encode("utf-8")
                 url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
                 request = urllib.request.Request(url, data=body, headers=headers, method="POST")
+                usage_row = cost.text_attempt("Gemini", model, retry=bool(attempt))
                 with urllib.request.urlopen(request, timeout=min(150, remaining)) as response:
-                    candidate = json.load(response)["candidates"][0]
+                    payload = json.load(response)
+                usage = payload.get("usageMetadata") or {}
+                usage = usage if isinstance(usage, dict) else {}
+                candidates = usage.get("candidatesTokenCount")
+                thoughts = usage.get("thoughtsTokenCount", 0)
+                output_tokens = candidates + thoughts if type(candidates) is int and type(thoughts) is int else None
+                cost.tokens(usage_row, usage.get("promptTokenCount"), output_tokens, prompt=request_prompt)
+                candidate = payload["candidates"][0]
                 if candidate.get("finishReason") != "STOP":
                     raise ValueError(f"Gemini finish reason: {candidate.get('finishReason')}")
                 answer = "".join(part["text"] for part in candidate["content"]["parts"] if not part.get("thought"))
+                cost.tokens(usage_row, answer=answer)
                 result = json.loads(answer)
                 validator(result)
                 return result
@@ -561,9 +571,12 @@ def ask_openai(key, model, prompt, validator, *, timeout, max_output_tokens):
         method="POST",
     )
     try:
+        usage_row = cost.text_attempt("OpenAI", model)
         with urllib.request.urlopen(request, timeout=request_timeout) as response:
             payload = json.load(response)
         usage = payload.get("usage") or {}
+        usage = usage if isinstance(usage, dict) else {}
+        cost.tokens(usage_row, usage.get("input_tokens"), usage.get("output_tokens"), prompt=prompt)
         print(f"{model} tokens: {usage.get('input_tokens', 0)} input, {usage.get('output_tokens', 0)} output.")
         if payload["status"] != "completed":
             raise ValueError("OpenAI did not complete the response")
@@ -572,6 +585,7 @@ def ask_openai(key, model, prompt, validator, *, timeout, max_output_tokens):
             for item in payload["output"] if item["type"] == "message"
             for part in item["content"] if part["type"] == "output_text"
         )
+        cost.tokens(usage_row, answer=answer)
         result = json.loads(answer)
         validator(result)
         return result
@@ -633,6 +647,7 @@ class ScriptProgress:
                 if not self.trial:
                     self.use_gemini()
             else:
+                cost.cache_hit("text")
                 print(f"Reusing saved script pass: {stage}.")
                 return result
 
@@ -1460,6 +1475,7 @@ def fetch_flux_image(prompt, style, seed, width, height, key):
     query = urllib.parse.urlencode({"model": FLUX_MODEL, "width": width, "height": height, "seed": seed})
     url = f"https://gen.pollinations.ai/image/{urllib.parse.quote(full_prompt, safe='')}?{query}"
     request = urllib.request.Request(url, headers={"Authorization": f"Bearer {key}", "User-Agent": "FolioCaseBot/1.0"})
+    cost.media_attempt("pollinations", target=(seed, width, height, hash(prompt)))
     with urllib.request.urlopen(request, timeout=28) as response:
         return fitted_jpeg(response.read(), width, height)
 
@@ -1571,6 +1587,7 @@ def fetch_cloudflare_flux_image(prompt, style, width, height, account_url, heade
         data=body,
         headers={**headers, "Content-Type": content_type},
     )
+    cost.media_attempt("cloudflare", target=(seed, width, height, hash(prompt)))
     with urllib.request.urlopen(request, timeout=28) as response:
         data = json.load(response)
     result = data.get("result") if isinstance(data, dict) and data.get("success") is True else None
@@ -1726,6 +1743,7 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, category=""
         nonlocal reused
         if target_folder == folder_id and filename in existing_files:
             reused += 1
+            cost.cache_hit("art")
             return None, existing_files[filename]
         if time.monotonic() >= deadline:
             raise RuntimeError(f"Flux generation timed out before {filename}.")
@@ -1856,6 +1874,8 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, category=""
             references = (*references[:3], (CLOUDFLARE_PREVIOUS_FRAME_REF, previous_frame))
         filename = cached_image_name(filename, prompt, seed, width, height, scene_style, references)
         model, file_id = save_picture(filename, prompt, seed, width, height, references=references)
+        if long_only and model:
+            cost.new_long_art(MAX_EPISODE_PICTURES)
         return filename, model, file_id
 
     def previous_reference(previous, scene, file_id):
@@ -1914,6 +1934,7 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, category=""
         if long_only and pinned in existing_files:
             previous_scene, previous_file = scene, existing_files[pinned]
             reused += 1
+            cost.cache_hit("art")
             continue
         filename = f"{prefix}scene_{index:03d}.jpg"
         previous_frame = None
@@ -1975,6 +1996,7 @@ def refresh_buffered_visuals(service, buffer_id, episode_id, brand, *, scene_id=
     package = read_json(service, "episode.json", folder_id)
     if package.get("episode_id") != episode_id or package.get("status") != "buffered" or package.get("youtube_upload"):
         raise ValueError(f"{episode_id} must be buffered and awaiting upload to replace its visuals.")
+    cost.bind(episode_id, service, folder_id)
     script = package["script"]
     # Write the replacement assets under unused names before switching the episode to them.
     prefix = f"refresh_{uuid4().hex[:12]}_"
@@ -2039,6 +2061,7 @@ def apply_editorial_review(service, folder_id, package, book, mode, *, trial=Fal
 
     progress = None
     if reuse_review(report, fingerprint, mode):
+        cost.cache_hit("text")
         print("Reusing saved editorial review.", flush=True)
     else:
         progress = ScriptProgress(service, folder_id, trial=True) if trial else ScriptProgress(service, folder_id)
@@ -2160,6 +2183,7 @@ def review_saved_episode(episode_id):
     package = read_json(service, "episode.json", folder)
     if package.get("episode_id") != episode_id or package.get("generation_mode") == "trial":
         raise ValueError("The saved episode must be a matching production draft.")
+    cost.bind(episode_id, service, folder)
     state = find_folder(service, "state", root)
     queue = optional_drive_json(service, "books.json", state).get("queue", []) if state else []
     book = next((item for item in queue if item["id"] == package["book_id"]), {})
@@ -2201,11 +2225,13 @@ def main(refresh_episode=None, *, review_mode="report", selection_only=False, re
 
     part_num = book.get("parts_done", 0) + 1
     episode_id = f"ep_{book['id']}_p{part_num}"
+    cost.bind(episode_id)
     print(f"Selected: {episode_id} — {book['title']} ({book['category']})")
     if selection_only:
         print(f"Episode angle: {selection_notes['angle']}", flush=True)
         return
     ep_folder_id = get_or_create_folder(service, episode_id, buffer_id)
+    cost.bind(episode_id, service, ep_folder_id)
     try:
         package = read_json(service, "episode.json", ep_folder_id)
     except FileNotFoundError:
@@ -2213,6 +2239,8 @@ def main(refresh_episode=None, *, review_mode="report", selection_only=False, re
     resume_visuals = package is not None
     if package and package.get("generation_mode") == "trial":
         raise ValueError("Trial drafts belong under FolioCase/trials. Generate the production draft from its book sources.")
+    if resume_visuals:
+        cost.cache_hit("text")
     if package is None:
         book = prepare_book_context(service, state_id, book)
         upsert_json(service, selection.SELECTION_FILE, selection_notes, ep_folder_id)
@@ -2275,6 +2303,7 @@ if __name__ == "__main__":
     parser.add_argument("--trial-episode", default="", help="Optional existing episode ID to use in a trial.")
     parser.add_argument("--review-episode", help="Get an advisory review for a saved production episode.")
     args = parser.parse_args()
+    cost.start("m1", args.mode)
     if args.review_episode:
         if (args.mode != "prod" or args.trial_episode or args.refresh_visuals or args.refresh_scene is not None
                 or args.refresh_asset or args.cloudflare_check or args.selection_only):

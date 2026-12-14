@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 
 from googleapiclient.errors import HttpError
 
+import cost_receipt as cost
 from drive_utils import read_json, upsert_json
 from editorial_review import review_fingerprint, review_input, reviewable_script
 from model_endpoints import NVIDIA_TEXT_MODEL, ModelUnavailable, ask_nvidia
@@ -76,6 +77,7 @@ PRIMARY FINDINGS: {json.dumps(existing_issues, ensure_ascii=False, sort_keys=Tru
         except FileNotFoundError:
             saved = {}
         if saved.get("input_sha256") == fingerprint and (saved.get("status") == "reviewed" or not retry):
+            cost.cache_hit("text")
             print(f"Reusing advisory review status: {saved.get('status')}.", flush=True)
             return saved
         report = {"status": "pending", "model": model, "input_sha256": fingerprint,

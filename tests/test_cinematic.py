@@ -65,7 +65,7 @@ class CinematicContractTests(unittest.TestCase):
         self.assertEqual([cue.text for cue in cues], sentences)
         self.assertTrue(all(before.end <= after.start for before, after in zip(cues, cues[1:])))
 
-    def test_dialogue_avatar_uses_the_delivered_voice_and_leaves_card_clear(self):
+    def test_dialogue_inset_only_shows_narrator_and_leaves_cards_clear(self):
         script = audition_episode()["script"]
         narrator = NarratorAvatar("male", m2.NARRATOR_AVATARS_BY_VOICE)
         rows = [
@@ -77,25 +77,28 @@ class CinematicContractTests(unittest.TestCase):
              "start_seconds": 5.3, "end_seconds": 6.1},
             {"speaker": "narrator", "intended_speaker": "meera", "voice_id": "hi-IN-MadhurNeural", "tone": "calm",
              "start_seconds": 6.2, "end_seconds": 8},
+            {"speaker": "narrator", "voice_id": "hi-IN-MadhurNeural", "tone": "calm",
+             "start_seconds": 8.3, "end_seconds": 9.5},
+            {"speaker": "narrator", "voice_id": "hi-IN-MadhurNeural", "tone": "calm",
+             "start_seconds": 9.8, "end_seconds": 11},
         ]
-        shots, labels = m2.dialogue_edit(rows, script, narrator, 8, blocked=[(3.0, 4.0)])
+        shots, labels = m2.dialogue_edit(rows, script, narrator, 11, blocked=[(.75, 1.25)])
         self.assertEqual([(shot.end, shot.avatar) for shot in shots], [
-            (2, "male"), (2.3, None), (3.0, "female"), (4.0, None), (5, "female"),
-            (5.3, None), (6.1, None), (6.2, None), (8, "male"),
+            (.75, "male"), (1.25, None), (2, "male"), (2.3, None), (5, None),
+            (5.3, None), (6.1, None), (6.2, None), (8, None), (8.3, None),
+            (9.5, "male"), (9.8, "male"), (11, "male"),
         ])
-        self.assertEqual([row["text"] for row in labels], ["सूत्रधार", "मीरा", "सूत्रधार"])
+        self.assertEqual([(row["text"], row["start_seconds"], row["end_seconds"]) for row in labels],
+                         [("सूत्रधार", 0, .75), ("सूत्रधार", 8.3, 9.5)])
         self.assertTrue(all(row["corner"] == "speaker_right" for row in labels))
-        self.assertEqual(next(shot.expression for shot in shots if shot.avatar == "female"), "tense")
         sample = list(avatar_frames(shots, [0], ["A"], size=(90, 90), fps=2))
-        self.assertTrue(any(sample[5][3::4]))
-        self.assertFalse(any(sample[7][3::4]))
-        self.assertFalse(any(sample[11][3::4]))
-        meera = rows[1]
-        turns = [rows[0], {**meera, "end_seconds": 3},
-                 {**meera, "start_seconds": 3.38}, rows[-1]]
-        shots, _ = m2.dialogue_edit(turns, script, narrator, 8)
-        held, = [shot for shot in shots if not shot.speaking and shot.avatar == "female"]
-        self.assertEqual(held.end, 3.38)
+        self.assertTrue(any(sample[1][3::4]))
+        self.assertFalse(any(sample[2][3::4]))
+        self.assertTrue(all(not any(frame[3::4]) for frame in sample[4:17]))
+        self.assertTrue(any(sample[17][3::4]))
+        held, = [shot for shot in shots if not shot.speaking and shot.avatar == "male"]
+        self.assertEqual(held.end, 9.8)
+        self.assertEqual(m2.dialogue_edit([rows[3]], script, narrator, 8), ([], []))
 
     def test_meera_audition_uses_the_exact_performed_line_and_image_anchors(self):
         script = audition_episode()["script"]
@@ -449,5 +452,7 @@ class CinematicRenderTests(unittest.TestCase):
                     self.assertTrue(any(row["kind"] == "boom_impact" and row["status"] == "used"
                                         for row in board["sound_effects"]))
                     self.assertTrue(any(row["status"] in {"crossfade", "bed_dip"} for row in board["cinematic_music"]))
-                    self.assertEqual(board["performance"][0]["measured_turns"][1]["voice_id"], "hi-IN-SwaraNeural")
-                    self.assertEqual([row["text"] for row in board["speaker_labels"][:2]], ["सूत्रधार", "मीरा"])
+                    meera = board["performance"][0]["measured_turns"][1]
+                    self.assertEqual((meera["speaker"], meera["voice_id"]), ("meera", "hi-IN-SwaraNeural"))
+                    self.assertEqual([row["text"] for row in board["speaker_labels"]], ["सूत्रधार"])
+                    self.assertLessEqual(board["speaker_labels"][0]["end_seconds"], meera["start_seconds"])

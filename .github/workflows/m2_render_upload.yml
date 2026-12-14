@@ -71,6 +71,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
+      - name: Start cost receipt clock
+        run: |
+          printf "FOLIOCASE_JOB_STARTED_AT=%s\nFOLIOCASE_JOB_BUDGET_MINUTES=%s\n" "$(date +%s)" "40" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
@@ -124,6 +127,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: Start cost receipt clock
+        run: |
+          printf "FOLIOCASE_JOB_STARTED_AT=%s\nFOLIOCASE_JOB_BUDGET_MINUTES=%s\n" "$(date +%s)" "10" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
@@ -153,6 +159,9 @@ jobs:
     outputs:
       render: ${{ steps.preview.outputs.render }}
     steps:
+      - name: Start cost receipt clock
+        run: |
+          printf "FOLIOCASE_JOB_STARTED_AT=%s\nFOLIOCASE_JOB_BUDGET_MINUTES=%s\n" "$(date +%s)" "40" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
@@ -188,6 +197,9 @@ jobs:
       model: ${{ steps.voice.outputs.model }}
       configured: ${{ steps.config.outputs.ready }}
     steps:
+      - name: Start cost receipt clock
+        run: |
+          printf "FOLIOCASE_JOB_STARTED_AT=%s\nFOLIOCASE_JOB_BUDGET_MINUTES=%s\n" "$(date +%s)" "30" >> "$GITHUB_ENV"
       - name: Check ElevenLabs configuration
         id: config
         env:
@@ -199,6 +211,8 @@ jobs:
             echo 'ready=true' >> "$GITHUB_OUTPUT"
           else
             echo 'No enabled ElevenLabs key configured. Trying HF.'
+            elapsed=$(awk -v seconds="$(( $(date +%s) - FOLIOCASE_JOB_STARTED_AT ))" 'BEGIN { printf "%.2f", seconds / 60 }')
+            printf '\n### Cost & Time Receipt · no episode selected · prod · m2\n\n- **Text** · No text-model requests\n- **Media** · No synthesis requests\n- **Runtime** · %s runner min / %s min job budget\n' "$elapsed" "$FOLIOCASE_JOB_BUDGET_MINUTES" >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - uses: actions/checkout@v4
@@ -243,6 +257,9 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
+      - name: Start cost receipt clock
+        run: |
+          printf "FOLIOCASE_JOB_STARTED_AT=%s\nFOLIOCASE_JOB_BUDGET_MINUTES=%s\n" "$(date +%s)" "85" >> "$GITHUB_ENV"
       - name: Checkout repository
         uses: actions/checkout@v4
 
@@ -283,6 +300,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
+      - name: Start cost receipt clock
+        run: |
+          printf "FOLIOCASE_JOB_STARTED_AT=%s\nFOLIOCASE_JOB_BUDGET_MINUTES=%s\n" "$(date +%s)" "90" >> "$GITHUB_ENV"
       - name: Checkout repository
         uses: actions/checkout@v4
 

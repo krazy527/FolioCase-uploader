@@ -18,7 +18,7 @@ from PIL import Image, ImageDraw
 
 
 ASSETS = Path(__file__).resolve().parents[1] / "assets" / "narrator_preview"
-AVATAR_EDIT_VERSION = 3
+AVATAR_EDIT_VERSION = 4
 FRAME_RATE = 25
 SAMPLE_RATE = 22050
 AVATAR_SIZE = (320, 316)

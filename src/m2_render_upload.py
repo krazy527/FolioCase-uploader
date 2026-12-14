@@ -27,6 +27,7 @@ from pathlib import Path
 
 import edge_tts
 import cinematic
+import cost_receipt as cost
 from googleapiclient.errors import HttpError
 from googleapiclient.http import MediaFileUpload
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
@@ -473,6 +474,7 @@ def synthesize_elevenlabs(payload, path, voice_id, *, api_key, timed=False):
     fmt = "?output_format=mp3_44100_128"
     if timed:
         try:
+            cost.media_attempt("elevenlabs", characters=len(payload["text"]))
             with elevenlabs_request(api_key, f"{endpoint}/with-timestamps{fmt}", payload) as response:
                 result = json.load(response)
             path.write_bytes(base64.b64decode(result["audio_base64"], validate=True))
@@ -482,6 +484,7 @@ def synthesize_elevenlabs(payload, path, voice_id, *, api_key, timed=False):
                 raise
             error.close()
             print("[Warn] ElevenLabs timing endpoint unavailable. Using measured speech pauses.", flush=True)
+    cost.media_attempt("elevenlabs", characters=len(payload["text"]), retry=timed)
     with elevenlabs_request(api_key, f"{endpoint}{fmt}", payload) as response:
         path.write_bytes(response.read())
     return []
@@ -703,6 +706,7 @@ def cached_narration(cache, filename, work_dir, provider):
         except (HttpError, http.client.HTTPException, OSError, subprocess.SubprocessError, ValueError) as error:
             log_provider_failure(f"Cached {provider} track", error)
         else:
+            cost.cache_hit("voice")
             print(f"Reused {filename}.", flush=True)
             return path
     return None
@@ -1747,6 +1751,7 @@ def build_vertical_short(episode, files_map, drive, audio_paths, cta_path, work_
     storyboard = []
     context_labels = []
     portrait_exclusions = []
+    untimed_dialogue = False
     performance_story = []
     mood_cues = []
     cinematic_sounds = []
@@ -1805,6 +1810,9 @@ def build_vertical_short(episode, files_map, drive, audio_paths, cta_path, work_
             boundaries = [point for point in boundaries if not any(left < point < right for left, right in story_holds)]
             if cinematic.enabled(script):
                 offset = start_frame / SHORT_FRAME_RATE
+                if not performance and any(beat["speaker"] != "narrator" for beat in beats):
+                    untimed_dialogue = True
+                    portrait_exclusions.append((offset, end_segment / SHORT_FRAME_RATE))
 
                 def short_playback(seconds, *, ending=False):
                     return round(offset + seconds, 6)
@@ -1888,7 +1896,7 @@ def build_vertical_short(episode, files_map, drive, audio_paths, cta_path, work_
                                          occupied=[(start, start + length) for _, start, length in effects]))
     turns = [turn for scene in performance_story for turn in scene["measured_turns"]]
     shots, dialogue_labels = dialogue_edit(turns, script, narrator, total_dur, blocked=portrait_exclusions)
-    if not dialogue_labels and narrator and narrator.name and not any(row["speaker"] != "narrator" for row in turns):
+    if narrator and narrator.name and not untimed_dialogue and not any(is_character_turn(row) for row in turns):
         shots = [Shot(min(6, segments[0]["duration"]), narrator.name, "curious")]
     filters = "[0:v]ass=short_captions.ass"
     if context_labels or dialogue_labels:
@@ -2096,6 +2104,8 @@ def m2_input(drive, get_folder):
     history = read_json(drive, "history.json", state_id)
     target = select_buffered_episode(drive, buffer_id, archive_id, books, history, brand=brand, state_id=state_id)
     if target:
+        folder, episode = target
+        cost.bind(episode.get("episode_id"), drive, folder)
         return state_id, buffer_id, archive_id, brand, target
     return None
 
@@ -2115,6 +2125,7 @@ def find_episode_for_hf_audio(drive, episode_id):
             episode = read_json(drive, "episode.json", folder_id)
             if episode.get("episode_id") != episode_id:
                 raise ValueError(f"Drive folder {episode_id} has a mismatched episode.json.")
+            cost.bind(episode_id, drive, folder_id)
             brand = read_json(drive, "brand.json", state_id)
             return brand, (folder_id, episode)
     raise FileNotFoundError(f"{episode_id} was not found in FolioCase buffer or archive.")
@@ -2474,6 +2485,7 @@ def build_elevenlabs_voice():
                     if raw_parts:
                         read_voice_frames(path)
                     restored[filename] = path
+                    cost.cache_hit("voice")
                 except (HttpError, http.client.HTTPException, OSError, subprocess.SubprocessError, ValueError, wave.Error):
                     print(f"Saved voice asset is unreadable. Regenerating {filename}.", flush=True)
             return restored
@@ -2502,6 +2514,7 @@ def build_elevenlabs_voice():
                 raise ValueError(f"A narration request exceeds the character limit for {model}.")
             needed = sum(math.ceil(len(payload["text"]) * factor) for payload in requests)
             remaining = elevenlabs_remaining_credits(subscription)
+            cost.elevenlabs_plan(sum(len(payload["text"]) for payload in requests), needed, remaining)
             print(f"ElevenLabs {model}: {len(requests)} new requests, up to {needed} credits, {remaining} available.",
                   flush=True)
             if needed > remaining:
@@ -2583,6 +2596,7 @@ async def build_hf_voice_shard(shard, *, episode_id=""):
                 except (subprocess.CalledProcessError, ValueError):
                     print(f"Saved track is unreadable. Regenerating {filename}.", flush=True)
                 else:
+                    cost.cache_hit("voice")
                     print(f"Reused {filename}.", flush=True)
                     continue
             if os.environ.get("GITHUB_ACTIONS") == "true" and not os.environ.get("HF_TOKEN", "").strip():
@@ -2608,6 +2622,7 @@ def combine_voice_tracks(drive, files, tracks, work_dir, word_count, brand_clip_
     if missing:
         raise ValueError(f"{len(missing)} {provider_name} tracks are missing for this episode.")
     paths = [restore_voice_track(drive, files[name], name, work_dir) for name in tracks]
+    cost.cache_hit("voice", len(paths))
     if performance_folder:
         for path in paths:
             restore_performance_cache(drive, files, path)
@@ -2776,45 +2791,49 @@ def avatar_shots(scene, duration, avatar, *, start=0.0):
     return shots
 
 
+def is_character_turn(row):
+    # A character line remains dialogue when its voice falls back to the narrator.
+    return row["speaker"] != "narrator" or (row.get("intended_speaker") or "narrator") != "narrator"
+
+
 def dialogue_edit(performance, script, narrator, duration, *, blocked=()):
-    """Use recorded speaker turns for portraits and identity labels."""
-    if not any(row["speaker"] != "narrator" for row in performance):
+    """Show the narrator inset during measured narrator turns in a dialogue scene."""
+    if not any(is_character_turn(row) for row in performance):
         return [], []
-    cast = cinematic.safe_cast(script.get("cast"))
-    matches = getattr(narrator, "voice_avatars", NARRATOR_AVATARS_BY_VOICE)
+    narrator_name = cinematic.safe_cast(script.get("cast"))["narrator"]["name"]
+    if narrator_name == "Narrator":
+        narrator_name = "सूत्रधार"
+    portrait = getattr(narrator, "name", None)
+    if portrait not in AVATAR_NAMES:
+        portrait = None
     shots, labels = [], []
-    previous_speaker = None
-    previous_turn = None
+    narrator_labeled = False
     cursor = 0.0
     for row in performance:
-        speaker = row["speaker"]
         start, stop = max(cursor, row["start_seconds"]), min(duration, row["end_seconds"])
         if start >= stop:
             continue
-        voice_id = row.get("voice_id") if isinstance(row.get("voice_id"), str) else None
-        avatar = getattr(narrator, "name", None) if speaker == "narrator" else matches.get(voice_id)
-        if not isinstance(avatar, str) or avatar not in AVATAR_NAMES or not narrator:
-            avatar = None
-        name = cast.get(speaker, {}).get("name")
-        if name == "Narrator":
-            name = "सूत्रधार"
+        is_narrator = not is_character_turn(row)
+        avatar = portrait if is_narrator else None
+        if not is_narrator:
+            narrator_labeled = False
         # Keep both the portrait and tag off full-screen documentary cards.
         edges = sorted({start, stop, *(edge for interval in blocked for edge in interval if start < edge < stop)})
         if start > cursor:
-            keep_portrait = (shots and avatar and previous_turn == speaker and shots[-1].avatar == avatar
+            keep_portrait = (shots and avatar and shots[-1].avatar == avatar
                              and start - cursor <= .70 and not any(a < start and b > cursor for a, b in blocked))
             shots.append(Shot(start, avatar if keep_portrait else None, "calm", speaking=False))
         for left, right in zip(edges, edges[1:]):
             visible = not any(a < right and b > left for a, b in blocked)
             shots.append(Shot(right, avatar if visible else None, expression_for(row.get("tone"))))
-            if visible and name and speaker != previous_speaker and right - left >= .35:
-                labels.append({"kind": "dialogue_speaker", "corner": "speaker_right", "text": name,
-                               "language": "hi" if DEVANAGARI_LETTER.search(name) else "en",
-                               "speaker": speaker, "voice_id": voice_id,
+            if visible and is_narrator and not narrator_labeled and right - left >= .35:
+                voice_id = row.get("voice_id")
+                labels.append({"kind": "dialogue_speaker", "corner": "speaker_right", "text": narrator_name,
+                               "language": "hi" if DEVANAGARI_LETTER.search(narrator_name) else "en",
+                               "speaker": "narrator", "voice_id": voice_id if isinstance(voice_id, str) else None,
                                "start_seconds": round(left, 6), "end_seconds": round(min(right, left + 2.4), 6)})
-                previous_speaker = speaker
+                narrator_labeled = True
         cursor = stop
-        previous_turn = speaker
     return (shots if any(shot.avatar for shot in shots) else []), labels
 
 
@@ -3046,7 +3065,7 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
         reveal = emotion == "reveal" or (isinstance(line_cues, list) and any(
             isinstance(cue, dict) and cue.get("tone") == "reveal" for cue in line_cues
         ))
-        dialogue = any(row["speaker"] != "narrator" for row in performance)
+        dialogue = any(is_character_turn(row) for row in (performance or beats))
         show_avatar = narrator and (idx in {1, len(scenes)}
                                     or ((reveal or dialogue) and chapter not in reveal_chapters and len(reveal_chapters) < 2))
         planned_cut = bumper[0] / FRAME_RATE if idx == 1 and bumper else None
@@ -3679,6 +3698,7 @@ def prepare_render_assets(drive, state_id, work_dir, brand, needs_brand_clips, *
 
 def release_preview(drive, inputs, preview, *, review_folder=None):
     state_id, buffer_id, archive_id, _, (episode_folder, episode) = inputs
+    cost.cache_hit("preview")
     receipt = episode.setdefault("youtube_upload", {})
     music_mix = preview["metadata"].get("background_music_mix") or {}
     voice = preview["metadata"].get("narration") or {}
@@ -3793,6 +3813,7 @@ def pending_review(drive, inputs, approval_code=""):
         release_preview(drive, inputs, approved_preview, review_folder=folder)
         return False, None
     if current:
+        cost.cache_hit("preview")
         review.announce_preview(folder, preview)
         return False, None
     return True, source
@@ -4118,6 +4139,8 @@ if __name__ == "__main__":
     parser.add_argument("--trial-scene", type=int, help="Render one scene privately in Long and Short formats.")
     parser.add_argument("--hf-voice-episode", default="", help="Generate missing HF tracks for this episode ID.")
     args = parser.parse_args()
+    if not args.indic_worker:
+        cost.start("m2", args.mode)
     if args.mode == "trial":
         if args.approve_preview or args.review_preflight or args.elevenlabs_voice or args.indic_worker or \
                 args.hf_voice_shard is not None or args.hf_voice_episode:

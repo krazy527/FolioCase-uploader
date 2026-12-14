@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 import cinematic
+import cost_receipt as cost
 from documentary_cards import SHORT_STORYBOARD_FILE
 from m2_render_upload import (
     SceneSoundCache, build_vertical_short, measure_mix, render_long_video, select_narrator_avatar, synthesize_episode,
@@ -91,6 +92,7 @@ def audition_art(work_dir):
 
 def render_audition(output, *, grounded=False):
     episode = audition_episode(grounded=grounded)
+    cost.bind(episode["episode_id"])
     script = episode["script"]
     with TemporaryDirectory(prefix="foliocase_meera_") as directory:
         work_dir = Path(directory)
@@ -124,4 +126,5 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     parser.add_argument("--grounded", action="store_true", help="Use restrained delivery on the same audition dialogue.")
     args = parser.parse_args()
+    cost.start("m2", "trial")
     render_audition(args.output, grounded=args.grounded)
