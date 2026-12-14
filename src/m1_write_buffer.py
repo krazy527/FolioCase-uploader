@@ -932,7 +932,18 @@ def draft_narration(scene, closing_id=24):
 
 
 def scene_list(result, start, end, character_ids, *, require_devanagari=True):
-    scenes = result["scenes"]
+    # Text providers sometimes omit the wrapper and return the scene array
+    # directly. Normalize both accepted shapes at the validation boundary so
+    # every caller gets the same strict scene validation instead of a raw
+    # ``TypeError: list indices must be integers``.
+    if isinstance(result, list):
+        scenes = result
+    elif isinstance(result, dict):
+        scenes = result.get("scenes")
+    else:
+        raise ValueError("A scene pass must be an object or an array of scenes")
+    if not isinstance(scenes, list):
+        raise ValueError("A scene pass must contain a scenes array")
     if not scenes or any(type(scene["scene_id"]) is not int for scene in scenes) or (
         [scene["scene_id"] for scene in scenes] != list(range(start, end + 1))
     ):
@@ -2433,7 +2444,11 @@ def apply_editorial_review(service, folder_id, package, book, mode, *, trial=Fal
           f"{len(blockers)} blockers, revised scenes: {revised or 'none'}. See {REVIEW_FILE}.", flush=True)
     repair = report.get("blocker_repair")
     if repair:
-        cleared = sorted({check["scene_id"] for check in repair.get("checks", []) if check["resolved"]})
+        cleared_ids = sorted(
+            {check["scene_id"] for check in repair.get("checks", []) if check["resolved"]},
+            key=lambda sid: (sid is None, sid or 0),
+        )
+        cleared = ["Whole episode" if sid is None else sid for sid in cleared_ids]
         print(f"Automatic blocker repair: {repair['status']}; blockers cleared in scenes: {cleared or 'none'}.",
               flush=True)
         if repair.get("reason"):

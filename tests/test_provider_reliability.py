@@ -25,6 +25,23 @@ def gemini_response(text):
 
 
 class GeminiReliabilityTests(unittest.TestCase):
+    def test_scene_validator_accepts_bare_array_without_relaxing_validation(self):
+        scene = {
+            "scene_id": 13,
+            "chapter": "The turn",
+            "narration": "अब कहानी का असली मोड़ सामने आया।",
+            "visual_prompt": "A tense negotiation in a dim office",
+            "character_ids": [],
+        }
+        self.assertEqual(
+            m1.scene_list([scene], 13, 13, set()),
+            [scene],
+        )
+
+    def test_scene_validator_rejects_invalid_bare_array_shape(self):
+        with self.assertRaisesRegex(ValueError, "Expected scenes 13-13 in order"):
+            m1.scene_list([{"scene_id": 12}], 13, 13, set())
+
     def test_editorial_schema_survives_fallback_and_overloaded_model_is_deprioritized(self):
         unavailable = HTTPError("https://example.invalid", 503, "Unavailable", {}, io.BytesIO())
         review = {"summary": "Checked.", "issues": [], "chapter_transitions": [], "claim_trace": []}
