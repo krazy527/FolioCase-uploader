@@ -16,10 +16,11 @@ def default_narrator(provider):
     return registered_voice(provider, CATALOG[provider]["default_narrator"])
 
 
-def character_voice(provider, actor):
+def character_voice(provider, actor, *, avoid_voice_ref=None):
     role = actor.get("voice_role")
-    if provider not in {"elevenlabs", "edge"}:
+    if provider not in {"elevenlabs", "edge", "indic"}:
         return None
+    shared = None
     for compatible_role in (role, "male") if role == "male_firm" else (role,):
         candidates = [
             voice for voice in CATALOG[provider]["voices"]
@@ -27,11 +28,14 @@ def character_voice(provider, actor):
             and voice["language"].casefold().split("-", 1)[0] == "hi"
         ]
         if candidates:
-            return max(candidates, key=lambda voice: sum(
+            best = max(candidates, key=lambda voice: (voice["voice_ref"] != avoid_voice_ref, sum(
                 actor.get(field) is not None and actor[field] == voice.get(field)
                 for field in ("perceived_age", "style")
-            ))
-    return None
+            )))
+            if best["voice_ref"] != avoid_voice_ref:
+                return best
+            shared = shared or best
+    return shared
 
 
 def edge_settings(voice):

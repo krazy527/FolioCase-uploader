@@ -27,6 +27,14 @@ VOICE_BRIEF_GUIDANCE = (
     "and style (conversational, warm, firm, calm, energetic, formal, smooth, suspense). "
     "Use the character's sustained register. Keep scene emotions in performance_tags. Leave uncertain fields out."
 )
+GROUNDED_DELIVERY_GUIDANCE = (
+    "Give the narrator the grounded register of a Hindi documentary or conversational podcast. "
+    "Carry tension through the next specific decision, clue, or consequence. "
+    "Use precise reactions and a short pause or emphasis on the reveal itself. "
+    "Keep routine links conversational. Avoid stacked exclamations, repeated gasp cues, "
+    "or a loud reaction on a beat that already carries the stakes. "
+    "Fictional character emotion should fit the listener's understanding of what just changed."
+)
 FOLEY = {"phone_ring", "keys_drop", "coins_clink", "sewing_machine", "paper_flip", "door_close",
          "footsteps", "clock_tick", "drawer_slide", "keyboard_typing", "rain", "wind"}
 ACCENTS = {"boom_impact", "riser_tension", "reverse_cymbal", "heartbeat_low"}

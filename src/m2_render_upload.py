@@ -672,7 +672,7 @@ def voice_track_slot(index, scene_count, include_outro):
 
 
 def speech_voice_config(voice_cfg):
-    return {key: value for key, value in voice_cfg.items() if key != "episode_edge_cast"}
+    return {key: value for key, value in voice_cfg.items() if key not in {"episode_edge_cast", "episode_indic_cast"}}
 
 
 def provider_voice_cache_key(provider, config):
@@ -819,18 +819,52 @@ def edge_cast_settings(voice_cfg, actor):
     return {key: voice_cfg.get(key, default) for key, default in EDGE_NARRATOR.items()}
 
 
+def indic_narrator(voice_cfg):
+    description = voice_cfg.get("indic_description") or NARRATOR
+    speakers = [voice["voice_ref"] for voice in CATALOG["indic"]["voices"]] + ["Bikram"]
+    voice_ref = next((name for name in speakers if re.match(rf"\s*{re.escape(name)}\b", description, re.I)), None)
+    return {"voice_ref": voice_ref, "description": description}
+
+
+def indic_cast_settings(cast, voice_cfg, *, narrator_only=False):
+    narrator = indic_narrator(voice_cfg)
+    resolved = {"narrator": narrator}
+    for speaker, actor in cast.items():
+        if speaker == "narrator":
+            continue
+        preset = None if narrator_only else character_voice("indic", actor, avoid_voice_ref=narrator["voice_ref"])
+        resolved[speaker] = {"voice_ref": preset["voice_ref"], "description": preset["description"]} if (
+            preset and preset["voice_ref"] != narrator["voice_ref"]
+        ) else narrator
+    return resolved
+
+
+def indic_track_cast(resolved, beats):
+    """Only rekey tracks that actually use a different speaker description."""
+    narrator = resolved["narrator"]
+    return {speaker: resolved[speaker] for speaker in sorted({beat["speaker"] for beat in beats})
+            if speaker in resolved and resolved[speaker] != narrator}
+
+
 def episode_voice_config(episode, voice_cfg):
     if not cinematic.enabled(episode["script"]):
         return voice_cfg
     receipt = episode.get("youtube_upload") or {}
     saved = receipt.get("narration", {}).get("long", {}) if receipt.get("youtube_video_id") else {}
     voice_cfg = {**voice_cfg, **saved.get("narrator_settings", {})}
-    if edge_cast := saved.get("edge_cast"):
-        return {**voice_cfg, **edge_cast["narrator"], "episode_edge_cast": edge_cast}
-    return {**voice_cfg, "episode_edge_cast": {
-        speaker: edge_cast_settings(voice_cfg, actor)
-        for speaker, actor in cinematic.safe_cast(episode["script"].get("cast")).items()
-    }}
+    cast = cinematic.safe_cast(episode["script"].get("cast"))
+    edge_cast = saved.get("edge_cast")
+    if edge_cast:
+        voice_cfg.update(edge_cast["narrator"])
+    else:
+        edge_cast = {speaker: edge_cast_settings(voice_cfg, actor) for speaker, actor in cast.items()}
+    legacy_indic = bool(receipt.get("youtube_video_id") and receipt.get("voice_provider") == "indic")
+    indic_cast = saved.get("indic_cast")
+    if indic_cast:
+        voice_cfg["indic_description"] = indic_cast["narrator"]["description"]
+    else:
+        indic_cast = indic_cast_settings(cast, voice_cfg, narrator_only=legacy_indic)
+    return {**voice_cfg, "episode_edge_cast": edge_cast, "episode_indic_cast": indic_cast}
 
 
 def edge_cast_voice(voice_cfg, actor, tone, *, saved=None):
@@ -845,13 +879,21 @@ def edge_cast_voice(voice_cfg, actor, tone, *, saved=None):
 
 async def synthesize_performance(beats, cast, voice_cfg, work_dir, audio_path, provider, *, cache=None):
     units, chunks = [], []
+    indic_cast = (voice_cfg.get("episode_indic_cast") or indic_cast_settings(cast, voice_cfg)) if provider == "indic" else {}
     for unit in cinematic.units(beats):
         speaker, tone = unit["speaker"], unit["tone"]
         saved = voice_cfg.get("episode_edge_cast", {}).get(speaker)
         cfg = (edge_cast_voice(voice_cfg, cast[speaker], tone, saved=saved)
                if provider == "edge" else speech_voice_config(voice_cfg))
         spoken_voice = cfg.get("voice_id", EDGE_NARRATOR["voice_id"]) if provider == "edge" else None
-        voice_unit = {**unit, "intended_speaker": speaker, "speaker": speaker if provider == "edge" else "narrator",
+        delivered_speaker = speaker if provider == "edge" else "narrator"
+        if indic_cast:
+            preset = indic_cast.get(speaker, indic_cast["narrator"])
+            if preset != indic_cast["narrator"]:
+                cfg["indic_description"] = preset["description"]
+                delivered_speaker = speaker
+            spoken_voice = preset["voice_ref"]
+        voice_unit = {**unit, "intended_speaker": speaker, "speaker": delivered_speaker,
                       "voice_id": spoken_voice}
         name = "cinematic_part_" + review.digest(
             [cinematic.VERSION, provider, cfg, unit["text"], tone, VOICE_MASTER, *provider_voice_cache_key(provider, cfg)]
@@ -920,9 +962,13 @@ def narration_pace(durations, word_count, brand_clip_duration=INTRO_DURATION + O
 
 
 def local_indic_episode(narrations, voice_cfg, work_dir, slots, cache, script=None, *, include_outro=True):
-    beats = performance_tracks(script, include_outro) if script and cinematic.enabled(script) else [[] for _ in narrations]
+    enabled = script and cinematic.enabled(script)
+    beats = performance_tracks(script, include_outro) if enabled else [[] for _ in narrations]
+    cast = cinematic.safe_cast(script.get("cast")) if enabled else {}
+    resolved = voice_cfg.get("episode_indic_cast") or indic_cast_settings(cast, voice_cfg)
     names = [narration_cache_filename("indic", voice_cfg, (
         *track, INDIC_MODEL, HF_AUDIO_CACHE_VERSION, *([cinematic.VERSION, directions] if directions else []),
+        *([selection] if (selection := indic_track_cast(resolved, directions)) else []),
     ), slot) for track, slot, directions in zip(narrations, slots, beats, strict=True)]
     paths = [cached_narration(cache, name, work_dir, "Indic Parler") if cache else None for name in names]
     if cache:
@@ -932,7 +978,8 @@ def local_indic_episode(narrations, voice_cfg, work_dir, slots, cache, script=No
     missing = [index for index, path in enumerate(paths) if path is None]
     if missing:
         request_path = Path(work_dir) / "indic_request.json"
-        payload = {"texts": [narrations[index] for index in missing], "voice": voice_cfg}
+        payload = {"texts": [narrations[index] for index in missing],
+                   "voice": {**voice_cfg, "episode_indic_cast": resolved}}
         if any(beats[index] for index in missing):
             payload.update(performances=[beats[index] for index in missing], cast=script.get("cast"))
         request_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
@@ -2080,6 +2127,7 @@ def hf_audio_tracks(script, voice_cfg, *, include_outro=True):
     narrations = narration_tracks(scenes, include_outro=include_outro, short_story=story,
                                  short_cta=short_call_to_action(validated_short_bridge(script, story)))
     beats = performance_tracks(script, include_outro)
+    resolved = voice_cfg.get("episode_indic_cast") or indic_cast_settings(cinematic.safe_cast(script.get("cast")), voice_cfg)
     tracks = {}
     for index, (narration, cue, chapter_style, line_styles) in enumerate(narrations, start=1):
         inputs = [HF_AUDIO_CACHE_VERSION, INDIC_MODEL, PCM_RATE, VOICE_MASTER, description, narration, cue]
@@ -2089,6 +2137,8 @@ def hf_audio_tracks(script, voice_cfg, *, include_outro=True):
             inputs.append(line_styles)
         if beats[index - 1]:
             inputs.extend([cinematic.VERSION, beats[index - 1]])
+            if selection := indic_track_cast(resolved, beats[index - 1]):
+                inputs.append(selection)
         digest = hashlib.sha256(json.dumps(inputs, ensure_ascii=False).encode()).hexdigest()[:20]
         slot = voice_track_slot(index, len(scenes), include_outro)
         tracks[f"hf_voice_{slot:03d}_{digest}.flac"] = (
@@ -2646,9 +2696,7 @@ def voice_run_details(provider, voice_cfg, elevenlabs_voice_id, receipt=None):
         voice = elevenlabs_voice_id
     elif provider == "indic":
         model = INDIC_MODEL
-        description = voice_cfg.get("indic_description") or NARRATOR
-        speaker = re.match(r"\s*(Rohit|Aman|Divya|Rani|Bikram)\b", description, re.IGNORECASE)
-        voice = speaker.group(1).capitalize() if speaker else None
+        voice = indic_narrator(voice_cfg)["voice_ref"]
     elif provider == "gemini":
         model, voice = GEMINI_TTS_MODEL, voice_cfg.get("gemini_voice", GEMINI_NARRATOR)
     elif provider == "edge":
@@ -3865,20 +3913,23 @@ def main():
             elif voice_provider == "edge":
                 voice_details["edge_cast"] = voice_cfg["episode_edge_cast"]
                 delivered = {speaker: preset["voice_id"] for speaker, preset in voice_details["edge_cast"].items()}
+            elif voice_provider == "indic":
+                voice_details["indic_cast"] = voice_cfg["episode_indic_cast"]
+                voice_details["narrator_settings"] = {"indic_description": voice_details["indic_cast"]["narrator"]["description"]}
+                delivered = {speaker: preset["voice_ref"] for speaker, preset in voice_details["indic_cast"].items()}
             else:
                 delivered = dict.fromkeys(cast, voice_details["voice"])
                 voice_details["narrator_settings"] = {
-                    "indic": {"indic_description": voice_cfg.get("indic_description") or NARRATOR},
                     "gemini": {"gemini_voice": voice_details["voice"]},
                     "gtts": {"gtts_language": voice_details["voice"]},
                 }[voice_provider]
             voice_details["cast"] = {
                 speaker: {"role": actor.get("voice_role", "narrator"), "voice_ref": delivered.get(speaker),
                           **({"fallback_reason": "narrator-only provider"}
-                             if speaker != "narrator" and voice_provider not in {"elevenlabs", "edge"}
+                             if speaker != "narrator" and voice_provider in {"gemini", "gtts"}
                              else {"fallback_reason": "uses episode narrator"}
                              if speaker != "narrator" and (
-                                 voice_provider == "elevenlabs" and delivered[speaker] == elevenlabs_voice_id
+                                 voice_provider in {"elevenlabs", "indic"} and delivered[speaker] == voice_details["voice"]
                              ) else {})}
                 for speaker, actor in cast.items()
             }

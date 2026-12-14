@@ -26,7 +26,10 @@ from book_catalog import cached_catalog, catalog_hint, catalog_identity, lookup_
 from brand_copy import DEFAULT_SHORT_CTA, strip_outro_tagline
 from caption_timing import speech_sentences
 from claim_trace import current_claim_trace
-from drive_utils import find_folder, get_drive_service, get_or_create_folder, list_files_in_folder, read_json, upsert_bytes, upsert_json
+from drive_utils import (
+    escape_drive_query_literal, find_folder, get_drive_service, get_or_create_folder,
+    list_files_in_folder, read_json, upsert_bytes, upsert_json,
+)
 from editorial_review import (
     DECISION_FILE,
     REVIEW_FILE,
@@ -55,6 +58,7 @@ from episode_length import (
     FLEXIBLE_WORD_RANGE, LEGACY_WORD_RANGE, LENGTH_PROFILES, episode_length_plan, length_plan, pass_boundary,
 )
 from model_endpoints import NVIDIA_TEXT_MODEL, ModelUnavailable, ask_nvidia
+from retry_timing import retry_after_seconds
 from scene_sfx import sfx_prompt
 from scene_direction import PRESERVE_BEAT_GUIDANCE, SCENE_BEAT_GUIDANCE, SHOT_INTENT_GUIDANCE, clean_scene_direction, scene_anchor
 from visual_pacing import AUDIO_FIRST_VERSION
@@ -83,8 +87,9 @@ from visual_direction import (
 
 
 GEMINI_MODELS = ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite")
-GEMINI_RETRYABLE_STATUS = {408, 500, 502, 503, 504}
+GEMINI_RETRYABLE_STATUS = {408, 429, 500, 502, 503, 504}
 GEMINI_PASS_TIMEOUT = 300
+GEMINI_MAX_RETRY_DELAY = 60
 NARRATION_REPAIR_TIMEOUT = 120
 OPENAI_OUTLINE_MODEL = "gpt-6.2-sol"
 OPENAI_SCRIPT_MODEL = "gpt-6.2-sol"
@@ -266,7 +271,10 @@ def list_episode_folders(service, parent_id):
     page_token = None
     while True:
         page = service.files().list(
-            q=f"'{parent_id}' in parents and mimeType = 'application/vnd.google-apps.folder' and trashed = false",
+            q=(
+                f"'{escape_drive_query_literal(parent_id)}' in parents "
+                "and mimeType = 'application/vnd.google-apps.folder' and trashed = false"
+            ),
             fields="nextPageToken,files(id,name)", orderBy="name", pageSize=100, pageToken=page_token,
         ).execute()
         yield from page.get("files", [])
@@ -449,20 +457,28 @@ def choose_next_episode(service, state_id, buffer_id, books_data, history, archi
     return (by_episode[winner["episode_id"]], winner) if winner else (None, None)
 
 
-def ask_gemini(prompt, validator, *, timeout=GEMINI_PASS_TIMEOUT, api_key=None):
+def ask_gemini(prompt, validator, *, timeout=GEMINI_PASS_TIMEOUT, api_key=None,
+               models=None, temperature=None):
     key = (os.environ.get("GEMINI_API_KEY", "") if api_key is None else api_key).strip()
     if not key:
         raise RuntimeError("Set GEMINI_API_KEY to run Gemini script generation.")
     headers = {"Content-Type": "application/json", "x-goog-api-key": key}
     deadline = time.monotonic() + timeout
-    models = GEMINI_MODELS
+    models = dict.fromkeys(GEMINI_MODELS if models is None else models, 0)
+    generation = {"responseMimeType": "application/json", "maxOutputTokens": 16384}
+    if temperature is not None:
+        generation["temperature"] = temperature
     failures = {}
     last_error = None
     validation_feedback = ""
     for attempt in range(2):
-        retry_models = []
-        delayed_retry = False
-        for model in models:
+        retry_models = {}
+        for model, ready_at in models.items():
+            now = time.monotonic()
+            if max(now, ready_at) >= deadline:
+                break
+            if ready_at > now:
+                time.sleep(ready_at - now)
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 break
@@ -475,7 +491,7 @@ def ask_gemini(prompt, validator, *, timeout=GEMINI_PASS_TIMEOUT, api_key=None):
                     )
                 body = json.dumps({
                     "contents": [{"parts": [{"text": request_prompt}]}],
-                    "generationConfig": {"responseMimeType": "application/json", "maxOutputTokens": 16384},
+                    "generationConfig": generation,
                 }, ensure_ascii=False).encode("utf-8")
                 url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
                 request = urllib.request.Request(url, data=body, headers=headers, method="POST")
@@ -490,25 +506,37 @@ def ask_gemini(prompt, validator, *, timeout=GEMINI_PASS_TIMEOUT, api_key=None):
             except (OSError, http.client.HTTPException, *SCRIPT_PASS_ERRORS) as error:
                 if isinstance(error, urllib.error.HTTPError):
                     if error.code in GEMINI_RETRYABLE_STATUS:
-                        retry_models.append(model)
-                        delayed_retry = True
+                        hint = retry_after_seconds(error.headers)
+                        if hint is None and error.code == 429:
+                            try:
+                                details = json.loads(error.read(8192)).get("error", {}).get("details", [])
+                                delay = next((item["retryDelay"] for item in details
+                                              if isinstance(item, dict) and item.get("@type") == "type.googleapis.com/google.rpc.RetryInfo"
+                                              and isinstance(item.get("retryDelay"), str)), "")
+                                if re.fullmatch(r"\d+(?:\.\d+)?s", delay):
+                                    hint = float(delay[:-1])
+                            except (OSError, http.client.HTTPException, *SCRIPT_PASS_ERRORS):
+                                pass
+                        delay = max(5, hint or 0)
+                        if delay <= GEMINI_MAX_RETRY_DELAY:
+                            retry_models[model] = time.monotonic() + delay
                     error.close()
                 elif isinstance(error, (TimeoutError, ConnectionError, urllib.error.URLError)):
-                    retry_models.append(model)
-                    delayed_retry = True
+                    retry_models[model] = time.monotonic() + 5
                 elif isinstance(error, SCRIPT_PASS_ERRORS):
                     validation_feedback = str(error)[:300]
-                    retry_models.append(model)
-                print(f"[Warn] {model} script pass failed: {error}")
-                failures[model] = str(error)
+                    retry_models[model] = time.monotonic()
+                reason = f"HTTP {error.code}" if isinstance(error, urllib.error.HTTPError) else type(error).__name__
+                print(f"[Warn] {model} script pass failed ({reason}).", flush=True)
+                failures[model] = reason
                 last_error = error
-        retry_delay = 5 if delayed_retry else 0
-        if attempt or not retry_models or deadline - time.monotonic() <= retry_delay:
+        if attempt or not retry_models:
+            break
+        models = {model: ready_at for model, ready_at in sorted(retry_models.items(), key=lambda row: row[1])
+                  if ready_at < deadline}
+        if not models:
             break
         print("Retrying Gemini after a temporary failure or invalid response.", flush=True)
-        if retry_delay:
-            time.sleep(retry_delay)
-        models = retry_models
     details = " | ".join(f"{model}: {error}" for model, error in failures.items())
     raise RuntimeError(f"Gemini could not produce a valid script pass ({details})") from last_error
 
@@ -641,7 +669,7 @@ class ScriptProgress:
                 self.state.pop("openai_pending")
                 return self.record(stage, fingerprint, result)
 
-        if model == OPENAI_OUTLINE_MODEL and not gemini_outline:
+        if stage == "outline" and not (gemini_outline or self.trial):
             return None
         try:
             if self.trial:
@@ -652,7 +680,7 @@ class ScriptProgress:
             else:
                 result = ask_gemini(prompt, validator, timeout=timeout)
         except RuntimeError:
-            if model != OPENAI_OUTLINE_MODEL:
+            if stage != "outline":
                 raise
             print("[Warn] Gemini outline unavailable. Using the fallback plan for both script passes.", flush=True)
             return None
@@ -1155,7 +1183,8 @@ answer (the plain takeaway the ending will earn), and handoff ({outline_handoff}
 Make the first and last chapters clearly related. Keep headings concrete and easy to recognize on screen.
 """.strip(), COLD_OPEN_GUIDANCE, opening_guidance, SPOKEN_HINDI_GUIDANCE, *angle_guidance,
                 EDITORIAL_PACING_GUIDANCE, source_guidance, *catalog_guidance, *manual_guidance,
-                *((cinematic.guidance(book["category"], outline=True),) if performance_guidance else ())))
+                *((cinematic.guidance(book["category"], outline=True), cinematic.GROUNDED_DELIVERY_GUIDANCE)
+                  if performance_guidance else ())))
     plan = None
     scene_count, split = 24, 12
     if not legacy:
@@ -1257,7 +1286,7 @@ and English names and terms in Roman letters. Keep the exact book title where it
             SCENE_BEAT_GUIDANCE, PREVIOUS_FRAME_GUIDANCE, EDITORIAL_PACING_GUIDANCE,
             TITLE_REFINEMENT, CHARACTER_PORTRAIT_GUIDANCE, source_guidance, *catalog_guidance, *manual_guidance,
             SHOT_INTENT_GUIDANCE, *card_guidance, CONTEXT_LABEL_GUIDANCE, *badge_guidance, *performance_guidance,
-            *((cinematic.VOICE_BRIEF_GUIDANCE,) if performance_guidance else ())))
+            *((cinematic.VOICE_BRIEF_GUIDANCE, cinematic.GROUNDED_DELIVERY_GUIDANCE) if performance_guidance else ())))
     if plan and outline:
         for scene, beat in zip(first["scenes"], outline["scenes"][:split], strict=True):
             scene["chapter"] = beat["chapter"].strip()
@@ -1336,7 +1365,9 @@ First-half script for continuity: {json.dumps(context, ensure_ascii=False)}
                           EDITORIAL_PACING_GUIDANCE, CHARACTER_PORTRAIT_GUIDANCE, source_guidance, *catalog_guidance,
                           short_guidance, *manual_guidance, SHOT_INTENT_GUIDANCE, *card_guidance,
                           CONTEXT_LABEL_GUIDANCE, *badge_guidance, *performance_guidance, *cast_continuity,
-                          BRIDGE_GUIDANCE, *((cinematic.VOICE_BRIEF_GUIDANCE,) if performance_guidance else ())))
+                          BRIDGE_GUIDANCE,
+                          *((cinematic.VOICE_BRIEF_GUIDANCE, cinematic.GROUNDED_DELIVERY_GUIDANCE)
+                            if performance_guidance else ())))
     scenes = first["scenes"] + second["scenes"]
     if plan and outline:
         for scene, beat in zip(second["scenes"], outline["scenes"][split:], strict=True):

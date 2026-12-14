@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, patch
 from PIL import Image
 
 import cinematic
+import editorial_review
 import m2_render_upload as m2
 import trial_pipeline as trials
 from cinematic_audition import audition_episode
@@ -113,6 +114,26 @@ class CinematicContractTests(unittest.TestCase):
         shots = plan_visual_shots(scene, timings, 838, 25, opening=True, cinematic_cuts=cues)
         self.assertEqual([shot.intent["shot_id"] for shot in shots if shot.intent],
                          ["reaction", "passbook", "locked_door"])
+
+    def test_grounded_audition_preserves_the_cast_and_spoken_lines(self):
+        original = audition_episode()["script"]
+        grounded = audition_episode(grounded=True)["script"]
+        self.assertEqual(original["cast"], grounded["cast"])
+        before, after = original["scenes"][0], grounded["scenes"][0]
+        self.assertEqual(before["narration"], after["narration"])
+        self.assertEqual(before["shots"], after["shots"])
+        units = cinematic.units(cinematic.scene_beats(grounded, after))
+        self.assertEqual((units[0]["speaker"], units[0]["tone"], units[0]["pause_ms"]), ("narrator", "curious", 430))
+        reaction = next(unit for unit in units if "अब कैसे मैनेज" in unit["text"])
+        self.assertEqual((reaction["speaker"], reaction["tone"], reaction["pause_ms"]), ("meera", "tense", 380))
+
+    def test_delivery_findings_stay_advisory_even_with_a_tone_only_scene(self):
+        finding = {"scene_id": 1, "kind": "delivery", "severity": "blocker", "issue": "The cue is too sharp.",
+                   "suggested_fix": "Audition measured emphasis on the deadline.", "evidence": {"status": "not_applicable"}}
+        issues = editorial_review.normalize_issues({"issues": [finding]}, [])
+        self.assertEqual(issues[0]["severity"], "minor")
+        self.assertEqual(editorial_review.select_revision_scenes(issues), [])
+        self.assertFalse(editorial_review.review_needs_decision({"status": "reviewed", "issues": issues}))
 
     def test_chapter_relief_slows_the_cut_and_supplies_a_resting_mood(self):
         script = audition_episode()["script"]
@@ -237,10 +258,61 @@ class CinematicContractTests(unittest.TestCase):
         self.assertEqual(saved["meera"]["voice_id"], "hi-IN-SwaraNeural")
         self.assertNotEqual(saved["customer"]["pitch"], saved["landlord"]["pitch"])
         episode["youtube_upload"] = {"youtube_video_id": "long", "narration": {"long": {"edge_cast": saved}}}
-        with patch.object(m2, "character_voice", side_effect=AssertionError("recatalogued a saved cast")):
+        character_voice = m2.character_voice
+
+        def guard_edge(provider, actor, **kwargs):
+            self.assertNotEqual(provider, "edge", "recatalogued a saved Edge cast")
+            return character_voice(provider, actor, **kwargs)
+
+        with patch.object(m2, "character_voice", side_effect=guard_edge):
             resumed = m2.episode_voice_config(episode, {"voice_id": "different", "rate": "+0%"})
         self.assertEqual(resumed["episode_edge_cast"], saved)
         self.assertEqual(resumed["voice_id"], saved["narrator"]["voice_id"])
+
+    def test_indic_hf_tracks_change_only_for_cast_audio_and_keep_the_saved_cast(self):
+        episode = meera_episode()
+        script = episode["script"]
+        initial = m2.episode_voice_config(episode, {})
+        resolved = initial["episode_indic_cast"]
+        self.assertEqual({key: voice["voice_ref"] for key, voice in resolved.items()},
+                         {"narrator": "Rohit", "meera": "Divya", "customer": "Aman", "landlord": "Aman"})
+        with_aman = m2.episode_voice_config(episode, {"indic_description": "Aman speaks Hindi."})
+        self.assertEqual(with_aman["episode_indic_cast"]["landlord"]["voice_ref"], "Rohit")
+        new = list(m2.hf_audio_tracks(script, initial))
+        episode["youtube_upload"] = {"youtube_video_id": "long", "voice_provider": "indic"}
+        legacy = m2.episode_voice_config(episode, {})
+        self.assertEqual({voice["voice_ref"] for voice in legacy["episode_indic_cast"].values()}, {"Rohit"})
+        old = list(m2.hf_audio_tracks(script, legacy))
+        self.assertNotEqual(new[0], old[0])
+        self.assertEqual(new[1:], old[1:])
+
+        episode["youtube_upload"]["narration"] = {"long": {"indic_cast": resolved,
+            "narrator_settings": {"indic_description": resolved["narrator"]["description"]}}}
+        resumed = m2.episode_voice_config(episode, {"indic_description": "Aman speaks Hindi."})
+        self.assertEqual(resumed["episode_indic_cast"], resolved)
+        self.assertEqual(resumed["indic_description"], resolved["narrator"]["description"])
+        short_resume = list(m2.hf_audio_tracks(script, resumed, include_outro=False))
+        self.assertEqual(short_resume, new[:2])
+
+    def test_indic_local_worker_passes_named_voices_and_preserves_dialogue_pauses(self):
+        episode = meera_episode()
+        script = episode["script"]
+        config = m2.episode_voice_config(episode, {"indic_description": "Rohit speaks slowly in Hindi."})
+        track = next(iter(m2.hf_audio_tracks(script, config).values()))[:4]
+        beats = m2.performance_tracks(script, True)[0]
+
+        async def fake_tts(_words, path, voice, provider, *_args, **_kwargs):
+            self.assertEqual(provider, "indic")
+            create_voice(path, 1, voiced=1)
+
+        payload = {"texts": [track], "voice": config, "performances": [beats], "cast": script["cast"]}
+        with TemporaryDirectory() as directory, patch.object(m2, "synthesize_text", side_effect=fake_tts) as synth:
+            asyncio.run(m2.run_indic_worker(payload, directory))
+            turns = m2.read_performance(Path(directory, "voice_001.wav"))
+        self.assertEqual([row["voice_id"] for row in turns], ["Rohit", "Divya", "Divya", "Aman", "Aman"])
+        self.assertEqual([call.args[2]["indic_description"].split()[0] for call in synth.call_args_list],
+                         ["Rohit", "Divya", "Divya", "Aman", "Aman"])
+        self.assertAlmostEqual(turns[2]["start_seconds"] - turns[1]["end_seconds"], .380, places=2)
 
     def test_unmeasured_and_protected_boundaries_do_not_cue_foley(self):
         scene = meera_episode()["script"]["scenes"][0]

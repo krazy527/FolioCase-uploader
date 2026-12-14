@@ -20,7 +20,7 @@ from visual_pacing import STORYBOARD_FILE
 REPO = Path(__file__).resolve().parents[1]
 
 
-def audition_episode():
+def audition_episode(*, grounded=False):
     beats = [
         {"beat_id": "setup", "speaker": "narrator",
          "text": "एक काल्पनिक मिसाल में, मीरा की दुकान पर फ़ोन बजा। उधर से बस एक बात कही गई। आज ही पैसे देने होंगे।",
@@ -39,6 +39,11 @@ def audition_episode():
          "text": "मीरा ने रजिस्टर खोला। दस लाख पूरे महीने का हिसाब था। आज की आख़िरी तारीख़ सिर्फ़ किराए की थी।",
          "performance_tags": ["reflective"], "mood": "reflective"},
     ]
+    if grounded:
+        # Use the same spoken lines and cast so the delivery can be compared directly.
+        beats[0]["pause_after_ms"] = 430
+        beats[1]["performance_tags"] = ["suspense"]
+        beats[2]["performance_tags"] = ["suspense"]
     scene = {"scene_id": 1, "chapter": "मीरा की दुकान", "visual_basis": "illustrative",
              "image_file": "shop.jpg", "narration": " ".join(beat["text"] for beat in beats),
              "visual_prompt": "A fictional shop owner receives a tense call beside her ledger.", "beats": beats,
@@ -84,8 +89,8 @@ def audition_art(work_dir):
     return {f"1_{name}": f"{name}.jpg" for name in ("reaction", "passbook", "locked_door")}
 
 
-def render_audition(output):
-    episode = audition_episode()
+def render_audition(output, *, grounded=False):
+    episode = audition_episode(grounded=grounded)
     script = episode["script"]
     with TemporaryDirectory(prefix="foliocase_meera_") as directory:
         work_dir = Path(directory)
@@ -109,6 +114,7 @@ def render_audition(output):
         (output / "audition.json").write_text(json.dumps({
             "voice_provider": provider, "avatar_available": bool(avatar and avatar.enabled),
             "long_audio": measure_mix(long), "short_audio": measure_mix(short),
+            **({"delivery": "grounded"} if grounded else {}),
         }, indent=2) + "\n", encoding="utf-8")
     print(f"Meera audition saved in {output}.")
 
@@ -116,4 +122,6 @@ def render_audition(output):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
-    render_audition(parser.parse_args().output)
+    parser.add_argument("--grounded", action="store_true", help="Use restrained delivery on the same audition dialogue.")
+    args = parser.parse_args()
+    render_audition(args.output, grounded=args.grounded)

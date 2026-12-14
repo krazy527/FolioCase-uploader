@@ -1,0 +1,9 @@
+--extra-index-url https://download.pytorch.org/whl/cpu
+-r requirements.txt
+torch==2.7.1+cpu
+torchaudio==2.7.1+cpu
+git+https://github.com/huggingface/parler-tts.git@d108732cd57788ec86bc857d99a6cabd66663d68
+# Parler's audio dependency requires protobuf <5. SentencePiece 0.2.3 requires protobuf 7.
+sentencepiece==0.2.2
+accelerate>=0.34,<2
+soundfile>=0.13,<1

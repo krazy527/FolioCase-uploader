@@ -22,7 +22,7 @@ REVIEW_VERSION = 5
 MAX_ISSUES = 12
 MAX_REVISED_SCENES = 4
 SEVERITIES = {"minor": 0, "major": 1, "blocker": 2}
-ISSUE_KINDS = frozenset({"hook", "continuity", "repetition", "clarity", "payoff", "evidence", "rights", "example"})
+ISSUE_KINDS = frozenset({"hook", "continuity", "repetition", "clarity", "payoff", "evidence", "rights", "example", "delivery"})
 ASSET_FIELDS = frozenset({"visual_prompt", "line_delivery", "sfx", "short_visuals", "thumbnail_prompt", "music_mood"})
 
 
@@ -193,7 +193,8 @@ def normalize_issues(result, sources):
         elif evidence["status"] == "unverified":
             recorded = {"status": "unverified"}
         record = {
-            "id": index, "scene_id": item["scene_id"], "kind": kind, "severity": item["severity"],
+            "id": index, "scene_id": item["scene_id"], "kind": kind,
+            "severity": "minor" if kind == "delivery" else item["severity"],
             "issue": item["issue"].strip(), "suggested_fix": item["suggested_fix"].strip(),
             "evidence": recorded,
         }
@@ -219,12 +220,17 @@ def editor_prompt(payload, boundaries):
         if payload["book"].get("catalog_context") else ""
     )
     mode = payload["script"].get("opening_mode")
-    performance_guidance = """
+    performance_guidance = f"""
 For a cinematic scene, identify the decision or consequence that earns its next beat. Flag repetitive or
 missing micro-hooks, unclear speaker handoffs, and direct explanation that can be carried by action.
 Check that original examples are identified before their dialogue. Keep sourced real accounts, sensitive
 explanations and disclaimers clear even during a dramatic moment. Treat dramatic acting as subjective direction.
+{cinematic.GROUNDED_DELIVERY_GUIDANCE}
+For a pacing, pause, or emphasis issue, use kind delivery with minor severity and the scene ID. Quote
+the exact line or beat ID and suggest one change to audition. Judge the written cues and wording.
+Audio balance, pronunciation and the recorded performance require listening to the preview.
 """.strip() if cinematic.enabled(payload["script"]) else ""
+    issue_kinds = ISSUE_KINDS if performance_guidance else ISSUE_KINDS - {"delivery"}
     opening_guidance = OPENING_MODES.get(mode, "") if isinstance(mode, str) else ""
     short_bridge_guidance = (
         "Check that short_bridge.question follows the Short's own payoff, preserves its framing, and is "
@@ -271,7 +277,7 @@ distinguish it from a claim about what actually happened or what the author expr
 Quote an exact excerpt with its source_id to mark a claim supported. Otherwise mark a material
 unsupported claim unverified. Use not_applicable for ordinary writing issues. Do not rewrite.
 Return JSON only with summary and at most {MAX_ISSUES} issues in priority order. Each issue has
-scene_id (integer, or null for whole-episode issues), kind ({', '.join(sorted(ISSUE_KINDS))}),
+scene_id (integer, or null for whole-episode issues), kind ({', '.join(sorted(issue_kinds))}),
 severity (minor, major, or blocker), issue, suggested_fix, and evidence holding status
 (supported, unverified, or not_applicable), source_id and passage (or empty strings).
 If the same material claim continues in other scenes, add related_scene_ids with up to three
@@ -292,7 +298,7 @@ DRAFT DATA:
 def select_revision_scenes(issues):
     blocked_scenes = {issue["scene_id"] for issue in issues if issue["severity"] == "blocker"
                       or issue["kind"] in ("evidence", "rights")}
-    eligible = [issue for issue in issues if issue["scene_id"] is not None
+    eligible = [issue for issue in issues if issue["kind"] != "delivery" and issue["scene_id"] is not None
                 and issue["scene_id"] not in blocked_scenes]
     eligible.sort(key=lambda issue: (-SEVERITIES[issue["severity"]], issue["scene_id"]))
     return list(dict.fromkeys(issue["scene_id"] for issue in eligible))[:MAX_REVISED_SCENES]
@@ -309,7 +315,7 @@ def revision_prompt(payload, issues, target_ids):
             for scene in payload["script"]["scenes"]
         ],
         "selected_scenes": selected,
-        "selected_issues": [issue for issue in issues if issue["scene_id"] in target_ids],
+        "selected_issues": [issue for issue in issues if issue["scene_id"] in target_ids and issue["kind"] != "delivery"],
     }
     mode = payload["script"].get("opening_mode")
     opening_guidance = OPENING_MODES.get(mode, "") if isinstance(mode, str) else ""

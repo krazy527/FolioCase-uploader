@@ -1,6 +1,4 @@
 import json
-import os
-import urllib.request
 from datetime import datetime, timedelta, timezone
 from episode_selection import category_audience
 from drive_utils import (
@@ -12,7 +10,7 @@ from drive_utils import (
     read_json,
     upsert_json,
 )
-from m1_write_buffer import available_pending_episodes
+from m1_write_buffer import ask_gemini, available_pending_episodes
 from youtube_analytics import log_youtube_sync_failure, record_packaging_reach, sync_optional_youtube_analytics
 
 GEMINI_MODEL = "gemini-3.5-flash-lite"
@@ -54,16 +52,13 @@ def sync_youtube_statistics(youtube, history_data):
             entry["published_at"] = public_dates[vid]
 
 
+def queue_title_key(title):
+    base = title.split(":")[0].split(" - ")[0].strip().lower()
+    return "".join(ch for ch in base if ch.isalnum())
+
+
 def generate_new_books(brand, existing_titles, top_categories, next_id_num):
-    api_key = os.environ["GEMINI_API_KEY"]
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent?key={api_key}"
-
-    def normalize(title):
-        base = title.split(":")[0].split(" - ")[0].strip().lower()
-        return "".join(ch for ch in base if ch.isalnum())
-
-    seen_titles = {normalize(t) for t in existing_titles if t}
-
+    seen_titles = {queue_title_key(t) for t in existing_titles if t}
     fav_hint = (
         f"Consider these categories with comparable watch samples without crowding out fresh topics: {', '.join(top_categories[:3])}."
         if top_categories
@@ -101,28 +96,23 @@ Return ONLY valid JSON:
 }}
 """.strip()
 
-    body = json.dumps({
-        "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {
-            "temperature": 0.7,
-            "responseMimeType": "application/json",
-        },
-    }).encode("utf-8")
+    def validate(result):
+        rows = result.get("new_books") if isinstance(result, dict) else None
+        if not isinstance(rows, list) or not rows:
+            raise ValueError("Gemini must return a non-empty new_books array.")
+        for row in rows:
+            if not isinstance(row, dict) or any(
+                not isinstance(row.get(key), str) or not row[key].strip() for key in ("title", "author", "category")
+            ):
+                raise ValueError("Each book needs a title, author and category.")
+            if type(row.get("parts_total", 1)) is not int or row.get("parts_total", 1) < 1:
+                raise ValueError("parts_total must be a positive integer.")
 
-    req = urllib.request.Request(
-        url,
-        data=body,
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    with urllib.request.urlopen(req, timeout=90) as resp:
-        raw_resp = json.loads(resp.read().decode("utf-8"))
-
-    parsed = json.loads(raw_resp["candidates"][0]["content"]["parts"][0]["text"])
+    parsed = ask_gemini(prompt, validate, models=(GEMINI_MODEL,), temperature=0.7, timeout=90)
     formatted = []
     for item in parsed.get("new_books", []):
         clean_title = item["title"].strip()
-        norm_key = normalize(clean_title)
+        norm_key = queue_title_key(clean_title)
         if not norm_key or norm_key in seen_titles:
             continue
 
@@ -207,11 +197,33 @@ def main():
         next_num = max((int(book_id[5:]) for book_id in existing_ids
                         if isinstance(book_id, str) and book_id.startswith("book_") and book_id[5:].isdigit()),
                        default=0) + 1
-        added = generate_new_books(brand, existing_titles, top_categories, next_num)
-        queue.extend(added)
-        print(f"Replenished queue with {len(added)} new books:")
-        for b in added:
-            print(f" + [{b['id']}] {b['title']} ({b['category']})")
+        try:
+            added = generate_new_books(brand, existing_titles, top_categories, next_num)
+        except RuntimeError as error:
+            print(f"[Warn] Queue replenishment deferred. Existing queue kept. {error}", flush=True)
+        else:
+            if added:
+                latest = read_json(drive, "books.json", state_id)
+                latest_queue = latest.setdefault("queue", [])
+                titles = {queue_title_key(book["title"]) for book in latest_queue}
+                reserved_ids = set(existing_ids) | {book["id"] for book in latest_queue}
+                accepted = []
+                for book in added:
+                    title = queue_title_key(book["title"])
+                    if title in titles:
+                        continue
+                    while f"book_{next_num:03d}" in reserved_ids:
+                        next_num += 1
+                    accepted.append({**book, "id": f"book_{next_num:03d}"})
+                    titles.add(title)
+                    next_num += 1
+                if accepted:
+                    latest_queue.extend(accepted)
+                    upsert_json(drive, "books.json", latest, state_id)
+                added = accepted
+            print(f"Replenished queue with {len(added)} new books:")
+            for b in added:
+                print(f" + [{b['id']}] {b['title']} ({b['category']})")
     else:
         print(f"Queue healthy ({pending_count} eligible pending books). No replenishment needed.")
 
@@ -219,7 +231,6 @@ def main():
     deleted_imgs = prune_old_archive_images(drive, archive_id)
     print(f"Archive cleanup complete: {deleted_imgs} old JPG files pruned.")
 
-    upsert_json(drive, "books.json", books_data, state_id)
     print("M3 Autonomous Loop finished successfully.")
 
 

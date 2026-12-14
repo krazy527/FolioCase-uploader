@@ -42,7 +42,7 @@ class TrialTests(unittest.TestCase):
         gemini.assert_called_once()
         self.assertEqual(gemini.call_args.kwargs["api_key"], "free-key")
 
-    def test_production_keeps_astra_and_sol_separate_from_trial_configuration(self):
+    def test_production_uses_its_configured_models_separately_from_trial(self):
         with patch.dict(os.environ, {"NVIDIA_API_KEY": "trial-key", "OPENAI_API_KEY": "production-key",
                                     "ANTHROPIC_API_KEY": "older-key", "FOLIOCASE_SCRIPT_PROVIDER": "claude"}), \
                 patch.object(m1, "ask_nvidia") as trial_writer, patch.object(m1, "ask_gemini") as fallback, \
@@ -54,7 +54,9 @@ class TrialTests(unittest.TestCase):
         trial_writer.assert_not_called()
         fallback.assert_not_called()
         self.assertEqual([call.args[:2] for call in writer.call_args_list], [
-            ("production-key", "gpt-6.2-astra"), ("production-key", "gpt-6.2-sol"), ("production-key", "gpt-6.2-sol"),
+            ("production-key", m1.OPENAI_OUTLINE_MODEL),
+            ("production-key", m1.OPENAI_SCRIPT_MODEL),
+            ("production-key", m1.OPENAI_SCRIPT_MODEL),
         ])
 
     def test_production_fallback_reuses_the_successful_outline(self):

@@ -7,6 +7,8 @@ from httplib2 import Response
 
 import editorial_review as review
 import m1_write_buffer as m1
+import background_music
+import drive_utils
 from youtube_captions import attach_hinglish, retry_episode_captions
 
 
@@ -128,6 +130,50 @@ class ArtworkTests(unittest.TestCase):
             m1.upload_visuals(None, "folder", script, {}, "ep_book_test_p1", category="Fiction", include_short=False)
         self.assertIn("character reference portrait", generate.call_args_list[0].args[0])
         self.assertEqual(generate.call_args_list[-1].kwargs["references"], (("char_1", b"reference"),))
+
+
+class DriveQueryTests(unittest.TestCase):
+    def test_drive_literals_escape_apostrophes_and_backslashes(self):
+        self.assertEqual(drive_utils.escape_drive_query_literal("The Emperor's Army"), "The Emperor\\'s Army")
+        self.assertEqual(drive_utils.escape_drive_query_literal("In The Bushes Creepin'"), "In The Bushes Creepin\\'")
+        self.assertEqual(drive_utils.escape_drive_query_literal(r"Rock\Roll"), r"Rock\\Roll")
+
+    def test_find_folder_uses_escaped_name_and_parent(self):
+        service = Mock()
+        service.files.return_value.list.return_value.execute.return_value = {"files": [{"id": "folder-id"}]}
+        folder = drive_utils.find_folder(service, "The Emperor's Army", r"Parent\One")
+        query = service.files.return_value.list.call_args.kwargs["q"]
+        self.assertEqual(folder, "folder-id")
+        self.assertIn("name = 'The Emperor\\'s Army'", query)
+        self.assertIn("'Parent\\\\One' in parents", query)
+
+    def test_read_and_upsert_queries_escape_filename(self):
+        service = Mock()
+        service.files.return_value.list.return_value.execute.return_value = {"files": [{"id": "file-id"}]}
+        service.files.return_value.get_media.return_value.execute.return_value = b'{"ok": true}'
+        drive_utils.read_json(service, "In The Bushes Creepin'", "folder")
+        read_query = service.files.return_value.list.call_args.kwargs["q"]
+        self.assertIn("name = 'In The Bushes Creepin\\''", read_query)
+
+        drive_utils.upsert_bytes(service, r"track\mix.mp3", b"bytes", "audio/mpeg", "folder")
+        upsert_query = service.files.return_value.list.call_args.kwargs["q"]
+        self.assertIn(r"name = 'track\\mix.mp3'", upsert_query)
+
+    def test_bgm_normalized_matching_accepts_original_punctuation(self):
+        files = [("The Emperor's Army.mp3", "army"), (r"In The Bushes Creepin'\Mix.mp3", "mix")]
+        army = background_music.match_filename(files, "The Emperor's Army", ".mp3")
+        mix = background_music.match_filename(files, r"In The Bushes Creepin'\Mix", ".mp3")
+        self.assertEqual([name for name, _ in army], ["The Emperor's Army.mp3"])
+        self.assertEqual([name for name, _ in mix], [r"In The Bushes Creepin'\Mix.mp3"])
+
+    def test_dependencies_are_split_by_heavy_local_voice_stack(self):
+        root = __import__("pathlib").Path(__file__).resolve().parents[1]
+        lightweight = (root / "requirements.txt").read_text(encoding="utf-8")
+        indic = (root / "requirements-indic.txt").read_text(encoding="utf-8")
+        self.assertNotIn("torch", lightweight.casefold())
+        self.assertNotIn("parler", lightweight.casefold())
+        self.assertIn("torch", indic.casefold())
+        self.assertIn("git+https://github.com/huggingface/parler-tts.git@", indic)
 
 
 class CaptionTests(unittest.TestCase):

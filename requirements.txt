@@ -1,14 +1,7 @@
---extra-index-url https://download.pytorch.org/whl/cpu
 google-api-python-client==2.154.0
 google-auth==2.36.0
 google-auth-httplib2==0.2.0
 Pillow==11.0.0
 edge-tts>=7.3.0
 gTTS>=2.5,<3
-torch==2.7.1+cpu
-torchaudio==2.7.1+cpu
-git+https://github.com/huggingface/parler-tts.git
-# Parler's audio dependency requires protobuf <5. SentencePiece 0.2.3 requires protobuf 7.
-sentencepiece==0.2.2
-accelerate>=0.34,<2
-soundfile>=0.13,<1
+requests>=2.32,<3

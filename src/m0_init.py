@@ -4,7 +4,7 @@ import json
 from googleapiclient.http import MediaIoBaseUpload
 
 from brand_copy import HINDI_TAGLINE
-from drive_utils import get_drive_service, get_or_create_folder, list_files_in_folder
+from drive_utils import create_drive_file, drive_call, get_drive_service, get_or_create_folder, list_files_in_folder
 
 
 BRAND_CONFIG = {
@@ -115,16 +115,14 @@ def main():
             continue
 
         raw = json.dumps(payload, indent=2, ensure_ascii=False).encode("utf-8")
-        media = MediaIoBaseUpload(io.BytesIO(raw), mimetype="application/json", resumable=False)
-        created = service.files().create(
-            body={"name": filename, "parents": [state_id]},
-            media_body=media,
-            fields="id",
-        ).execute()
+        created = create_drive_file(
+            service, {"name": filename, "parents": [state_id]},
+            media=lambda: MediaIoBaseUpload(io.BytesIO(raw), mimetype="application/json", resumable=False),
+        )
         state_files[filename] = created["id"]
         print(f"Created {filename}")
 
-    raw = service.files().get_media(fileId=state_files["books.json"]).execute()
+    raw = drive_call(lambda: service.files().get_media(fileId=state_files["books.json"]).execute())
     queue = json.loads(raw)["queue"]
     if not isinstance(queue, list):
         raise ValueError("books.json must contain a queue list")

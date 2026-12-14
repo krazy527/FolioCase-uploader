@@ -9,7 +9,7 @@ on:
         options: [prod, trial]
         default: prod
       trial_episode:
-        description: 'Episode ID for trial mode. Use meera for the private cast audition.'
+        description: 'Episode ID for trial mode. Use meera or meera-grounded for a private cast audition.'
         type: string
         required: false
       trial_scene:
@@ -97,8 +97,12 @@ jobs:
             echo 'Choose trial mode and leave production approval, HF audio and caption recovery blank.'
             exit 1
           fi
-          if [ "$TRIAL_EPISODE" = meera ]; then
-            python src/cinematic_audition.py "$RUNNER_TEMP/meera-audition"
+          if [ "$TRIAL_EPISODE" = meera ] || [ "$TRIAL_EPISODE" = meera-grounded ]; then
+            args=("$RUNNER_TEMP/meera-audition")
+            if [ "$TRIAL_EPISODE" = meera-grounded ]; then
+              args+=(--grounded)
+            fi
+            python src/cinematic_audition.py "${args[@]}"
             exit
           fi
           args=(--mode trial --trial-episode "$TRIAL_EPISODE" --trial-art "$TRIAL_ART")
@@ -108,9 +112,9 @@ jobs:
           python src/m2_render_upload.py "${args[@]}"
 
       - uses: actions/upload-artifact@v4
-        if: inputs.trial_episode == 'meera'
+        if: inputs.trial_episode == 'meera' || inputs.trial_episode == 'meera-grounded'
         with:
-          name: meera-dialogue-audition
+          name: ${{ inputs.trial_episode == 'meera-grounded' && 'meera-grounded-audition' || 'meera-dialogue-audition' }}
           path: ${{ runner.temp }}/meera-audition/
           if-no-files-found: error
           retention-days: 7
@@ -253,7 +257,7 @@ jobs:
           sudo apt-get install -y ffmpeg libsndfile1
 
       - name: Install Python dependencies
-        run: pip install -r requirements.txt
+        run: pip install -r requirements-indic.txt
 
       - name: Cache Indic Parler TTS weights
         uses: actions/cache@v4
@@ -298,7 +302,7 @@ jobs:
         run: bash scripts/install_rhubarb.sh
 
       - name: Install Python dependencies
-        run: pip install -r requirements.txt
+        run: pip install -r requirements-indic.txt
 
       - name: Cache Indic Parler TTS weights
         if: inputs.voice_provider == 'hf-indic-parler' || needs.elevenlabs-voice.outputs.folder_id != ''
