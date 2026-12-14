@@ -15,20 +15,29 @@ Run [M0 from Actions](.github/workflows/m0_init.yml) for first-time setup or to 
 
 ## Enhancement roadmap
 
-Work through these priorities one task at a time. The checklist below records current behavior, symptoms from the supplied audit, and completion checks for each task.
+The checklist records implementation and live verification separately. A checked local fixture or private audition covers the evidence named in that item. Use these phases to decide what to work on next.
 
-| Priority | Work in order | Expected result |
+| Phase | Work in order | Exit criteria |
 | --- | --- | --- |
-| **P0 · Production fixes** | [Music library](#p0-background-music-library) → [YouTube captions](#p0-youtube-caption-permission) → [Cloudflare artwork](#p0-cloudflare-access-and-image-quality) | Audible music with credits, a working Hindi caption track, and the intended image models and references. |
-| **P1 · Story and sound** | [Hook and spoken Hindi](#p1-cold-open-and-spoken-hindi) → [Expressive narration](#p1-expressive-narration-and-final-mix) → [Timed effects](#p1-narrative-sound-effects) → [Evidence per scene](#p1-traceable-script-claims) | A clear opening, natural voice, well-timed effects and traceable claims. |
-| **P2 · Rendering and reliability** | [Trial mode](#p2-trial-and-production-modes) → [Flexible length](#p2-flexible-episode-length) → [Audio-first shots](#p2-audio-first-visual-pacing) → [Hybrid artwork and cards](#p2-ai-art-and-documentary-cards) → [Provider reliability](#p2-dependencies-and-provider-reliability) | Low-cost previews, fewer long holds, readable facts on screen, and resumable jobs. |
-| **P3 · Cinematic pilots, learning and publishing** | [Editorial pilots](#p3-compare-two-editorial-pilots) → [Cinematic storytelling and dialogue](#p3-cinematic-storytelling-and-dialogue) → [Director and feedback loop](#p3-director-and-editorial-feedback-loop) → [Categories and scheduling](#p3-category-normalization-and-publishing-cadence) | Story-driven performance, a repeatable preview process, and editorial decisions informed by viewer data. |
+| **1 · Stabilize production** | [Caption permissions](#p0-youtube-caption-permission) → [Drive and install fixes](#p0-drive-query-escaping-and-dependency-split) → [Live Cloudflare samples](#p0-cloudflare-access-and-image-quality) → [Production listening and opening transition](#p0-live-production-preview-and-opening-transition) | Pass the five live stability checks below before starting new P3 feature work. |
+| **2 · Prepare source-backed episodes and test packaging** | [M0.5 excerpt packs](#m05-book-prep-and-source-excerpt-packs) → [Title and thumbnail review](#p1-title-and-thumbnail-packaging) → [Shorts bridge](#p1-shorts-to-long-video-bridge) → [Sequential public pilots](#p3-compare-two-editorial-pilots) | Prepare the initial excerpt packs, review one release package and compare each pilot in its own seven-day public window. Use the [cost and runtime receipt](#p2-per-episode-cost-and-runtime-receipt) to track what each run used. |
+| **3 · Scale selectively** | [Freeze the minimal cast](#backlog--minimal-voice-catalog) → [Normalize categories and cadence](#p3-category-normalization-and-publishing-cadence) → [Review automation readiness](#p3-director-and-editorial-feedback-loop) | Review scaling around 10–15 public long videos. Automated M3 → M1 promotion is eligible for review from 15 public long videos onward, subject to the analytics gates and recurring evidence below. |
+
+Phase 1 requires live evidence for all five checks.
+
+1. The refreshed YouTube grant can attach and recover the Hindi caption track on the same controlled video.
+2. Drive lookups handle apostrophes and backslashes, and BGM inventory still finds the original filenames.
+3. A lightweight Actions job runs without the Parler stack, and the local Indic Parler synthesis path still works.
+4. M1 `cloudflare_check=samples` returns a usable linked scene pair, portrait, vertical image and thumbnail.
+5. One private M2 production preview passes a phone-speaker review and the opening transition check, with captions, voice joins, BGM and effects verified against the encoded cut.
+
+Allow 3–4 working days for the initial stability pass and about a week for excerpt packs and packaging. Pilot comparisons follow their full public reporting windows, one at a time.
 
 ## Production defaults
 
-- Keep one story spine per episode. Start with a concrete hook, use the short bumper and context bridge to orient the listener, and answer the hook clearly at the end. Each scene should advance the same question.
+- Keep one story spine per episode. Start with a concrete hook, use the context bridge to orient the listener, and answer the hook clearly at the end. Each scene should advance the same question.
 - Use conversational Hindi in Devanagari with occasional English names and terms in Roman script. Apply the same policy to the script, TTS input, and captions.
-- Keep Raju and Viraj as the default ElevenLabs pair, with an explicit book or category override when needed. Use the same selected voice for the long video, Short, and outro. Use existing provider fallbacks when a voice is unavailable.
+- The current standard ElevenLabs route uses Raju and Viraj as narrator options, with book or category overrides. Keep each selected voice consistent across the long video, Short and outro. The proposed cinematic casting limits are in the [minimal voice catalog](#backlog--minimal-voice-catalog).
 - Keep the Visual Bible, saved character references, thumbnail text space, and vertical Shorts framing. The book supplies subjects, setting and action. Category styling controls camera, lighting and palette.
 - Let narration lead the mix. Keep cues sparse and check timing and clarity on a rendered sample as the effects library grows.
 - Reuse saved script passes, voices, and images where the input is unchanged. Add no required paid service. Keep analytics and optional sources useful when data is missing.
@@ -64,6 +73,16 @@ M1 uses the same source excerpts for the outline, both writing passes, and revie
 For a new selected book without excerpts, M1 automatically checks Open Library for a title-and-author match. It caches the catalog context or an empty match in the existing queue entry. The synopsis helps orient the writer to the book's theme. Documented events and material factual claims still need evidence excerpts. If the lookup is unavailable or the match is ambiguous, the original-example approach can proceed. [Open Library Search API](https://openlibrary.org/dev/docs/api/search)
 
 The bundled *Bad Blood* excerpts cover the device comparison, Walgreens timeline, commercial analyzers, thyroid retest, and voided Edison results. The bundle also contains source-backed narration and art direction edits for the supplied held draft. M1 matches those edits to the exact episode and script fingerprint, saves the revised script, and runs editorial review before generating its visuals. A held draft also becomes eligible for review when its applicable source excerpts change.
+
+## M0.5 Book prep and source excerpt packs
+
+M0.5 is a planned editorial step when adding a book to the queue, between setup and M1 selection. Start manually with the existing queue-entry `editorial_sources` field. Keep reusable, reviewed packs in [`src/editorial_sources.json`](src/editorial_sources.json) using the existing title-and-author match.
+
+- [ ] Prepare or validate packs for *Bad Blood*, *The Psychology of Money*, *Shoe Dog*, *The Count of Monte Cristo*, and *The Tell-Tale Heart*. Reuse the existing *Bad Blood* pack and fill gaps for the approved angle. Aim for 5–8 verified facts or short passages per title, each with an `id`, `reference`, exact `excerpt`, and chapter, page, section or timestamp in `locator`. Record the edition and any limits on the claim or adaptation in `scope`.
+- [ ] Use the book, primary records, or credible reporting. Use Wikipedia to find references and verify consequential details against the underlying source. Check the approved adaptation scope and the selected edition before using public-domain text or a translation. Open Library synopsis text stays catalog context.
+- [ ] In the existing M1 outline pass, save the supported hook, decisions or events, material numbers with qualifiers, and any unresolved gaps. Link material anchors to their source IDs and exact excerpts. Reuse the outline only for matching book, edition, scope and source fingerprint. Let those anchors guide story structure and documentary cards, then retain the existing post-draft `claim_trace` for spoken narration, the Short and release copy. If the evidence supports a theme without a documented case, use a clearly labeled original example.
+
+**Done when** each initial title has a reviewed pack, a proposed episode angle tied to those excerpts, and any evidence gaps or rights limits recorded before drafting.
 
 ## Choosing the next episode
 
@@ -129,11 +148,11 @@ For a buffered episode awaiting upload, set `refresh_episode` and either `refres
 
 ## Narration, captions, and Short cuts
 
-New scripts use a short cold open before the FolioCase bumper. Scene 1 marks the opening sentences, which introduce a dilemma and a concrete stake and end with one question. A brief context bridge picks up the story after the bumper. M2 looks for a measured pause at the marked sentence boundary and logs the actual cut. Narration and captions use the same spoken Hindi wording.
+New scripts currently use a short cold open before the FolioCase bumper. The [planned opening transition](#p0-live-production-preview-and-opening-transition) keeps the hook and context bridge continuous. Scene 1 marks the opening sentences, which introduce a dilemma and a concrete stake and end with one question. A brief context bridge picks up the story after the bumper. M2 looks for a measured pause at the marked sentence boundary and logs the actual cut. Narration and captions use the same spoken Hindi wording.
 
 M2 splits long-video SRT into readable phrases and aligns nearby cue boundaries to measured narration pauses. It accounts for playback speed, the inserted intro and the spoken outro. M2 attempts to attach the SRT as a caption track when it uploads the long video. Moving shots use their full duration, and planned close-ups can hold still. An anchored detail can cut in at a matching phrase without adding artwork or changing the chapter fades.
 
-For newly drafted episodes, M1 can pick three passages from the long script for a standalone Short with a hook, turn and payoff. M2 verifies those passages against the latest narration before voicing them with the episode's narrator. Older drafts, episodes with a required spoken disclaimer, and drafts whose selected passages changed use the existing opener. Shorts use Noto Sans Devanagari captions and cut or reframe at spoken beats, with a wider composition and detail crops from the existing artwork. The spoken CTA sends viewers to the FolioCase channel.
+For newly drafted episodes, M1 can pick three passages from the long script for a standalone Short with a hook, turn and payoff. M2 verifies those passages against the latest narration before voicing them with the episode's narrator. Older drafts, episodes with a required spoken disclaimer, and drafts whose selected passages changed use the existing opener. Shorts use Noto Sans Devanagari captions and cut or reframe at spoken beats, with a wider composition and detail crops from the existing artwork. The current spoken CTA sends viewers to the FolioCase channel. The [planned Shorts bridge](#p1-shorts-to-long-video-bridge) gives viewers a specific question to follow into the full episode.
 
 ### Expressive voice settings
 
@@ -182,8 +201,8 @@ Under **GitHub → Settings → Secrets and variables → Actions → Variables*
 Set `FOLIOCASE_REVIEW_ON_VOICE_FALLBACK=true` to require M2 approval only when the requested voice route falls back. It can also be used alongside production review. A switch to Indic Parler, Gemini, Edge or gTTS is recorded in preview metadata before scheduling.
 
 1. Run M2 with `approve_preview` blank, or let its schedule build the preview. Open the linked Drive folder from the run summary. It contains the rendered videos, voice sample, storyboard, thumbnail, captions, script with production cues, metadata and any saved outline or editorial findings.
-2. Check the videos and title. The summary reports extended silence and black frames outside the intro and outro, with timestamps for inspection. To replace an image, run M1 with `refresh_episode` and the scene ID shown in the saved script, then run M2 with approval blank. To change narration, edit the episode draft. The new preview reuses unchanged audio tracks and images.
-3. Copy the latest approval code from the M2 summary and dispatch M2 with it in `approve_preview`. The code covers the exact rendered package. Changes to the source script or referenced media before release require a new preview. Once approved, M2 schedules those files using the regular publish offsets and saves each upload receipt before moving on.
+2. Check the videos and open the 160 px thumbnail linked in the summary. Compare the current title and any alternatives for legibility and fit with the image, opening and payoff. The summary also reports extended silence and black frames outside the intro and outro. To replace an image, run M1 with `refresh_episode` and the scene ID or `refresh_asset=thumbnail`, then run M2 with approval blank. To change narration, edit the episode draft. The new preview reuses unchanged audio tracks and images.
+3. Copy the code next to the chosen title in the latest M2 summary into `approve_preview`. Each code binds one title to the reviewed videos and full-size thumbnail. Switching titles before approval reuses the same media. Changes to the source script or referenced media before release require a fresh preview. Once approved, M2 schedules the selected package using the regular publish offsets and saves each upload receipt before moving on.
 
 ### Episode length
 
@@ -227,10 +246,17 @@ Remove a task when its completion checks pass. Move durable settings and operati
 ### P0 YouTube caption permission
 
 - [x] Save the long-video SRT beside the Drive episode before upload. M2 can attach it to the saved YouTube video ID with `retry_captions_episode`. It checks for the named track first and skips the voice and render jobs.
-- [ ] Reproduce the reported `403 insufficientPermissions` from `captions().insert()`. M2 logs a warning and can finish scheduling. Reauthorize the channel and replace `GOOGLE_YT_REFRESH_TOKEN` with a refresh token granted `https://www.googleapis.com/auth/youtube.force-ssl`, retaining permissions used by the existing upload flow. A token granted only `youtube.upload` cannot insert captions. [YouTube Data API caption scopes](https://developers.google.com/youtube/data/reference/rest/v3/captions/insert)
+- [ ] Reauthorize the channel and replace `GOOGLE_YT_REFRESH_TOKEN` with a refresh token granted `https://www.googleapis.com/auth/youtube.force-ssl`, retaining permissions used by the existing upload flow. Use the reported `403 insufficientPermissions` from `captions().insert()` to identify the recovery case. M2 logs a warning and can finish scheduling after that error. [YouTube Data API caption scopes](https://developers.google.com/youtube/data/reference/rest/v3/captions/insert)
 - [ ] Verify the Hindi `Hinglish` SRT track on a controlled private or scheduled video and check the timing around the intro and chapter changes. Keep the SRT available on failure and retry against the same video ID.
 
 **Done when** Studio shows the playable caption track and a retry can restore missing captions without creating a second video.
+
+### P0 Drive query escaping and dependency split
+
+- [ ] Escape apostrophes and backslashes in shared Drive file and folder query literals before interpolation. Preserve pagination and exact filename matching. Cover `The Emperor's Army`, `In The Bushes Creepin'` and a backslash in regression cases. Verify the actual BGM lookup still finds and credits the existing files through normalized matching. [Drive query syntax](https://developers.google.com/workspace/drive/api/guides/search-files)
+- [ ] Split lightweight Drive, image and API dependencies from the local Indic Parler stack. Install PyTorch, Parler and their runtime dependencies only in jobs that synthesize locally. Pin the tested Parler revision and verify the lightweight and HF paths in Actions.
+
+**Done when** file and folder lookups work with the original names, lightweight jobs install without Torch or Parler, and the configured local voice fallback still synthesizes Hindi.
 
 ### P0 Serious evidence and real-person artwork
 
@@ -246,11 +272,18 @@ Remove a task when its completion checks pass. Move durable settings and operati
 
 **Done when** a sampled scene pair and thumbnail use the expected routes, continuity is visible where requested, and sampled long and Short images have believable hands and clean surfaces.
 
+### P0 Live production preview and opening transition
+
+- [ ] Render one private M2 production review preview using the configured production voice and final mix. On a phone speaker, check voice joins, BGM balance and attribution, SFX timing, and Hindi caption sync at the opening and first chapter change. Check artwork and the measured cut points against `timed_storyboard.json`. The free Meera audition remains a quick private regression sample.
+- [ ] Replace the full-screen opening bumper with a 0.8–1.0 second audio sting under the measured hook-to-bridge transition and a corner watermark. Keep the story picture and narration timeline continuous. Respect caption, badge and avatar safe areas. Verify the encoded cut, caption and effect timing, and first chapter timestamp after removing the inserted clip. Use the [public pilot comparison](#p3-compare-two-editorial-pilots) to assess early retention.
+
+**Done when** the production preview passes a phone-speaker check and the bridge starts on the intended line with no full-screen interruption or timing drift.
+
 ### P1 Cold open and spoken Hindi
 
 - [x] Use a crisis or choice, a concrete stake and one open question. Documented stories start from supplied evidence, idea-led episodes label the original example inside the hook, and fiction follows its approved story scope. M1 checks the marked sentences and can repair Scene 1 alone. The editorial review checks attribution, the context bridge and whether the ending answers the question.
 - [x] Guide writing and editorial edits toward conversational Hindi in Devanagari, with familiar English terms such as “US financial regulator SEC”. Use the same wording for narration and captions. M2 targets the marked pause for the bumper and keeps the scene continuous if the pause is unclear.
-- [ ] Listen to the first 30 seconds of one documented and one idea-led live preview. Check the actual hook duration, the context after the bumper, and whether the final scene answers the opening question. Verify and attribute any specific figures from the *Bad Blood* sample before using them.
+- [ ] Listen to the first 30 seconds of one documented and one idea-led live preview. Check the actual hook duration, the context at the brand transition, and whether the final scene answers the opening question. Verify and attribute any specific figures from the *Bad Blood* sample before using them.
 
 **Done when** a listener unfamiliar with the book can follow the first 30 seconds of a documented story and an idea-led episode, the cold open aims for 15 seconds, and the opening stake and ending payoff are explicit.
 
@@ -267,7 +300,7 @@ Remove a task when its completion checks pass. Move durable settings and operati
 - [x] Expand the on-demand library to 18 effects. Use local synthesis for editorial accents and new action sounds. Keep the four source recordings and record the provenance, credit, trim and duration of cached audio.
 - [x] Place sparse effects at anchored sentences, honor the existing page turn, and log actual use or skip reasons. An editorial revision can remove a stale cue without holding the narration edit. Final narration also ducks the effect bus.
 - [ ] Listen to a real documentary preview with a mid-scene reveal, a scene with silence, and a chapter change. Check that the effect supports the spoken beat and stays below the narrator on a phone speaker.
-- [ ] Once the [audio-first shot timeline](#p2-audio-first-visual-pacing) is available, use the same resolved beat times for effects, music changes and visual cuts. Time a reveal impact from the spoken reveal, and check it in the final mix alongside the [mood-based BGM](#p0-background-music-library).
+- [ ] In the live preview, verify that effects, music changes and visual cuts agree with the resolved beat times in the existing [audio-first shot timeline](#p2-audio-first-visual-pacing). Check a reveal impact alongside the [mood-based BGM](#p0-background-music-library).
 
 **Done when** a documentary preview uses sparse, audible effects, including a correctly timed mid-scene reveal. Editing the narration realigns the cue or leaves a clear skip reason.
 
@@ -278,6 +311,82 @@ Remove a task when its completion checks pass. Move durable settings and operati
 - [ ] Inspect the first live documented and concept-led reports in Drive.
 
 **Done when** a reviewer can trace material claims in a real-case episode to supplied evidence, find unresolved claims by scene, and verify that original examples are labeled in the narration.
+
+### P1 Title and thumbnail packaging
+
+- [x] M1 proposes book-led, viewer-question and concrete-dilemma alternatives after editorial review. Each records its exact hook and payoff excerpts in `title_packaging.json`. For an existing reviewed buffered draft, use M1 `review_episode` to prepare alternatives. If valid alternatives are unavailable, the existing title remains available.
+- [x] M2 includes the available alternatives and `thumbnail_160px.jpg` in the existing production review flow. The regular `thumbnail.jpg` is the upload asset. The [review steps](#production-review-before-scheduling) cover choosing an approval code.
+- [x] M2 records the selected title and full-size thumbnail checksum in `approved_preview.json` and the upload receipt. M3 uses the existing reach reports to save impressions, impression-weighted CTR and report coverage for the first seven complete public days. Compare equally aged windows with sufficient impressions, and record the date of any title or thumbnail change made in Studio.
+- [ ] Review the three alternatives and the 160 px thumbnail on a phone for one live production preview. Check Devanagari readability and whether the title and thumbnail tell the same story. Verify that the selected pair reaches the scheduled upload.
+
+**Done when** one production preview presents three usable titles and a legible mobile-size thumbnail, and the chosen pair matches the scheduled upload.
+
+### P1 Shorts-to-long video bridge
+
+- [ ] Keep the Short's own hook, turn and payoff. End with one concrete follow-up question the full episode answers. Use an episode-specific spoken CTA that still makes sense if the link is unavailable. Preserve any required disclosure and keep the existing channel CTA for older drafts.
+- [ ] Record the paired long and Short video IDs for the release check. Set and verify the Related Video in YouTube Studio once the target is public or unlisted and the channel has advanced feature access. Use the existing long-first publication order to verify the link before the Short goes public. Mention the link in the release copy after verification. [YouTube Shorts Related Video](https://support.google.com/youtube/answer/14075157)
+
+**Done when** the Short delivers its own payoff, leaves a specific question, and the verified link opens the long video that answers it.
+
+### P1 Book 008 review follow-up
+
+The supplied review covers `ep_book_008_p1`, *The Psychology of Money*. The saved script passes contain 14 scenes in four chapters with an 8-minute outline target. Scene 8 is within Chapter 3, `PAYMENT RUNS LATE`. Its turning point is the landlord keeping the rent deadline while the customer needs another week and the shares have fallen. The supplied exports cover script generation and review. Rendered timing, performed delivery, soundtrack changes, effects and audience retention need their own evidence.
+
+Use Meera as a bounded private regression case for fictional disclosure, dialogue, captions and timing. Close the follow-up after one targeted pass and private audition. A new book-specific *Psychology of Money* draft starts from an [excerpt pack](#m05-book-prep-and-source-excerpt-packs).
+
+#### Findings from the saved draft
+
+The audit pairs the two saved script halves with the verified blocker repairs applied to Scenes 1 and 10. Those repairs remove unsupported attribution to Morgan Housel while preserving the theme and the rent dilemma. The main report used `report` mode and saved five remaining minor findings without scene revisions for them. The NVIDIA advisory did not return suggestions and logged an invalid response with `AttributeError`. Keep that second opinion optional and inspect the provider diagnostics if the error recurs.
+
+| Finding | Change to make |
+| --- | --- |
+| **Descriptions** | Label Meera's story as an original fictional example at the first mention in all three `youtube_description*` fields. Use a Hindi line such as “इस मौलिक काल्पनिक कहानी में दर्ज़ी मीरा को कल दुकान का किराया देना है।” and an English line such as “In an original fictional example, Meera, a tailor, has to pay her shop rent tomorrow.” Keep the book's thematic connection separate. M2 takes the first two lines per language, so put the label in line one. This is a metadata finding and the scene revision pass only selects findings tied to scene IDs. [Upload copy](src/m2_render_upload.py) · [Revision selection](src/editorial_review.py) |
+| **Scenes 5–6** | Scene 5 establishes that the rent depends on the unpaid order. Keep Scene 6's new ledger finding that the amount would cover rent, then move to whether it will arrive in time. That gives Scene 7's delay a clear setup. |
+| **Scenes 9–10** | Scene 9 already tests what happens if the payment arrives on time. In Scene 10, keep the seam check and the distinction between finishing her work and controlling the transfer. Trim the repeat of her payment history and end on the decision that she can change. |
+| **Scene 11** | Keep the rewind and the same late payment. After establishing the alternate choice, replace “मान लीजिए कि” with direct action, such as “वो किराये का पैसा अलग खाते में रखती है, ताकि कल वहीं से दे सके।” |
+| **Scene 14** | Keep the callback to the opening receipt and shop key. Put any brief practical takeaway before the existing answer, “किराये का पैसा पहले अलग रखती तो मीरा को आज शेयर नहीं बेचने पड़ते।” End the story there, then use the existing branded outro. |
+
+- **Preserve the structure.** Scene 1 already opens with a sale in progress, labels the example as fictional before the bumper, and asks an answerable question about tomorrow's rent. The saved review marks all three chapter transitions clear (3→4, 6→7, 10→11). Keep the underlying cause and effect during the trims. The scene budget fits the current Compact range. This selection used editorial factors because comparable audience data was sparse, and its source check records `analysis_only` with no source references supplied. Keep Meera's illustration for this draft. A future book-specific comparison needs the actual passages first.
+- **Vary pictures around the two decisions.** The saved prompts use different framing, but the phone, ledger and cutting table recur across nearby beats. The receipt and key are purposeful callbacks. For Scene 8, test a cut on the unchanged rent deadline, then a reaction when she sees the price. The comparison in Scenes 9 and 11 could use a small two-column graphic to show which condition changes in each counterfactual. Use only facts from the narrated example and label it as illustrative. Choose the actual cuts after narration timing is available.
+- **Use the existing audio cues for the preview.** The script already asks for tension in Scenes 7–8 and a reflective chapter delivery from Scene 11, with mood suggestions at Scenes 7, 11 and 14. Scene 8 anchors the close-up to the price drop and specifies tense delivery on its last question. Check the change from Scenes 7–8 to 10–11 in the rendered voice and music. The saved passes do not establish the voice provider, the named music tracks, a Scene 8 riser, final shot holds or a retention drop.
+
+**Regression scope.** Confirm the first-mention disclosures and use the saved scene notes for a single targeted narration pass where needed. Use one private preview around the late payment and rewind to verify speaker joins, the visual anchors and captions. Verify any retained Short excerpt against the same revision. Close the case once those checks pass.
+
+The ideas below are reusable notes for later episodes. Apply them when a source-backed draft or a rendered preview gives a concrete reason to test them.
+
+#### 1. Make the episode specific to the book
+
+- [ ] **Use evidence anchors already recorded during book prep.** Choose a mechanism the episode can explain and preserve source scope, units, qualifiers and attribution through the draft and release copy. Follow [M0.5 book prep](#m05-book-prep-and-source-excerpt-packs).
+- [ ] **Choose a story structure from the evidence.** Keep `opening_mode` for the documented, idea-led, and fiction rules. Use the proposed narrative modes as optional structures within it. Choose from the material available for this part of the book. Category can suggest a structure and the source scope determines whether it fits.
+
+| Proposed structure | When it fits |
+| --- | --- |
+| `real_case_duel` | Two source-supported cases illuminate the same decision or mechanism. Make the comparison meaningful and keep differences in context visible. |
+| `crisis_reconstruction` | One documented incident has a supported sequence of decisions and outcomes. Use the timing the sources establish. Distinguish reported facts, attributed accounts and inference. |
+| `paradox_investigation` | A supported observation, contradiction or experiment leads to a useful question. Keep the finding within its population, period and other stated limits. |
+| `canon_dramatization` | A fictional character's choice and outcome can be shown within the approved adaptation scope. Label any separate illustrative example as such. |
+
+*The Psychology of Money* case pair is a candidate for a grounded comparison if both passages are available. The review's example amounts, conversions, job descriptions and dates need exact sourcing before they enter a draft or card. When the evidence supports an idea but lacks a documented case, use a clearly framed original illustration and explain the book's specific idea. Keep the existing restriction on simulated real-person dialogue and likenesses. [Opening modes](src/episode_opening.py) · [Visual grounding](src/visual_direction.py)
+
+#### 2. Tighten the hook, repeated beats and payoff
+
+- [ ] **Use different hooks for different source situations.** Prefer a supported decision, contradiction or consequence when the book provides one. The existing checker already rejects textbook hypotheticals at the opening and requires an early spoken fiction label for an original example. If the fixed wording makes idea-led episodes feel templated, allow several short, clear labels through the writer, repair pass, validator and Short checks together. Keep the label audible before invented dialogue and preserve the hook-to-context bridge. Use a deterministic check for high-confidence greetings or lecture openers inside the marked hook. Treat similar phrasing in the rest of the narration as an editorial finding, with context and a suggested edit. [Cold-open validation](src/episode_opening.py)
+- [ ] **Detect when a scene repeats the same conclusion.** The outline already requires distinct beats and the length repair catches new exact repeated sentences. The editorial review can flag semantic repetition and revise flagged narration while keeping existing scene IDs. Check the saved review mode and revision status first. A finding in `report` mode is advisory. Give the outline and reviewer a short `new_fact_or_turn` note for each scene. A new decision, consequence, counterpoint, or needed chapter bridge can earn its place. Compare the reported pairs 5–6 and 9–10 against the spoken draft and check whether they advance the same idea. Combine or cut redundant beats at outline time. For a draft with cached media, keep approved scene IDs during a targeted rewrite and check dependent claims, artwork, Short excerpts and timing. Retain the flexible runtime and scene profiles. Current Compact is 12–16 scenes, so a global 8–10 scene cap would change the format. [Episode length](src/episode_length.py) · [Editorial review](src/editorial_review.py)
+- [ ] **End on the promised answer.** Explicitly check that the closing narration answers the recorded opening question in one concrete takeaway. Trim a generic personal-finance question or classroom recap when it weakens the payoff. The story already has its own ending ahead of the branded outro. Keep the short subscription ask there. Trial a specific next-episode teaser only when the next title is confirmed and its wording is supported. A pending queue entry can change, so the current generic CTA is the usable fallback. [Shared outro copy](src/brand_copy.py)
+
+#### 3. Improve visual variety where it helps comprehension
+
+- [ ] **Use the existing local evidence cards where the script has a real comparison, statistic or chronology.** M2 already renders stat, quote, timeline and two-column comparison cards with a spoken anchor, source checks and 16:9 and 9:16 layouts. Pilot a simple chart with a reveal animation, or side-by-side artwork, only when it makes a verified relationship clearer. Use comparable units and time periods, and keep attribution and readable holds. Reuse Pillow and FFmpeg. Give the number or callout time to read after its reveal. The mix of artwork and cards should follow the story's evidence and comprehension needs. [Documentary cards](#p2-ai-art-and-documentary-cards)
+- [ ] **Check the actual shot timeline for repeated compositions.** M2 already plans multiple shots, local crops and camera motion from the recorded voice. Inspect the longest holds, consecutive shots that show effectively the same object, and where an alternate shot or card was skipped. Focus variety on revealed details, changes in viewpoint and shifting stakes. Treat 5–7 seconds as a pacing experiment for brisk beats. Allow a longer hold for reading, reflection, or continuity. Keep the art budget and make a new render from measured cut points. [Audio-first pacing](#p2-audio-first-visual-pacing)
+- [ ] **Flag a repeated prop only when it repeats the visual idea.** The anonymous route already uses controlled objects and empty settings for documented scenes. Review whether the same broad subject or framing is repeatedly selected. Flag unnecessary repeats across nearby shots, then choose a supported alternate setting, framing, or evidence card. Preserve a recurring prop when it matters to the story or connects two scenes. Use the existing local badges for a warranted number or label. Keep real-case anonymity and the Visual Bible across the edit. [Visual direction](src/visual_direction.py) · [Context labels](#corner-labels-and-evidence-badges)
+
+#### 4. Use the actual voice and mix before changing presets
+
+- [ ] **Check the rendered model and one difficult spoken join.** Current ElevenLabs paths already vary delivery by model and tone. The standard Multilingual v2 path sends nearby context. The structured cinematic path sends per-speaker turns and settings, with no neighboring-text context in its payload. A focused upgrade is to audition same-speaker context around those joins when the model supports it. Keep different characters' dialogue separate and reuse unchanged cached turns. Use the existing measured hold and trim logic for dramatic pauses so the clean narration and captions stay aligned. Compare the current voice master at matched loudness before changing compression, high-pass settings, or silence trimming. Keep pause markup out of the caption transcript and protect intentional silence. [Voice delivery code](src/narration_delivery.py) · [Narration and final mix](#p1-expressive-narration-and-final-mix)
+- [ ] **Try one bed or two compatible beds where the preview has an audible music jump.** M2 already crossfades and ducks BGM. Its chapter playlist and cinematic inserts can still make several changes. Review the actual track sequence, then pilot either a single bed with quiet dips or a tension-to-resolution change on the measured main turn. Compare fade timing by ear, including 3 seconds if the two tracks fit. Preserve attribution and narration clarity. Use a whoosh or sub-bass lift only when the scene earns it. [Music library](#p0-background-music-library)
+- [ ] **Keep effects meaningful and sparse.** The current mixer already anchors cues to speech and ducks effects. Check whether the reported Scene 8 riser supports the actual reveal. Use a hook accent, a significant value or evidence reveal, or the act turn only when the sound helps the listener understand the beat. Make gain decisions from the specific asset and the final mix. Keep quiet beats and report why any cue was skipped. A fixed opening timestamp, a sound on every figure, and universal dB values would add effects without checking what the listener hears. [Narrative effects](#p1-narrative-sound-effects)
+
+**Verification artifacts.** Use `episode.json` and `editorial_review.json` from the same draft. For picture or audio findings, match `timed_storyboard.json`, the affected clip and the preview receipt to that revision. The receipt identifies the delivered provider, model and fallback. Use `script_progress.json` when checking outline, sources or cached writing passes.
 
 ### P2 Trial and production modes
 
@@ -316,13 +425,22 @@ Remove a task when its completion checks pass. Move durable settings and operati
 
 **Done when** a preview includes a readable stat or comparison card, quote card and timeline card on their spoken beats. Each card can be traced to its source, fits within the long-video and Short safe areas, and renders without an image-provider request.
 
-### P2 Dependencies and provider reliability
+### P2 Provider reliability
 
-- [ ] Split shared Drive, image and API dependencies from the local Indic Parler stack. Install PyTorch and Parler in jobs that synthesize locally, pin the tested Parler revision, and verify both the HF and lightweight paths in CI.
 - [ ] Keep M1's invalid-output retry and handle Gemini HTTP 429 in M1 and M3 with bounded retries that fit the quota and job deadline. In M3, send the Gemini key in the request header and keep the existing queue when replenishment fails. Check configured model availability before changing IDs.
-- [ ] Escape apostrophes and backslashes in Drive query literals. Keep file-list pagination. Add bounded transient retries where safe and check whether a create landed before retrying it. [Drive query syntax](https://developers.google.com/workspace/drive/api/guides/search-files)
+- [ ] Add bounded transient retries for Drive operations where safe. Check whether a create landed before retrying it so a lost response does not produce duplicate files.
 
-**Done when** non-TTS jobs install without the local model stack, saved passes resume, short throttles recover, and tests cover an apostrophe in a filename and a failed create followed by a retry.
+**Done when** saved passes resume, short throttles recover within the job budget, and a failed create followed by a retry leaves one file.
+
+### P2 Per-episode cost and runtime receipt
+
+- [ ] Add a three-line **Cost & Time Receipt** to each M1 and M2 GitHub Actions job summary. Use the episode ID and mode to tie the stages together.
+      1. **Text** · LLM input and output tokens by provider and model. Mark provider-reported counts, estimates and unavailable counts.
+      2. **Media** · New ElevenLabs characters and Cloudflare inference attempts. Show cache hits separately from new requests and include retries actually sent.
+      3. **Runtime** · Elapsed runner minutes for this job, with the combined episode total when both stage receipts are available.
+- [ ] Compare a fresh production preview and a cache-only rerun against the existing provider and runner budgets. Flag overruns for review and keep the current ElevenLabs credit check and artwork cap. Request revised estimates when an edit would change expected usage.
+
+**Done when** both summaries make fresh calls, retries, cache reuse and runner time visible for the same episode.
 
 ### P3 Compare two editorial pilots
 
@@ -339,7 +457,7 @@ Use [Actions → FolioCase - Editorial Pilots](.github/workflows/editorial_pilot
 
 Pilot files live under `FolioCase/pilots/`, outside the scheduled upload queue. Drafts use the configured Gemini API. Previews use the existing free-plan artwork routes and Edge TTS with gTTS fallback. Pilot comparisons use the existing YouTube Analytics credentials and any thumbnail reports already available for those dates.
 
-The comparison uses the first seven complete Pacific-time calendar days after each video went public, with two extra processing days before reporting. It records retention around 5% of runtime, average percentage viewed, average view duration, total watch minutes, impressions and impression-weighted CTR. Watch deltas require 100 views on each video. CTR deltas require seven days of reach reports and 100 impressions with CTR on each video. Missing or small samples still support a human editorial observation. Two similarly aged videos can guide another experiment, while differences in the topic, thumbnail and audience can affect the result.
+The comparison uses the first seven complete Pacific-time calendar days after each video went public, with two extra processing days before reporting. It records retention around 5% of runtime, average percentage viewed, average view duration, total watch minutes, impressions and impression-weighted CTR. Watch deltas require 100 views on each video. CTR deltas require seven days of reach reports and 100 impressions with CTR on each video. Missing or small samples still support a human editorial observation. In the human review, also record retention from 0:00–0:30 and at the first chapter switch where the curve provides those points. Use the encoded chapter timestamp and save the observation with the pilot decision. Two similarly aged videos can guide another experiment, while differences in the topic, thumbnail and audience can affect the result.
 
 **Done when** both pilots have a short comparison report and a decision to repeat, revise, or retire the format. Keep folklore, “what if?” stories, documentaries and viewer-choice episodes deferred until these two pilots have results.
 
@@ -364,94 +482,38 @@ Music shifts use the loaded catalog when a track matches the authored mood. The 
 #### Step 1 · Story treatment and narrator
 
 - [x] **Use the 90/10 creative rule for the cinematic pilot.** Aim for roughly 90% or more of the running time on story, suspense, decisions, consequences and emotional connection. Aim for 10% or less on direct teaching or summary. Let the book's insight emerge through what a character tries, loses, discovers or changes. Make the 90/10 target visible in the outline and check it in the finished cut. Keep the insight, needed context and ending payoff clear in concept-led stories.
-- [x] **Cast the narrator as a सूत्रधार.** The narrator sets the mood, brings the listener into the character's predicament, guides the suspense and talks directly to the viewer in natural Devanagari Hindi with spoken English terms where they fit. Use reactions, curiosity and sympathetic questions. Reserve deliberately exaggerated, serial-style acting for earned emotional peaks. Give softer scenes enough breathing room for the bigger reactions to have an effect.
-- [x] **Write direct viewer hooks in the voice of the scene.** Examples include “फिर पता है क्या हुआ? अब आप ही बताइए दोस्तों, मीरा बेचारी क्या करेगी?” Ask the viewer to consider a choice, clue or consequence they can actually follow. Vary the wording and frequency according to the book and emotional turn, and review the result for conversational delivery.
+- [x] **Cast the narrator as a सूत्रधार.** The narrator sets the mood, brings the listener into the character's predicament, guides the suspense and talks directly to the viewer in natural Devanagari Hindi with spoken English terms where they fit.
+- [ ] **Review delivery in a grounded documentary or podcast register.** Use curiosity and precise reactions. Let a decision or consequence carry the tension. Give the strongest moments room through pacing, silence and emphasis.
+- [x] **Write direct viewer hooks in the voice of the scene.** Examples include “भुगतान अगले हफ़्ते आएगा। किराया कल देना है। मीरा अब किस पैसे से दुकान बचाएगी?” Ask the viewer to consider a choice, clue or consequence they can actually follow. Vary the wording and frequency according to the book and emotional turn, and review the result for conversational delivery.
 - [x] **Give every scene a micro-hook at the midpoint or end.** A fresh question, a contradictory clue, an unexpected cost, a decision or a partial answer must give the viewer a reason to continue. Store its beat and intended payoff in the outline. Vary the hook according to that scene's story and emotional peak. When a scene has no new turn, combine it with the next useful beat or give it a clear consequence. Check that chapter bridges orient the listener and that the final payoff fulfills the episode's opening promise.
 - [x] **Review the story before production.** Mark original scenarios before their first invented beat. Use [P1 Traceable script claims](#p1-traceable-script-claims) for consequential real-world facts and attributions. Use sourced dialogue for a real account or clearly mark a reconstruction. Use the intended emotional arc to guide the performance while preserving evidence, rights scope, spoken disclaimers and factual qualifications.
 
 #### Step 2 · Performance cues and a multi-voice cast
 
 - [x] **Put direction next to the spoken beat.** Support editorial cues such as `[hold]`, `[beat]`, `[gasp]`, `[dramatic pause]` and `[Pause]`. Support shocked, whispering or suspenseful, breathless, scared, angry and sarcastic delivery. Store intention and pause length separately from the spoken text. Give long holds and gasp-like cues a specific story purpose and bounded duration.
-- [x] **Allow an earned repetition or interruption.** For example, `"10 लाख!!!! [Pause] 10... लाख?! बाप रे! इतना पैसा कहाँ से आएगा?"` illustrates a shock beat. Author the clean words and intended repetition first, then map punctuation, silence and emphasis to the selected voice. Keep direction labels out of speech, captions and the published transcript.
-- [x] **Hand the scene from narrator to character.** Let the narrator establish the situation and give dialogue to the person making the decision. Return to the narrator for the next clue, consequence or handoff. The narrator is a dramatic anchor. Meera can have a distinct female voice capable of panic, breathlessness, vulnerability or resolve. Give the customer and landlord distinct male voices and different registers, such as everyday impatience and clipped firmness. Resolve voices by speaker ID and keep each identity consistent across scenes.
+- [x] **Allow an earned repetition or interruption.** For example, `"दस लाख? [hold] इतने पैसे कहाँ से आएँगे?"` illustrates a shock beat. Author the clean words and intended repetition first, then map punctuation, silence and emphasis to the selected voice. Keep direction labels out of speech, captions and the published transcript.
+- [x] **Hand the scene from narrator to character.** Let the narrator establish the situation and give dialogue to the person making the decision. Return to the narrator for the next clue, consequence or handoff. The narrator is a dramatic anchor. Meera can have a distinct female voice capable of panic, breathlessness, vulnerability or resolve. Give the customer and landlord distinct registers, such as everyday impatience and clipped firmness. Resolve voices by speaker ID and keep each identity consistent across scenes.
 - [x] **Render a performed dialogue beat in context.** The live Meera audition plays `"[breathless] अब कैसे मैनेज करूँ इतने पैसे? [hold] कहाँ से लाऊँ?!"` with a measured 380 ms hold. The narrator sets up the call, Meera reacts in her own voice, and the narrator returns with what the register reveals. Both formats show speaker changes and use the delivered voice to choose the portrait.
 - [x] **Use ElevenLabs when configured and preserve the existing fallbacks.** Resolve each speaker to a configured voice and model, check the budget for missing voice requests, and synthesize by speaker turn. Map editorial cues to the capabilities of the configured model. For providers without that expressive control, use clean speech, supported delivery hints, punctuation and explicit FFmpeg silence where needed. Keep Hindi pronunciation, volume and pace consistent across joins. Choose a predictable fallback per speaker or a complete single-narrator preview when the cast is unavailable, and record which route rendered.
 
-##### Backlog · Age-aware character casting and a voice catalog
+##### Backlog · Minimal voice catalog
 
-- [ ] **Keep the narrator and story characters distinct.** M1 can assign each fictional character a stable speaker ID and an optional voice brief with perceived age, voice presentation, Hindi/Hinglish delivery, and temperament. Use a neutral adult voice brief when the story gives no age cues. Keep the narrator's voice stable, and vary a character's performance cues as their emotion changes.
-- [ ] **Add a versioned `voice_catalog.json`.** Keep voice options in one place so a voice can be auditioned once and selected again by a readable name. Treat the age group as how the voice sounds in the audition. Mark candidates for listening review before automatic casting. Store only voice references and optional sample links in the catalog. Keep API keys in the existing secrets.
-- [ ] **Resolve and freeze the cast in M2.** Prefer an explicit speaker override, then an auditioned profile that fits the character and provider. Use a neutral compatible voice or the episode narrator as the fallback. Save the selected provider, voice reference and fallback reason per speaker. Reuse the selection for recurring dialogue, Long, Short and retries. If the selected voice becomes unavailable during synthesis, flag the affected recording for review and keep the delivery consistent for that speaker.
+- [ ] After the production audition, add a versioned `voice_catalog.json` with stable role IDs and approved voice references for the two casting paths below. Keep provider credentials in existing secrets and retain explicit speaker overrides for existing productions.
+- [ ] Resolve and freeze the episode cast in M2. Save the delivered provider, role, voice reference and fallback reason, then reuse that selection across scenes, Long, Short and retries. Distinguish characters who share a preset through delivery, speaker IDs and clear handoffs. Flag a mid-run provider change for review.
 
-Proposed catalog shape. Each profile has a stable ID, a name to display, a role, a voice presentation and an age impression. Provider entries hold the identifier and supported settings. An optional `sample_ref` points to an audition. The examples are candidates for testing, and `null` is an empty provider slot.
-
-```json
-{
-  "schema_version": 1,
-  "profiles": [
-    {
-      "id": "hindi_narrator_warm",
-      "name": "Hindi narrator · warm",
-      "role": "narrator",
-      "voice_presentation": "masculine",
-      "age_impression": "adult",
-      "locales": ["hi-IN"],
-      "delivery": ["warm", "conversational"],
-      "providers": {
-        "elevenlabs": null,
-        "indic_parler": {"speaker": "Rohit", "status": "candidate"},
-        "edge": {"voice_id": "hi-IN-MadhurNeural", "status": "candidate"}
-      },
-      "sample_ref": null
-    },
-    {
-      "id": "hindi_character_young_feminine",
-      "name": "Hindi character · young adult, feminine",
-      "role": "character",
-      "voice_presentation": "feminine",
-      "age_impression": "young_adult",
-      "locales": ["hi-IN"],
-      "delivery": ["clear", "expressive"],
-      "providers": {
-        "elevenlabs": null,
-        "indic_parler": {"speaker": "Divya", "status": "candidate"},
-        "edge": {"voice_id": "hi-IN-SwaraNeural", "status": "candidate"}
-      },
-      "sample_ref": null
-    },
-    {
-      "id": "hindi_character_older_masculine",
-      "name": "Hindi character · older adult, masculine",
-      "role": "character",
-      "voice_presentation": "masculine",
-      "age_impression": "older_adult",
-      "locales": ["hi-IN"],
-      "delivery": ["measured", "firm"],
-      "providers": {
-        "elevenlabs": null,
-        "indic_parler": {"speaker": "Aman", "status": "candidate"},
-        "edge": {"voice_id": "hi-IN-MadhurNeural", "rate": "-6%", "pitch": "-7Hz", "status": "candidate"}
-      },
-      "sample_ref": null
-    }
-  ]
-}
-```
-
-| Provider | Casting approach to test |
+| Route | Proposed default |
 | --- | --- |
-| ElevenLabs | Audition actual voice IDs for young adult, adult and older adult roles. Store the approved ID for each supported profile. Keep the existing `ELEVENLABS_CAST_VOICE_IDS` speaker overrides and check the cost of uncached turns before rendering. [Voice ID and synthesis options](https://elevenlabs.io/docs/api-reference/text-to-speech/convert) |
-| HF Indic Parler | FolioCase currently carries one narrator through this fallback. Test separate named Hindi speakers such as Rohit, Divya, Aman and Rani in each turn's description. Keep the speaker name fixed while changing delivery and reuse one model load per runner. Audition perceived age and measure CPU time before enabling automatic casting. [Indic Parler model card](https://huggingface.co/ai4bharat/indic-parler-tts#using-a-speaker-name) |
-| Edge TTS | Start with Madhur and Swara, then audition additional suitable voices if available. Use modest rate and pitch presets to make common roles sound distinct. Confirm by listening before assigning an age impression to any preset. [Edge voice and prosody controls](https://github.com/rany2/edge-tts#usage) |
-| gTTS | Use the single Hindi voice as the final fallback. Keep narrator setup, character attribution, punctuation and pauses so the listener can follow the handoff with one voice. [gTTS options](https://gtts.readthedocs.io/en/latest/module.html#gtts.gTTS) |
+| Production · ElevenLabs | Three approved roles: narrator, female character and male character. Use the existing narrator configuration when selecting the production narrator. Audition the actual IDs with a bounded sample. |
+| Trial · Edge TTS | Two Hindi presets: `hi-IN-MadhurNeural` and `hi-IN-SwaraNeural`. Reuse a preset across roles with measured pacing and clear speaker handoffs. |
+| Emergency single-narrator delivery | Use the existing Indic Parler or gTTS fallback routes where configured. Keep speaker attribution, pauses and the clean caption track. |
 
-**Done when** a private Hindi/Hinglish sample includes the narrator and distinguishable younger and older characters, and the team can choose their voices from the catalog after hearing short auditions. Check that the cast stays consistent across scenes and both video formats, and that missing voices keep the story understandable through fallback.
+**Done when** a private Hindi/Hinglish production sample has a clear narrator and character turns, the two trial presets remain intelligible across roles, and a fallback is understandable and recorded.
 
 #### Step 3 · Layered foley, impacts and music
 
 - [x] **Cue diegetic foley, the sounds made by the scene.** Cover a ringing phone, dropped keys, clinking coins, a sewing machine and a page turning. Pick effects only for actions that happen or are clearly implied on that beat. Reuse the existing scene SFX library, local synthesis and Drive cache where possible. Keep the asset, source, license or original generation record, trim and cue length in the episode report.
-- [x] **Give emotional turns an editorial accent.** At a shock or reversal, choose between a cinematic impact hit, riser, reverse cymbal or heartbeat. Allow a motivated stack, such as room tone, one foreground action and a short impact on the reveal. Size the stack and silence to the scene, leave the reveal word clear, and coordinate with the page turn, bumper, existing chapter transitions and sound cues on context labels.
-- [x] **Change ambience and BGM at the emotional turn.** Let a safe moment become suspenseful as the pressure arrives, or let the bed fall away for a reveal. Plan the mood switch in M1 and trigger it on the resolved beat in M2. Use short fades or crossfades at that point to keep the shift clean. Keep narration on top with ducking and final loudness and peak checks. Compare the denser serial-style mix with the existing sparse treatment on phone speakers.
+- [x] **Give emotional turns an editorial accent.** At a shock or reversal, choose between a cinematic impact hit, riser, reverse cymbal or heartbeat. Allow a motivated stack, such as room tone, one foreground action and a short impact on the reveal. Size the stack and silence to the scene, leave the reveal word clear, and coordinate with the page turn, opening transition, existing chapter transitions and sound cues on context labels.
+- [x] **Change ambience and BGM at the emotional turn.** Let a safe moment become suspenseful as the pressure arrives, or let the bed fall away for a reveal. Plan the mood switch in M1 and trigger it on the resolved beat in M2. Use short fades or crossfades at that point to keep the shift clean. Keep narration on top with ducking and final loudness and peak checks. Check the emotional turn and narration clarity on a phone speaker.
 - [x] **Synchronize effects with the words and picture.** Give every effect a beat ID, trigger action or spoken anchor, optional offset, duration and priority. Treat a phone ring, a cut and an emotional hit as separate cues that can intentionally share a resolved time. Clip each effect to its action, leave space around dialogue and record the reason when an effect is suppressed or unavailable.
 
 #### Step 4 · Multi-shot visuals on emotional beats
@@ -506,7 +568,7 @@ Keep stable `scene_id` values and the existing `narration` string as the clean s
 - [ ] **Audition the configured production voice.** Run a bounded sample with the production cast and compare delivery, dialogue clarity and the music/foley balance on headphones and a phone speaker. Keep publishing subject to the existing review workflow.
 - [ ] **Measure production cost and failure recovery.** Compare new voice requests, artwork calls and runner time with the one-narrator baseline. Simulate a missing actor, an unsupported tag, ambiguous timing, a missing effect and a retry after partial generation. Check that completed voice and art are reused, all dialogue is still intelligible, the approved captions match the edit and the storyboards give the reasons for fallbacks.
 - [x] **Give each chapter an emotion curve.** M1 can carry setup, rising pressure, peak, relief and the next question from its outline to its scenes. M2 uses the phase to guide cut spacing and can give a relief scene a reflective score. The timed storyboard records the chapter’s phase changes. The later analytics feedback work remains in [Director and editorial feedback loop](#p3-director-and-editorial-feedback-loop).
-- [ ] **Measure understanding alongside intensity.** Ask a fresh listener to retell the character's problem, explain the outcome and identify the speaker changes. Compare the same scene in a restrained and heightened version. For a published pilot, link retention changes to the actual micro-hook, handoff, reveal or chapter timestamps and apply the existing sample and comparable-window rules. Compare one deliberate change per pilot where feasible, and record whether to keep, adjust or remove it. See [Compare two editorial pilots](#p3-compare-two-editorial-pilots).
+- [ ] **Measure understanding alongside intensity.** Ask a fresh listener to retell the character's problem, explain the outcome and identify the speaker changes. Compare two grounded readings of the same scene with different pacing or emphasis. For a published pilot, link retention changes to the actual micro-hook, handoff, reveal or chapter timestamps and apply the existing sample and comparable-window rules. Compare one deliberate change per pilot where feasible, and record whether to keep, adjust or remove it. See [Compare two editorial pilots](#p3-compare-two-editorial-pilots).
 
 The regression suite checks precise holds, authored cuts, voice-to-avatar mapping and fallback behavior with deterministic waveforms. The private audition also runs with live Hindi voices. A fresh listener should confirm that they can follow the speaker changes and explain what Meera learns.
 
@@ -514,16 +576,16 @@ The regression suite checks precise holds, authored cuts, voice-to-avatar mappin
 
 ### P3 Director and editorial feedback loop
 
-- [ ] Save observations from each `editorial_review.json` and subsequent M3 analytics under the episode ID in `FolioCase/state/editorial_lessons.json`. Promote recurring findings into a maximum of 10–15 active rules with evidence and supporting episode IDs. Examples include tightening thin chapters, avoiding bookish translations and aiming for a concrete hook under 15 seconds. Deduplicate observations across reruns and let M3 add analytics when they become available.
-- [ ] Add a lightweight M1 director call before outlining. Read the selected book, editorial lessons and relevant past performance from `history.json`. Cache a validated episode-level `production_plan.json` with `target_minutes` (8–15), `chapter_count`, `shot_pacing_profile` (`fast_4_6s` or `steady_10_14s`), `bgm_mood_arc` per chapter and `sfx_budget`. Feed the plan into writing and rendering so the choices affect the final preview. Use editorial defaults when history or the director response is missing.
-- [ ] Use [M3](src/m3_autonomous_loop.py) and [optional analytics](src/youtube_analytics.py) to revisit each upload after 7–14 days of public availability. Feed average view duration and early and chapter drop-offs into the lessons. Align retention with actual chapter and beat timestamps, use comparable long-video windows and the existing sample gates, and read CTR alongside impressions for title and thumbnail evaluation. Keep editorial findings useful when analytics are missing or late. [YouTube Analytics metrics](https://developers.google.com/youtube/analytics/metrics) · [YouTube Reporting metrics](https://developers.google.com/youtube/reporting/v1/reports/metrics)
+- [ ] Start with 5–8 human-curated rules in `FolioCase/state/editorial_lessons.json`. Record each rule's rationale, scope, and supporting episode IDs. Keep observations from `editorial_review.json` and M3 analytics tied to the episode. Deduplicate reruns and require an editor to approve changes to rules used by M1.
+- [ ] Keep the M3 observation path separate from rule approval. Review each upload after its first seven complete public days, allowing reporting time. Compare retention and watch time in the existing comparable windows, and align early and chapter drop-offs to encoded timestamps. Read CTR alongside impressions. Keep incomplete observations available to the editor. [YouTube Analytics metrics](https://developers.google.com/youtube/analytics/metrics) · [YouTube Reporting metrics](https://developers.google.com/youtube/reporting/v1/reports/metrics)
+- [ ] Reassess automated rule promotion after at least 15 public long videos. Require the existing qualifying-view and comparable-window gates plus a repeated finding across comparable episodes. If evidence stays sparse, keep manual review and check again around 20 public long videos. The optional pre-outline automated director and its cached `production_plan.json` can follow once this gate passes. Keep the existing episode length profiles and editorial defaults available when analytics or a director response is missing.
 
-**Done when** M3 records a qualifying observation once, the next M1 applies a supported lesson, the preview shows the planned pacing, music or sound cues, and an episode without analytics still gets a usable plan.
+**Done when** the editor can trace a manual rule to its evidence, M1 applies the approved rule, and reruns record each observation once. Any later automated promotion must pass the same evidence checks and keep an auditable record.
 
 ### P3 Category normalization and publishing cadence
 
-- [ ] Map new queue suggestions and legacy category aliases to a small shared set for playlists, music preferences and analytics. Encourage variety across episodes and keep useful follow-ups eligible.
-- [ ] Make the publish slot configurable. The current day-of-month `*/2` trigger can run on consecutive dates at month boundaries. Enforce the intended spacing using the last successful schedule. [GitHub Actions schedule syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#onschedule)
+- [ ] Map new queue suggestions and legacy aliases to the seven [BGM catalog categories](src/youtube_audio_library.json) for playlists, music preferences and comparable analytics. Preserve episode IDs and history references so old and new records can share the same grouping.
+- [ ] Make the publish slot configurable. The day-of-month `*/2` triggers can bunch runs across a month boundary. Base the elapsed-time spacing on the last successfully scheduled long-video publish time. Keep M1 ahead of M2, and preserve the long-before-Short publish order and retry receipts. [GitHub Actions schedule syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#onschedule)
 
 **Done when** equivalent categories share a playlist and analytics group and scheduled uploads keep the configured spacing across a month boundary.
 

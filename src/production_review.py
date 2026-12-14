@@ -1,11 +1,13 @@
 """Store a rendered review package and bind release to its exact inputs and media."""
 
 import hashlib
+import html
 import http.client
 import json
 import os
 import re
 import subprocess
+import tempfile
 from contextlib import suppress
 from pathlib import Path
 
@@ -24,6 +26,7 @@ from drive_utils import (
     upsert_json,
 )
 from editorial_review import REVIEW_FILE
+from episode_packaging import TITLE_STYLES
 from documentary_cards import SHORT_STORYBOARD_FILE
 from narrator_avatar import AVATAR_EDIT_VERSION
 from visual_pacing import STORYBOARD_FILE
@@ -31,11 +34,14 @@ from visual_pacing import STORYBOARD_FILE
 
 REVIEW_FOLDER = "production_review"
 MANIFEST_FILE = "preview.json"
+APPROVED_MANIFEST_FILE = "approved_preview.json"
+MOBILE_THUMBNAIL = "thumbnail_160px.jpg"
 REVIEW_VERSION = 5
 MEDIA_TYPES = {
     "episode.mp4": "video/mp4",
     "short.mp4": "video/mp4",
     "thumbnail.jpg": "image/jpeg",
+    MOBILE_THUMBNAIL: "image/jpeg",
     "captions.srt": "application/octet-stream",
     "voice_sample.mp3": "audio/mpeg",
     "storyboard.jpg": "image/jpeg",
@@ -185,22 +191,80 @@ def build_storyboard(scenes, directory):
     return output
 
 
+def build_mobile_thumbnail(path, directory):
+    output = Path(directory) / MOBILE_THUMBNAIL
+    with Image.open(path) as picture:
+        height = max(1, round(picture.height * 160 / picture.width))
+        preview = picture.convert("RGB").resize((160, height), Image.Resampling.LANCZOS)
+        preview.save(output, quality=90, optimize=True)
+    return output
+
+
+def set_preview_digest(preview):
+    preview["preview_sha256"] = digest({key: value for key, value in preview.items() if key != "preview_sha256"})
+    return preview
+
+
+def preview_with_title(preview, option):
+    metadata = preview["metadata"]
+    return set_preview_digest({
+        **preview,
+        "metadata": {
+            **metadata,
+            "long": {**metadata["long"], "title": option["title"]},
+            "packaging": {**metadata["packaging"], "selected_title_id": option["id"]},
+        },
+    })
+
+
+def preview_for_approval(preview, code):
+    if not preview or not code:
+        return None
+    if code == preview["preview_sha256"]:
+        return preview
+    for option in preview["metadata"].get("packaging", {}).get("title_options", []):
+        candidate = preview_with_title(preview, option)
+        if code == candidate["preview_sha256"]:
+            return candidate
+    return None
+
+
+def preview_asset(drive, folder, name, path, cached):
+    checksum = file_digest(path)
+    asset = cached if cached.get("md5Checksum") == checksum else upload_review_asset(
+        drive, name, path, MEDIA_TYPES[name], folder, cached.get("id"),
+    )
+    if asset.get("md5Checksum") != checksum:
+        raise ValueError(f"Drive checksum mismatch for {name}.")
+    return {key: asset[key] for key in ("id", "md5Checksum")}
+
+
+def refresh_preview_packaging(drive, folder, preview, packaging):
+    """Refresh an unapproved package using its checksummed full-size artwork."""
+    if preview["metadata"].get("packaging") == packaging and MOBILE_THUMBNAIL in preview["assets"]:
+        return preview
+    assets = dict(preview["assets"])
+    if MOBILE_THUMBNAIL not in assets:
+        with tempfile.TemporaryDirectory(prefix="foliocase_packaging_") as directory:
+            thumbnail = download_preview_asset(drive, preview, "thumbnail.jpg", directory)
+            mobile = build_mobile_thumbnail(thumbnail, directory)
+            cached = list_file_metadata(drive, folder).get(MOBILE_THUMBNAIL, {})
+            assets[MOBILE_THUMBNAIL] = preview_asset(drive, folder, MOBILE_THUMBNAIL, mobile, cached)
+    updated = set_preview_digest({
+        **preview, "assets": assets, "metadata": {**preview["metadata"], "packaging": packaging},
+    })
+    upsert_json(drive, MANIFEST_FILE, updated, folder)
+    return updated
+
+
 def save_preview(drive, episode_folder, episode, source, media, metadata, qa):
     folder = get_or_create_folder(drive, REVIEW_FOLDER, episode_folder)
     files = list_file_metadata(drive, folder)
-    assets = {}
-    for name, path in media.items():
-        checksum = file_digest(path)
-        cached = files.get(name, {})
-        asset = cached if cached.get("md5Checksum") == checksum else upload_review_asset(
-            drive, name, path, MEDIA_TYPES[name], folder, cached.get("id"),
-        )
-        if asset.get("md5Checksum") != checksum:
-            raise ValueError(f"Drive checksum mismatch for {name}.")
-        assets[name] = {key: asset[key] for key in ("id", "md5Checksum")}
-    preview = {"episode_id": episode["episode_id"], "source_sha256": source, "assets": assets,
-               "metadata": metadata, "media_checks": qa}
-    preview["preview_sha256"] = digest(preview)
+    assets = {name: preview_asset(drive, folder, name, path, files.get(name, {})) for name, path in media.items()}
+    preview = set_preview_digest({
+        "episode_id": episode["episode_id"], "source_sha256": source, "assets": assets,
+        "metadata": metadata, "media_checks": qa,
+    })
     upsert_json(drive, "script.json", episode["script"], folder)
     with suppress(FileNotFoundError):
         plan = read_json(drive, "script_progress.json", episode_folder).get("passes", {}).get("outline", {}).get("result")
@@ -220,6 +284,18 @@ def announce_preview(folder, preview):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
             print(f"### Review {preview['episode_id']}\n\n[Open the preview package in Drive]({url})", file=summary)
             print(f"\nApproval code\n\n`{preview_sha}`", file=summary)
+            if MOBILE_THUMBNAIL in preview["assets"]:
+                thumbnail = preview["assets"][MOBILE_THUMBNAIL]["id"]
+                print(f"\n### Title and thumbnail\n\n[Open the 160 px thumbnail](https://drive.google.com/file/d/{thumbnail}/view)",
+                      file=summary)
+                print("\nCheck mobile readability, the focal subject, and whether the title matches the picture.", file=summary)
+                title = html.escape(preview["metadata"]["long"]["title"])
+                print(f"\n- **Current title** <code>{title}</code> · `{preview_sha}`", file=summary)
+                for option in preview["metadata"]["packaging"]["title_options"]:
+                    approved = preview_with_title(preview, option)
+                    title = html.escape(option["title"])
+                    print(f"- **{TITLE_STYLES[option['id']]}** <code>{title}</code> · "
+                          f"`{approved['preview_sha256']}`", file=summary)
             runtime = preview["metadata"].get("duration")
             if runtime:
                 print(f"\n{runtime['profile']} · target {runtime['target_minutes']} min · "

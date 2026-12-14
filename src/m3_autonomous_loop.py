@@ -13,7 +13,7 @@ from drive_utils import (
     upsert_json,
 )
 from m1_write_buffer import available_pending_episodes
-from youtube_analytics import log_youtube_sync_failure, sync_optional_youtube_analytics
+from youtube_analytics import log_youtube_sync_failure, record_packaging_reach, sync_optional_youtube_analytics
 
 GEMINI_MODEL = "gemini-3.5-flash-lite"
 MIN_PENDING_BOOKS = 3
@@ -27,9 +27,13 @@ def sync_youtube_statistics(youtube, history_data):
         return
 
     stats_by_id = {}
+    public_dates = {}
     for i in range(0, len(video_ids), 50):
         batch = ",".join(video_ids[i : i + 50])
-        res = youtube.videos().list(part="statistics,status", id=batch).execute()
+        res = youtube.videos().list(
+            part="statistics,status,snippet", id=batch,
+            fields="items(id,statistics(viewCount,likeCount,commentCount),status/privacyStatus,snippet/publishedAt)",
+        ).execute()
         for item in res.get("items", []):
             stats = item.get("statistics", {})
             status = item.get("status", {})
@@ -39,11 +43,15 @@ def sync_youtube_statistics(youtube, history_data):
                 "comments": int(stats.get("commentCount", 0)),
                 "privacy_status": status.get("privacyStatus", "unknown"),
             }
+            if status.get("privacyStatus") == "public":
+                public_dates[item["id"]] = item.get("snippet", {}).get("publishedAt")
 
     for entry in uploaded:
         vid = entry.get("youtube_video_id")
         if vid in stats_by_id:
             entry["stats"] = stats_by_id[vid]
+        if entry.get("packaging") and public_dates.get(vid):
+            entry["published_at"] = public_dates[vid]
 
 
 def generate_new_books(brand, existing_titles, top_categories, next_id_num):
@@ -181,6 +189,7 @@ def main():
             sync_optional_youtube_analytics(history_data)
         except Exception as error:
             log_youtube_sync_failure("YouTube analytics setup", error)
+        record_packaging_reach(history_data)
     audience = category_audience(history_data)
     top_categories = sorted(audience, key=lambda category: (-audience[category]["score"], category))
     print(f"Categories with comparable watch data: {top_categories or 'Not enough data; using editorial angles'}")

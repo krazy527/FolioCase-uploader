@@ -48,6 +48,9 @@ from editorial_review import (
 )
 from editorial_suggestions import run_second_review
 from episode_opening import COLD_OPEN_GUIDANCE, DEVANAGARI_LETTER, OPENING_MODES, SPOKEN_HINDI_GUIDANCE, opening_issue
+from episode_packaging import (
+    TITLE_PACKAGING_FILE, current_title_variants, title_review_input, title_review_prompt, validate_title_variants,
+)
 from episode_length import (
     FLEXIBLE_WORD_RANGE, LEGACY_WORD_RANGE, LENGTH_PROFILES, episode_length_plan, length_plan, pass_boundary,
 )
@@ -2076,6 +2079,30 @@ def apply_editorial_review(service, folder_id, package, book, mode, *, trial=Fal
     return not approval_needed
 
 
+def prepare_title_packaging(service, folder, package, brand):
+    review = package.get("editorial_review", {})
+    if review.get("status") != "reviewed" or not current_claim_trace(package):
+        return
+    payload = title_review_input(package, brand["channel_name"])
+    saved = optional_drive_json(service, TITLE_PACKAGING_FILE, folder)
+    if current_title_variants(saved, payload):
+        return
+    progress = ScriptProgress(service, folder)
+    try:
+        result = progress.run(
+            "title_packaging", title_review_prompt(payload),
+            lambda result: validate_title_variants(result, payload),
+            timeout=45, max_output_tokens=1800,
+        )
+    except RuntimeError as error:
+        print(f"[Warn] Title alternatives unavailable ({type(error).__name__}). Keeping the current title.", flush=True)
+        return
+    upsert_json(service, TITLE_PACKAGING_FILE, {
+        "input_sha256": review_fingerprint(payload), "variants": result["variants"],
+    }, folder)
+    print(f"Saved three title alternatives to {TITLE_PACKAGING_FILE}.", flush=True)
+
+
 def review_saved_episode(episode_id):
     if not re.fullmatch(r"ep_[A-Za-z0-9_-]+_p[1-9][0-9]*", episode_id):
         raise ValueError("Enter a saved FolioCase episode ID such as ep_book_005_p1.")
@@ -2102,8 +2129,11 @@ def review_saved_episode(episode_id):
             if not book.get("editorial_sources"):
                 book["editorial_sources"] = package.get("documentary_sources", [])
             print("Refreshing the primary claim review for the changed buffered draft.", flush=True)
-            apply_editorial_review(service, folder, package, book, "report", saved=True)
+            if apply_editorial_review(service, folder, package, book, "report", saved=True) and state:
+                prepare_title_packaging(service, folder, package, read_json(service, "brand.json", state))
             return
+        if state:
+            prepare_title_packaging(service, folder, package, read_json(service, "brand.json", state))
     primary = optional_drive_json(service, REVIEW_FILE, folder)
     run_second_review(service, folder, package, book, primary, retry=True)
 
@@ -2162,6 +2192,7 @@ def main(refresh_episode=None, *, review_mode="report", selection_only=False, re
         if not apply_editorial_review(service, ep_folder_id, package, book, review_mode):
             return
         package["documentary_sources"] = source_excerpts(book)
+        prepare_title_packaging(service, ep_folder_id, package, brand)
         prefix = "" if package["script"].get("visual_asset_cache") == 1 else package.get("visual_file_prefix", "")
         upload_visuals(service, ep_folder_id, package["script"], brand, episode_id,
                        category=package.get("category", ""), prefix=prefix,

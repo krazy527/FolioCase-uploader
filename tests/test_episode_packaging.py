@@ -1,0 +1,185 @@
+import tempfile
+import unittest
+from copy import deepcopy
+from datetime import date
+from pathlib import Path
+from unittest.mock import patch
+
+from PIL import Image
+
+import episode_packaging as packaging
+import m2_render_upload as m2
+import production_review as review
+from editorial_review import review_fingerprint
+from youtube_analytics import record_packaging_reach
+
+
+def episode_fixture():
+    return {
+        "episode_id": "ep_book_test_p1",
+        "book_title": "A Useful Book",
+        "author": "Test Author",
+        "category": "personal finance",
+        "script": {
+            "opening_mode": "idea",
+            "youtube_title": "A Useful Book",
+            "scenes": [
+                {"scene_id": 1, "hook_sentence_count": 1,
+                 "narration": "एक काल्पनिक मिसाल में, मीरा कल का किराया कैसे देगी? सुनिए उसकी कहानी।"},
+                {"scene_id": 2, "narration": "मीरा ने किराये के पैसे अलग रखे।"},
+            ],
+        },
+    }
+
+
+def variants_fixture(episode):
+    payload = packaging.title_review_input(episode, "FolioCase")
+    return {
+        "input_sha256": review_fingerprint(payload),
+        "variants": [
+            {"id": style, "headline": title, "hook_excerpt": "मीरा कल का किराया कैसे देगी",
+             "payoff_scene_id": 2, "payoff_excerpt": "किराये के पैसे अलग रखे"}
+            for style, title in [
+                ("book", "A Useful Book: किराये की काल्पनिक मिसाल"),
+                ("question", "काल्पनिक मिसाल: मीरा किराया कैसे देगी?"),
+                ("dilemma", "किराया देने की आख़िरी रात — काल्पनिक मिसाल"),
+            ]
+        ],
+    }
+
+
+class EpisodePackagingTests(unittest.TestCase):
+    def test_alternatives_require_distinct_headlines_fiction_framing_and_current_excerpts(self):
+        episode = episode_fixture()
+        payload = packaging.title_review_input(episode, "FolioCase")
+        saved = variants_fixture(episode)
+        self.assertEqual(len(packaging.current_title_variants(saved, payload)), 3)
+        for edit in (
+            {"headline": "मीरा कल दुकान का किराया कैसे देगी?"},
+            {"headline": saved["variants"][0]["headline"] + "?"},
+            {"payoff_excerpt": "मीरा ने शेयर बेच दिये"},
+        ):
+            with self.subTest(edit=edit):
+                invalid = deepcopy(saved)
+                invalid["variants"][1].update(edit)
+                self.assertEqual(packaging.current_title_variants(invalid, payload), [])
+        episode["script"]["scenes"][1]["narration"] = "एक बदला हुआ अंत।"
+        self.assertEqual(packaging.current_title_variants(
+            saved, packaging.title_review_input(episode, "FolioCase"),
+        ), [])
+
+    def test_legacy_preview_gets_mobile_copy_without_replacing_full_size_image(self):
+        preview = review.set_preview_digest({
+            "episode_id": "ep_book_test_p1", "source_sha256": "source", "media_checks": {},
+            "metadata": {"long": {"title": "Existing title"}},
+            "assets": {"thumbnail.jpg": {"id": "full", "md5Checksum": "full-md5"}},
+        })
+        with tempfile.TemporaryDirectory() as directory:
+            full = Path(directory, "thumbnail.jpg")
+            Image.new("RGB", (1280, 720), "orange").save(full)
+            original = full.read_bytes()
+
+            def upload(_drive, name, path, _mime, _folder, _existing):
+                self.assertEqual(name, review.MOBILE_THUMBNAIL)
+                with Image.open(path) as mobile:
+                    self.assertEqual(mobile.size, (160, 90))
+                return {"id": "mobile", "md5Checksum": review.file_digest(path)}
+
+            with (
+                patch.object(review, "download_preview_asset", return_value=full),
+                patch.object(review, "upload_review_asset", side_effect=upload) as upload_small,
+                patch.object(review, "list_file_metadata", return_value={}),
+                patch.object(review, "upsert_json") as save,
+            ):
+                options = {"selected_title_id": "default", "title_options": []}
+                refreshed = review.refresh_preview_packaging("drive", "folder", preview, options)
+                self.assertIs(review.refresh_preview_packaging("drive", "folder", refreshed, options), refreshed)
+                self.assertEqual(refreshed["assets"]["thumbnail.jpg"], preview["assets"]["thumbnail.jpg"])
+                self.assertEqual(full.read_bytes(), original)
+                save.assert_called_once()
+                upload_small.assert_called_once()
+
+    def test_approval_selects_exact_title_and_resumes_same_choice(self):
+        episode, brand = episode_fixture(), {"channel_name": "FolioCase"}
+        default = "A Useful Book | FolioCase | 11.ai"
+        inputs = ("state", "buffer", "archive", brand, ("folder", episode))
+        with patch.object(m2, "read_json", return_value=variants_fixture(episode)) as read:
+            options = m2.preview_packaging("drive", "folder", episode, brand, default, " | 11.ai")
+            preview = review.set_preview_digest({
+                "episode_id": episode["episode_id"], "source_sha256": "source",
+                "assets": {"thumbnail.jpg": {"id": "full", "md5Checksum": "full-md5"}},
+                "metadata": {"long": {"title": default}, "packaging": options},
+            })
+            choice = review.preview_with_title(preview, options["title_options"][1])
+            code = choice["preview_sha256"]
+            with (
+                patch.object(review, "existing_preview", return_value=("review", preview)),
+                patch.object(review, "preview_source", return_value="source"),
+                patch.object(m2, "release_preview") as release,
+            ):
+                self.assertEqual(m2.pending_review("drive", inputs, code), (False, None))
+                approved = release.call_args.args[-1]
+                self.assertTrue(approved["metadata"]["long"]["title"].endswith(" | FolioCase | 11.ai"))
+                self.assertEqual(approved["metadata"]["packaging"]["selected_title_id"], "question")
+                self.assertEqual(approved["assets"], preview["assets"])
+                read.return_value = {}
+                with self.assertRaisesRegex(ValueError, "Title options changed"):
+                    m2.pending_review("drive", inputs, code)
+                episode["youtube_upload"] = {"approved_preview_sha256": code, "youtube_video_id": "long"}
+                self.assertEqual(m2.pending_review("drive", inputs), (False, None))
+                self.assertEqual(release.call_args.args[-1], approved)
+                with self.assertRaisesRegex(ValueError, "differs"):
+                    m2.pending_review("drive", inputs, preview["preview_sha256"])
+
+    def test_release_uploads_selected_title_and_full_thumbnail(self):
+        episode = episode_fixture()
+        media = ("episode.mp4", "short.mp4", "thumbnail.jpg", "captions.srt", review.MOBILE_THUMBNAIL)
+        preview = review.set_preview_digest({
+            "assets": {name: {"id": name, "md5Checksum": name + "-md5"} for name in media},
+            "metadata": {"long": {"title": "Default"}, "short": {"title": "Short"}, "voice_provider": "edge",
+                         "packaging": {"selected_title_id": "default", "title_options": []}},
+        })
+        selected = review.preview_with_title(preview, {"id": "question", "title": "Selected | FolioCase"})
+
+        def download(_drive, _preview, name, directory):
+            path = Path(directory, name)
+            path.write_bytes(b"fixture")
+            return str(path)
+
+        with (
+            patch.object(review, "download_preview_asset", side_effect=download) as assets,
+            patch.object(m2, "get_youtube_service", return_value="youtube"),
+            patch.object(m2, "upsert_json") as save, patch.object(m2, "upsert_bytes"),
+            patch.object(m2, "upload_video", side_effect=["long-id", "short-id"]) as upload,
+            patch.object(m2, "add_long_video_details") as details,
+            patch.object(m2, "finalize_episode"),
+        ):
+            m2.release_preview("drive", ("state", "buffer", "archive", {}, ("folder", episode)), selected,
+                               review_folder="review")
+
+        self.assertEqual(upload.call_args_list[0].kwargs["title"], "Selected | FolioCase")
+        self.assertEqual(upload.call_args_list[1].kwargs["title"], "Short")
+        self.assertEqual(Path(details.call_args.args[2]).name, "thumbnail.jpg")
+        self.assertEqual(save.call_args_list[0].args, ("drive", review.APPROVED_MANIFEST_FILE, selected, "review"))
+        self.assertNotIn(review.MOBILE_THUMBNAIL, [call.args[2] for call in assets.call_args_list])
+        receipt = episode["youtube_upload"]
+        self.assertEqual(receipt["approved_preview_sha256"], selected["preview_sha256"])
+        self.assertEqual(receipt["packaging"]["thumbnail_md5"], "thumbnail.jpg-md5")
+
+    def test_launch_reach_weights_ctr_and_retains_coverage_as_reports_age_out(self):
+        upload = {"youtube_video_id": "long", "published_at": "2026-12-01T20:00:00Z",
+                  "stats": {"privacy_status": "public"}, "packaging": {"title": "Selected"}}
+        daily = {
+            "2026-12-01": {"videos": {"long": {"video_thumbnail_impressions": 900, "video_thumbnail_impressions_ctr": .9}}},
+            "2026-12-02": {"videos": {"long": {"video_thumbnail_impressions": 100, "video_thumbnail_impressions_ctr": .02}}},
+            "2026-12-08": {"videos": {"long": {"video_thumbnail_impressions": 300, "video_thumbnail_impressions_ctr": .06}}},
+        }
+        history = {"uploaded": [upload], "youtube_analytics": {"reach_daily": daily}}
+        record_packaging_reach(history, today=date(2026, 12, 10))
+        self.assertNotIn("packaging_reach", upload)
+        record_packaging_reach(history, today=date(2026, 12, 11))
+        self.assertEqual(upload["packaging_reach"]["impressions"], 400)
+        self.assertEqual(upload["packaging_reach"]["impression_weighted_ctr"], .05)
+        del daily["2026-12-02"]
+        record_packaging_reach(history, today=date(2027, 1, 1))
+        self.assertEqual(upload["packaging_reach"]["report_days"], 2)

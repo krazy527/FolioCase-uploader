@@ -27,10 +27,13 @@ from episode_selection import early_retention
 from episode_length import DurationNeedsReview, length_plan
 from m1_write_buffer import apply_editorial_review, generate_hinglish_script, narration_word_count, upload_visuals
 from youtube_analytics import (
+    LAUNCH_WINDOW_DAYS,
     REPORT_TIMEZONE,
     analytics_rows,
+    launch_window_dates,
     log_youtube_sync_failure,
     sync_thumbnail_reach,
+    thumbnail_metrics,
     watch_time_by_video,
 )
 
@@ -88,7 +91,6 @@ PILOTS = {
 COMPARISON_FILE = "pilot_comparison.json"
 PREVIEW_FILE = "pilot_preview.json"
 DECISIONS = ("repeat", "revise", "retire")
-WINDOW_DAYS = 7
 MIN_VIEWS = 100
 MIN_IMPRESSIONS = 100
 VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}")
@@ -237,26 +239,10 @@ def video_details(youtube, video_id, baseline_id, expected_duration):
 
 
 def launch_window(video, today):
-    published = datetime.fromisoformat(video["published_at"]).astimezone(REPORT_TIMEZONE).date()
-    start, end = published + timedelta(days=1), published + timedelta(days=WINDOW_DAYS)
-    available_after = end + timedelta(days=3)
+    start, end, available_after = launch_window_dates(video["published_at"])
     if today < available_after:
         raise ValueError(f"Wait until {available_after} Pacific time for seven complete days and two processing days.")
     return start, end
-
-
-def thumbnail_metrics(daily, video_id):
-    rows = [report["videos"][video_id] for report in daily.values() if video_id in report["videos"]]
-    impressions = sum(row["video_thumbnail_impressions"] for row in rows)
-    with_ctr = [row for row in rows if row["video_thumbnail_impressions_ctr"] is not None]
-    ctr_impressions = sum(row["video_thumbnail_impressions"] for row in with_ctr)
-    weighted = sum(row["video_thumbnail_impressions"] * row["video_thumbnail_impressions_ctr"] for row in with_ctr)
-    return {
-        "report_days": len(daily),
-        "impressions": impressions if rows else None,
-        "ctr_impressions": ctr_impressions,
-        "impression_weighted_ctr": round(weighted / ctr_impressions, 6) if ctr_impressions else None,
-    }
 
 
 def video_metrics(session, video_id, start, end):
@@ -306,7 +292,7 @@ def comparison_deltas(pilot, baseline):
         if enough_views and pilot[key] is not None and baseline[key] is not None
     }
     reach = [row["thumbnail"] for row in (pilot, baseline)]
-    if all(row["report_days"] == WINDOW_DAYS and row["ctr_impressions"] >= MIN_IMPRESSIONS
+    if all(row["report_days"] == LAUNCH_WINDOW_DAYS and row["ctr_impressions"] >= MIN_IMPRESSIONS
            and row["ctr_impressions"] == row["impressions"] for row in reach):
         watch["impression_weighted_ctr"] = round(
             reach[0]["impression_weighted_ctr"] - reach[1]["impression_weighted_ctr"], 6,

@@ -44,6 +44,7 @@ from documentary_cards import (
     CardCache, MAX_LONG_CARDS, MAX_SHORT_CARDS, SHORT_STORYBOARD_FILE, card_window, qualify_card,
 )
 from editorial_review import source_excerpts
+from episode_packaging import TITLE_PACKAGING_FILE, current_title_variants, title_key, title_review_input
 from drive_utils import (
     download_file,
     find_folder,
@@ -3247,11 +3248,16 @@ def short_upload_title(episode, title_credit="", *, standalone=False):
     return f"{base[:84 - len(title_credit)].rstrip()} #Shorts{title_credit}"
 
 
+def long_title_suffix(brand, title_credit):
+    return f" | {brand['channel_name']}{title_credit}"
+
+
 def long_upload_metadata(episode, brand, chapter_lines, *, title_credit=""):
     script = episode["script"]
     channel_name = brand["channel_name"]
     channel_suffix = f" | {channel_name}"
-    title_room = UPLOAD_TITLE_LIMIT - len(channel_suffix) - len(title_credit)
+    suffix = long_title_suffix(brand, title_credit)
+    title_room = UPLOAD_TITLE_LIMIT - len(suffix)
     base_title = " ".join((script.get("youtube_title") or episode["book_title"]).split())
     base_title = re.sub(rf"(?:\s*\|\s*{re.escape(channel_name)})+$", "", base_title, flags=re.IGNORECASE).strip()
     base_title = base_title or episode["book_title"]
@@ -3262,7 +3268,7 @@ def long_upload_metadata(episode, brand, chapter_lines, *, title_credit=""):
     hindi_suffix = f" ({hook})" if hook else ""
     if hindi_suffix and base_title.endswith(hindi_suffix):
         base_title = base_title[:-len(hindi_suffix)].rstrip()
-    title = base_title[:title_room - len(hindi_suffix)].rstrip(" :–—|-") + hindi_suffix + channel_suffix + title_credit
+    title = base_title[:title_room - len(hindi_suffix)].rstrip(" :–—|-") + hindi_suffix + suffix
 
     description = (
         f"{description_opening(episode)}\n\nChapters:\n"
@@ -3271,6 +3277,25 @@ def long_upload_metadata(episode, brand, chapter_lines, *, title_credit=""):
         f"Channel: {channel_name} — {brand['tagline']}"
     )
     return title, description
+
+
+def preview_packaging(drive, episode_folder, episode, brand, default_title, title_credit):
+    try:
+        saved = read_json(drive, TITLE_PACKAGING_FILE, episode_folder)
+    except (FileNotFoundError, json.JSONDecodeError):
+        saved = None
+    variants = current_title_variants(saved, title_review_input(episode, brand["channel_name"])) if saved else []
+    suffix = long_title_suffix(brand, title_credit)
+    options = []
+    for row in variants:
+        title = row["headline"] + suffix
+        if len(title) <= UPLOAD_TITLE_LIMIT and title_key(title) != title_key(default_title):
+            options.append({
+                "id": row["id"], "title": title,
+                "hook_excerpt": row["hook_excerpt"],
+                "payoff_scene_id": row["payoff_scene_id"], "payoff_excerpt": row["payoff_excerpt"],
+            })
+    return {"selected_title_id": "default", "title_options": options}
 
 
 def upload_video(youtube, path, title, description, tags, publish_at, *, music_credit=""):
@@ -3303,6 +3328,11 @@ def add_long_video_details(youtube, receipt, thumbnail, srt, category):
         ).execute()
     except Exception as error:
         print(f"[Warn] Custom thumbnail skipped: {error}")
+        thumbnail_status = "failed"
+    else:
+        thumbnail_status = "set"
+    if "packaging" in receipt:
+        receipt["packaging"]["thumbnail_status"] = thumbnail_status
     try:
         attach_hinglish(youtube, receipt, srt)
     except Exception as error:
@@ -3546,7 +3576,7 @@ def prepare_render_assets(drive, state_id, work_dir, brand, needs_brand_clips, *
     return intro_path, outro_path, tracks
 
 
-def release_preview(drive, inputs, preview):
+def release_preview(drive, inputs, preview, *, review_folder=None):
     state_id, buffer_id, archive_id, _, (episode_folder, episode) = inputs
     receipt = episode.setdefault("youtube_upload", {})
     music_mix = preview["metadata"].get("background_music_mix") or {}
@@ -3560,8 +3590,17 @@ def release_preview(drive, inputs, preview):
         }
         youtube = get_youtube_service()
         # Persist the approval before uploading so a later run can retry the same package.
+        if review_folder and receipt.get("approved_preview_sha256") != preview["preview_sha256"]:
+            upsert_json(drive, review.APPROVED_MANIFEST_FILE, preview, review_folder)
         receipt["approved_preview_sha256"] = preview["preview_sha256"]
         if not receipt.get("youtube_video_id"):
+            receipt["packaging"] = {
+                "title": preview["metadata"]["long"]["title"],
+                "title_id": preview["metadata"].get("packaging", {}).get("selected_title_id", "default"),
+                "thumbnail_md5": preview["assets"]["thumbnail.jpg"]["md5Checksum"],
+                "thumbnail_drive_id": preview["assets"]["thumbnail.jpg"]["id"],
+                "thumbnail_status": "pending",
+            }
             receipt["background_music"] = preview["metadata"].get("background_music")
             if "sound_effects" in preview["metadata"]:
                 receipt["sound_effects"] = preview["metadata"]["sound_effects"]
@@ -3616,10 +3655,11 @@ def pending_review(drive, inputs, approval_code=""):
     current = preview and preview["source_sha256"] == source
     if approved:
         uploaded_long = receipt.get("youtube_video_id")
-        if preview and preview["preview_sha256"] == approved and (current or uploaded_long):
+        approved_preview = review.preview_for_approval(preview, approved)
+        if approved_preview and (current or uploaded_long):
             if approval_code and approval_code != approved:
                 raise ValueError("Approval code differs from this episode's saved approval.")
-            release_preview(drive, inputs, preview)
+            release_preview(drive, inputs, approved_preview, review_folder=folder)
             return False, None
         if uploaded_long:
             raise ValueError("The approved Short changed after the long upload. Restore the reviewed files to resume.")
@@ -3628,10 +3668,21 @@ def pending_review(drive, inputs, approval_code=""):
         del receipt["approved_preview_sha256"]
         upsert_json(drive, "episode.json", episode, episode_folder)
 
-    if approval_code:
-        if not current or preview["preview_sha256"] != approval_code:
-            raise ValueError("Approval code is stale or belongs to another episode. Run M2 with a blank approval code.")
-        release_preview(drive, inputs, preview)
+    approved_preview = review.preview_for_approval(preview, approval_code) if current else None
+    if approval_code and not approved_preview:
+        raise ValueError("Approval code is stale or belongs to another episode. Run M2 with a blank approval code.")
+    if current and "thumbnail.jpg" in preview["assets"] and approved_preview is not preview:
+        default_title = preview["metadata"]["long"]["title"]
+        credit_suffix = long_title_suffix(brand, ELEVENLABS_TITLE_CREDIT)
+        title_credit = ELEVENLABS_TITLE_CREDIT if default_title.endswith(credit_suffix) else ""
+        packaging = preview_packaging(drive, episode_folder, episode, brand, default_title, title_credit)
+        if approved_preview:
+            if preview["metadata"]["packaging"] != packaging:
+                raise ValueError("Title options changed. Run M2 with a blank approval code for fresh codes.")
+        else:
+            preview = review.refresh_preview_packaging(drive, folder, preview, packaging)
+    if approved_preview:
+        release_preview(drive, inputs, approved_preview, review_folder=folder)
         return False, None
     if current:
         review.announce_preview(folder, preview)
@@ -3819,8 +3870,10 @@ def main():
             if source:
                 qa["episode.mp4"] = review.check_media(final_mp4, brand_ranges=brand_ranges)
                 preview_media.update({"episode.mp4": final_mp4, CAPTIONS_FILE: srt_path, "thumbnail.jpg": thumbnail,
+                                      review.MOBILE_THUMBNAIL: review.build_mobile_thumbnail(thumbnail, work_dir),
                                       STORYBOARD_FILE: str(storyboard_path)})
                 preview_metadata["long"] = long_metadata
+                preview_metadata["packaging"] = preview_packaging(drive, ep_folder_id, episode, brand, title, title_credit)
                 preview_metadata["sound_effects"] = sound_effects
                 if runtime:
                     preview_metadata["duration"] = runtime
@@ -3833,6 +3886,10 @@ def main():
                                if voice_provider == "elevenlabs" and cinematic.enabled(script) else None)
                 video_id = upload_video(youtube, final_mp4, publish_at=publish_at, **long_metadata)
                 receipt.update(youtube_video_id=video_id, publish_at=publish_at, captions={"status": "pending"})
+                receipt["packaging"] = {
+                    "title": title, "title_id": "default", "thumbnail_md5": review.file_digest(thumbnail),
+                    "thumbnail_status": "pending",
+                }
                 if runtime:
                     receipt["duration"] = runtime
                 receipt["background_music"] = primary_music
