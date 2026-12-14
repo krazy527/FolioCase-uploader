@@ -83,7 +83,9 @@ class PlanningTests(unittest.TestCase):
                                   "example_character_names": [], "tags": [],
                                   "scenes": scenes[:split]}
                     elif f"scenes {split + 1}-{len(scenes)}" in prompt:
-                        result = {"scenes": scenes[split:], "short_story": short, "short_story_title_en": "The choice"}
+                        result = ({"scenes": scenes[split:], "short_story": short,
+                                   "short_story_title_en": "The choice"}
+                                  if minutes == 9 else scenes[split:])
                     else:
                         self.fail(f"Unexpected script provider call: {prompt[:160]}")
                     validator(result)
@@ -115,8 +117,10 @@ class PlanningTests(unittest.TestCase):
                 self.assertTrue(any("Meera" in prompt for prompt in calls))
                 self.assertEqual(first, second)
                 self.assertEqual(first["episode_length"]["scene_count"], len(scenes))
-                self.assertEqual([beat["scene_id"] for beat in validated_short_story(first)], short_ids)
+                self.assertEqual([scene["scene_id"] for scene in first["scenes"]],
+                                 list(range(1, len(scenes) + 1)))
                 if minutes == 9:
+                    self.assertEqual([beat["scene_id"] for beat in validated_short_story(first)], short_ids)
                     self.assertEqual(first["presentation_profile"], "cinematic")
                     self.assertIn("90% story", calls[0])
                     self.assertIn("speaker", calls[2])

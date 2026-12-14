@@ -87,6 +87,90 @@ class EditorialTests(unittest.TestCase):
         self.assertEqual(progress.run.call_count, 2)
         self.assertNotEqual(result["final_sha256"], fingerprint)
 
+    def test_episode_wide_blocker_repairs_description_without_scene_targets(self):
+        package = draft()
+        issue = finding(scene_id=None)
+        report = {"status": "reviewed", "final_sha256": review.review_fingerprint(review.review_input(package, {})),
+                  "issues": review.normalize_issues({"issues": [issue]}, [])}
+        description = "एक काल्पनिक उदाहरण से फैसले की कीमत समझिए।\nयह FolioCase की व्याख्या है।"
+
+        def run(stage, prompt, validate, **kwargs):
+            if stage == "editorial_blocker_revision":
+                result = {"scenes": [], "metadata": {"youtube_description": description}}
+            else:
+                result = {"summary": "The unsupported attribution was removed.",
+                          "issues": [], "chapter_transitions": [], "blocker_checks": [
+                              {"id": 1, "resolved": True, "reason": "Attribution removed",
+                               "resolution": "removed"},
+                          ]}
+            validate(result)
+            return result
+
+        progress = Mock()
+        progress.run.side_effect = run
+        updated_script, updated = review.repair_blockers(
+            package, {}, report, progress, lambda _: None,
+        )
+        self.assertEqual(updated_script["youtube_description"], description)
+        self.assertFalse(review.has_claim_blockers(updated))
+        self.assertEqual(updated["blocker_repair"]["status"], "reviewed")
+
+    def test_unsupported_retelling_is_reframed_once_before_visuals(self):
+        package = draft()
+        package["script"]["opening_mode"] = "idea"
+        package["script"]["scenes"] = [{
+            "scene_id": 1, "chapter": "THE CHOICE", "narration": "एक काल्पनिक मुश्किल फैसला सामने है।",
+            "visual_prompt": "A tense hospital corridor", "character_ids": [],
+        }]
+        report = {
+            "version": review.REVIEW_VERSION, "status": "reviewed", "mode": "report", "revisions": [],
+            "issues": [{
+                "id": 1, "scene_id": 1, "kind": "rights", "severity": "blocker",
+                "issue": "Detailed retelling has no verified rights scope.",
+                "suggested_fix": "Replace the retelling with original analysis.",
+                "evidence": {"status": "unverified"},
+            }],
+            "final_sha256": review.review_fingerprint(review.review_input(package, {})),
+        }
+        reframed = {
+            **package["script"],
+            "scenes": [{
+                **package["script"]["scenes"][0],
+                "narration": "एक काल्पनिक कहानी में अचानक ऐसा राज़ खुलता है जिसने सब कुछ बदल दिया।",
+            }],
+        }
+        final_report = {
+            "version": review.REVIEW_VERSION, "status": "reviewed", "mode": "report",
+            "issues": [], "revisions": [],
+            "final_sha256": review.review_fingerprint(
+                review.review_input({**package, "script": reframed}, {}),
+            ),
+        }
+        brand = {"tagline": "Stories that stay"}
+
+        with patch.object(m1, "read_json", return_value=report), \
+                patch.object(m1, "reuse_review", return_value=True), \
+                patch.object(m1, "ScriptProgress"), patch.object(m1, "upsert_json"), \
+                patch.object(m1, "cost") as cost, \
+                patch.object(m1, "generate_hinglish_script", return_value=reframed) as generate, \
+                patch.object(m1, "build_review", return_value=(reframed, final_report)) as rebuild, \
+                patch.object(m1, "scene_list", side_effect=lambda scenes, *args, **kwargs: scenes["scenes"]), \
+                patch.object(m1, "length_plan", return_value={"scene_count": 1}), \
+                patch.object(m1, "opening_issue", return_value=""), \
+                patch.object(m1, "run_second_review"):
+            allowed = m1.apply_editorial_review(
+                None, "folder", package, {"title": "Test case", "author": "An Author"}, "report",
+                brand=brand, recent_example_names=("Meera",),
+            )
+
+        self.assertTrue(allowed)
+        self.assertIn("काल्पनिक", package["script"]["scenes"][0]["narration"])
+        generate.assert_called_once()
+        self.assertTrue(generate.call_args.kwargs["recovery_reframe"])
+        self.assertEqual(generate.call_args.kwargs["recent_example_names"], ("Meera",))
+        rebuild.assert_called_once()
+        self.assertTrue(package["editorial_review"]["auto_reframe_attempted"])
+
 
 class ArtworkTests(unittest.TestCase):
     def test_documentary_uses_symbolic_images_and_does_not_reuse_old_assets(self):

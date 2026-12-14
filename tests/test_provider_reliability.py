@@ -1,6 +1,7 @@
 import io
 import json
 import unittest
+from contextlib import redirect_stdout
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 
@@ -61,6 +62,36 @@ class GeminiReliabilityTests(unittest.TestCase):
                           side_effect=[gemini_response("{}"), gemini_response('{"ok": true}')]) as request:
             self.assertEqual(m1.ask_gemini("test", validate, models=("existing-model",), api_key="fake-token"), {"ok": True})
         self.assertIn("Expected ok field.", request.call_args.args[0].data.decode())
+
+    def test_validation_failure_log_includes_bounded_exception_detail(self):
+        output = io.StringIO()
+        with patch.object(m1.urllib.request, "urlopen",
+                          side_effect=[gemini_response("[]"), gemini_response("[]")]), \
+                redirect_stdout(output), self.assertRaisesRegex(
+                    RuntimeError, "list indices must be integers or slices",
+                ):
+            m1.ask_gemini(
+                "test", lambda result: result["scenes"],
+                models=("existing-model",), api_key="fake-token",
+            )
+        self.assertIn(
+            "TypeError: list indices must be integers or slices, not str",
+            output.getvalue(),
+        )
+
+    def test_openai_incomplete_response_reports_provider_reason(self):
+        response = io.BytesIO(json.dumps({
+            "status": "incomplete",
+            "incomplete_details": {"reason": "max_output_tokens"},
+            "usage": {"input_tokens": 10, "output_tokens": 2400},
+        }).encode())
+        with patch.object(m1.urllib.request, "urlopen", return_value=response):
+            with self.assertRaises(m1.OpenAIScriptError) as error:
+                m1.ask_openai(
+                    "fake-token", "existing-model", "test", lambda _: None,
+                    timeout=10, max_output_tokens=2400,
+                )
+        self.assertIn("max_output_tokens", str(error.exception))
 
     def test_m3_keeps_queue_when_replenishment_is_throttled(self):
         queue = {"queue": [{"id": "book_001", "title": "Saved", "status": "pending"}]}
