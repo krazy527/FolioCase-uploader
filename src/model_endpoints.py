@@ -12,7 +12,6 @@ import cost_receipt as cost
 
 NVIDIA_TEXT_MODEL = "nvidia/nemotron-3-ultra-550b-a55b"
 NVIDIA_TRIAL_CHAT = "https://integrate.api.nvidia.com/v1/chat/completions"
-NVIDIA_HOSTED_ADVISORY_FALLBACK = "qwen/qwen3.5-122b-a10b"
 NVIDIA_IMAGE_MODELS = {
     "klein": ("black-forest-labs/flux.2-klein-4b", 4),
     "schnell": ("black-forest-labs/flux.1-schnell", 4),
@@ -56,8 +55,7 @@ def ask_nvidia(key, model, prompt, validator, *, timeout, max_tokens, review_end
         "model": model, "messages": [{"role": "system", "content": instructions}, {"role": "user", "content": prompt}],
         "max_tokens": max_tokens, "temperature": .4, "stream": False,
     }
-    if review_endpoint is None or (review_endpoint.rstrip("/") == NVIDIA_TRIAL_CHAT
-                                   and model in {NVIDIA_TEXT_MODEL, NVIDIA_HOSTED_ADVISORY_FALLBACK}):
+    if review_endpoint is None or (model == NVIDIA_TEXT_MODEL and review_endpoint.rstrip("/") == NVIDIA_TRIAL_CHAT):
         request["chat_template_kwargs"] = {"enable_thinking": False}
     usage_row = cost.text_attempt("NVIDIA", model)
     payload = post_json(review_endpoint or NVIDIA_TRIAL_CHAT, {"Authorization": f"Bearer {key}"}, request,

@@ -50,7 +50,7 @@ from editorial_review import (
     review_needs_decision,
     source_excerpts,
 )
-from editorial_suggestions import run_second_review
+from editorial_suggestions import SUGGESTIONS_SCHEMA, run_second_review
 from episode_opening import COLD_OPEN_GUIDANCE, DEVANAGARI_LETTER, OPENING_MODES, SPOKEN_HINDI_GUIDANCE, opening_issue
 from episode_packaging import (
     TITLE_PACKAGING_FILE, current_title_variants, title_review_input, title_review_prompt, validate_title_variants,
@@ -583,7 +583,7 @@ def choose_next_episode(service, state_id, buffer_id, books_data, history, archi
 
 
 def ask_gemini(prompt, validator, *, timeout=GEMINI_PASS_TIMEOUT, api_key=None,
-               models=None, temperature=None, stage=None, schema=None, model_cooldowns=None):
+               models=None, temperature=None, stage=None, schema=None, model_cooldowns=None, return_model=False):
     key = (os.environ.get("GEMINI_API_KEY", "") if api_key is None else api_key).strip()
     if not key:
         raise RuntimeError("Set GEMINI_API_KEY to run Gemini script generation.")
@@ -649,7 +649,7 @@ def ask_gemini(prompt, validator, *, timeout=GEMINI_PASS_TIMEOUT, api_key=None,
                 cooldowns.pop(model, None)
                 if stage:
                     print(f"{stage}: {model} returned a validated response.", flush=True)
-                return result
+                return (result, model) if return_model else result
             except (OSError, http.client.HTTPException, *SCRIPT_PASS_ERRORS) as error:
                 schema_error = False
                 if isinstance(error, urllib.error.HTTPError):
@@ -766,6 +766,34 @@ def ask_openai(key, model, prompt, validator, *, timeout, max_output_tokens):
         raise OpenAIScriptError(reason) from None
     except (OSError, http.client.HTTPException, *SCRIPT_PASS_ERRORS) as error:
         raise OpenAIScriptError(f"request or response validation failed ({script_error_detail(error)})") from None
+
+
+def advisory_fallback():
+    gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    openai_key = os.environ.get("OPENAI_API_KEY", "").strip()
+    if not gemini_key and not openai_key:
+        return None
+
+    def request(prompt, validate, timeout):
+        deadline = time.monotonic() + timeout
+        failures = []
+        if gemini_key:
+            try:
+                return ask_gemini(prompt, validate, api_key=gemini_key, timeout=min(timeout, 40 if openai_key else 75),
+                                  stage="editorial_advisory", schema=SUGGESTIONS_SCHEMA, return_model=True)
+            except RuntimeError as error:
+                failures.append(f"Gemini: {str(error)[:350]}")
+        remaining = deadline - time.monotonic()
+        if openai_key and remaining > 5:
+            try:
+                response = ask_openai(openai_key, OPENAI_SCRIPT_MODEL, prompt, validate, timeout=remaining,
+                                      max_output_tokens=4200)
+                return response, OPENAI_SCRIPT_MODEL
+            except OpenAIScriptError as error:
+                failures.append(f"OpenAI: {error}")
+        raise RuntimeError("; ".join(failures) or "Advisory fallback ran out of time")
+
+    return request
 
 
 class ScriptProgress:
@@ -2409,7 +2437,7 @@ def apply_editorial_review(service, folder_id, package, book, mode, *, trial=Fal
         else:
             print(f"Editorial hold: edit the draft or approve its exact version with {DECISION_FILE}.", flush=True)
     elif not trial and report["status"] == "reviewed":
-        run_second_review(service, folder_id, package, book, report)
+        run_second_review(service, folder_id, package, book, report, fallback=advisory_fallback())
     return not approval_needed
 
 
@@ -2480,7 +2508,7 @@ def review_saved_episode(episode_id, *, retry_held=False):
         if state:
             prepare_title_packaging(service, folder, package, read_json(service, "brand.json", state))
     primary = optional_drive_json(service, REVIEW_FILE, folder)
-    run_second_review(service, folder, package, book, primary, retry=True)
+    run_second_review(service, folder, package, book, primary, retry=True, fallback=advisory_fallback())
 
 
 def main(refresh_episode=None, *, review_mode="report", selection_only=False, refresh_scene=None, refresh_asset=None):

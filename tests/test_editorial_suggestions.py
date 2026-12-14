@@ -4,7 +4,7 @@ import json
 import os
 import unittest
 from unittest.mock import patch
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 
 import m1_write_buffer as m1
 import model_endpoints
@@ -63,51 +63,51 @@ class AdvisoryTests(unittest.TestCase):
             self.assertEqual(run_second_review(None, "episode", draft(), {}, {}, retry=True)["status"], "reviewed")
         self.assertEqual(provider.call_count, 2)
 
-    def test_hosted_nemotron_disables_thinking_and_uses_fallback_for_invalid_answers(self):
-        outputs = [
-            {"choices": [{"message": {"content": None, "reasoning_content": "internal"}}]},
-            {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(suggestions())}}]},
-        ]
+    def test_hosted_nemotron_disables_thinking_and_uses_gemini_for_invalid_answers(self):
+        output = {"choices": [{"message": {"content": None, "reasoning_content": "internal"}}]}
         with (
-            patch.dict(os.environ, {**self.env, "NVIDIA_REVIEW_ENDPOINT": model_endpoints.NVIDIA_TRIAL_CHAT}),
+            patch.dict(os.environ, {**self.env, "NVIDIA_REVIEW_ENDPOINT": model_endpoints.NVIDIA_TRIAL_CHAT,
+                                    "GEMINI_API_KEY": "gemini-key"}, clear=True),
             patch("editorial_suggestions.read_json", side_effect=FileNotFoundError),
             patch("editorial_suggestions.upsert_json"),
-            patch("editorial_suggestions.time.sleep"),
-            patch.object(model_endpoints, "post_json", side_effect=outputs) as post,
+            patch.object(model_endpoints, "post_json", return_value=output) as post,
+            patch.object(m1, "ask_gemini", return_value=(suggestions(), "gemini-fallback")) as gemini,
         ):
-            report = run_second_review(None, "episode", draft(), {}, {})
+            report = run_second_review(None, "episode", draft(), {}, {}, fallback=m1.advisory_fallback())
         self.assertEqual(report["status"], "reviewed")
         self.assertEqual(report["suggestions"], suggestions()["suggestions"])
-        self.assertEqual(post.call_count, 2)
-        self.assertEqual([call.args[2]["model"] for call in post.call_args_list],
-                         [model_endpoints.NVIDIA_TEXT_MODEL, model_endpoints.NVIDIA_HOSTED_ADVISORY_FALLBACK])
-        for call in post.call_args_list:
-            self.assertEqual(call.args[2]["chat_template_kwargs"], {"enable_thinking": False})
-            self.assertFalse(call.kwargs["follow_redirects"])
+        self.assertEqual(report["model"], "gemini-fallback")
+        post.assert_called_once()
+        self.assertEqual(post.call_args.args[2]["chat_template_kwargs"], {"enable_thinking": False})
+        self.assertFalse(post.call_args.kwargs["follow_redirects"])
+        self.assertEqual(gemini.call_args.kwargs["api_key"], "gemini-key")
+        self.assertEqual(gemini.call_args.kwargs["schema"]["required"], ["summary", "suggestions"])
 
-    def test_hosted_ultra_timeout_recovers_with_a_different_model_on_the_same_endpoint(self):
-        output = {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(suggestions())}}]}
+    def test_timeout_or_gone_skips_nvidia_retry_and_can_recover_with_openai(self):
+        for failure in (URLError(TimeoutError()), HTTPError("https://example.test", 410, "Gone", {}, io.BytesIO())):
+            with self.subTest(failure=type(failure).__name__):
+                self.assert_alternate_advisory(failure)
+
+    def assert_alternate_advisory(self, failure):
         with (
-            patch.dict(os.environ, {**self.env, "NVIDIA_REVIEW_ENDPOINT": model_endpoints.NVIDIA_TRIAL_CHAT}),
+            patch.dict(os.environ, {**self.env, "NVIDIA_REVIEW_ENDPOINT": model_endpoints.NVIDIA_TRIAL_CHAT,
+                                    "GEMINI_API_KEY": "gemini-key", "OPENAI_API_KEY": "openai-key"}, clear=True),
             patch("editorial_suggestions.read_json", side_effect=FileNotFoundError),
             patch("editorial_suggestions.upsert_json"),
-            patch("editorial_suggestions.time.sleep"),
-            patch("editorial_suggestions.time.monotonic", side_effect=[0, 40]),
             patch.object(model_endpoints.urllib.request, "build_opener") as opener,
+            patch.object(m1, "ask_gemini", side_effect=RuntimeError("HTTP 503")) as gemini,
+            patch.object(m1, "ask_openai", return_value=suggestions()) as openai,
         ):
             send = opener.return_value.open
-            send.side_effect = [URLError(TimeoutError()), io.BytesIO(json.dumps(output).encode())]
-            report = run_second_review(None, "episode", draft(), {}, {})
-        calls = send.call_args_list
-        self.assertEqual([json.loads(call.args[0].data)["model"] for call in calls],
-                         [model_endpoints.NVIDIA_TEXT_MODEL, model_endpoints.NVIDIA_HOSTED_ADVISORY_FALLBACK])
-        self.assertEqual([call.kwargs["timeout"] for call in calls], [40, 48])
-        for call in calls:
-            self.assertEqual(call.args[0].full_url, model_endpoints.NVIDIA_TRIAL_CHAT)
-            self.assertEqual(call.args[0].get_header("Authorization"), "Bearer production-key")
-            self.assertEqual(json.loads(call.args[0].data)["chat_template_kwargs"], {"enable_thinking": False})
+            send.side_effect = failure
+            report = run_second_review(None, "episode", draft(), {}, {}, fallback=m1.advisory_fallback())
+        send.assert_called_once()
+        self.assertEqual(send.call_args.kwargs["timeout"], 35)
+        self.assertEqual(send.call_args.args[0].get_header("Authorization"), "Bearer production-key")
+        gemini.assert_called_once()
+        self.assertEqual(openai.call_args.args[:2], ("openai-key", m1.OPENAI_SCRIPT_MODEL))
         self.assertEqual(report["status"], "reviewed")
-        self.assertEqual(report["model"], model_endpoints.NVIDIA_HOSTED_ADVISORY_FALLBACK)
+        self.assertEqual(report["model"], m1.OPENAI_SCRIPT_MODEL)
         self.assertEqual(report["suggestions"], suggestions()["suggestions"])
 
     def test_an_overlong_summary_keeps_valid_suggestions_without_another_request(self):
@@ -184,4 +184,5 @@ class AdvisoryTests(unittest.TestCase):
         self.assertEqual([call.args[1] for call in writes.call_args_list], [
             "episode.json", "editorial_review.json", "episode.json",
         ])
-        advisory.assert_called_once_with(None, "episode", episode, {}, finished)
+        advisory.assert_called_once()
+        self.assertEqual(advisory.call_args.args, (None, "episode", episode, {}, finished))
