@@ -11,6 +11,7 @@
     "test": "node tests/regressions.test.cjs"
   },
   "dependencies": {
+    "@vercel/analytics": "^2.0.1",
     "@vercel/speed-insights": "^2.1.1",
     "libsodium-wrappers": "^0.7.15",
     "next": "^15.5.29",
