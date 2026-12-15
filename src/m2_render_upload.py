@@ -130,14 +130,14 @@ NARRATOR_AVATARS_BY_VOICE = {
 }
 
 HF_VOICE_SHARDS = 8
-HF_AUDIO_CACHE_VERSION = 2
+HF_AUDIO_CACHE_VERSION = 3
 NARRATOR = default_narrator("indic")["description"]
 EDGE_NARRATOR = edge_settings(default_narrator("edge"))
 GEMINI_NARRATOR = default_narrator("gemini")["voice_ref"]
 GTTS_LANGUAGE = default_narrator("gtts")["voice_ref"]
 STORYTELLING_STYLE = (
     "Speak to one listener as if sharing a story. Let connected thoughts flow at a natural pace. "
-    "Give turning points a change of pace and stress the words that matter."
+    "Make emotional turns clearly audible through pace, emphasis and energy; let ordinary lines settle back."
 )
 QUESTION_STYLE = "Ask each question as if you want the listener to think about the answer."
 OPENING_DELIVERY_STYLES = {
@@ -146,8 +146,8 @@ OPENING_DELIVERY_STYLES = {
     "hmm": "The opening is thoughtful and hesitant.",
 }
 SCENE_DELIVERY_STYLES = {
-    "curious": "Sound genuinely curious, as if noticing a clue in this moment.",
-    "tense": "Sound quietly tense, with controlled energy and clear emphasis.",
+    "curious": "Sound distinctly curious; lift the question and stress the clue that draws attention.",
+    "tense": "Make the tension clearly audible through controlled energy and sharper emphasis.",
     "reflective": "Sound thoughtful and intimate, giving the realization room to land.",
     **{tone: DELIVERY[tone].hint for tone in ("reveal", "tender", "firm", "urgent", "whisper")},
 }
@@ -158,15 +158,24 @@ INDIC_CHAPTER_STYLES = {
     "reflective": "The chapter has a warm, thoughtful tone with space for the ideas to land.",
 }
 INDIC_CHAPTER_CONTINUITY = (
-    "Keep the narrator's pitch range, energy and overall pace consistent through the chapter. "
-    "Use small changes in emphasis for questions and turning points, and flow gently into the next thought."
+    "Keep the narrator's identity and natural speaking range consistent through the chapter. "
+    "Let questions and turning points stand out clearly, then settle naturally into the next thought."
 )
 INDIC_LINE_STYLES = {
-    "curious": "Give this thought a slight lift of genuine curiosity.",
-    "reveal": "Slow slightly and stress the detail that changes the story.",
-    "tense": "Add a hint of tension with measured words and a steady voice.",
+    "curious": "Make the curiosity clearly audible; lift the question and emphasize the clue.",
+    "reveal": "Pause deliberately and give the detail that changes the story stronger emphasis.",
+    "tense": "Make the tension perceptible through firmer emphasis and controlled energy.",
     "reflective": "Soften the emphasis and let the thought settle.",
     "tender": "Let this thought sound gentle and warm at the same volume.",
+}
+EDGE_DELIVERY_ADJUSTMENTS = {
+    COLD_OPEN_TONE: (10, 6), "curious": (2, 4), "reveal": (-4, 4), "tense": (-3, -3),
+    "reflective": (-8, 0), "tender": (-6, 1), "tearful": (-4, -2), "firm": (-3, -3),
+    "urgent": (10, 3), "chuckle": (4, 2), "hmm": (-3, 0), "whisper": (-8, -3),
+}
+EDGE_HINT_TONES = {
+    **{setting.hint: tone for tone, setting in DELIVERY.items()},
+    **{hint: tone for tone, hint in INDIC_LINE_STYLES.items()},
 }
 MAX_SPEECH_CHUNK_WORDS = 42
 INTRO_DURATION = 3.2
@@ -175,7 +184,7 @@ OUTRO_VOICE_DELAY = .22
 OUTRO_ACTION_HOLD = 3.5
 FRAME_RATE = 25
 SHORT_FRAME_RATE = 24
-REVIEW_VOICE_CACHE_VERSION = 1
+REVIEW_VOICE_CACHE_VERSION = 2
 PCM_RATE = 44100
 UPLOAD_TITLE_LIMIT = 98
 SCENE_PAD = .16
@@ -527,7 +536,7 @@ async def synthesize_text(text, audio_path, voice_cfg, provider="indic", deliver
                           chapter_style="", line_styles=()):
     # Gemini takes one request per scene and receives its line instructions separately.
     hook_hint = DELIVERY[COLD_OPEN_TONE].hint
-    use_line_styles = provider == "indic" or (provider == "edge" and hook_hint in line_styles)
+    use_line_styles = provider == "indic" or (provider == "edge" and any(line_styles))
     chunks = [(text, 0, "")] if provider == "gemini" else speech_chunks(
         text, sentence_styles=line_styles if use_line_styles else (),
     )
@@ -560,9 +569,8 @@ async def synthesize_text(text, audio_path, voice_cfg, provider="indic", deliver
                 elif provider == "edge":
                     rate = voice_cfg.get("rate", EDGE_NARRATOR["rate"])
                     pitch = voice_cfg.get("pitch", EDGE_NARRATOR["pitch"])
-                    if line_style == hook_hint or delivery == COLD_OPEN_TONE:
-                        rate = f"{int(rate[:-1]) + 8:+d}%"
-                        pitch = f"{int(pitch[:-2]) + 5:+d}Hz"
+                    tone = EDGE_HINT_TONES.get(line_style, delivery)
+                    rate, pitch = edge_delivery_voice_settings(rate, pitch, tone)
                     communicator = edge_tts.Communicate(
                         spoken_text,
                         voice_cfg.get("voice_id", EDGE_NARRATOR["voice_id"]),
@@ -886,11 +894,13 @@ def episode_voice_config(episode, voice_cfg):
 def edge_cast_voice(voice_cfg, actor, tone, *, saved=None):
     settings = saved or edge_cast_settings(voice_cfg, actor)
     voice, rate, pitch = (settings[key] for key in ("voice_id", "rate", "pitch"))
-    adjustment = {"whisper": (-7, -3), "urgent": (7, 2), "reflective": (-6, 0), "reveal": (-3, 3),
-                  "tense": (-2, -2), "tender": (-5, 1), "curious": (1, 3), "firm": (-2, -2)}
-    speed, frequency = adjustment.get(tone, (0, 0))
-    return {**speech_voice_config(voice_cfg), "voice_id": voice, "rate": f"{int(rate[:-1]) + speed:+d}%",
-            "pitch": f"{int(pitch[:-2]) + frequency:+d}Hz"}
+    rate, pitch = edge_delivery_voice_settings(rate, pitch, tone)
+    return {**speech_voice_config(voice_cfg), "voice_id": voice, "rate": rate, "pitch": pitch}
+
+
+def edge_delivery_voice_settings(rate, pitch, tone):
+    speed, frequency = EDGE_DELIVERY_ADJUSTMENTS.get(tone, (0, 0))
+    return f"{int(rate[:-1]) + speed:+d}%", f"{int(pitch[:-2]) + frequency:+d}Hz"
 
 
 async def synthesize_performance(beats, cast, voice_cfg, work_dir, audio_path, provider, *, cache=None):
@@ -912,7 +922,8 @@ async def synthesize_performance(beats, cast, voice_cfg, work_dir, audio_path, p
         voice_unit = {**unit, "intended_speaker": speaker, "speaker": delivered_speaker,
                       "voice_id": spoken_voice}
         name = "cinematic_part_" + review.digest(
-            [cinematic.VERSION, provider, cfg, unit["text"], tone, VOICE_MASTER, *provider_voice_cache_key(provider, cfg)]
+            [cinematic.VERSION, REVIEW_VOICE_CACHE_VERSION, provider, cfg, unit["text"], tone, VOICE_MASTER,
+             *provider_voice_cache_key(provider, cfg)]
         )[:24] + ".flac"
         raw = Path(work_dir, name).with_suffix(".wav")
         if not raw.is_file() and cache:
@@ -2246,7 +2257,7 @@ def elevenlabs_audio_tracks(episode, voice_id, *, model=ELEVEN_FLASH, commercial
                 elif model == ELEVEN_V3:
                     tag = DELIVERY[tone].tag
                     payload = {"text": f"{tag} {unit['text']}" if tag else unit["text"],
-                               "voice_settings": {"stability": .5, "similarity_boost": .75}}
+                               "voice_settings": {"stability": DELIVERY[tone].stability, "similarity_boost": .75}}
                 else:
                     payload = {"text": unit["text"], "voice_settings": multilingual_settings(tone, tone)}
                 performance.append(({**payload, "_voice_id": selected, "_performance": {

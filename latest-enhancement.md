@@ -2,6 +2,12 @@
 
 This brief captures the latest listening feedback and proposes a direction for the next quality-focused production work. It is a design and implementation checklist, not a claim that the features below are already complete. The current sixth-episode improvement is a useful start, but the listening feedback estimates the result at roughly 10-15% of the intended experience (about 20-30% for some individual elements). The target is a compelling, emotionally clear, richly staged story—not simply more effects, louder audio, darker images, or faster cuts.
 
+## Implementation progress
+
+- [x] **Narrator emotion contrast:** strengthened expressive cues across ElevenLabs and Edge TTS while preserving the calm baseline, prompt restraint, cache invalidation, and a regression test. A rendered listening check is still needed.
+- [x] **Image freshness:** support up to six shot intents and six timed shots in a scene, allow up to eight detail assets distributed across scenes, and retain the 24-picture episode ceiling.
+- [ ] **Next quality work:** hook variation and disclosure, character performance, action-specific sound, story-dependent runtime, language, and CTA variety remain future implementation steps in this brief.
+
 ## North-star experience
 
 A viewer should feel that a real storyteller is guiding them through a vivid sequence of events:

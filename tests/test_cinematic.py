@@ -74,6 +74,31 @@ class CinematicContractTests(unittest.TestCase):
         v3 = m2.elevenlabs_performance(scene["narration"], scene, m2.ELEVEN_V3, opening=True)
         self.assertTrue(v3[0][0]["text"].startswith("[excited]"))
 
+    def test_emotional_delivery_is_stronger_than_calm_without_lifting_every_line(self):
+        narration = "वह दुकान के बाहर कुछ देर तक चुपचाप खड़ी रही। अब उसे सच जानना था और उसे आज ही फैसला करना था।"
+        scene = {
+            "narration": narration,
+            "chapter_delivery": "calm",
+            "line_delivery": [{"start": "अब उसे सच जानना था", "tone": "urgent", "sentences": 1}],
+        }
+        calm, urgent = m2.elevenlabs_performance(narration, scene, m2.ELEVEN_MULTILINGUAL)
+        calm_settings = calm[0]["voice_settings"]
+        urgent_settings = urgent[0]["voice_settings"]
+        self.assertEqual(calm_settings, m2.multilingual_settings("calm", "calm"))
+        self.assertGreaterEqual(m2.DELIVERY["urgent"].style, .50)
+        self.assertGreater(urgent_settings["style"], calm_settings["style"])
+        self.assertLess(urgent_settings["stability"], calm_settings["stability"])
+        flash, = m2.elevenlabs_performance(narration, scene, m2.ELEVEN_FLASH)[1:]
+        self.assertLess(flash[0]["voice_settings"]["stability"], calm_settings["stability"])
+        v3, = m2.elevenlabs_performance(narration, scene, m2.ELEVEN_V3)
+        self.assertLess(v3[0]["voice_settings"]["stability"], calm_settings["stability"])
+        self.assertEqual(m2.edge_delivery_voice_settings("+0%", "+0Hz", "urgent"), ("+10%", "+3Hz"))
+        self.assertEqual(
+            m2.edge_delivery_voice_settings("+0%", "+0Hz", "calm"),
+            ("+0%", "+0Hz"),
+        )
+        self.assertEqual(m2.EDGE_HINT_TONES[m2.INDIC_LINE_STYLES["reveal"]], "reveal")
+
     def test_captions_remain_in_order_with_turn_and_pause_boundaries(self):
         sentences = ["दुकान पर फ़ोन बजा।", "दस लाख देने हैं।", "अब क्या होगा?"]
         speech = SpeechTiming(sentences, {2: 4, 0: 0, 1: 2}, [], 6, [], frozenset())
@@ -133,6 +158,21 @@ class CinematicContractTests(unittest.TestCase):
         shots = plan_visual_shots(scene, timings, 838, 25, opening=True, cinematic_cuts=cues)
         self.assertEqual([shot.intent["shot_id"] for shot in shots if shot.intent],
                          ["reaction", "passbook", "locked_door"])
+
+    def test_six_authored_visual_beats_are_retained_per_scene(self):
+        beats = [
+            {"beat_id": f"beat_{index}", "text": f"वह हर रोज़ नया कदम {index} उठाती है।"}
+            for index in range(1, 8)
+        ]
+        scene = {
+            "scene_id": 1,
+            "shots": [
+                {"shot_id": f"shot_{index}", "beat_id": f"beat_{index}", "anchor": f"नया कदम {index}",
+                 "framing": "detail", "visual_prompt": f"A distinct close detail of story action {index}"}
+                for index in range(1, 8)
+            ],
+        }
+        self.assertEqual(len(cinematic.shot_intents(scene, beats)), 6)
 
     def test_grounded_audition_preserves_the_cast_and_spoken_lines(self):
         original = audition_episode()["script"]

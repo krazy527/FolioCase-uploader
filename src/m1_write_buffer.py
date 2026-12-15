@@ -123,17 +123,20 @@ Keep all stage directions out of the spoken text.
 SCENE_DELIVERY_GUIDANCE = """
 For a scene with one clear emotional beat, optional delivery can be "curious" for a discovery,
 "tense" for a dilemma, "reflective" for a realization, "tender" for a personal moment,
-or "firm" for a confrontation. Set at most one delivery per scene. Keep explanatory scenes conversational.
+or "firm" for a confrontation. Make the emotion clearly audible against the chapter baseline, while
+keeping explanatory scenes conversational and avoiding a shout or dramatic peak on every line.
+Set at most one delivery per scene.
 """.strip()
 CHAPTER_DELIVERY_GUIDANCE = """
 Include a chapter_delivery field in each scene. Read the chapter as a whole and choose its underlying
 delivery: "calm" for an explanation, "curious" for an investigation, "tense" for a developing dilemma,
 or "reflective" for a realization. Repeat the same chapter_delivery across consecutive scenes in that
-chapter, including across the two halves. Let individual delivery cues add a small lift for a question,
-a reveal, or an emotional moment. Keep connected lines close in energy, pace, and tone.
+chapter, including across the two halves. Make an earned question, reveal, or emotional moment noticeably
+more expressive than that baseline, then return to the underlying chapter tone. Keep connected lines
+flowing naturally without flattening the emotional contrast.
 """.strip()
 LINE_DELIVERY_GUIDANCE = """
-For a moment that needs a small change of expression within a scene, optionally add line_delivery
+For a moment that needs a clear change of expression within a scene, optionally add line_delivery
 as an array with up to two objects. Each object has "start" (copy the first 4-8 words of a complete
 sentence exactly from narration), "tone" ("curious", "reveal", "tense", "reflective", "tender",
 "firm", "urgent", "tearful", or "chuckle"),
@@ -142,10 +145,11 @@ up to three for a thought that spans a paragraph. Give each cue a unique startin
 the spans separate. Leave most lines in the chapter's underlying mood. Keep all cues out of narration.
 """.strip()
 DELIVERY_REFINEMENT = """
-Keep the narrator's pace and vocal identity stable across a chapter. Mark only one or two earned
-turns, such as a discovery, a question, a confrontation or a quiet realization. Let plain explanations
-settle back into the chapter tone. Apply a subtle lift over a complete thought so consecutive
-sentences sound connected. Keep directions, markup and audio tags out of spoken text.
+Keep the narrator's identity and natural speaking range stable across a chapter. Mark only one or two
+earned turns, such as a discovery, a question, a confrontation or a quiet realization. Make each marked
+emotion clearly more expressive than the chapter baseline (roughly 20-50% more emphasis and energy),
+then let plain explanations settle back. Keep connected sentences flowing and directions, markup and
+audio tags out of spoken text.
 """.strip()
 STORY_PROGRESSION = """
 Write for someone hearing about this book for the first time while looking away from the screen.

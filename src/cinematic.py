@@ -32,7 +32,8 @@ VOICE_BRIEF_GUIDANCE = (
 GROUNDED_DELIVERY_GUIDANCE = (
     "Give the narrator the grounded register of a Hindi documentary or conversational podcast. "
     "Carry tension through the next specific decision, clue, or consequence. "
-    "Use precise reactions and a short pause or emphasis on the reveal itself. "
+    "Make earned emotional turns clearly audible, roughly 20-50% more emphatic than the calm baseline, "
+    "using precise reactions and a short pause or emphasis on the reveal itself. "
     "Open with a projected, energetic question or consequence; then settle into your grounded voice. "
     "Keep routine links conversational. Avoid stacked exclamations or repeated gasp cues. "
     "Fictional character emotion should fit the listener's understanding of what just changed."
@@ -110,7 +111,7 @@ may use stable speaker IDs. Define up to five roles in cast (speaker ID to name,
 female, male, or male_firm). Put that cast mapping in the response, including any roles introduced in this
 half. The opening narrator line must frame an invented example before any character speaks. Never assign a
 voice to a real person, simulate a real recording, or invent documentary quotes. Disclaimers stay in narration.
-Use up to four shots per scene with shot_id, beat_id, anchor (an exact unique phrase), framing (wide,
+Use up to six shots per scene with shot_id, beat_id, anchor (an exact unique phrase), framing (wide,
 interaction, close_up or detail), and visual_prompt. Shots show distinct, supported actions while retaining
 the scene's existing visual basis and cast. Start a new sentence or turn at major cut and foley anchors
 so the event can still be located when word timing is unavailable. Keep consecutive words natural.
@@ -268,7 +269,7 @@ def shot_intents(scene, beats):
         return []
     indexed = {beat["beat_id"]: beat for beat in beats}
     output, seen = [], set()
-    for shot in raw[:4]:
+    for shot in raw[:6]:
         if not isinstance(shot, dict):
             continue
         identifier, beat_id, anchor = shot.get("shot_id"), shot.get("beat_id"), text(shot.get("anchor"))

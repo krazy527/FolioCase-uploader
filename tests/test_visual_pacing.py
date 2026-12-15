@@ -80,7 +80,8 @@ class TimingTests(unittest.TestCase):
         self.assertEqual(len(timing.provider_sentences), 6)
         tense = plan_visual_shots(scene, timing, 814, 25, opening=True, bumper_cut=131)
         steady = plan_visual_shots(example_scene(), timing, 814, 25)
-        self.assertEqual(len(tense), 4)
+        self.assertGreaterEqual(len(tense), 5)
+        self.assertLessEqual(len(tense), 6)
         self.assertLess(len(steady), len(tense))
         self.assertEqual(sum(shot.frames for shot in tense), 814)
         self.assertEqual(tense[1].start_frame, 131)
@@ -165,6 +166,22 @@ class ArtworkHandoffTests(unittest.TestCase):
         plan = [[VisualShot(2, 126, 300, "detail", 1, intent=scene["shot_intent"])] for scene in scenes]
         self.assertEqual(additional_art(scenes, plan), {})
         self.assertEqual(set(additional_art(scenes[:21], plan[:21])), {1, 2, 21})
+        distributed_scenes = [example_scene(index) for index in range(1, 5)]
+        distributed_plans = [
+            [
+                VisualShot(2, 100, 200, "detail", 1,
+                           intent={"asset_key": f"{scene['scene_id']}_first"}),
+                VisualShot(3, 200, 300, "detail", 2,
+                           intent={"asset_key": f"{scene['scene_id']}_second"}),
+            ]
+            for scene in distributed_scenes
+        ]
+        selected = additional_art(distributed_scenes, distributed_plans)
+        self.assertEqual(len(selected), 8)
+        self.assertEqual(
+            list(selected),
+            ["1_first", "2_first", "3_first", "4_first", "1_second", "2_second", "3_second", "4_second"],
+        )
         episode = {"episode_id": "legacy", "script": {"scenes": [scenes[0]]}}
         with TemporaryDirectory() as directory, patch.object(m2, "download_file") as download, \
                 patch.object(m2, "upload_visuals") as generate:
