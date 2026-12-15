@@ -244,6 +244,8 @@ For a book title or your own brief, use **Queue → New book → Generate episod
 
 The enhancement checklist (P0–P3) now lives in [docs/ENHANCEMENT_BACKLOG.md](docs/ENHANCEMENT_BACKLOG.md). The [roadmap above](#enhancement-roadmap) still maps the phases to those sections.
 
+The latest listening feedback and proposed quality direction are captured in [latest-enhancement.md](latest-enhancement.md). It is a design brief for future work, not a checklist of already implemented features.
+
 ## Implementation references
 
 - Audio-first storyboards that use word timestamps. Review the beat and asset planning for automated SFX cues. [prajwal-y/video_explainer](https://github.com/prajwal-y/video_explainer)
