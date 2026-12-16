@@ -96,6 +96,7 @@ ANONYMOUS_VISUAL_GUIDANCE = (
     "For thumbnail art, use thumbnail_anonymous_subject with the same keys. Omit recurring cast for real people. "
     "Clearly invented examples may use invented people."
 )
+VISUAL_PROMPT_VERSION = 2
 ANONYMOUS_ART_VERSION = "anonymous_v1_"
 
 

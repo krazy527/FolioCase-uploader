@@ -14,6 +14,9 @@ from unittest.mock import patch
 
 from PIL import Image, ImageDraw
 
+import artwork_assets
+import elevenlabs_voice
+import render_assets
 import m1_write_buffer as m1
 import m2_render_upload as m2
 from scene_direction import clean_scene_direction
@@ -114,7 +117,7 @@ class TimingTests(unittest.TestCase):
         }}
         with TemporaryDirectory() as directory:
             target = Path(directory, "voice.mp3")
-            with patch.object(m2, "elevenlabs_request", return_value=io.BytesIO(json.dumps(package).encode())) as fetch:
+            with patch.object(elevenlabs_voice, "elevenlabs_request", return_value=io.BytesIO(json.dumps(package).encode())) as fetch:
                 result = m2.synthesize_elevenlabs({"text": "a"}, target, "voice", api_key="test", timed=True)
             fetch.assert_called_once()
             self.assertIn("/with-timestamps?", fetch.call_args.args[1])
@@ -125,7 +128,7 @@ class TimingTests(unittest.TestCase):
         denied = HTTPError("https://example.com", 422, "timing unavailable", {}, io.BytesIO())
         with TemporaryDirectory() as directory:
             target = Path(directory, "voice.mp3")
-            with patch.object(m2, "elevenlabs_request", side_effect=[denied, io.BytesIO(b"audio")]) as fetch:
+            with patch.object(elevenlabs_voice, "elevenlabs_request", side_effect=[denied, io.BytesIO(b"audio")]) as fetch:
                 result = m2.synthesize_elevenlabs({"text": "a"}, target, "voice", api_key="test", timed=True)
             self.assertEqual(fetch.call_count, 2)
             self.assertNotIn("/with-timestamps?", fetch.call_args.args[1])
@@ -142,12 +145,12 @@ class ArtworkHandoffTests(unittest.TestCase):
             files[name] = name
             return name
 
-        with patch.object(m1, "cloudflare_account", return_value=("url", {})), \
-                patch.object(m1, "check_cloudflare_subscriptions"), \
-                patch.object(m1, "cloudflare_image_reference", side_effect=lambda _, name: name.encode()), \
-                patch.object(m1, "fetch_cloudflare_flux_image", return_value=b"test-art") as fetch, \
-                patch.object(m1, "list_files_in_folder", side_effect=lambda *_: dict(files)), \
-                patch.object(m1, "upsert_bytes", side_effect=save):
+        with patch.object(artwork_assets, "cloudflare_account", return_value=("url", {})), \
+                patch.object(artwork_assets, "check_cloudflare_subscriptions"), \
+                patch.object(artwork_assets, "cloudflare_image_reference", side_effect=lambda _, name: name.encode()), \
+                patch.object(artwork_assets, "fetch_cloudflare_flux_image", return_value=b"test-art") as fetch, \
+                patch.object(artwork_assets, "list_files_in_folder", side_effect=lambda *_: dict(files)), \
+                patch.object(artwork_assets, "upsert_bytes", side_effect=save):
             m1.upload_visuals(None, "buffer", script, {}, "ep", defer_long=True)
             self.assertEqual(fetch.call_count, 4)
             self.assertFalse(any("image_file" in scene for scene in script["scenes"]))
@@ -183,8 +186,8 @@ class ArtworkHandoffTests(unittest.TestCase):
             ["1_first", "2_first", "3_first", "4_first", "1_second", "2_second", "3_second", "4_second"],
         )
         episode = {"episode_id": "legacy", "script": {"scenes": [scenes[0]]}}
-        with TemporaryDirectory() as directory, patch.object(m2, "download_file") as download, \
-                patch.object(m2, "upload_visuals") as generate:
+        with TemporaryDirectory() as directory, patch.object(render_assets, "download_file") as download, \
+                patch.object(render_assets, "upload_visuals") as generate:
             m2.resolve_long_art(None, "old", episode, {}, directory, {"scene_001.jpg": "existing"}, plan[:1])
             generate.assert_not_called()
             download.assert_called_once_with(None, "existing", str(Path(directory, "scene_001.jpg")))
@@ -193,8 +196,8 @@ class ArtworkHandoffTests(unittest.TestCase):
         episode = {"episode_id": "new", "audio_first_visuals": 1, "script": {"scenes": [example_scene()]}}
         files = {STORYBOARD_FILE: "timing", "scene_001_hashed.jpg": "existing"}
         storyboard = {"episode_id": "new", "base_assets": {"1": "scene_001_hashed.jpg"}}
-        with TemporaryDirectory() as directory, patch.object(m2, "download_file") as download, \
-                patch.object(m2, "upload_visuals") as generate, patch.object(m2, "read_json", return_value=storyboard):
+        with TemporaryDirectory() as directory, patch.object(render_assets, "download_file") as download, \
+                patch.object(render_assets, "upload_visuals") as generate, patch.object(render_assets, "read_json", return_value=storyboard):
             m2.resolve_long_art(None, "buffer", episode, {}, directory, files)
             generate.assert_not_called()
             download.assert_called_once_with(None, "existing", str(Path(directory, "scene_001_hashed.jpg")))

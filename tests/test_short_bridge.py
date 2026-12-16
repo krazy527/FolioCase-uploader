@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 from PIL import Image
 
+import speech_pipeline
 import m2_render_upload as m2
 from brand_copy import DEFAULT_SHORT_CTA
 from short_story import short_call_to_action, validated_short_bridge, validated_short_story
@@ -91,7 +92,7 @@ class ShortBridgeTests(unittest.TestCase):
             root = Path(directory)
             for scene in script["scenes"]:
                 Image.new("RGB", (1280, 720), "#703026").save(root / f"scene_{scene['scene_id']:03d}.jpg")
-            with patch.object(m2, "synthesize_text", side_effect=synthesize):
+            with patch.object(speech_pipeline, "synthesize_text", side_effect=synthesize):
                 tracks = asyncio.run(m2.synthesize_cinematic_batch(script, {}, directory, "edge"))
             scene_count = len(script["scenes"])
             short = m2.build_vertical_short(

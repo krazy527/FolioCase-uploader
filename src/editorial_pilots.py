@@ -1,6 +1,7 @@
 """Prepare isolated editorial pilots and compare them with published book episodes."""
 
 import argparse
+import json
 import os
 import re
 import shutil
@@ -25,7 +26,17 @@ from drive_utils import (
 from editorial_review import review_fingerprint, review_input
 from episode_selection import early_retention
 from episode_length import DurationNeedsReview, length_plan
-from m1_write_buffer import apply_editorial_review, generate_hinglish_script, narration_word_count, upload_visuals
+from artwork_assets import upload_visuals
+from buffer_editorial import apply_editorial_review
+from draft_generation import generate_hinglish_script
+from draft_validation import narration_word_count
+from media_tools import media_duration
+from publish_metadata import build_noir_thumbnail
+from render_assets import prepare_render_assets
+from render_long import render_long_video
+from render_shared import select_narrator_avatar
+from scene_sfx import SceneSoundCache
+from speech_pipeline import synthesize_episode
 from youtube_analytics import (
     LAUNCH_WINDOW_DAYS,
     REPORT_TIMEZONE,
@@ -128,16 +139,6 @@ def write_draft(drive, folder_id, pilot_id, book, brand):
 
 
 def render_preview(drive, state_id, folder_id, episode, book, brand, output):
-    from m2_render_upload import (
-        SceneSoundCache,
-        build_noir_thumbnail,
-        media_duration,
-        prepare_render_assets,
-        render_long_video,
-        select_narrator_avatar,
-        synthesize_episode,
-    )
-
     if not apply_editorial_review(drive, folder_id, episode, book, "enforce"):
         raise ValueError("Resolve the editorial hold in Drive before requesting a preview.")
 

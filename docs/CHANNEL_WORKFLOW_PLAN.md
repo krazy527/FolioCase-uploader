@@ -4,7 +4,7 @@
 
 Run the same pipeline for multiple independent channels. A channel owner selects one or more content presets, controls the queue and review policy, and supplies the account configuration. Story, poetry, children’s content and book narration share synthesis, timing and release services. Each format owns its script and review rules. Add other formats through a registered preset interface.
 
-The current FolioCase channel continues as the default during migration. This plan builds on the extraction order in [the module guide](MODULE_GUIDE.md).
+The current FolioCase channel continues as the default during migration. The [module guide](MODULE_GUIDE.md) shows the existing pipeline entry points for this migration.
 
 ## Channel configuration
 

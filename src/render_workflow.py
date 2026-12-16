@@ -1,0 +1,292 @@
+"""Orchestrate production previews, uploads and resumed renders."""
+
+from copy import deepcopy
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import tempfile
+
+import cinematic
+from documentary_cards import SHORT_STORYBOARD_FILE
+from drive_utils import (
+    download_file, get_drive_service, get_or_create_folder, get_youtube_service, list_files_in_folder,
+    read_json, upsert_bytes, upsert_json,
+)
+from elevenlabs_voice import cinematic_cast_voices
+from episode_length import DurationNeedsReview, length_plan
+from episode_release import (
+    add_long_video_details, announce_short_release, finalize_episode, pending_review, record_narration,
+    upload_video,
+)
+from media_mix import music_metadata
+from media_tools import ffmpeg, measure_mix, media_duration
+import production_review as review
+from publish_metadata import (
+    ELEVENLABS_TITLE_CREDIT, build_noir_thumbnail, long_upload_metadata, preview_packaging,
+    short_upload_title,
+)
+from publishing_schedule import next_long_slot, policy, short_slot, timestamp
+from render_assets import prepare_render_assets, resolve_long_art
+from render_long import render_long_video
+from render_queue import brand_clip_versions, duration_fingerprint, m2_input
+from render_shared import drive_card_cache, select_narrator_avatar
+from render_short import build_vertical_short
+from scene_sfx import SceneSoundCache
+from short_story import short_call_to_action
+from speech_cache import cached_voice_timing
+from speech_pipeline import prepare_episode_voice, voice_run_details
+from speech_tracks import episode_voice_config
+from visual_pacing import STORYBOARD_FILE
+from voice_catalog import CATALOG_PATH
+from youtube_captions import CAPTIONS_FILE
+
+
+def main():
+    drive = get_drive_service()
+    inputs = m2_input(drive, get_or_create_folder)
+    if not inputs:
+        print("No eligible buffered episode. Render skipped.")
+        return
+
+    state_id, buffer_id, archive_id, brand, (ep_folder_id, episode) = inputs
+    receipt = episode.setdefault("youtube_upload", {})
+    source = None
+    review_enabled = review.review_required()
+    fallback_review = review.review_voice_fallback()
+    if review_enabled or fallback_review or receipt.get("approved_preview_sha256"):
+        render, source = pending_review(drive, inputs)
+        if not render:
+            return
+        if not (review_enabled or fallback_review):
+            source = None
+    print(f"Processing {episode['episode_id']}.")
+    if receipt.get("short_status") in {"uploaded", "failed"}:
+        finalize_episode(drive, state_id, episode, ep_folder_id, buffer_id, archive_id)
+        return
+
+    script = episode["script"]
+    voice_cfg = episode_voice_config(episode, brand.get("voice", {}))
+    with tempfile.TemporaryDirectory(prefix="foliocase_") as work_dir:
+        files_map = list_files_in_folder(drive, ep_folder_id)
+        card_cache = drive_card_cache(drive, ep_folder_id, files_map, work_dir)
+        scenes = script["scenes"]
+        render_episode = {**episode, "script": deepcopy(script)}
+
+        video_id = receipt.get("youtube_video_id")
+        intro_path, outro_path, tracks = prepare_render_assets(
+            drive, state_id, work_dir, brand, needs_brand_clips=not video_id, episode=episode,
+        )
+        bgm = tracks[0] if tracks else None
+        primary_music = music_metadata(bgm)
+        music_credit = bgm.credit if bgm else ""
+        brand_clip_duration = sum(media_duration(path) for path in (intro_path, outro_path) if path)
+        voice_paths, voice_provider, elevenlabs_voice_id = prepare_episode_voice(
+            drive, files_map, episode, voice_cfg, work_dir,
+            word_count=episode.get("word_count", 0) if not video_id else 0,
+            brand_clip_duration=brand_clip_duration,
+            episode_folder_id=ep_folder_id, include_outro=not video_id,
+        )
+        voice_details = voice_run_details(voice_provider, voice_cfg, elevenlabs_voice_id, receipt)
+        cast_voices = None
+        if cinematic.enabled(script):
+            cast = cinematic.safe_cast(script.get("cast"))
+            if voice_provider == "elevenlabs":
+                cast_voices = cinematic_cast_voices(episode, elevenlabs_voice_id)
+                delivered = cast_voices
+            elif voice_provider == "edge":
+                voice_details["edge_cast"] = voice_cfg["episode_edge_cast"]
+                delivered = {speaker: preset["voice_id"] for speaker, preset in voice_details["edge_cast"].items()}
+            elif voice_provider == "indic":
+                voice_details["indic_cast"] = voice_cfg["episode_indic_cast"]
+                voice_details["narrator_settings"] = {"indic_description": voice_details["indic_cast"]["narrator"]["description"]}
+                delivered = {speaker: preset["voice_ref"] for speaker, preset in voice_details["indic_cast"].items()}
+            else:
+                delivered = dict.fromkeys(cast, voice_details["voice"])
+                voice_details["narrator_settings"] = {
+                    "gemini": {"gemini_voice": voice_details["voice"]},
+                    "gtts": {"gtts_language": voice_details["voice"]},
+                }[voice_provider]
+            voice_details["cast"] = {
+                speaker: {"role": actor.get("voice_role", "narrator"), "voice_ref": delivered.get(speaker),
+                          **({"fallback_reason": "narrator-only provider"}
+                             if speaker != "narrator" and voice_provider in {"gemini", "gtts"}
+                             else {"fallback_reason": "uses episode narrator"}
+                             if speaker != "narrator" and (
+                                 voice_provider in {"elevenlabs", "indic", "edge"} and delivered[speaker] == voice_details["voice"]
+                             ) else {})}
+                for speaker, actor in cast.items()
+            }
+        render_episode["resolved_narration"] = voice_details
+        if fallback_review and voice_details["fallback"]:
+            print(f"Narration switched to {voice_details['model']}. Saving a preview for approval.", flush=True)
+        elif not review_enabled:
+            source = None
+        print(f"Narration for this render: {voice_details}.", flush=True)
+        audio_paths = voice_paths[:len(scenes)]
+        cta_path = voice_paths[len(scenes)]
+        outro_voice = voice_paths[len(scenes) + 1] if not video_id else None
+        short_story_audio = voice_paths[len(scenes) + 1 + (not video_id):]
+        narrator = select_narrator_avatar(voice_provider, elevenlabs_voice_id, voice_cfg,
+                                          cast_enabled=cinematic.enabled(script))
+        if narrator and narrator.name:
+            print(f"Narrator avatar selected: {narrator.name} ({voice_provider}).", flush=True)
+        elevenlabs_commercial = os.environ.get("FOLIOCASE_ELEVENLABS_COMMERCIAL") == "true"
+        title_credit = ELEVENLABS_TITLE_CREDIT if elevenlabs_voice_id and not elevenlabs_commercial else ""
+        youtube = None
+        preview_media, preview_metadata, qa = {}, {}, {}
+        music_mix = {}
+        voice_mix, levels = {}, {}
+        sound_effects = []
+        voice_timing = {
+            path: cached_voice_timing(drive, ep_folder_id, files_map, Path(path).name)
+            for path in (*audio_paths, *short_story_audio)
+        } if voice_provider == "elevenlabs" else None
+        if not video_id:
+            brand_ranges = [] if source else None
+            music_mix["long"] = []
+            runtime = {}
+            try:
+                final_mp4, srt_path, chapter_lines, long_music_credit = render_long_video(
+                    render_episode, audio_paths, work_dir, intro_path, tracks, outro_path=outro_path, narrator=narrator,
+                    sound_cache=SceneSoundCache(drive, state_id, work_dir), outro_voice=outro_voice, brand_ranges=brand_ranges,
+                    music_report=music_mix["long"], sfx_report=sound_effects, duration_report=runtime,
+                    voice_timing=voice_timing, card_cache=card_cache,
+                    resolve_visuals=lambda plans: resolve_long_art(
+                        drive, ep_folder_id, render_episode, brand, work_dir, files_map, plans,
+                    ),
+                )
+            except DurationNeedsReview as error:
+                plan = length_plan(script)
+                episode["duration_review"] = {
+                    **error.details, "profile": plan["profile"], "target_minutes": plan["target_minutes"],
+                    "scene_count": len(scenes),
+                    "input_sha256": duration_fingerprint(episode, brand, brand_clip_versions(drive, state_id)),
+                }
+                upsert_json(drive, "episode.json", episode, ep_folder_id)
+                print(f"Runtime needs review for {episode['episode_id']}: {episode['duration_review']}", flush=True)
+                if os.environ.get("GITHUB_STEP_SUMMARY"):
+                    measured = error.details.get("duration_seconds", error.details.get("natural_seconds"))
+                    with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+                        print(f"### Runtime review for {episode['episode_id']}\n\n{error} "
+                              f"Measured {measured / 60:.2f} minutes. See the saved draft for details.", file=summary)
+                return
+            storyboard_path = Path(work_dir, STORYBOARD_FILE)
+            upsert_bytes(drive, STORYBOARD_FILE, storyboard_path.read_bytes(), "application/json", ep_folder_id)
+            if episode.pop("duration_review", None):
+                upsert_json(drive, "episode.json", episode, ep_folder_id)
+            levels["long"] = measure_mix(final_mp4)
+            voice_mix["long"] = voice_details
+            thumbnail_name = script.get("thumbnail_image_file") or "thumbnail_base.jpg"
+            thumbnail_base = os.path.join(work_dir, thumbnail_name)
+            download_file(drive, files_map[thumbnail_name], thumbnail_base)
+            thumbnail = os.path.join(work_dir, "thumbnail.jpg")
+            build_noir_thumbnail(thumbnail_base, thumbnail, episode["book_title"], episode["category"],
+                                 script.get("thumbnail_hook"))
+            title, description = long_upload_metadata(episode, brand, chapter_lines, title_credit=title_credit)
+            long_metadata = {"title": title, "description": description,
+                             "tags": script.get("tags", ["FolioCase", "Book Summary Hindi"]),
+                             "music_credit": long_music_credit}
+            if source:
+                qa["episode.mp4"] = review.check_media(final_mp4, brand_ranges=brand_ranges)
+                preview_media.update({"episode.mp4": final_mp4, CAPTIONS_FILE: srt_path, "thumbnail.jpg": thumbnail,
+                                      review.MOBILE_THUMBNAIL: review.build_mobile_thumbnail(thumbnail, work_dir),
+                                      STORYBOARD_FILE: str(storyboard_path)})
+                preview_metadata["long"] = long_metadata
+                preview_metadata["packaging"] = preview_packaging(drive, ep_folder_id, episode, brand, title, title_credit)
+                preview_metadata["sound_effects"] = sound_effects
+                if runtime:
+                    preview_metadata["duration"] = runtime
+            else:
+                now = datetime.now(timezone.utc)
+                publish_at = timestamp(next_long_slot(brand, read_json(drive, "history.json", state_id), now))
+                upsert_bytes(drive, CAPTIONS_FILE, Path(srt_path).read_bytes(), "application/x-subrip", ep_folder_id)
+                youtube = get_youtube_service()
+                video_id = upload_video(youtube, final_mp4, publish_at=publish_at, **long_metadata)
+                receipt.update(youtube_video_id=video_id, publish_at=publish_at, captions={"status": "pending"},
+                           short_delay_hours=policy(brand)[2].total_seconds() / 3600)
+                receipt["packaging"] = {
+                    "title": title, "title_id": "default", "thumbnail_md5": review.file_digest(thumbnail),
+                    "thumbnail_status": "pending",
+                }
+                if runtime:
+                    receipt["duration"] = runtime
+                receipt["background_music"] = primary_music
+                receipt.setdefault("background_music_mix", {})["long"] = music_mix["long"]
+                receipt["sound_effects"] = sound_effects
+                record_narration(receipt, "long", voice_details, levels["long"])
+                if cast_voices:
+                    receipt["cinematic_cast_voices"] = cast_voices
+                upsert_json(drive, "episode.json", episode, ep_folder_id)
+                print(f"Uploaded long video {video_id}. Scheduled for {publish_at}.")
+                add_long_video_details(youtube, receipt, thumbnail, srt_path, episode["category"])
+                upsert_json(drive, "episode.json", episode, ep_folder_id)
+
+        else:
+            resolve_long_art(drive, ep_folder_id, render_episode, brand, work_dir, files_map)
+        if youtube is None and not source:
+            youtube = get_youtube_service()
+        try:
+            final_short = build_vertical_short(
+                render_episode, files_map, drive, audio_paths, cta_path, work_dir, bgm, narrator=narrator,
+                story_audio_paths=short_story_audio, card_cache=card_cache,
+                **({"sound_cache": SceneSoundCache(drive, state_id, work_dir), "voice_timing": voice_timing}
+                   if cinematic.enabled(script) else {}),
+            )
+            short_storyboard = Path(work_dir, SHORT_STORYBOARD_FILE)
+            storyboard_bytes = short_storyboard.read_bytes()
+            upsert_bytes(drive, SHORT_STORYBOARD_FILE, storyboard_bytes, "application/json", ep_folder_id)
+            short_bridge = json.loads(storyboard_bytes).get("short_bridge")
+            levels["short"] = measure_mix(final_short)
+            voice_mix["short"] = voice_details
+            music_mix["short"] = primary_music
+            label = bgm.filename or "saved track" if bgm else "FFmpeg ambient synth"
+            print(f"BGM Short: {primary_music['source']} ({label}).", flush=True)
+            short_title = short_upload_title(episode, title_credit, standalone=bool(short_story_audio))
+            short_description = (
+                f"{short_call_to_action(short_bridge, script)}\n\n"
+                f"Book: {episode['book_title']} by {episode['author']}\n"
+                f"#Shorts #FolioCase #BookSummaryHindi #{episode['category'].replace(' ', '')}"
+            )
+            short_metadata = {"title": short_title, "description": short_description,
+                              "tags": script.get("tags", []) + ["Shorts", "FolioCase"], "music_credit": music_credit}
+            if source:
+                sample = str(Path(work_dir) / "voice_sample.mp3")
+                ffmpeg("-i", audio_paths[0], "-t", "25", "-codec:a", "libmp3lame", sample)
+                qa["short.mp4"] = review.check_media(final_short, short=True)
+                preview_media.update({"short.mp4": final_short, "voice_sample.mp3": sample,
+                                      SHORT_STORYBOARD_FILE: str(short_storyboard),
+                                      "storyboard.jpg": review.build_storyboard(render_episode["script"]["scenes"], work_dir)})
+                preview_metadata.update(
+                    short=short_metadata, voice_provider=voice_provider, elevenlabs_voice_id=elevenlabs_voice_id,
+                    background_music=primary_music, background_music_mix=music_mix,
+                    narration=voice_mix, audio_mix=levels, voice_request=review.requested_voice(),
+                )
+                if short_bridge:
+                    preview_metadata["short_bridge"] = short_bridge
+                if cast_voices:
+                    preview_metadata["cinematic_cast_voices"] = cast_voices
+                preview_metadata["voice_catalog_checksum"] = review.file_digest(CATALOG_PATH)
+                if script.get("story_first"):
+                    long_board = json.loads(Path(work_dir, STORYBOARD_FILE).read_text(encoding="utf-8"))
+                    short_board = json.loads(Path(work_dir, SHORT_STORYBOARD_FILE).read_text(encoding="utf-8"))
+                    preview_metadata["story_scorecard"] = review.story_scorecard(script, long_board, short_board)
+                review.save_preview(drive, ep_folder_id, episode, source, preview_media, preview_metadata, qa)
+                return
+            short_publish_at = timestamp(short_slot(brand, receipt["publish_at"], datetime.now(timezone.utc),
+                                                 delay_hours=receipt.get("short_delay_hours")))
+            short_id = upload_video(youtube, final_short, publish_at=short_publish_at, **short_metadata)
+        except Exception as error:
+            if source:
+                raise
+            print(f"[Warn] Short render/upload failed: {error}")
+            receipt.update(short_video_id=None, short_publish_at=None, short_status="failed")
+        else:
+            receipt.update(short_video_id=short_id, short_publish_at=short_publish_at, short_status="uploaded")
+            receipt.setdefault("background_music_mix", {})["short"] = music_mix["short"]
+            record_narration(receipt, "short", voice_details, levels["short"])
+        episode["status"] = "uploaded"
+        upsert_json(drive, "episode.json", episode, ep_folder_id)
+        if receipt.get("short_status") == "uploaded":
+            announce_short_release(receipt)
+        finalize_episode(drive, state_id, episode, ep_folder_id, buffer_id, archive_id)

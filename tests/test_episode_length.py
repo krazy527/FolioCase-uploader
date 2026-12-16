@@ -2,9 +2,15 @@ import copy
 import json
 import os
 import unittest
+from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+import draft_generation
+import draft_progress
+import render_queue
+import render_workflow
+import speech_pipeline
 import m1_write_buffer as m1
 import m2_render_upload as m2
 from episode_length import DurationNeedsReview, episode_length_plan, flexible_pace, pass_boundary
@@ -119,9 +125,9 @@ class PlanningTests(unittest.TestCase):
                         scene["beats"] = [{"beat_id": "turn", "speaker": "narrator", "text": scene["narration"]}]
                         scene["micro_hook"] = {"beat_id": "turn", "payoff_scene_id": scene["scene_id"]}
                 with patch.dict(os.environ, {"OPENAI_API_KEY": ""}), \
-                        patch.object(m1, "read_json", side_effect=lambda *_: copy.deepcopy(saved)), \
-                        patch.object(m1, "upsert_json", side_effect=save), patch.object(m1, "ask_gemini", side_effect=ask), \
-                        patch.object(m1, "repair_cold_open", side_effect=repair_opening), patch.object(m1, "opening_issue", return_value=None):
+                        patch.object(draft_progress, "read_json", side_effect=lambda *_: copy.deepcopy(saved)), \
+                        patch.object(draft_progress, "upsert_json", side_effect=save), patch.object(draft_progress, "ask_gemini", side_effect=ask), \
+                        patch.object(draft_generation, "repair_cold_open", side_effect=repair_opening), patch.object(draft_generation, "opening_issue", return_value=None):
                     first = m1.generate_hinglish_script(
                         book, {"tagline": "Story"}, service="drive", folder_id="episode",
                         recent_example_names=["Meera"],
@@ -188,24 +194,24 @@ class RenderTests(unittest.TestCase):
         files = {f"scene_{n:03d}.jpg": str(n) for n in range(1, 13)}
         initial = ("state", "buffer", "archive", brand, ("held", episode))
         clips = {"intro.mp4": ["clip", "one"]}
-        with patch.object(m2, "get_drive_service"), patch.object(m2, "m2_input", return_value=initial), \
+        with patch.object(render_workflow, "get_drive_service"), patch.object(render_workflow, "m2_input", return_value=initial), \
                 patch.object(m2.review, "review_required", return_value=False), \
                 patch.object(m2.review, "review_voice_fallback", return_value=False), \
-                patch.object(m2, "list_files_in_folder", return_value=files), patch.object(m2, "download_file"), \
-                patch.object(m2, "prepare_render_assets", return_value=(None, None, ())), \
-                patch.object(m2, "prepare_episode_voice", return_value=(["voice"] * 14, "edge", None)), \
-                patch.object(m2, "select_narrator_avatar", return_value=None), \
-                patch.object(m2, "render_long_video", side_effect=DurationNeedsReview("Too short", natural_seconds=420)), \
-                patch.object(m2, "brand_clip_versions", return_value=clips), patch.object(m2, "upsert_json") as save, \
-                patch.object(m2, "get_youtube_service") as youtube:
+                patch.object(render_workflow, "list_files_in_folder", return_value=files), patch.object(render_workflow, "download_file"), \
+                patch.object(render_workflow, "prepare_render_assets", return_value=(None, None, ())), \
+                patch.object(render_workflow, "prepare_episode_voice", return_value=(["voice"] * 14, "edge", None)), \
+                patch.object(render_workflow, "select_narrator_avatar", return_value=None), \
+                patch.object(render_workflow, "render_long_video", side_effect=DurationNeedsReview("Too short", natural_seconds=420)), \
+                patch.object(render_workflow, "brand_clip_versions", return_value=clips), patch.object(render_workflow, "upsert_json") as save, \
+                patch.object(render_workflow, "get_youtube_service") as youtube:
             m2.main()
         youtube.assert_not_called()
         self.assertEqual(save.call_args.args[2]["duration_review"]["natural_seconds"], 420)
         self.assertEqual(episode["status"], "buffered")
         folders = [{"id": "held", "name": episode["episode_id"]}, {"id": "next", "name": following["episode_id"]}]
-        with patch.object(m2, "archive_records", return_value=[]), patch.object(m2, "list_episode_folders", return_value=folders), \
-                patch.object(m2, "read_json", side_effect=lambda _, __, directory: episode if directory == "held" else following), \
-                patch.object(m2, "brand_clip_versions", return_value=clips):
+        with patch.object(render_queue, "archive_records", return_value=[]), patch.object(render_queue, "list_episode_folders", return_value=folders), \
+                patch.object(render_queue, "read_json", side_effect=lambda _, __, directory: episode if directory == "held" else following), \
+                patch.object(render_queue, "brand_clip_versions", return_value=clips):
             self.assertEqual(m2.select_buffered_episode(None, "buffer", "archive", {}, {}, brand=brand)[0], "next")
             episode["script"]["scenes"][0]["narration"] += " अब अगला कदम सामने है।"
             self.assertEqual(m2.select_buffered_episode(None, "buffer", "archive", {}, {}, brand=brand)[0], "held")
@@ -219,10 +225,13 @@ class RenderTests(unittest.TestCase):
 
     def test_local_indic_restores_unchanged_audio_and_only_requests_missing_tracks(self):
         tracks = [("पहला वाक्य", "", "", []), ("दूसरा वाक्य", "", "", [])]
-        with TemporaryDirectory() as directory, patch.object(m2, "cached_narration", side_effect=["cached.wav", None]), \
-                patch.object(m2.subprocess, "run") as worker, patch.object(m2, "save_voice_track") as save:
+        with TemporaryDirectory() as directory, patch.object(speech_pipeline, "cached_narration", side_effect=["cached.wav", None]), \
+                patch.object(m2.subprocess, "run") as worker, patch.object(speech_pipeline, "save_voice_track") as save:
             paths = m2.local_indic_episode(tracks, {}, directory, [1, 2], ("drive", {}, "episode"))
-            request = json.loads(worker.call_args.args[0][-1].read_text())
+            command = worker.call_args.args[0]
+            self.assertEqual(Path(command[1]).resolve(), Path(m2.__file__).resolve())
+            self.assertEqual(command[2], "--indic-worker")
+            request = json.loads(command[-1].read_text())
         self.assertEqual(request["texts"][0][0], tracks[1][0])
         self.assertEqual(len(request["texts"]), 1)
         self.assertEqual(paths[0], "cached.wav")
@@ -262,7 +271,7 @@ class StoryFirstPlanningTests(unittest.TestCase):
             return result
 
         book = {"title": "A book about customers", "author": "Test Author", "category": "Entrepreneurship"}
-        with patch.dict(os.environ, {"OPENAI_API_KEY": ""}), patch.object(m1, "ask_gemini", side_effect=write):
+        with patch.dict(os.environ, {"OPENAI_API_KEY": ""}), patch.object(draft_progress, "ask_gemini", side_effect=write):
             script = m1.generate_hinglish_script(book, {"tagline": "Story"})
         self.assertEqual(len(script["scenes"]), 3)
         self.assertEqual(script["episode_length"]["target_minutes"], 1.5)

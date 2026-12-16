@@ -1,0 +1,318 @@
+"""Plan and assemble music, voice and effects."""
+
+from dataclasses import dataclass
+import os
+from pathlib import Path
+import random
+
+from background_music import CatalogTrack, MusicProfile, music_rank
+from categories import category_key
+import cinematic
+from media_tools import ffmpeg
+from scene_sfx import AMBIENCE
+from speech_audio import PCM_RATE
+
+
+def ambient_source(category, episode_id, mood="steady"):
+    category = category.casefold()
+    if any(word in category for word in ("fiction", "novel", "literature", "thriller", "mystery", "crime")):
+        root, progression, minor, pad_gain = 55.0, (0, -4, -2, -5), True, .025
+        bar = 7.2
+    elif any(word in category for word in ("business", "finance", "entrepreneur", "invest", "econom", "wealth", "money")):
+        root, progression, minor, pad_gain = 65.41, (0, 5, -3, -5), False, .018
+        bar = 6.6
+    else:
+        root, progression, minor, pad_gain = 58.27, (0, -5, -3, -7), False, .016
+        bar = 8.4
+    if mood in {"tension", "investigative"}:
+        progression, minor, bar = (0, -1, -4, -2), True, 5.8
+    elif mood == "reflective":
+        progression, bar, pad_gain = (0, 5, -2, -5), 10.0, .014
+    elif mood == "momentum":
+        progression, bar = (0, 5, 3, -2), 5.1
+    rng = random.Random(f"FolioCase:{episode_id}")
+    tuning = root * 2 ** (rng.randint(-2, 2) / 12)
+    roots = [tuning * 2 ** (interval / 12) for interval in progression]
+    step = bar / 3
+    # Voice the four bass notes with a sparse root, fifth and third piano motif.
+    chord = f"mod(floor(t/{bar}),4)"
+    chord_freq = "+".join(f"{freq:.5f}*eq({chord},{idx})" for idx, freq in enumerate(roots))
+    third = 2 ** ((3 if minor else 4) / 12)
+    channels = []
+    for side in (-1, 1):
+        # Subtle stereo motion in the pad and a soft strike with fast-decaying piano overtones.
+        channels.append(
+            f"st(0,mod(t,{bar}));st(1,{chord_freq});"
+            f"st(2,max(0,mod(ld(0),{step})-0.32));"
+            f"st(3,ld(1)*4*if(lt(ld(0),{step}),1,if(lt(ld(0),{2 * step}),1.4983,{third:.5f})));"
+            "st(4,2*PI*ld(3)*ld(2));"
+            f"{.047 + side * .003:.3f}*min(1,ld(2)/0.025)*exp(-2.2*ld(2))"
+            f"*min(1,({step}-mod(ld(0),{step}))/0.09)"
+            "*(sin(ld(4))+0.28*exp(-2*ld(2))*sin(2.001*ld(4))+0.11*exp(-5*ld(2))*sin(3.015*ld(4)))"
+            f"+{pad_gain}*sin(PI*ld(0)/{bar})^2*(0.8+0.2*sin(2*PI*0.09*t+{side * .6}))"
+            f"*(sin(2*PI*ld(1)*ld(0))+0.42*sin(2*PI*ld(1)*{1.4983 + side * .003:.4f}*ld(0)))"
+        )
+    return f"aevalsrc='{'|'.join(channels)}':s={PCM_RATE}:c=stereo"
+
+
+@dataclass(frozen=True)
+class BackgroundMusic:
+    path: str
+    file_id: str
+    volume: float
+    credit: str = ""
+    source: str = "library"
+    filename: str = ""
+    catalog: CatalogTrack | None = None
+
+
+def music_metadata(track):
+    if not track:
+        return {"source": "synth"}
+    return {"source": track.source, "filename": track.filename, "file_id": track.file_id,
+            "volume": track.volume, "credit": track.credit}
+
+
+def music_input(episode, bgm):
+    if bgm and bgm.source == "cinematic_synth":
+        return "-f", "lavfi", "-i", bgm.path
+    if bgm:
+        return "-stream_loop", "-1", "-i", bgm.path
+    return "-f", "lavfi", "-i", ambient_source(category_key(episode["category"]), episode["episode_id"])
+
+
+def ducked_mix(voice_input, music_label, duration, bgm, effects=(), quiet_windows=()):
+    volume = bgm.volume if bgm else .82
+    return (f"{music_filter(music_label, volume)}[music];"
+            + ducked_music(voice_input, "[music]", duration, effects, quiet_windows))
+
+
+def music_filter(label, volume):
+    return (
+        f"{label}aresample={PCM_RATE},aformat=channel_layouts=stereo,"
+        "highpass=f=45,lowpass=f=9000,equalizer=f=2500:t=q:w=1.5:g=-3.5,"
+        "acompressor=threshold=0.16:ratio=2:attack=20:release=280:makeup=1,"
+        f"volume={volume}"
+    )
+
+
+def ducked_music(voice_input, music_label, duration, effects=(), quiet_windows=()):
+    # Reduce the bed around effects and quiet reveals without changing the narration gain.
+    extra_duck = ""
+    reductions = [(start, length, .30) for _, start, length in effects] + list(quiet_windows)
+    if reductions:
+        envelopes = [
+            f"{depth:.2f}*min(1,min(max(0,(t-({start - .22:.3f}))/.22),"
+            f"max(0,({start + length + .35:.3f}-t)/.35)))"
+            for start, length, depth in reductions
+        ]
+        extra_duck = f",volume='if(isnan(t),1,1-min(.70,{'+'.join(envelopes)}))':eval=frame"
+    voice_branches = "[voice][key]"
+    audio_inputs = "[voice][ducked]"
+    sfx_bus = ""
+    if effects:
+        voice_branches += "[effect_key]"
+        stems = "".join(f"[sfx{idx}]" for idx in range(len(effects)))
+        sfx_bus = (
+            f"{stems}amix=inputs={len(effects)}:duration=longest:normalize=0[effect_bus];"
+            "[effect_bus][effect_key]sidechaincompress=threshold=0.055:ratio=3:"
+            "attack=9:release=200:detection=rms[effects_under_voice];"
+        )
+        audio_inputs += "[effects_under_voice]"
+    return (
+        f"{voice_input}asplit={3 if effects else 2}{voice_branches};"
+        f"{music_label}afade=t=in:d=1.25,afade=t=out:st={max(0, duration-2):.3f}:d=2[bed];"
+        f"[bed][key]sidechaincompress=threshold=0.035:ratio=8:attack=20:release=650:detection=rms{extra_duck}[ducked];"
+        f"{sfx_bus}{audio_inputs}amix=inputs={3 if effects else 2}:duration=first:normalize=0,"
+        "alimiter=limit=0.95:level=false:latency=true[mix]"
+    )
+
+
+def music_sections(duration, chapter_starts):
+    start = 0.0
+    for end in chapter_starts:
+        if end - start < 60 or duration - end < 30:
+            continue
+        yield end - start
+        start = end
+    yield duration - start
+
+
+def music_playlist(duration, tracks, chapter_starts, chapter_music, *, category=""):
+    if len(tracks) < 2:
+        return [(duration, tracks[0] if tracks else None)]
+    if not chapter_music or len(set(profile for _, profile in chapter_music)) == 1:
+        return [(length, tracks[index % len(tracks)])
+                for index, length in enumerate(music_sections(duration, chapter_starts))]
+    current = tracks[0]
+    start = 0.0
+    playlist = []
+    for boundary, profile in chapter_music:
+        if boundary - start < 60 or duration - boundary < 30:
+            continue
+        target = min(
+            (track for track in tracks if track.catalog),
+            key=lambda track: (music_rank(track.catalog, profile, category), track != current),
+            default=current,
+        )
+        if target == current:
+            continue
+        playlist.append((boundary - start, current))
+        start, current = boundary, target
+    return [*playlist, (duration - start, current)]
+
+
+def cinematic_music_sections(sections, episode, tracks, cues, quiet_windows, *, limit=4):
+    """Switch or lower the bed on measured beats, preserving catalog credits."""
+    cue_count = 0
+    profiles = {"tension": ("tension", 4), "investigative": ("investigative", 3),
+                "reflective": ("reflective", 2), "momentum": ("momentum", 3)}
+    category = episode.get("category", "")
+    output, start = [], 0.0
+    for length, current in sections:
+        boundary, cursor = start + length, start
+        candidates = [cue for cue in cues if cue["status"] == "planned" and start <= cue["start_seconds"] < boundary]
+        for index, cue in enumerate(candidates):
+            at, mood = cue["start_seconds"], cue["mood"]
+            next_at = candidates[index + 1]["start_seconds"] if index + 1 < len(candidates) else boundary
+            end = min(boundary, cue["end_seconds"], next_at, at + 12)
+            if cue_count >= limit or end - at < 1.5 or at < cursor:
+                cue.update(status="skipped", reason="music cue is crowded or beyond the episode budget")
+                continue
+            if mood == "quiet" or end - at < 4:
+                quiet_windows.append((at, end - at, .48 if mood == "quiet" else .24))
+                cue.update(status="bed_dip", end_seconds=round(end, 6))
+                cue_count += 1
+                continue
+            if .01 < at - cursor < 1.1 or .01 < boundary - end < 1.1:
+                cue.update(status="skipped", reason="music cue overlaps a section crossfade")
+                continue
+            profile = MusicProfile(*profiles[mood])
+            pool = [track for track in tracks if track.catalog and profile.mood in track.catalog.moods]
+            target = min(pool, key=lambda track: music_rank(track.catalog, profile, category), default=None)
+            if not target:
+                target = BackgroundMusic(ambient_source(category, episode["episode_id"], mood), "", .72,
+                                         source="cinematic_synth", filename=mood)
+            if target == current:
+                cue.update(status="current_bed_matches", end_seconds=round(end, 6), asset=music_metadata(target))
+                continue
+            if at > cursor:
+                output.append((at - cursor, current))
+            output.append((end - at, target))
+            cue.update(status="crossfade", end_seconds=round(end, 6), asset=music_metadata(target))
+            cue_count += 1
+            cursor = end
+        if boundary > cursor:
+            output.append((boundary - cursor, current))
+        start = boundary
+    return output
+
+
+def select_cinematic_effects(rows, cache, *, limit=12, occupied=()):
+    effects, used = [], []
+    groups = {**dict.fromkeys(AMBIENCE, "ambience"), **dict.fromkeys(cinematic.ACCENTS, "impact")}
+    ranks = {"reveal": 0, "action": 1, "ambience": 2}
+    for row in sorted((row for row in rows if row["status"] == "planned"),
+                      key=lambda row: (ranks[row["priority"]], row["start_seconds"])):
+        start = row["start_seconds"]
+        end = start + row["duration_seconds"]
+        group = groups.get(row["kind"], "foley")
+        reason = None
+        if len(effects) >= limit:
+            reason = "episode effect budget reached"
+        elif any(start < b and end > a for a, b in occupied):
+            reason = "brand or chapter-transition audio occupies this beat"
+        elif sum(start < b and end > a for a, b, _ in used) >= 3 or any(
+            kind == group and start < b + .35 and end > a - .35 for a, b, kind in used
+        ):
+            reason = "another effect already occupies this layer"
+        loaded = cache.get(row["kind"]) if cache and reason is None else None
+        if not loaded:
+            row.update(status="skipped", reason=reason or "sound asset unavailable")
+            continue
+        path, available = loaded
+        length = min(available, row["duration_seconds"])
+        effects.append((path, start, length))
+        used.append((start, start + length, group))
+        row.update(status="used", asset=Path(path).name, duration_seconds=round(length, 6),
+                   end_seconds=round(start + length, 6), provenance=getattr(cache, "provenance", {}).get(row["kind"], {}))
+    return effects
+
+
+def sound_effect_inputs(effects, first_input):
+    inputs, filters = [], []
+    for idx, (path, start, length) in enumerate(effects):
+        inputs.extend(("-i", path))
+        fade = min(.45, length / 3)
+        filters.append(
+            f"[{first_input + idx}:a]aresample={PCM_RATE},aformat=channel_layouts=stereo,"
+            "highpass=f=55,lowpass=f=5500,volume=0.60,"
+            f"atrim=duration={length:.3f},afade=t=in:d=0.025,"
+            f"afade=t=out:st={length - fade:.3f}:d={fade:.3f},adelay={round(start * 1000)}:all=1[sfx{idx}]"
+        )
+    return inputs, filters
+
+
+def music_mix_graph(voice, first, sections, episode, duration, effects, quiet_windows, *, crossfade=1.5):
+    if len(sections) == 1:
+        _, bgm = sections[0]
+        inputs = music_input(episode, bgm)
+        graph = ducked_mix(voice, f"[{first}:a]", duration, bgm, effects, quiet_windows)
+        credits = bgm.credit if bgm else ""
+    else:
+        inputs = []
+        filters = []
+        used_credits = {}
+        for idx, (length, track) in enumerate(sections):
+            if track and track.credit:
+                used_credits[track.credit] = None
+            inputs.extend(music_input(episode, track))
+            length += crossfade if idx < len(sections) - 1 else 0
+            filters.append(
+                f"{music_filter(f'[{idx + first}:a]', track.volume if track else .82)},"
+                f"atrim=duration={length:.6f},asetpts=PTS-STARTPTS[section{idx}]"
+            )
+            if idx > 0:
+                previous = "section0" if idx == 1 else f"blend{idx - 1}"
+                filters.append(f"[{previous}][section{idx}]acrossfade=d={crossfade}[blend{idx}]")
+        filters.append(f"[blend{len(sections) - 1}]apad[music]")
+        filters.append(ducked_music(voice, "[music]", duration, effects, quiet_windows))
+        graph = ";".join(filters)
+        credits = "\n\n".join(used_credits)
+    return inputs, graph, credits
+
+
+def assemble_long_video(clip_paths, episode, duration, out_path, tracks=(), chapter_starts=(), effects=(),
+                        *, chapter_music=None, quiet_windows=(), music_report=None, mood_cues=()):
+    filelist = os.path.join(os.path.dirname(out_path), "long_concat.txt")
+    Path(filelist).write_text("".join(f"file '{path}'\n" for path in clip_paths), encoding="utf-8")
+    category = category_key(episode.get("category"))
+    sections = music_playlist(duration, tracks, chapter_starts, chapter_music, category=category)
+    quiet_windows = list(quiet_windows)
+    if mood_cues:
+        sections = cinematic_music_sections(sections, episode, tracks, mood_cues, quiet_windows)
+    inputs, graph, credits = music_mix_graph("[0:a]", 1, sections, episode, duration, effects, quiet_windows,
+                                              crossfade=.65 if mood_cues else 1.5)
+    effect_inputs, effect_filters = sound_effect_inputs(effects, len(sections) + 1)
+    if effects:
+        graph = ";".join([*effect_filters, graph])
+    video_encoding = ("-c:v", "copy")
+    if episode["script"].get("story_first"):
+        # Re-encode the concatenated picture so a seek always has one consistent H.264 configuration.
+        video_encoding = ("-c:v", "libx264", "-threads:v", "2", "-preset", "veryfast", "-crf", "22",
+                          "-fps_mode", "passthrough")
+    ffmpeg(
+        "-f", "concat", "-safe", "0", "-i", filelist, *inputs, *effect_inputs,
+        "-filter_complex", graph,
+        "-map", "0:v", "-map", "[mix]", *video_encoding, "-c:a", "aac", "-b:a", "160k",
+        "-movflags", "+faststart", out_path,
+    )
+    start = 0.0
+    for length, track in sections:
+        details = music_metadata(track)
+        print(f"BGM long at {start:.1f}s: {details['source']} ({details.get('filename') or 'FFmpeg ambient synth'}).",
+              flush=True)
+        if music_report is not None:
+            music_report.append({**details, "start_seconds": round(start, 3), "duration_seconds": round(length, 3)})
+        start += length
+    return credits

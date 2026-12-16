@@ -13,11 +13,14 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps
 import cinematic
 import cost_receipt as cost
 from documentary_cards import SHORT_STORYBOARD_FILE
-from m2_render_upload import (
-    SceneSoundCache, build_vertical_short, episode_voice_config, ffmpeg, measure_mix, media_duration,
-    normalize_brand_clip, performance_tracks, render_long_video, select_narrator_avatar, synthesize_episode, synthesize_performance,
-    voice_run_details,
-)
+from media_tools import ffmpeg, measure_mix, media_duration
+from render_clips import normalize_brand_clip
+from render_long import render_long_video
+from render_shared import select_narrator_avatar
+from render_short import build_vertical_short
+from scene_sfx import SceneSoundCache
+from speech_pipeline import synthesize_episode, synthesize_performance, voice_run_details
+from speech_tracks import episode_voice_config, performance_tracks
 from brand_copy import ending_invitation
 from episode_length import episode_length_plan
 from narrator_avatar import ASSETS

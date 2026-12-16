@@ -9,6 +9,7 @@ from itertools import groupby
 from pathlib import Path
 from statistics import median
 
+from categories import category_key
 from scene_direction import MUSIC_MOODS, cue_value, scene_tension
 
 
@@ -159,3 +160,11 @@ def catalog_matches(files):
         if not matches and title_counts[normalized_name(track.title)] == 1:
             matches = match_filename(files, track.title, ".mp3")
         yield track, matches
+
+
+def episode_music_profiles(episode):
+    script = episode["script"]
+    scenes = script["scenes"]
+    chapters = [scene.get("chapter", f"Part {idx}").strip() for idx, scene in enumerate(scenes, 1)]
+    category = category_key(episode.get("category"))
+    return chapter_profiles(scenes, chapters, category, script.get("bgm_mood"))

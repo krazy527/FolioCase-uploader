@@ -8,6 +8,8 @@ from unittest.mock import patch
 from PIL import Image
 
 import episode_packaging as packaging
+import episode_release
+import publish_metadata
 import m2_render_upload as m2
 import production_review as review
 from editorial_review import review_fingerprint
@@ -103,7 +105,7 @@ class EpisodePackagingTests(unittest.TestCase):
         episode, brand = episode_fixture(), {"channel_name": "FolioCase"}
         default = "A Useful Book | FolioCase | 11.ai"
         inputs = ("state", "buffer", "archive", brand, ("folder", episode))
-        with patch.object(m2, "read_json", return_value=variants_fixture(episode)) as read:
+        with patch.object(publish_metadata, "read_json", return_value=variants_fixture(episode)) as read:
             options = m2.preview_packaging("drive", "folder", episode, brand, default, " | 11.ai")
             preview = review.set_preview_digest({
                 "episode_id": episode["episode_id"], "source_sha256": "source",
@@ -115,7 +117,7 @@ class EpisodePackagingTests(unittest.TestCase):
             with (
                 patch.object(review, "existing_preview", return_value=("review", preview)),
                 patch.object(review, "preview_source", return_value="source"),
-                patch.object(m2, "release_preview") as release,
+                patch.object(episode_release, "release_preview") as release,
             ):
                 self.assertEqual(m2.pending_review("drive", inputs, code), (False, None))
                 approved = release.call_args.args[-1]
@@ -148,12 +150,12 @@ class EpisodePackagingTests(unittest.TestCase):
 
         with (
             patch.object(review, "download_preview_asset", side_effect=download) as assets,
-            patch.object(m2, "get_youtube_service", return_value="youtube"),
-            patch.object(m2, "read_json", return_value={"uploaded": []}),
-            patch.object(m2, "upsert_json") as save, patch.object(m2, "upsert_bytes"),
-            patch.object(m2, "upload_video", side_effect=["long-id", "short-id"]) as upload,
-            patch.object(m2, "add_long_video_details") as details,
-            patch.object(m2, "finalize_episode"),
+            patch.object(episode_release, "get_youtube_service", return_value="youtube"),
+            patch.object(episode_release, "read_json", return_value={"uploaded": []}),
+            patch.object(episode_release, "upsert_json") as save, patch.object(episode_release, "upsert_bytes"),
+            patch.object(episode_release, "upload_video", side_effect=["long-id", "short-id"]) as upload,
+            patch.object(episode_release, "add_long_video_details") as details,
+            patch.object(episode_release, "finalize_episode"),
         ):
             m2.release_preview("drive", ("state", "buffer", "archive", {}, ("folder", episode)), selected,
                                review_folder="review")

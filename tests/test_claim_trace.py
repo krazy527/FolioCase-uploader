@@ -3,6 +3,9 @@ from copy import deepcopy
 from unittest.mock import Mock, patch
 
 import editorial_review as review
+import artwork_assets
+import buffer_editorial
+import render_queue
 import m1_write_buffer as m1
 import m2_render_upload as m2
 from claim_trace import claim_trace_report, current_claim_trace, normalize_trace, trace_issues
@@ -280,9 +283,9 @@ class TraceResumeTests(unittest.TestCase):
                  "episode_id": "ep_book_other_p1"}
         folders = [{"id": "stale", "name": old["episode_id"]}, {"id": "other", "name": other["episode_id"]}]
         with (
-            patch.object(m2, "archive_records", return_value=[]),
-            patch.object(m2, "list_episode_folders", return_value=folders),
-            patch.object(m2, "read_json", side_effect=[old, other]),
+            patch.object(render_queue, "archive_records", return_value=[]),
+            patch.object(render_queue, "list_episode_folders", return_value=folders),
+            patch.object(render_queue, "read_json", side_effect=[old, other]),
         ):
             self.assertEqual(m2.select_buffered_episode(None, "buffer", "archive", {}, {}), ("other", other))
 
@@ -291,12 +294,12 @@ class TraceResumeTests(unittest.TestCase):
         episode["editorial_review"] = {"claim_trace": {"input_sha256": "old"}}
         lookup = {"FolioCase": "root", "buffer": "buffer", episode["episode_id"]: "episode", "state": "state"}
         with (
-            patch.object(m1, "get_drive_service", return_value=None),
-            patch.object(m1, "find_folder", side_effect=lambda service, name, *parent: lookup.get(name)),
-            patch.object(m1, "read_json", return_value=episode),
-            patch.object(m1, "optional_drive_json", return_value={}),
-            patch.object(m1, "apply_editorial_review", return_value=True) as run,
-            patch.object(m1, "run_second_review") as advisory,
+            patch.object(buffer_editorial, "get_drive_service", return_value=None),
+            patch.object(buffer_editorial, "find_folder", side_effect=lambda service, name, *parent: lookup.get(name)),
+            patch.object(buffer_editorial, "read_json", return_value=episode),
+            patch.object(buffer_editorial, "optional_drive_json", return_value={}),
+            patch.object(buffer_editorial, "apply_editorial_review", return_value=True) as run,
+            patch.object(buffer_editorial, "run_second_review") as advisory,
         ):
             m1.review_saved_episode(episode["episode_id"])
         self.assertTrue(run.call_args.kwargs["saved"])
@@ -307,13 +310,13 @@ class TraceResumeTests(unittest.TestCase):
         episode.update(status="awaiting_visuals", editorial_review={"status": "held", "mode": "revise"})
         lookup = {"FolioCase": "root", "buffer": "buffer", episode["episode_id"]: "episode", "state": "state"}
         with (
-            patch.object(m1, "get_drive_service", return_value=None),
-            patch.object(m1, "find_folder", side_effect=lambda service, name, *parent: lookup.get(name)),
-            patch.object(m1, "read_json", return_value=episode),
-            patch.object(m1, "optional_drive_json", return_value={}),
-            patch.object(m1, "apply_editorial_review", return_value=True) as run,
-            patch.object(m1, "run_second_review") as advisory,
-            patch.object(m1, "upload_visuals") as visuals,
+            patch.object(buffer_editorial, "get_drive_service", return_value=None),
+            patch.object(buffer_editorial, "find_folder", side_effect=lambda service, name, *parent: lookup.get(name)),
+            patch.object(buffer_editorial, "read_json", return_value=episode),
+            patch.object(buffer_editorial, "optional_drive_json", return_value={}),
+            patch.object(buffer_editorial, "apply_editorial_review", return_value=True) as run,
+            patch.object(buffer_editorial, "run_second_review") as advisory,
+            patch.object(artwork_assets, "upload_visuals") as visuals,
         ):
             m1.review_saved_episode(episode["episode_id"])
             advisory.assert_called_once()

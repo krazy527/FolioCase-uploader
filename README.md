@@ -260,7 +260,7 @@ The enhancement checklist (P0–P3) now lives in [docs/ENHANCEMENT_BACKLOG.md](d
 
 The latest listening feedback and proposed quality direction are captured in [latest-enhancement.md](latest-enhancement.md). It records the implemented changes, test evidence and outstanding live acceptance.
 
-For code navigation and planned module extraction, use the [module guide](docs/MODULE_GUIDE.md). The [channel workflow plan](docs/CHANNEL_WORKFLOW_PLAN.md) covers configurable formats, isolated state and the rollout sequence.
+Use the [module guide](docs/MODULE_GUIDE.md) to find the code and tests for each pipeline stage. The [channel workflow plan](docs/CHANNEL_WORKFLOW_PLAN.md) covers configurable formats, isolated state and the rollout sequence.
 
 ## Implementation references
 

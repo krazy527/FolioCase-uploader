@@ -12,6 +12,9 @@ from PIL import Image
 
 import cinematic
 import editorial_review
+import render_workflow
+import speech_pipeline
+import speech_tracks
 import m2_render_upload as m2
 import trial_pipeline as trials
 from cinematic_audition import audition_episode
@@ -323,7 +326,7 @@ class CinematicContractTests(unittest.TestCase):
             self.assertNotEqual(provider, "edge", "recatalogued a saved Edge cast")
             return character_voice(provider, actor, **kwargs)
 
-        with patch.object(m2, "character_voice", side_effect=guard_edge):
+        with patch.object(speech_tracks, "character_voice", side_effect=guard_edge):
             resumed = m2.episode_voice_config(episode, {"voice_id": "different", "rate": "+0%"})
         self.assertEqual(resumed["episode_edge_cast"], saved)
         self.assertEqual(resumed["voice_id"], saved["narrator"]["voice_id"])
@@ -365,7 +368,7 @@ class CinematicContractTests(unittest.TestCase):
             create_voice(path, 1, voiced=1)
 
         payload = {"texts": [track], "voice": config, "performances": [beats], "cast": script["cast"]}
-        with TemporaryDirectory() as directory, patch.object(m2, "synthesize_text", side_effect=fake_tts) as synth:
+        with TemporaryDirectory() as directory, patch.object(speech_pipeline, "synthesize_text", side_effect=fake_tts) as synth:
             asyncio.run(m2.run_indic_worker(payload, directory))
             turns = m2.read_performance(Path(directory, "voice_001.wav"))
         self.assertEqual([row["voice_id"] for row in turns], ["Rohit", "Divya", "Divya", "Aman", "Aman"])
@@ -433,12 +436,12 @@ class CinematicContractTests(unittest.TestCase):
             patch.object(trials.review, "preview_source", return_value="source"),
             patch.object(trials, "list_file_metadata", return_value={}),
             patch.object(trials, "list_files_in_folder", return_value={}),
-            patch.object(m2, "get_youtube_service") as youtube,
-            patch.object(m2, "synthesize_episode", return_value=(["voice.wav", "cta.wav", "outro.wav"], "edge")) as tts,
-            patch.object(m2, "prepare_render_assets", return_value=(None, None, ())),
-            patch.object(m2, "render_long_video", side_effect=render),
-            patch.object(m2, "build_vertical_short", side_effect=short),
-            patch.object(m2, "build_noir_thumbnail", side_effect=lambda _, path, *args: Path(path).write_bytes(b"art")),
+            patch.object(render_workflow, "get_youtube_service") as youtube,
+            patch.object(trials, "synthesize_episode", return_value=(["voice.wav", "cta.wav", "outro.wav"], "edge")) as tts,
+            patch.object(trials, "prepare_render_assets", return_value=(None, None, ())),
+            patch.object(trials, "render_long_video", side_effect=render),
+            patch.object(trials, "build_vertical_short", side_effect=short),
+            patch.object(trials, "build_noir_thumbnail", side_effect=lambda _, path, *args: Path(path).write_bytes(b"art")),
             patch.object(trials, "upload_review_asset", side_effect=upload) as upload_media,
             patch.object(trials, "upsert_json") as save,
         ):
@@ -473,7 +476,7 @@ class CinematicRenderTests(unittest.TestCase):
 
         with (
             TemporaryDirectory() as root,
-            patch.object(m2, "synthesize_text", AsyncMock(side_effect=fake_tts)) as synth,
+            patch.object(speech_pipeline, "synthesize_text", AsyncMock(side_effect=fake_tts)) as synth,
             patch("narrator_avatar.mouth_cues", return_value=([0], ["D"])),
         ):
             audio, cta, outro_audio = asyncio.run(m2.synthesize_cinematic_batch(script, {}, root, "edge"))

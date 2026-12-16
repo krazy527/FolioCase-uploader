@@ -25,7 +25,26 @@ from visual_direction import (
     STORY_CINEMATOGRAPHY, anonymous_art_prompt, normalize_visual_bible, scene_image_prompt, uses_anonymous_art,
 )
 from visual_pacing import AUDIO_FIRST_VERSION, STORYBOARD_FILE, card_only_scenes
-from documentary_cards import TEMPLATE_VERSION
+from artwork_providers import ASSET_STYLE, fitted_jpeg, flux_prompt, jpeg_bytes
+from brand_copy import ending_invitation
+from buffer_editorial import apply_editorial_review
+from cinematic import VERSION as PERFORMANCE_VERSION, enabled as cinematic_enabled, short_story as validated_short_story
+from documentary_cards import SHORT_STORYBOARD_FILE, TEMPLATE_VERSION
+from draft_generation import generate_hinglish_script
+from draft_validation import narration_word_count
+from editorial_review import source_excerpts
+from episode_queue import archive_records, eligible_episode_books, optional_drive_json
+from publish_metadata import build_noir_thumbnail
+from render_assets import prepare_render_assets
+from render_long import render_long_video
+from render_settings import FONT_BOLD_PATH, FONT_HINDI_PATH
+from render_shared import drive_card_cache, select_narrator_avatar
+from render_short import build_vertical_short
+from scene_sfx import SceneSoundCache
+from short_story import short_call_to_action, validated_short_bridge
+from speech_pipeline import synthesize_batch, synthesize_episode
+from speech_tracks import narration_tracks
+from voice_catalog import CATALOG_PATH
 from context_labels import CONTEXT_LABEL_VERSION
 
 
@@ -57,11 +76,6 @@ def production_source(drive, root, episode_id):
 
 
 def prepare_trial(episode_id="", *, reuse_only=False):
-    from m1_write_buffer import (
-        apply_editorial_review, archive_records, eligible_episode_books, generate_hinglish_script, narration_word_count,
-        optional_drive_json, source_excerpts,
-    )
-
     match = EPISODE_ID.fullmatch(episode_id) if episode_id else None
     if episode_id and not match:
         raise ValueError("Enter a FolioCase episode ID such as ep_book_005_p1.")
@@ -123,9 +137,6 @@ def prepare_trial(episode_id="", *, reuse_only=False):
 
 
 def documentary_card(chapter, anchor):
-    from m1_write_buffer import jpeg_bytes
-    from m2_render_upload import FONT_BOLD_PATH, FONT_HINDI_PATH
-
     image = Image.new("RGB", (1280, 720), (19, 19, 24))
     draw = ImageDraw.Draw(image)
     draw.rectangle((96, 190, 168, 195), fill=(196, 43, 63))
@@ -147,8 +158,6 @@ def documentary_card(chapter, anchor):
 
 
 def trial_artwork(drive, folder, episode, brand, work_dir, choice, *, originals=None, skip_scene_ids=(), shots=None):
-    from m1_write_buffer import ASSET_STYLE, fitted_jpeg, flux_prompt
-
     script = episode["script"]
     scenes = script["scenes"]
     bible = normalize_visual_bible(script.get("visual_bible"))
@@ -256,17 +265,6 @@ def trial_artwork(drive, folder, episode, brand, work_dir, choice, *, originals=
 
 
 def render_trial(episode_id="", art="reuse", scene_id=None):
-    from m2_render_upload import (
-        SceneSoundCache, build_noir_thumbnail, build_vertical_short, drive_card_cache,
-        narration_tracks, prepare_render_assets, render_long_video, select_narrator_avatar, synthesize_batch,
-        synthesize_episode,
-    )
-    from cinematic import VERSION as PERFORMANCE_VERSION, enabled as cinematic_enabled, short_story as validated_short_story
-    from brand_copy import ending_invitation
-    from short_story import short_call_to_action, validated_short_bridge
-    from voice_catalog import CATALOG_PATH
-    from documentary_cards import SHORT_STORYBOARD_FILE
-
     if episode_id and not EPISODE_ID.fullmatch(episode_id):
         raise ValueError("Enter a valid episode ID for the trial preview.")
     drive = get_drive_service()
