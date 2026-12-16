@@ -12,6 +12,9 @@ from PIL import Image
 
 import cinematic
 import editorial_review
+import render_workflow
+import speech_pipeline
+import speech_tracks
 import m2_render_upload as m2
 import trial_pipeline as trials
 from cinematic_audition import audition_episode
@@ -74,6 +77,31 @@ class CinematicContractTests(unittest.TestCase):
         v3 = m2.elevenlabs_performance(scene["narration"], scene, m2.ELEVEN_V3, opening=True)
         self.assertTrue(v3[0][0]["text"].startswith("[excited]"))
 
+    def test_emotional_delivery_is_stronger_than_calm_without_lifting_every_line(self):
+        narration = "वह दुकान के बाहर कुछ देर तक चुपचाप खड़ी रही। अब उसे सच जानना था और उसे आज ही फैसला करना था।"
+        scene = {
+            "narration": narration,
+            "chapter_delivery": "calm",
+            "line_delivery": [{"start": "अब उसे सच जानना था", "tone": "urgent", "sentences": 1}],
+        }
+        calm, urgent = m2.elevenlabs_performance(narration, scene, m2.ELEVEN_MULTILINGUAL)
+        calm_settings = calm[0]["voice_settings"]
+        urgent_settings = urgent[0]["voice_settings"]
+        self.assertEqual(calm_settings, m2.multilingual_settings("calm", "calm"))
+        self.assertGreaterEqual(m2.DELIVERY["urgent"].style, .50)
+        self.assertGreater(urgent_settings["style"], calm_settings["style"])
+        self.assertLess(urgent_settings["stability"], calm_settings["stability"])
+        flash, = m2.elevenlabs_performance(narration, scene, m2.ELEVEN_FLASH)[1:]
+        self.assertLess(flash[0]["voice_settings"]["stability"], calm_settings["stability"])
+        v3, = m2.elevenlabs_performance(narration, scene, m2.ELEVEN_V3)
+        self.assertLess(v3[0]["voice_settings"]["stability"], calm_settings["stability"])
+        self.assertEqual(m2.edge_delivery_voice_settings("+0%", "+0Hz", "urgent"), ("+10%", "+3Hz"))
+        self.assertEqual(
+            m2.edge_delivery_voice_settings("+0%", "+0Hz", "calm"),
+            ("+0%", "+0Hz"),
+        )
+        self.assertEqual(m2.EDGE_HINT_TONES[m2.INDIC_LINE_STYLES["reveal"]], "reveal")
+
     def test_captions_remain_in_order_with_turn_and_pause_boundaries(self):
         sentences = ["दुकान पर फ़ोन बजा।", "दस लाख देने हैं।", "अब क्या होगा?"]
         speech = SpeechTiming(sentences, {2: 4, 0: 0, 1: 2}, [], 6, [], frozenset())
@@ -133,6 +161,21 @@ class CinematicContractTests(unittest.TestCase):
         shots = plan_visual_shots(scene, timings, 838, 25, opening=True, cinematic_cuts=cues)
         self.assertEqual([shot.intent["shot_id"] for shot in shots if shot.intent],
                          ["reaction", "passbook", "locked_door"])
+
+    def test_six_authored_visual_beats_are_retained_per_scene(self):
+        beats = [
+            {"beat_id": f"beat_{index}", "text": f"वह हर रोज़ नया कदम {index} उठाती है।"}
+            for index in range(1, 8)
+        ]
+        scene = {
+            "scene_id": 1,
+            "shots": [
+                {"shot_id": f"shot_{index}", "beat_id": f"beat_{index}", "anchor": f"नया कदम {index}",
+                 "framing": "detail", "visual_prompt": f"A distinct close detail of story action {index}"}
+                for index in range(1, 8)
+            ],
+        }
+        self.assertEqual(len(cinematic.shot_intents(scene, beats)), 6)
 
     def test_grounded_audition_preserves_the_cast_and_spoken_lines(self):
         original = audition_episode()["script"]
@@ -283,7 +326,7 @@ class CinematicContractTests(unittest.TestCase):
             self.assertNotEqual(provider, "edge", "recatalogued a saved Edge cast")
             return character_voice(provider, actor, **kwargs)
 
-        with patch.object(m2, "character_voice", side_effect=guard_edge):
+        with patch.object(speech_tracks, "character_voice", side_effect=guard_edge):
             resumed = m2.episode_voice_config(episode, {"voice_id": "different", "rate": "+0%"})
         self.assertEqual(resumed["episode_edge_cast"], saved)
         self.assertEqual(resumed["voice_id"], saved["narrator"]["voice_id"])
@@ -325,7 +368,7 @@ class CinematicContractTests(unittest.TestCase):
             create_voice(path, 1, voiced=1)
 
         payload = {"texts": [track], "voice": config, "performances": [beats], "cast": script["cast"]}
-        with TemporaryDirectory() as directory, patch.object(m2, "synthesize_text", side_effect=fake_tts) as synth:
+        with TemporaryDirectory() as directory, patch.object(speech_pipeline, "synthesize_text", side_effect=fake_tts) as synth:
             asyncio.run(m2.run_indic_worker(payload, directory))
             turns = m2.read_performance(Path(directory, "voice_001.wav"))
         self.assertEqual([row["voice_id"] for row in turns], ["Rohit", "Divya", "Divya", "Aman", "Aman"])
@@ -393,12 +436,12 @@ class CinematicContractTests(unittest.TestCase):
             patch.object(trials.review, "preview_source", return_value="source"),
             patch.object(trials, "list_file_metadata", return_value={}),
             patch.object(trials, "list_files_in_folder", return_value={}),
-            patch.object(m2, "get_youtube_service") as youtube,
-            patch.object(m2, "synthesize_episode", return_value=(["voice.wav", "cta.wav", "outro.wav"], "edge")) as tts,
-            patch.object(m2, "prepare_render_assets", return_value=(None, None, ())),
-            patch.object(m2, "render_long_video", side_effect=render),
-            patch.object(m2, "build_vertical_short", side_effect=short),
-            patch.object(m2, "build_noir_thumbnail", side_effect=lambda _, path, *args: Path(path).write_bytes(b"art")),
+            patch.object(render_workflow, "get_youtube_service") as youtube,
+            patch.object(trials, "synthesize_episode", return_value=(["voice.wav", "cta.wav", "outro.wav"], "edge")) as tts,
+            patch.object(trials, "prepare_render_assets", return_value=(None, None, ())),
+            patch.object(trials, "render_long_video", side_effect=render),
+            patch.object(trials, "build_vertical_short", side_effect=short),
+            patch.object(trials, "build_noir_thumbnail", side_effect=lambda _, path, *args: Path(path).write_bytes(b"art")),
             patch.object(trials, "upload_review_asset", side_effect=upload) as upload_media,
             patch.object(trials, "upsert_json") as save,
         ):
@@ -433,7 +476,7 @@ class CinematicRenderTests(unittest.TestCase):
 
         with (
             TemporaryDirectory() as root,
-            patch.object(m2, "synthesize_text", AsyncMock(side_effect=fake_tts)) as synth,
+            patch.object(speech_pipeline, "synthesize_text", AsyncMock(side_effect=fake_tts)) as synth,
             patch("narrator_avatar.mouth_cues", return_value=([0], ["D"])),
         ):
             audio, cta, outro_audio = asyncio.run(m2.synthesize_cinematic_batch(script, {}, root, "edge"))

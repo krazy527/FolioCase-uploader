@@ -148,6 +148,16 @@ def get_or_create_folder(service, name, parent_id=None):
     return folder["id"]
 
 
+def channel_drive_root(service, get_folder):
+    configured = os.environ.get("FOLIOCASE_DRIVE_ROOT_ID", "").strip()
+    if configured:
+        metadata = drive_file_metadata(service, configured, "id,mimeType,trashed")
+        if metadata.get("trashed") or metadata.get("mimeType") != "application/vnd.google-apps.folder":
+            raise ValueError("Configured Drive root is not an available folder")
+        return configured
+    return get_folder(service, "FolioCase")
+
+
 def list_subfolders(service, parent_id):
     query = (
         f"'{escape_drive_query_literal(parent_id)}' in parents and mimeType = 'application/vnd.google-apps.folder' "

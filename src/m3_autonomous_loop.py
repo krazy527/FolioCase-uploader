@@ -1,7 +1,11 @@
 import json
 from datetime import datetime, timedelta, timezone
+from categories import CATEGORY_LABELS, category_key, category_label
 from episode_selection import category_audience
+from editorial_lessons import save_observations
+from channel_profile import channel_content, verify_youtube_channel
 from drive_utils import (
+    channel_drive_root,
     get_drive_service,
     get_or_create_folder,
     get_youtube_service,
@@ -10,7 +14,8 @@ from drive_utils import (
     read_json,
     upsert_json,
 )
-from m1_write_buffer import ask_gemini, available_pending_episodes
+from draft_models import ask_gemini
+from episode_queue import available_pending_episodes
 from youtube_analytics import log_youtube_sync_failure, record_packaging_reach, sync_optional_youtube_analytics
 
 GEMINI_MODEL = "gemini-3.5-flash-lite"
@@ -48,7 +53,7 @@ def sync_youtube_statistics(youtube, history_data):
         vid = entry.get("youtube_video_id")
         if vid in stats_by_id:
             entry["stats"] = stats_by_id[vid]
-        if entry.get("packaging") and public_dates.get(vid):
+        if public_dates.get(vid):
             entry["published_at"] = public_dates[vid]
 
 
@@ -62,7 +67,7 @@ def generate_new_books(brand, existing_titles, top_categories, next_id_num):
     fav_hint = (
         f"Consider these categories with comparable watch samples without crowding out fresh topics: {', '.join(top_categories[:3])}."
         if top_categories
-        else "Mix diverse categories: Psychology, Biography, Science, Business, Public-Domain Fiction."
+        else "Mix the canonical categories around different audience interests."
     )
 
     prompt = f"""
@@ -71,7 +76,7 @@ Suggest 7 new high-hook books to add to the production queue.
 
 Rules:
 1. Do NOT repeat any of these existing books: {json.dumps(existing_titles)}
-2. Every book in this batch MUST have a DIFFERENT category (no consecutive same-category episodes).
+2. Use these category labels, one per book: {", ".join(CATEGORY_LABELS.values())}.
 3. {fav_hint}
 4. Propose original analysis or a clearly labeled illustration. Do not infer adaptation rights, invent sources, or mark a title public domain.
 5. Set "requires_disclaimer": true for Personal Finance, Investing, Health, or Legal topics; otherwise false.
@@ -109,22 +114,26 @@ Return ONLY valid JSON:
                 raise ValueError("parts_total must be a positive integer.")
 
     parsed = ask_gemini(prompt, validate, models=(GEMINI_MODEL,), temperature=0.7, timeout=90)
-    formatted = []
+    formatted, used_categories = [], set()
     for item in parsed.get("new_books", []):
         clean_title = item["title"].strip()
         norm_key = queue_title_key(clean_title)
-        if not norm_key or norm_key in seen_titles:
+        group = category_key(item["category"])
+        if not norm_key or norm_key in seen_titles or group in used_categories:
             continue
 
         seen_titles.add(norm_key)
+        used_categories.add(group)
         formatted.append({
             "id": f"book_{next_id_num + len(formatted):03d}",
             "title": clean_title,
             "author": item["author"].strip(),
-            "category": item["category"].strip(),
+            "category": category_label(item["category"]),
+            "source_category": item["category"].strip(),
             "public_domain": False,
             "editorial_notes": item["editorial_notes"].strip()[:800] if isinstance(item.get("editorial_notes"), str) else "",
-            "requires_disclaimer": bool(item.get("requires_disclaimer", False)),
+            "requires_disclaimer": (bool(item.get("requires_disclaimer", False)) or group == "personal finance"
+                                    or any(label in item["category"].casefold() for label in ("health", "legal", "medical"))),
             "parts_total": int(item.get("parts_total", 1)),
             "parts_done": 0,
             "status": "pending",
@@ -160,7 +169,7 @@ def prune_old_archive_images(drive, archive_id):
 def main():
     drive = get_drive_service()
 
-    root_id = get_or_create_folder(drive, "FolioCase")
+    root_id = channel_drive_root(drive, get_or_create_folder)
     state_id = get_or_create_folder(drive, "state", root_id)
     buffer_id = get_or_create_folder(drive, "buffer", root_id)
     archive_id = get_or_create_folder(drive, "archive", root_id)
@@ -172,7 +181,9 @@ def main():
     # 1. Sync YouTube performance metrics
     if history_data.get("uploaded"):
         try:
-            sync_youtube_statistics(get_youtube_service(), history_data)
+            youtube = get_youtube_service()
+            verify_youtube_channel(youtube, brand)
+            sync_youtube_statistics(youtube, history_data)
         except Exception as error:
             log_youtube_sync_failure("YouTube basic statistics", error)
         try:
@@ -184,8 +195,14 @@ def main():
     top_categories = sorted(audience, key=lambda category: (-audience[category]["score"], category))
     print(f"Categories with comparable watch data: {top_categories or 'Not enough data; using editorial angles'}")
     upsert_json(drive, "history.json", history_data, state_id)
+    try:
+        save_observations(drive, state_id, archive_id, history_data)
+    except Exception as error:
+        log_youtube_sync_failure("Editorial observations", error)
 
-    # 2. Replenish books.json if pending queue is low
+    # Replenish generated book queues. Authored formats are supplied by an editor.
+    if channel_content(brand).get("preset", "book_narration") != "book_narration":
+        return
     queue = books_data.setdefault("queue", [])
     pending, _, _ = available_pending_episodes(drive, buffer_id, books_data, history_data)
     pending_count = len(pending)

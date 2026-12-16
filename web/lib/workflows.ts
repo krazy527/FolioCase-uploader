@@ -18,6 +18,7 @@ export const workflows = {
     inputs: {
       mode: ["prod", "trial"],
       trial_episode: "text",
+      trial_scene: "text",
       trial_art: ["reuse", "klein", "schnell", "dev", "cards"],
       voice_provider: ["auto", "edge-tts", "hf-parallel", "hf-indic-parler"],
       narrator_avatar: ["auto", "male", "female", "off"],

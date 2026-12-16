@@ -1,6 +1,7 @@
 """Prepare isolated editorial pilots and compare them with published book episodes."""
 
 import argparse
+import json
 import os
 import re
 import shutil
@@ -12,6 +13,7 @@ from time import monotonic
 from google.auth.transport.requests import AuthorizedSession
 
 from drive_utils import (
+    channel_drive_root,
     download_file,
     find_folder,
     get_drive_service,
@@ -25,7 +27,17 @@ from drive_utils import (
 from editorial_review import review_fingerprint, review_input
 from episode_selection import early_retention
 from episode_length import DurationNeedsReview, length_plan
-from m1_write_buffer import apply_editorial_review, generate_hinglish_script, narration_word_count, upload_visuals
+from artwork_assets import upload_visuals
+from buffer_editorial import apply_editorial_review
+from draft_generation import generate_hinglish_script
+from draft_validation import narration_word_count
+from media_tools import media_duration
+from publish_metadata import build_noir_thumbnail
+from render_assets import prepare_render_assets
+from render_long import render_long_video
+from render_shared import select_narrator_avatar
+from scene_sfx import SceneSoundCache
+from speech_pipeline import synthesize_episode
 from youtube_analytics import (
     LAUNCH_WINDOW_DAYS,
     REPORT_TIMEZONE,
@@ -128,16 +140,6 @@ def write_draft(drive, folder_id, pilot_id, book, brand):
 
 
 def render_preview(drive, state_id, folder_id, episode, book, brand, output):
-    from m2_render_upload import (
-        SceneSoundCache,
-        build_noir_thumbnail,
-        media_duration,
-        prepare_render_assets,
-        render_long_video,
-        select_narrator_avatar,
-        synthesize_episode,
-    )
-
     if not apply_editorial_review(drive, folder_id, episode, book, "enforce"):
         raise ValueError("Resolve the editorial hold in Drive before requesting a preview.")
 
@@ -151,9 +153,10 @@ def render_preview(drive, state_id, folder_id, episode, book, brand, output):
     )
     upsert_json(drive, "episode.json", episode, folder_id)
     # Keep the public disclosure even if the writer or reviewer omitted it.
-    context = scenes[1]
-    if book["label"] not in context["narration"]:
-        context["narration"] = f'{book["label"]} {context["narration"]}'
+    if not script.get("story_first"):
+        context = scenes[1]
+        if book["label"] not in context["narration"]:
+            context["narration"] = f'{book["label"]} {context["narration"]}'
     episode["word_count"] = sum(narration_word_count(scene["narration"]) for scene in scenes)
 
     with tempfile.TemporaryDirectory(prefix="foliocase_pilot_") as work_dir:
@@ -167,6 +170,7 @@ def render_preview(drive, state_id, folder_id, episode, book, brand, output):
         audio, provider = synthesize_episode(
             scenes, voice_cfg, work_dir, 0 if plan else episode["word_count"], brand_duration, "edge-tts",
             cache=(drive, files, folder_id) if plan else None,
+            **({"cinematic_script": script} if script.get("story_first") else {}),
         )
         output.mkdir(parents=True, exist_ok=True)
         runtime = {}
@@ -174,7 +178,7 @@ def render_preview(drive, state_id, folder_id, episode, book, brand, output):
             video, captions, chapters, music_credit = render_long_video(
                 episode, audio[:len(scenes)], work_dir, intro, tracks, outro_path=outro,
                 narrator=select_narrator_avatar(provider, None, voice_cfg),
-                sound_cache=SceneSoundCache(drive, state_id, work_dir), outro_voice=audio[-1], duration_report=runtime,
+                sound_cache=SceneSoundCache(drive, state_id, work_dir), outro_voice=audio[len(scenes) + 1], duration_report=runtime,
             )
         except DurationNeedsReview as error:
             (output / "runtime_review.json").write_text(json.dumps(error.details, indent=2), encoding="utf-8")
@@ -374,7 +378,7 @@ def main():
     args = parser.parse_args()
 
     drive = get_drive_service()
-    root_id = find_folder(drive, "FolioCase")
+    root_id = channel_drive_root(drive, find_folder)
     state_id = find_folder(drive, "state", root_id) if root_id else None
     if not state_id:
         raise ValueError("Run M0 to initialize FolioCase state before using editorial pilots.")

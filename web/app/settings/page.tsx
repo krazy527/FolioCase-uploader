@@ -10,7 +10,10 @@ type SettingsData = {
 };
 
 const variableHelp: Record<string, string> = {
-  FOLIOCASE_REVIEW_REQUIRED: "Require an editorial hold before production",
+  FOLIOCASE_REVIEW_REQUIRED: "Require a rendered preview before production release",
+  FOLIOCASE_REVIEW_ON_VOICE_FALLBACK: "Require approval when the chosen voice changes",
+  FOLIOCASE_NARRATOR_AVATAR: "Default narrator avatar mode",
+  FOLIOCASE_ELEVENLABS_MODEL: "Default ElevenLabs synthesis model",
   FOLIOCASE_ELEVENLABS_NONCOMMERCIAL: "Allow the unfunded ElevenLabs key for non-commercial use",
   ELEVENLABS_VOICE_ID: "Default ElevenLabs voice ID",
   ELEVENLABS_VOICE_IDS: "Optional voice ID map used by narrator selection",
@@ -48,7 +51,7 @@ export default function SettingsPage() {
       <section className="section-block">
         <div className="section-heading"><div><div className="eyebrow">ACTIONS VARIABLES</div><h2>Runtime toggles</h2></div></div>
         <div className="settings-list panel">{data.variables.map((item) => {
-          const isBoolean = ["FOLIOCASE_REVIEW_REQUIRED", "FOLIOCASE_ELEVENLABS_NONCOMMERCIAL"].includes(item.name);
+          const isBoolean = ["FOLIOCASE_REVIEW_REQUIRED", "FOLIOCASE_REVIEW_ON_VOICE_FALLBACK", "FOLIOCASE_ELEVENLABS_NONCOMMERCIAL"].includes(item.name);
           return <div className="setting-row" key={item.name}><div className="setting-info"><b>{item.name}</b><small>{variableHelp[item.name]}</small></div>
             <div className="setting-control">{isBoolean ? <select value={item.value || "false"} onChange={(event) => setData((current) => current && ({ ...current, variables: current.variables.map((variable) => variable.name === item.name ? { ...variable, value: event.target.value } : variable) }))}><option value="false">false</option><option value="true">true</option></select> :
               <input value={item.value} onChange={(event) => setData((current) => current && ({ ...current, variables: current.variables.map((variable) => variable.name === item.name ? { ...variable, value: event.target.value } : variable) }))} placeholder="Not set" />}

@@ -1,6 +1,7 @@
 import unittest
 from unittest.mock import Mock, patch
 
+import episode_queue
 import m1_write_buffer as m1
 
 
@@ -72,7 +73,7 @@ class OriginalExampleNameTests(unittest.TestCase):
         }
         episode = {"episode_id": "ep_book_011_p1", "script": {"opening_mode": "idea"}}
 
-        with patch.object(m1, "read_json", return_value=episode) as read:
+        with patch.object(episode_queue, "read_json", return_value=episode) as read:
             records = m1.recent_buffer_records(service, "buffer-id", limit=4)
 
         self.assertEqual(records, [episode])

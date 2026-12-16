@@ -14,6 +14,10 @@ function sceneEditRevision(scenes: unknown) {
   return createHash("sha256").update(JSON.stringify(fields)).digest("hex");
 }
 
+function queueRevision(books: unknown) {
+  return createHash("sha256").update(JSON.stringify(books)).digest("hex");
+}
+
 async function folders() {
   const root = await folioCaseRoot();
   const buffer = await findFolder("buffer", root);
@@ -62,7 +66,7 @@ export async function GET(request: NextRequest) {
         getNamedJson(state, "books.json"),
         getNamedJson(state, "editorial_lessons.json"),
       ]);
-      return NextResponse.json({ books: books?.data ?? null, lessons: lessons?.data ?? null });
+      return NextResponse.json({ books: books?.data ?? null, queueRevision: books ? queueRevision(books.data) : null, lessons: lessons?.data ?? null });
     }
     if (action === "assets") {
       const bgm = await findFolder("bgm_library", state);
@@ -116,6 +120,9 @@ export async function POST(request: NextRequest) {
         }
         const stored = await getNamedJson(id, "episode.json");
         if (!stored) return NextResponse.json({ error: "episode.json not found" }, { status: 404 });
+        if (stored.data?.youtube_upload?.youtube_video_id || stored.data?.youtube_upload?.approved_preview_sha256) {
+          return NextResponse.json({ error: "This script is tied to an approved or uploaded release." }, { status: 409 });
+        }
         const scenes = stored.data?.script?.scenes;
         const edited = body.episode.script.scenes;
         if (!Array.isArray(scenes) || !Array.isArray(edited) || edited.length !== scenes.length) {
@@ -202,7 +209,11 @@ export async function POST(request: NextRequest) {
       if (new Set(body.books.queue.map((book: { id: string }) => book.id)).size !== body.books.queue.length) {
         return NextResponse.json({ error: "Book IDs must be unique" }, { status: 400 });
       }
-      await putFile(state, "books.json", JSON.stringify(body.books, null, 2), "application/json");
+      const stored = await getNamedJson(state, "books.json");
+      if (body.queueRevision !== undefined && (!stored || body.queueRevision !== queueRevision(stored.data))) {
+        return NextResponse.json({ error: "The queue changed in Drive. Reload before saving." }, { status: 409 });
+      }
+      await putFile(state, "books.json", JSON.stringify({ ...stored?.data, ...body.books }, null, 2), "application/json", stored?.id);
       return NextResponse.json({ ok: true });
     }
     if (action === "saveLessons") {

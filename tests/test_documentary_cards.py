@@ -14,6 +14,7 @@ from unittest.mock import patch
 from PIL import Image, ImageChops
 
 import documentary_cards as cards
+import render_assets
 import m2_render_upload as m2
 from caption_timing import speech_sentences
 from editorial_review import source_excerpts
@@ -245,8 +246,8 @@ class LayoutAndCacheTests(unittest.TestCase):
         data = cards.qualify_card(four[0], SOURCES).data
         plans = [[VisualShot(1, 0, 150, "fixed", card=data)] for _ in four]
         files = {scene["image_file"]: scene["image_file"] for scene in four[:2]}
-        with TemporaryDirectory() as folder, patch.object(m2, "upload_visuals", return_value={}) as generate, \
-                patch.object(m2, "list_files_in_folder", return_value=files), patch.object(m2, "download_file") as download:
+        with TemporaryDirectory() as folder, patch.object(render_assets, "upload_visuals", return_value={}) as generate, \
+                patch.object(render_assets, "list_files_in_folder", return_value=files), patch.object(render_assets, "download_file") as download:
             m2.resolve_long_art(None, "buffer", episode, {}, folder, files, plans)
             self.assertEqual(generate.call_args.kwargs["skip_scene_ids"], {3, 4})
             self.assertEqual(download.call_count, 2)

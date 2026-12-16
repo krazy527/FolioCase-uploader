@@ -2,9 +2,15 @@ import copy
 import json
 import os
 import unittest
+from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+import draft_generation
+import draft_progress
+import render_queue
+import render_workflow
+import speech_pipeline
 import m1_write_buffer as m1
 import m2_render_upload as m2
 from episode_length import DurationNeedsReview, episode_length_plan, flexible_pace, pass_boundary
@@ -80,7 +86,7 @@ class PlanningTests(unittest.TestCase):
                 short_ids = [1, split, len(scenes)]
                 short = [{"scene_id": number, "narration": scenes[number - 1]["narration"].split("।")[0] + "।"}
                          for number in short_ids]
-                saved = {"passes": {}}
+                saved = {"passes": {}, "length_mode": "flexible"}
                 calls = []
                 aired_question = "फ़ैसला बदलने के बाद उसने दुकान पर लौटकर क्या देखा?"
 
@@ -119,9 +125,9 @@ class PlanningTests(unittest.TestCase):
                         scene["beats"] = [{"beat_id": "turn", "speaker": "narrator", "text": scene["narration"]}]
                         scene["micro_hook"] = {"beat_id": "turn", "payoff_scene_id": scene["scene_id"]}
                 with patch.dict(os.environ, {"OPENAI_API_KEY": ""}), \
-                        patch.object(m1, "read_json", side_effect=lambda *_: copy.deepcopy(saved)), \
-                        patch.object(m1, "upsert_json", side_effect=save), patch.object(m1, "ask_gemini", side_effect=ask), \
-                        patch.object(m1, "repair_cold_open", side_effect=repair_opening), patch.object(m1, "opening_issue", return_value=None):
+                        patch.object(draft_progress, "read_json", side_effect=lambda *_: copy.deepcopy(saved)), \
+                        patch.object(draft_progress, "upsert_json", side_effect=save), patch.object(draft_progress, "ask_gemini", side_effect=ask), \
+                        patch.object(draft_generation, "repair_cold_open", side_effect=repair_opening), patch.object(draft_generation, "opening_issue", return_value=None):
                     first = m1.generate_hinglish_script(
                         book, {"tagline": "Story"}, service="drive", folder_id="episode",
                         recent_example_names=["Meera"],
@@ -188,24 +194,24 @@ class RenderTests(unittest.TestCase):
         files = {f"scene_{n:03d}.jpg": str(n) for n in range(1, 13)}
         initial = ("state", "buffer", "archive", brand, ("held", episode))
         clips = {"intro.mp4": ["clip", "one"]}
-        with patch.object(m2, "get_drive_service"), patch.object(m2, "m2_input", return_value=initial), \
+        with patch.object(render_workflow, "get_drive_service"), patch.object(render_workflow, "m2_input", return_value=initial), \
                 patch.object(m2.review, "review_required", return_value=False), \
                 patch.object(m2.review, "review_voice_fallback", return_value=False), \
-                patch.object(m2, "list_files_in_folder", return_value=files), patch.object(m2, "download_file"), \
-                patch.object(m2, "prepare_render_assets", return_value=(None, None, ())), \
-                patch.object(m2, "prepare_episode_voice", return_value=(["voice"] * 14, "edge", None)), \
-                patch.object(m2, "select_narrator_avatar", return_value=None), \
-                patch.object(m2, "render_long_video", side_effect=DurationNeedsReview("Too short", natural_seconds=420)), \
-                patch.object(m2, "brand_clip_versions", return_value=clips), patch.object(m2, "upsert_json") as save, \
-                patch.object(m2, "get_youtube_service") as youtube:
+                patch.object(render_workflow, "list_files_in_folder", return_value=files), patch.object(render_workflow, "download_file"), \
+                patch.object(render_workflow, "prepare_render_assets", return_value=(None, None, ())), \
+                patch.object(render_workflow, "prepare_episode_voice", return_value=(["voice"] * 14, "edge", None)), \
+                patch.object(render_workflow, "select_narrator_avatar", return_value=None), \
+                patch.object(render_workflow, "render_long_video", side_effect=DurationNeedsReview("Too short", natural_seconds=420)), \
+                patch.object(render_workflow, "brand_clip_versions", return_value=clips), patch.object(render_workflow, "upsert_json") as save, \
+                patch.object(render_workflow, "get_youtube_service") as youtube:
             m2.main()
         youtube.assert_not_called()
         self.assertEqual(save.call_args.args[2]["duration_review"]["natural_seconds"], 420)
         self.assertEqual(episode["status"], "buffered")
         folders = [{"id": "held", "name": episode["episode_id"]}, {"id": "next", "name": following["episode_id"]}]
-        with patch.object(m2, "archive_records", return_value=[]), patch.object(m2, "list_episode_folders", return_value=folders), \
-                patch.object(m2, "read_json", side_effect=lambda _, __, directory: episode if directory == "held" else following), \
-                patch.object(m2, "brand_clip_versions", return_value=clips):
+        with patch.object(render_queue, "archive_records", return_value=[]), patch.object(render_queue, "list_episode_folders", return_value=folders), \
+                patch.object(render_queue, "read_json", side_effect=lambda _, __, directory: episode if directory == "held" else following), \
+                patch.object(render_queue, "brand_clip_versions", return_value=clips):
             self.assertEqual(m2.select_buffered_episode(None, "buffer", "archive", {}, {}, brand=brand)[0], "next")
             episode["script"]["scenes"][0]["narration"] += " अब अगला कदम सामने है।"
             self.assertEqual(m2.select_buffered_episode(None, "buffer", "archive", {}, {}, brand=brand)[0], "held")
@@ -219,10 +225,13 @@ class RenderTests(unittest.TestCase):
 
     def test_local_indic_restores_unchanged_audio_and_only_requests_missing_tracks(self):
         tracks = [("पहला वाक्य", "", "", []), ("दूसरा वाक्य", "", "", [])]
-        with TemporaryDirectory() as directory, patch.object(m2, "cached_narration", side_effect=["cached.wav", None]), \
-                patch.object(m2.subprocess, "run") as worker, patch.object(m2, "save_voice_track") as save:
+        with TemporaryDirectory() as directory, patch.object(speech_pipeline, "cached_narration", side_effect=["cached.wav", None]), \
+                patch.object(m2.subprocess, "run") as worker, patch.object(speech_pipeline, "save_voice_track") as save:
             paths = m2.local_indic_episode(tracks, {}, directory, [1, 2], ("drive", {}, "episode"))
-            request = json.loads(worker.call_args.args[0][-1].read_text())
+            command = worker.call_args.args[0]
+            self.assertEqual(Path(command[1]).resolve(), Path(m2.__file__).resolve())
+            self.assertEqual(command[2], "--indic-worker")
+            request = json.loads(command[-1].read_text())
         self.assertEqual(request["texts"][0][0], tracks[1][0])
         self.assertEqual(len(request["texts"]), 1)
         self.assertEqual(paths[0], "cached.wav")
@@ -231,3 +240,77 @@ class RenderTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StoryFirstPlanningTests(unittest.TestCase):
+    def test_new_draft_keeps_a_short_plot_and_uses_the_same_outro_text_across_render_paths(self):
+        from brand_copy import ending_invitation
+        from cinematic_audition import story_preview
+
+        example, outline = story_preview()
+        draft = example["script"]
+        scenes = draft["scenes"]
+        for scene in scenes:
+            scene["character_ids"] = []
+        outline["length_reason"] = "One phone call and one decision."
+        split = pass_boundary(outline["scenes"])
+        first = {
+            "characters": [], "cast": draft["cast"], "scenes": scenes[:split],
+            "short_visuals": [{"visual_prompt": "A counter in daylight", "character_ids": []}] * 3,
+            "youtube_title": "A tiffin order", "short_title": "One order", "youtube_description": "A tiffin decision",
+            "thumbnail_prompt": "A tiffin on a counter", "thumbnail_hook": "TWELVE TIFFINS", "tags": [],
+            "example_character_names": [],
+        }
+        second = {"scenes": scenes[split:], "cast": draft["cast"], "short_story": draft["short_story"],
+                  "ending_invitation": "takeaway"}
+        drafts = iter((outline, first, second))
+
+        def write(prompt, check, **kwargs):
+            result = copy.deepcopy(next(drafts))
+            check(result)
+            return result
+
+        book = {"title": "A book about customers", "author": "Test Author", "category": "Entrepreneurship"}
+        with patch.dict(os.environ, {"OPENAI_API_KEY": ""}), patch.object(draft_progress, "ask_gemini", side_effect=write):
+            script = m1.generate_hinglish_script(book, {"tagline": "Story"})
+        self.assertEqual(len(script["scenes"]), 3)
+        self.assertEqual(script["episode_length"]["target_minutes"], 1.5)
+        self.assertEqual(script["scenes"][0]["narration"], scenes[0]["narration"])
+        self.assertEqual(script["scenes"][0]["story_disclosure"], "original_example")
+        self.assertEqual(script["hook_strategy"], "impossible_choice")
+        self.assertEqual(script["book_bridge"], "theme_bridge")
+        self.assertEqual(next(beat["speaker"] for beat in script["scenes"][0]["beats"]
+                              if beat["beat_id"] == "meera_reacts"), "meera")
+        self.assertEqual(len(validated_short_story(script)), 3)
+        self.assertEqual(m2.narration_tracks(script["scenes"], outro=ending_invitation(script))[-1][0],
+                         ending_invitation(script)[0])
+
+    def test_sourced_outline_requires_exact_anchors_and_records_gaps(self):
+        outline = outline_for(2, [2])
+        sources = m1.source_excerpts({"title": "Shoe Dog", "author": "Phil Knight"})
+        self.assertEqual(len(sources), 5)
+        source = sources[0]
+        anchor = {"claim": "The partners began Blue Ribbon Sports.",
+                  "source_id": source["id"], "passage": source["excerpt"]}
+        outline.update(hook_strategy="reversal", book_bridge="evidence_first",
+                       hook_evidence=[anchor], evidence_gaps=["A private meeting motive is unsupported."])
+        for scene in outline["scenes"]:
+            scene["evidence"] = []
+        m1.validate_outline(outline, story_first=True, excerpts=sources)
+        anchor["passage"] = "Entirely invented passage"
+        with self.assertRaisesRegex(ValueError, "exact supplied excerpt"):
+            m1.validate_outline(outline, story_first=True, excerpts=sources)
+
+    def test_narrated_hook_can_be_brief_or_long_without_spoken_disclosure(self):
+        for hook in (
+            "मीरा ने चालीस का ऑर्डर लौटा दिया।",
+            "मीरा ने चालीस का ऑर्डर लौटा दिया। फ़ोन फिर बजा। "
+            + " ".join(["इस बार ग्राहक सिर्फ़ सुबह का खाना माँग रहा था।"] * 4),
+        ):
+            from caption_timing import speech_sentences
+
+            scene = {"hook_sentence_count": len(speech_sentences(hook)),
+                     "narration": hook + " इस फैसले में ग्राहक की ज़रूरत समझना सबसे ज़रूरी था।"}
+            self.assertEqual(opening_issue(scene, "idea", flexible=True), "")
+            scene["narration"] = "कल्पना करो, " + scene["narration"]
+            self.assertTrue(opening_issue(scene, "idea", flexible=True))

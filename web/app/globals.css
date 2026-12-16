@@ -370,3 +370,62 @@ input[type="checkbox"] { accent-color: var(--accent); }
   .run-card-heading { flex-wrap: wrap; }
   .run-card-heading > div { flex-basis: calc(100% - 100px); }
 }
+
+.app-frame[data-theme="midnight"] {
+  --bg: #101522; --panel: #161f2e; --panel-raised: #202b3d; --line: #34455d; --line-soft: #26344a;
+  --text: #ebf1fb; --muted: #a0b1ca; --dim: #899bb6; background: var(--bg);
+}
+.app-frame[data-theme="warm"] {
+  --bg: #1b1615; --panel: #241d1a; --panel-raised: #2d241f; --line: #493a31; --line-soft: #382d27;
+  --text: #f3e8de; --muted: #b8a79b; --dim: #a59182; background: var(--bg);
+}
+.app-frame[data-theme="midnight"] .sidebar, .app-frame[data-theme="warm"] .sidebar { background: var(--panel); }
+.portal-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.portal-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.portal-preview { display: flex; align-items: center; gap: 12px; padding: 16px; border: 1px solid; border-radius: 8px; }
+.portal-preview > span { width: 7px; align-self: stretch; border-radius: 6px; }
+.portal-preview strong, .portal-preview small { display: block; }
+.portal-preview strong { font: 700 19px var(--display); }
+.portal-preview small { margin-top: 4px; }
+.swatch-row { display: flex; gap: 12px; }
+.swatch-row label { flex: 1; text-transform: capitalize; }
+.channel-form input[type="color"] { height: 36px; padding: 4px; width: 100%; }
+.portal-save { display: flex; gap: 10px; justify-content: flex-end; padding-top: 18px; }
+@media (max-width: 740px) { .portal-grid { grid-template-columns: 1fr; } }
+
+.portal-tabs, .portal-filter, .portal-pagination, .episode-links { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.portal-tabs, .portal-filter { margin: 0 0 15px; }
+.portal-tabs .button { text-transform: capitalize; }
+.portal-tabs button[aria-pressed="true"], .episode-list-button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.portal-filter input { min-width: min(260px, 100%); min-height: 38px; border: 1px solid var(--line);
+  border-radius: 6px; padding: 0 11px; color: var(--text); background: var(--panel); }
+.app-frame .nav-link.active { color: var(--accent); background: var(--panel-raised); border-color: var(--line); }
+.app-frame .button.primary { color: var(--accent-ink, #11160c); }
+.portal-library { display: grid; grid-template-columns: minmax(245px, .75fr) minmax(0, 1.5fr); gap: 16px; align-items: start; }
+.episode-list-button { width: 100%; text-align: left; background: transparent; color: var(--text); }
+.episode-list-button:hover { background: var(--panel-raised); }
+.portal-pagination { padding: 12px 0; font-size: 12px; color: var(--muted); }
+.portal-pagination small { margin-right: auto; }
+.episode-detail .portal-tabs { margin-top: 20px; }
+.episode-script details, .episode-scene { padding: 12px 0; border-bottom: 1px solid var(--line-soft); }
+.episode-script pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 430px; overflow: auto; font-size: 11px; color: var(--muted); }
+.episode-scene h3 { margin: 0; font-size: 13px; }
+.episode-scene p { white-space: pre-wrap; line-height: 1.65; }
+.episode-script summary, .episode-detail summary { cursor: pointer; }
+.episode-files .run-row { justify-content: space-between; overflow-wrap: anywhere; }
+.portal-preview-grid { display: grid; grid-template-columns: 1fr minmax(125px, .48fr); gap: 12px; margin-bottom: 12px; }
+.portal-preview-grid video { width: 100%; max-height: 300px; background: #08090c; border-radius: 8px; }
+.portal-preview-grid h3 { margin: 0 0 6px; font-size: 12px; }
+.portal-approve { display: grid; gap: 12px; margin-top: 18px; border-top: 1px solid var(--line); padding-top: 15px; }
+.portal-approve .button { justify-self: start; }
+@media (max-width: 860px) { .portal-library { grid-template-columns: minmax(0, 1fr); } }
+.portal-workflow-state, .portal-confirm { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; }
+.portal-confirm { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px; }
+.action-job { padding: 12px 0; border-bottom: 1px solid var(--line-soft); }
+.action-job summary { cursor: pointer; }
+.action-job summary .status-pill { margin-left: 8px; }
+.action-step { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 7px 0 7px 12px; color: var(--muted); }
+.authored-panel > summary { cursor: pointer; font: 650 16px var(--display); }
+.authored-panel > form { margin-top: 12px; }
+.authored-scene { display: grid; gap: 10px; margin: 6px 0; border: 1px solid var(--line); border-radius: 7px; padding: 13px; }
+.authored-scene legend { color: var(--muted); padding: 0 5px; }

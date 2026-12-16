@@ -20,22 +20,22 @@ class Delivery:
 COLD_OPEN_TONE = "cold_open"
 DELIVERY = {
     COLD_OPEN_TONE: Delivery(
-        "Start immediately with a noticeably louder, energized and projected storyteller voice. "
-        "Hit the concrete stake and lift the final question; stay clear, then return to a conversational level.",
-        "[excited]", .34, .62, 1.06,
+        "Start immediately with a clearly projected, animated storyteller voice. "
+        "Make the concrete stake and final question stand out, then return to a conversational level.",
+        "[excited]", .30, .75, 1.06,
     ),
     "calm": Delivery("Explain this conversationally, with an even pace.", "", .49, .20, .99),
-    "curious": Delivery("Lift the question gently, as if following a clue.", "[curious]", .43, .32, .99),
-    "reveal": Delivery("Slow slightly and stress the one detail that changes the story.", "[surprised]", .37, .43, .95),
-    "tense": Delivery("Keep tension restrained, with measured words and a steady voice.", "[tense]", .37, .40, .96),
-    "reflective": Delivery("Soften the emphasis and give the thought room to land.", "[thoughtful]", .46, .30, .95),
-    "tender": Delivery("Sound warm and gentle at the same volume.", "[gentle]", .46, .30, .96),
-    "tearful": Delivery("Sound quietly moved, keeping every word clear.", "[sad]", .41, .38, .94),
-    "firm": Delivery("Be firm and clear, with slightly quicker emphasis and no shouting.", "[firm]", .36, .45, 1.02),
-    "urgent": Delivery("Add restrained urgency while articulating each word.", "[urgent]", .39, .38, 1.03),
-    "chuckle": Delivery("Give the opening a brief, lightly amused quality.", "[amused]", .42, .32, .99),
-    "hmm": Delivery("Sound momentarily thoughtful, then carry on at the same pace.", "[thoughtful]", .46, .26, .96),
-    "whisper": Delivery("Lower the voice briefly while keeping the words distinct.", "[whispers]", .42, .34, .95),
+    "curious": Delivery("Sound distinctly curious, lifting the question and stressing the clue.", "[curious]", .38, .42, 1.00),
+    "reveal": Delivery("Give the reveal a clear pause and make its turning detail noticeably land.", "[surprised]", .31, .58, .94),
+    "tense": Delivery("Carry audible, controlled tension; sharpen emphasis without rushing the words.", "[tense]", .32, .54, .96),
+    "reflective": Delivery("Soften the emphasis and give the thought room to land.", "[thoughtful]", .44, .36, .95),
+    "tender": Delivery("Sound warmly and personally present, while keeping the delivery gentle.", "[gentle]", .44, .36, .96),
+    "tearful": Delivery("Sound clearly moved, with a restrained catch in the voice and every word distinct.", "[sad]", .35, .50, .94),
+    "firm": Delivery("Be unmistakably firm; give the decisive words weight without shouting.", "[firm]", .30, .60, 1.02),
+    "urgent": Delivery("Make the urgency clearly audible through stronger emphasis and forward energy.", "[urgent]", .32, .52, 1.04),
+    "chuckle": Delivery("Give the line a clearly audible but brief, lightly amused quality.", "[amused]", .38, .43, .99),
+    "hmm": Delivery("Sound momentarily thoughtful, then carry on at the same pace.", "[thoughtful]", .44, .32, .96),
+    "whisper": Delivery("Drop into a close, intentional whisper briefly, keeping every word distinct.", "[whispers]", .39, .41, .95),
 }
 LINE_TONES = frozenset(DELIVERY) - {"calm", "hmm", COLD_OPEN_TONE}
 ELEVEN_FLASH = "eleven_flash_v2_5"
@@ -136,6 +136,7 @@ def elevenlabs_performance(narration, scene, model, *, excerpt=False, before="",
         parts = []
         active = "calm"
         tags = 0
+        stability = min(DELIVERY[tone or base].stability for _, tone in lines)
         for sentence, tone in lines:
             current = tone or base
             if current != active and tags < 5:
@@ -143,7 +144,9 @@ def elevenlabs_performance(narration, scene, model, *, excerpt=False, before="",
                 active = current
                 tags += 1
             parts.append(sentence)
-        return [({"text": " ".join(parts), "voice_settings": {"stability": .5, "similarity_boost": .75}}, 0)]
+        return [({"text": " ".join(parts), "voice_settings": {
+            "stability": stability, "similarity_boost": .75,
+        }}, 0)]
 
     groups = [(tone, " ".join(sentence for sentence, _ in rows))
               for tone, rows in groupby(lines, key=lambda row: row[1] or base)]

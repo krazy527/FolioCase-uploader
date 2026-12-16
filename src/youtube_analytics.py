@@ -22,6 +22,7 @@ LAUNCH_REPORT_LAG_DAYS = 2
 WATCH_SYNC_SECONDS = 35
 REACH_SYNC_SECONDS = 50
 RETENTION_SYNC_SECONDS = 35
+LAUNCH_SYNC_SECONDS = 60
 WATCH_METRICS = "views,engagedViews,estimatedMinutesWatched,averageViewDuration,averageViewPercentage"
 RETENTION_METRICS = "audienceWatchRatio,relativeRetentionPerformance"
 
@@ -240,3 +241,41 @@ def sync_optional_youtube_analytics(history_data):
                     videos.setdefault(video_id, {})["retention"] = {**window, "points": rows}
         except Exception as error:
             log_youtube_sync_failure("YouTube audience retention", error)
+
+        deadline = monotonic() + LAUNCH_SYNC_SECONDS
+        try:
+            sync_launch_metrics(request, history_data.get("uploaded", []), videos)
+        except Exception as error:
+            log_youtube_sync_failure("YouTube first-week analytics", error)
+
+
+def sync_launch_metrics(request, uploads, videos, *, today=None):
+    """Capture comparable first-week windows separately from rolling analytics."""
+    today = today or datetime.now(REPORT_TIMEZONE).date()
+    for entry in uploads:
+        video_id, published = entry.get("youtube_video_id"), entry.get("published_at")
+        if not video_id or not published or (entry.get("stats") or {}).get("privacy_status") != "public":
+            continue
+        try:
+            start, end, available = launch_window_dates(published)
+        except (TypeError, ValueError):
+            continue
+        if today < available:
+            continue
+        window = {"start_date": start.isoformat(), "end_date": end.isoformat()}
+        launch = videos.setdefault(video_id, {}).setdefault("launch", {})
+        for metric in ("watch_time", "retention"):
+            saved = launch.get(metric) or {}
+            if all(saved.get(field) == value for field, value in window.items()):
+                continue
+            if metric == "watch_time":
+                row = next(watch_time_by_video(request, [video_id], window), None)
+                if row:
+                    launch[metric] = row[1]
+            else:
+                rows = analytics_rows(
+                    request, window["start_date"], window["end_date"], metrics=RETENTION_METRICS,
+                    dimensions="elapsedVideoTimeRatio", filters=f"video=={video_id}",
+                )
+                if rows:
+                    launch[metric] = {**window, "points": rows}

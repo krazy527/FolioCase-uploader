@@ -1,6 +1,22 @@
 # FolioCase Mission Control
 
-Private Next.js dashboard for the FolioCase documentary pipeline. The dashboard lives in `web/` so pipeline source and workflows remain independent of the web deployment. All GitHub, Google Drive, ElevenLabs, and Pollinations requests are made from Node.js route handlers. The browser only receives dashboard data needed to render the authenticated UI; it never receives server environment credentials or GitHub secret values.
+Private Next.js portal for the channel production pipeline. The dashboard lives in `web/` so pipeline source and workflows remain independent of the web deployment. All GitHub, Google Drive, ElevenLabs, and Pollinations requests are made from Node.js route handlers. The browser only receives dashboard data needed to render the authenticated UI; it never receives server environment credentials or GitHub secret values.
+
+## Manage a channel
+
+| Page | What you can manage |
+| --- | --- |
+| **Channel settings** at `/channel` | Channel name and tagline, render colors and portal theme, content format, narrator, art guidance, YouTube tags and audience, release mode and cadence. These settings save to `state/brand.json` in Drive. |
+| **Episodes & history** at `/episodes` | Buffer, archive, private trial renders and upload receipts. Open scripts and outlines, play private cuts, read reports, and send approval for a verified production preview. |
+| **Content queue** at `/queue` | Add a book brief or supply an authored episode with a format, creator credit, rights reference and ordered narration and visuals. |
+| **Workflow runner** at `/commands` | Dispatch jobs, filter Actions history, inspect steps, retry failed jobs, cancel active runs, and enable or disable a workflow. Follow GitHub links for logs and artifacts. |
+| **YouTube control**, **Usage & balance**, **Asset library**, **Actions credentials** | Manage current videos, inspect provider reports and Drive assets, and rotate GitHub secrets. |
+
+For a separate channel, set `FOLIOCASE_DRIVE_ROOT_ID` to its existing Drive folder ID in both the portal environment and the GitHub repository Actions variable. Configure the portal and workflow credentials for that account, then use M0 to create missing state. A dedicated root starts with an empty queue and private previews. The legacy FolioCase folder remains the default when the variable is empty. Use the expected YouTube channel ID in Channel settings to bind new uploads to the intended account.
+
+Workflow schedules stay in GitHub. The release mode in Drive controls whether M2 schedules eligible work, saves a preview for approval, or keeps previews private. Authored and Made for Kids episodes always require a reviewed preview. M2 revalidates the preview before uploading. A buffered script with an approved or uploaded release is locked in the editor.
+
+For roadmap, data ownership and rollout, see [Channel portal roadmap](../docs/CHANNEL_PORTAL_ROADMAP.md). GitHub run controls use the [Actions workflow runs API](https://docs.github.com/en/rest/actions/workflow-runs). Upload metadata uses the [YouTube videos resource](https://developers.google.com/youtube/data/reference/rest/v3/videos).
 
 ## Deploy to Vercel
 
@@ -31,7 +47,8 @@ Set these in Vercel and in `web/.env.local` for local development. `web/.env.exa
 | `GITHUB_TOKEN` | Fine-grained PAT used by server routes for repository Actions, variables, secrets, and contents |
 | `FOLIOCASE_GITHUB_TOKEN` | Optional dashboard-specific PAT override; takes precedence over `GITHUB_TOKEN`, useful in Codespaces where a shell token is injected |
 | `GITHUB_OWNER`, `GITHUB_REPO` | Target repository; use `krazy527` and `FolioCase-uploader` |
-| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_DRIVE_REFRESH_TOKEN` | Server-side Google Drive access for the FolioCase folder |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_DRIVE_REFRESH_TOKEN` | Server-side Google Drive access to the channel workspace |
+| `FOLIOCASE_DRIVE_ROOT_ID` | Optional existing Drive folder ID. Set the same Actions repository variable |
 | `ELEVENLABS_PAID_API_KEY` | Optional server-side subscription balance check |
 | `POLLINATIONS_API_KEY` | Optional server-side Quest balance check |
 | `GEMINI_IDEATION_API_KEY` | Optional server-side key from a Gemini Free Tier project for Queue ideas and Buffer scene repair |
@@ -55,12 +72,12 @@ Create a fine-grained personal access token in GitHub and restrict **Repository 
 
 | Repository permission | Access | Used for |
 | --- | --- | --- |
-| Actions | Read and write | List runs/jobs and dispatch workflows |
+| Actions | Read and write | Browse runs and jobs, dispatch, cancel, retry, enable and disable workflows |
 | Secrets | Read and write | List secret names/timestamps and encrypt/update secrets |
 | Variables | Read and write | Read and update Actions variables |
 | Contents | Read | Read `src/youtube_audio_library.json` |
 
-Store it as `GITHUB_TOKEN` in Vercel. Do not put it in a client environment variable. The web application writes episode/queue/assets data to Google Drive, not GitHub contents.
+Store it as `GITHUB_TOKEN` in Vercel. Do not put it in a client environment variable. The portal stores channel settings, episodes, queues and assets in Google Drive.
 
 ## Google Drive OAuth setup
 

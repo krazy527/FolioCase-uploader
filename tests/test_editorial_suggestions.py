@@ -6,6 +6,8 @@ import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError, URLError
 
+import buffer_editorial
+import draft_models
 import m1_write_buffer as m1
 import model_endpoints
 from editorial_suggestions import NVIDIA_ADVISORY_TIMEOUT, SUGGESTIONS_FILE, run_second_review, validate_suggestions
@@ -93,7 +95,7 @@ class AdvisoryTests(unittest.TestCase):
             patch("editorial_suggestions.read_json", side_effect=FileNotFoundError),
             patch("editorial_suggestions.upsert_json"),
             patch.object(model_endpoints, "post_json", return_value=output) as post,
-            patch.object(m1, "ask_gemini", return_value=(suggestions(), "gemini-fallback")) as gemini,
+            patch.object(draft_models, "ask_gemini", return_value=(suggestions(), "gemini-fallback")) as gemini,
         ):
             report = run_second_review(None, "episode", draft(), {}, {}, fallback=m1.advisory_fallback())
         self.assertEqual(report["status"], "reviewed")
@@ -117,8 +119,8 @@ class AdvisoryTests(unittest.TestCase):
             patch("editorial_suggestions.read_json", side_effect=FileNotFoundError),
             patch("editorial_suggestions.upsert_json"),
             patch.object(model_endpoints.urllib.request, "build_opener") as opener,
-            patch.object(m1, "ask_gemini", side_effect=RuntimeError("HTTP 503")) as gemini,
-            patch.object(m1, "ask_openai", return_value=suggestions()) as openai,
+            patch.object(draft_models, "ask_gemini", side_effect=RuntimeError("HTTP 503")) as gemini,
+            patch.object(draft_models, "ask_openai", return_value=suggestions()) as openai,
         ):
             send = opener.return_value.open
             send.side_effect = failure
@@ -196,10 +198,10 @@ class AdvisoryTests(unittest.TestCase):
     def test_high_priority_advice_does_not_block_the_primary_review(self):
         episode = draft()
         finished = {"final_sha256": "finished", "status": "reviewed", "issues": [], "revisions": []}
-        with patch.object(m1, "read_json", side_effect=FileNotFoundError), \
-                patch.object(m1, "upsert_json") as writes, patch.object(m1, "ScriptProgress"), \
-                patch.object(m1, "build_review", return_value=(episode["script"], finished)), \
-                patch.object(m1, "run_second_review", return_value=suggestions()) as advisory:
+        with patch.object(buffer_editorial, "read_json", side_effect=FileNotFoundError), \
+                patch.object(buffer_editorial, "upsert_json") as writes, patch.object(buffer_editorial, "ScriptProgress"), \
+                patch.object(buffer_editorial, "build_review", return_value=(episode["script"], finished)), \
+                patch.object(buffer_editorial, "run_second_review", return_value=suggestions()) as advisory:
             allowed = m1.apply_editorial_review(None, "episode", episode, {}, "enforce")
         self.assertTrue(allowed)
         self.assertEqual(episode["editorial_review"]["status"], "reviewed")

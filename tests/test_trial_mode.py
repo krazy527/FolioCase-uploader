@@ -8,6 +8,11 @@ from unittest.mock import AsyncMock, patch
 
 from PIL import Image
 
+import artwork_assets
+import artwork_providers
+import draft_progress
+import render_queue
+import render_workflow
 import m1_write_buffer as m1
 import m2_render_upload as m2
 import model_endpoints
@@ -31,8 +36,8 @@ class TrialTests(unittest.TestCase):
     def test_trial_never_uses_production_text_keys(self):
         with patch.dict(os.environ, {"NVIDIA_API_KEY": "trial-key", "GEMINI_TRIAL_API_KEY": "free-key",
                                     "OPENAI_API_KEY": "billable", "GEMINI_API_KEY": "billable"}), \
-                patch.object(m1, "ask_nvidia", side_effect=model_endpoints.ModelUnavailable("HTTP 429")) as nvidia, \
-                patch.object(m1, "ask_openai") as openai, patch.object(m1, "ask_gemini", return_value={"ok": True}) as gemini:
+                patch.object(draft_progress, "ask_nvidia", side_effect=model_endpoints.ModelUnavailable("HTTP 429")) as nvidia, \
+                patch.object(draft_progress, "ask_openai") as openai, patch.object(draft_progress, "ask_gemini", return_value={"ok": True}) as gemini:
             progress = m1.ScriptProgress(None, None, trial=True)
             self.assertEqual(progress.run("outline", "test", lambda _: None), {"ok": True})
             self.assertEqual(progress.run("outline", "test", lambda _: None), {"ok": True})
@@ -45,8 +50,8 @@ class TrialTests(unittest.TestCase):
     def test_production_uses_its_configured_models_separately_from_trial(self):
         with patch.dict(os.environ, {"NVIDIA_API_KEY": "trial-key", "OPENAI_API_KEY": "production-key",
                                     "ANTHROPIC_API_KEY": "older-key", "FOLIOCASE_SCRIPT_PROVIDER": "claude"}), \
-                patch.object(m1, "ask_nvidia") as trial_writer, patch.object(m1, "ask_gemini") as fallback, \
-                patch.object(m1, "ask_openai", return_value={"ok": True}) as writer:
+                patch.object(draft_progress, "ask_nvidia") as trial_writer, patch.object(draft_progress, "ask_gemini") as fallback, \
+                patch.object(draft_progress, "ask_openai", return_value={"ok": True}) as writer:
             progress = m1.ScriptProgress(None, None)
             progress.run("outline", "source-backed outline", lambda _: None, model=m1.OPENAI_OUTLINE_MODEL)
             progress.run("first_half", "first narration pass", lambda _: None)
@@ -63,8 +68,8 @@ class TrialTests(unittest.TestCase):
         outline = {"outline": "saved facts"}
         narration = {"scenes": []}
         with patch.dict(os.environ, {"OPENAI_API_KEY": "production-key"}), \
-                patch.object(m1, "ask_openai", side_effect=[outline, m1.OpenAIScriptError("timeout")]) as writer, \
-                patch.object(m1, "ask_gemini", return_value=narration) as fallback:
+                patch.object(draft_progress, "ask_openai", side_effect=[outline, m1.OpenAIScriptError("timeout")]) as writer, \
+                patch.object(draft_progress, "ask_gemini", return_value=narration) as fallback:
             progress = m1.ScriptProgress(None, None)
             self.assertEqual(progress.run("outline", "outline", lambda _: None, model=m1.OPENAI_OUTLINE_MODEL), outline)
             self.assertEqual(progress.run("first_half", "first", lambda _: None), narration)
@@ -76,8 +81,8 @@ class TrialTests(unittest.TestCase):
     def test_independent_verification_can_use_openai_after_writer_fallback(self):
         with (
             patch.dict(os.environ, {"OPENAI_API_KEY": "production-key"}),
-            patch.object(m1, "ask_openai", return_value={"verified": True}) as openai,
-            patch.object(m1, "ask_gemini", return_value={"draft": True}) as gemini,
+            patch.object(draft_progress, "ask_openai", return_value={"verified": True}) as openai,
+            patch.object(draft_progress, "ask_gemini", return_value={"draft": True}) as gemini,
         ):
             progress = m1.ScriptProgress(None, None)
             progress.use_gemini()
@@ -97,7 +102,7 @@ class TrialTests(unittest.TestCase):
                 patch.object(trial, "find_folder", return_value=None), \
                 patch.object(trial, "read_json", return_value={"queue": []}), \
                 patch.object(trial, "production_source", return_value=("prod-episode", source)), \
-                patch.object(trial, "upsert_json") as writes, patch.object(m1, "generate_hinglish_script") as generate:
+                patch.object(trial, "upsert_json") as writes, patch.object(trial, "generate_hinglish_script") as generate:
             self.assertEqual(trial.prepare_trial(source["episode_id"]), source["episode_id"])
         generate.assert_not_called()
         trial_copy = writes.call_args_list[0].args[2]
@@ -142,11 +147,11 @@ class TrialTests(unittest.TestCase):
                 patch.object(trial, "get_or_create_folder", side_effect=["renders", "variant"] * 2), \
                 patch.object(trial, "list_files_in_folder", return_value=files), \
                 patch.object(trial, "list_file_metadata", side_effect=lambda *_: dict(outputs)), patch.object(trial, "download_file"), \
-                patch.object(m2, "synthesize_batch", synthesize), \
-                patch.object(m2, "prepare_render_assets", return_value=(None, None, ())), \
-                patch.object(m2, "render_long_video", side_effect=render), \
-                patch.object(m2, "build_noir_thumbnail", side_effect=lambda _, path, *args: Path(path).write_bytes(b"art")), \
-                patch.object(m2, "get_youtube_service") as youtube, patch.object(m2, "prepare_episode_voice") as production_voice, \
+                patch.object(trial, "synthesize_batch", synthesize), \
+                patch.object(trial, "prepare_render_assets", return_value=(None, None, ())), \
+                patch.object(trial, "render_long_video", side_effect=render), \
+                patch.object(trial, "build_noir_thumbnail", side_effect=lambda _, path, *args: Path(path).write_bytes(b"art")), \
+                patch.object(render_workflow, "get_youtube_service") as youtube, patch.object(render_workflow, "prepare_episode_voice") as production_voice, \
                 patch.object(trial, "upload_review_asset", side_effect=upload) as uploads, \
                 patch.object(trial, "upsert_json", side_effect=save_manifest) as writes:
             trial.render_trial(row["episode_id"], "cards")
@@ -161,9 +166,9 @@ class TrialTests(unittest.TestCase):
 
     def test_production_selector_skips_a_trial_copied_into_its_buffer(self):
         row = {**episode(), "generation_mode": "trial", "status": "buffered"}
-        with patch.object(m2, "archive_records", return_value=[]), \
-                patch.object(m2, "list_episode_folders", return_value=[{"id": "trial", "name": row["episode_id"]}]), \
-                patch.object(m2, "read_json", return_value=row):
+        with patch.object(render_queue, "archive_records", return_value=[]), \
+                patch.object(render_queue, "list_episode_folders", return_value=[{"id": "trial", "name": row["episode_id"]}]), \
+                patch.object(render_queue, "read_json", return_value=row):
             self.assertIsNone(m2.select_buffered_episode(None, "buffer", "archive", {}, {}))
 
     def test_image_endpoint_uses_documented_model_and_counts(self):
@@ -180,7 +185,7 @@ class TrialTests(unittest.TestCase):
         with TemporaryDirectory() as work, patch.dict(os.environ, {"NVIDIA_API_KEY": "test", "POLLINATIONS_API_KEY": "paid"}), \
                 patch.object(trial, "list_files_in_folder", return_value={}), \
                 patch.object(trial, "nvidia_art", side_effect=model_endpoints.ModelUnavailable("HTTP 429")) as nvidia, \
-                patch.object(trial, "upsert_bytes") as saved, patch.object(m1, "fetch_flux_image") as pollinations:
+                patch.object(trial, "upsert_bytes") as saved, patch.object(artwork_providers, "fetch_flux_image") as pollinations:
             sources = trial.trial_artwork(None, "trial-episode", row, {}, work, "klein")
         nvidia.assert_called_once()
         pollinations.assert_not_called()
@@ -200,12 +205,12 @@ class ProductionArtworkTests(unittest.TestCase):
             files[filename] = filename
             return filename
 
-        with patch.object(m1, "cloudflare_account", return_value=("url", {})), \
-                patch.object(m1, "check_cloudflare_subscriptions"), \
-                patch.object(m1, "fetch_cloudflare_flux_image", return_value=b"image") as images, \
-                patch.object(m1, "list_files_in_folder", side_effect=lambda *_: dict(files)), \
-                patch.object(m1, "cloudflare_image_reference", side_effect=lambda _, name: name.encode()), \
-                patch.object(m1, "upsert_bytes", side_effect=save):
+        with patch.object(artwork_assets, "cloudflare_account", return_value=("url", {})), \
+                patch.object(artwork_assets, "check_cloudflare_subscriptions"), \
+                patch.object(artwork_assets, "fetch_cloudflare_flux_image", return_value=b"image") as images, \
+                patch.object(artwork_assets, "list_files_in_folder", side_effect=lambda *_: dict(files)), \
+                patch.object(artwork_assets, "cloudflare_image_reference", side_effect=lambda _, name: name.encode()), \
+                patch.object(artwork_assets, "upsert_bytes", side_effect=save):
             m1.upload_visuals(None, "prod", script, {}, row["episode_id"], include_short=False)
             self.assertEqual(images.call_count, 4)
             before = [scene["image_file"] for scene in script["scenes"]]

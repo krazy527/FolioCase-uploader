@@ -3,7 +3,8 @@
 import math
 import re
 
-from episode_opening import EXPLICIT_EXAMPLE_CUE
+from episode_opening import EXPLICIT_EXAMPLE_CUE, story_disclosure
+from scene_sfx import ACCENTS as SOUND_ACCENTS, ACTION_EFFECTS, AMBIENCE
 from narration_delivery import COLD_OPEN_TONE
 from scene_direction import EMOTION_PHASES, SHOT_FRAMING
 from short_story import validated_short_story
@@ -32,14 +33,14 @@ VOICE_BRIEF_GUIDANCE = (
 GROUNDED_DELIVERY_GUIDANCE = (
     "Give the narrator the grounded register of a Hindi documentary or conversational podcast. "
     "Carry tension through the next specific decision, clue, or consequence. "
-    "Use precise reactions and a short pause or emphasis on the reveal itself. "
+    "Make earned emotional turns clearly audible, roughly 20-50% more emphatic than the calm baseline, "
+    "using precise reactions and a short pause or emphasis on the reveal itself. "
     "Open with a projected, energetic question or consequence; then settle into your grounded voice. "
     "Keep routine links conversational. Avoid stacked exclamations or repeated gasp cues. "
     "Fictional character emotion should fit the listener's understanding of what just changed."
 )
-FOLEY = {"phone_ring", "keys_drop", "coins_clink", "sewing_machine", "paper_flip", "door_close",
-         "footsteps", "clock_tick", "drawer_slide", "keyboard_typing", "rain", "wind"}
-ACCENTS = {"boom_impact", "riser_tension", "reverse_cymbal", "heartbeat_low"}
+FOLEY = ACTION_EFFECTS | AMBIENCE
+ACCENTS = SOUND_ACCENTS | {"reverse_cymbal"}
 USES = {"story", "teaching", "qualification"}
 
 
@@ -80,7 +81,7 @@ def category_style(category):
     return "Choose the emotional register from the scene. Use stakes and choices where they are grounded in the book or example."
 
 
-def guidance(category, *, outline=False):
+def guidance(category, *, outline=False, story_first=False):
     style = category_style(category)
     direction = (
         "Cinematic presentation. Aim for at least 90% story and at most 10% direct teaching without removing "
@@ -88,11 +89,14 @@ def guidance(category, *, outline=False):
         "scene a new middle or ending hook with a consequence or payoff. Use quiet beats between earned peaks. "
         + style
     )
+    if story_first:
+        direction = ("Tell the story through actions, dialogue and consequences. Let quiet scenes breathe "
+                     "and preserve necessary context, qualification and payoff. " + style)
     if outline:
         return direction + (" Give each outline scene an emotional turn and its new question or decision. "
                             "Use emotion_phase (setup, rising_pressure, peak, relief, or next_question) within each chapter. "
                             "A short or reflective chapter may skip phases. Give the listener room after a strong peak.")
-    return direction + """
+    directions = """
 The original narration string stays the exact clean spoken transcript. Split it verbatim into ordered beats,
 each with beat_id (unique lowercase identifier), speaker, text, purpose (story, teaching or qualification), and optional
 performance_tags (shocked, whisper, suspense, breathless, scared, angry, sarcastic, curious, reflective,
@@ -110,7 +114,7 @@ may use stable speaker IDs. Define up to five roles in cast (speaker ID to name,
 female, male, or male_firm). Put that cast mapping in the response, including any roles introduced in this
 half. The opening narrator line must frame an invented example before any character speaks. Never assign a
 voice to a real person, simulate a real recording, or invent documentary quotes. Disclaimers stay in narration.
-Use up to four shots per scene with shot_id, beat_id, anchor (an exact unique phrase), framing (wide,
+Use up to six shots per scene with shot_id, beat_id, anchor (an exact unique phrase), framing (wide,
 interaction, close_up or detail), and visual_prompt. Shots show distinct, supported actions while retaining
 the scene's existing visual basis and cast. Start a new sentence or turn at major cut and foley anchors
 so the event can still be located when word timing is unavailable. Keep consecutive words natural.
@@ -120,6 +124,19 @@ and offset_ms. Voices should lead. Use phone_ring, keys_drop, coins_clink, sewin
 door_close, footsteps, clock_tick, drawer_slide, rain, wind, boom_impact, riser_tension, reverse_cymbal or
 heartbeat_low only where relevant. Time the effect to the actual action or emotional turn.
 """.strip()
+    if story_first:
+        directions = directions.replace(
+            "The opening narrator line must frame an invented example before any character speaks.",
+            "Use a narrator handoff to establish who speaks. An original example uses the on-screen "
+            "story_disclosure field with illustrative visuals.",
+        ).replace("Every scene has micro_hook", "A scene with an earned question or consequence can include micro_hook")
+        directions += (
+            " Keep playing roles to the smallest cast the story needs. Give them short, natural "
+            "Hindi turns that reveal a choice or feeling. Keep voice identity fixed. Vary cadence, "
+            "energy and breath from beat to beat. Keep pauses short at ordinary handoffs. "
+            "When shifting pace or emphasis within a turn, split at a natural phrase boundary."
+        )
+    return direction + ("\n" if story_first else "") + directions
 
 
 def enabled(script):
@@ -174,7 +191,7 @@ def scene_beats(script, scene, excerpt=None):
     mode, basis = script.get("opening_mode"), scene.get("visual_basis")
     fiction = mode == "fiction" and basis in ("fictional_scene", "book_event")
     example = basis == "illustrative" and mode != "fiction"
-    established = False
+    established = script.get("story_first") is True and story_disclosure(scene) == "original_example"
     for item in raw:
         identifier, words = item.get("beat_id"), clean_narration(item.get("text"))
         if (not isinstance(identifier, str) or not ID.fullmatch(identifier) or identifier in seen
@@ -197,7 +214,7 @@ def scene_beats(script, scene, excerpt=None):
                "mood": choice(item.get("mood"), MOODS),
                "pause_after_ms": bounded_int(item.get("pause_after_ms"), max((PAUSES.get(tag, 0) for tag in tags), default=0),
                                               0, 700),
-               "inline_cues": [], "sfx_triggers": []}
+               "inline_cues": [], "sfx_triggers": [], "skipped_sfx": item.get("skipped_sfx", []) if isinstance(item.get("skipped_sfx"), list) else []}
         inline = item.get("inline_cues")
         if isinstance(inline, list):
             for cue in inline[:2]:
@@ -216,14 +233,19 @@ def scene_beats(script, scene, excerpt=None):
                     continue
                 kind, anchor = choice(cue.get("kind"), FOLEY | ACCENTS), text(cue.get("anchor"))
                 duration = cue.get("duration_seconds")
-                if kind and phrase_span(words, anchor):
+                if not kind or not phrase_span(words, anchor):
+                    row["skipped_sfx"].append({"kind": cue.get("kind"), "anchor": anchor,
+                                               "reason": "unsupported effect or spoken anchor changed"})
+                else:
                     row["sfx_triggers"].append({"kind": kind, "anchor": anchor,
                         "offset_ms": bounded_int(cue.get("offset_ms"), 0, -450, 700),
                         "priority": choice(cue.get("priority"), {"reveal", "action", "ambience"},
-                                           "reveal" if kind in ACCENTS else "action"),
+                                           "reveal" if kind in ACCENTS else "ambience" if kind in AMBIENCE else "action"),
                         "duration_seconds": min(4, max(.15, duration)) if type(duration) in (int, float)
                         and math.isfinite(duration) else 2.6})
         if purpose == "qualification":
+            row["skipped_sfx"].extend({**cue, "reason": "qualification needs clean speech"}
+                                      for cue in row["sfx_triggers"])
             row.update(performance_tags=[], mood="quiet", inline_cues=[], sfx_triggers=[], pause_after_ms=0)
         parsed.append(row)
     if excerpt is None or text(excerpt) == narration:
@@ -241,8 +263,9 @@ def scene_beats(script, scene, excerpt=None):
                            "sfx_triggers": [cue for cue in item["sfx_triggers"] if phrase_span(cut, cue["anchor"])],
                            "inline_cues": [cue for cue in item["inline_cues"] if phrase_span(cut, cue["after"])]})
         cursor = end + 1
-    # A Short with no audible introduction must not reenact an invented scene.
-    if example and (not result or not LABEL.search(result[0]["text"])):
+    # Preserve the old spoken disclosure contract when no visual disclosure was authored.
+    visual_example = script.get("story_first") and story_disclosure(scene) == "original_example"
+    if example and not visual_example and (not result or not LABEL.search(result[0]["text"])):
         result = [{**item, "speaker": "narrator"} for item in result]
     return result if " ".join(item["text"] for item in result) == text(excerpt) else []
 
@@ -268,7 +291,7 @@ def shot_intents(scene, beats):
         return []
     indexed = {beat["beat_id"]: beat for beat in beats}
     output, seen = [], set()
-    for shot in raw[:4]:
+    for shot in raw[:6]:
         if not isinstance(shot, dict):
             continue
         identifier, beat_id, anchor = shot.get("shot_id"), shot.get("beat_id"), text(shot.get("anchor"))
@@ -409,6 +432,8 @@ def timed_cues(beats, speech, performance, playback_time, *, scene_id, limits=()
     effects, music = [], []
     mood_points = []
     for beat in beats:
+        effects.extend({**cue, "scene_id": scene_id, "beat_id": beat["beat_id"],
+                        "origin": "cinematic", "status": "skipped"} for cue in beat.get("skipped_sfx", ()))
         if beat["mood"]:
             anchor = next((row["text"] for row in performance if row["beat_id"] == beat["beat_id"]
                            and beat["text"].startswith(row["text"])), " ".join(beat["text"].split()[:4]))

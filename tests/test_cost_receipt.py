@@ -11,6 +11,7 @@ from urllib.error import HTTPError
 from PIL import Image
 
 import cost_receipt as cost
+import elevenlabs_voice
 import m1_write_buffer as m1
 import m2_render_upload as m2
 
@@ -63,7 +64,7 @@ class CostReceiptTests(unittest.TestCase):
     def test_fresh_calls_and_cache_only_rerun_are_distinguishable(self):
         cost.elevenlabs_plan(3, 3, 10)
         timing_error = HTTPError("https://example.invalid", 404, "Unsupported", {}, io.BytesIO())
-        with patch.object(m2, "elevenlabs_request", side_effect=[timing_error, io.BytesIO(b"mp3")]):
+        with patch.object(elevenlabs_voice, "elevenlabs_request", side_effect=[timing_error, io.BytesIO(b"mp3")]):
             m2.synthesize_elevenlabs({"text": "abc"}, self.directory / "voice.mp3", "test", api_key="fake", timed=True)
 
         picture = io.BytesIO()

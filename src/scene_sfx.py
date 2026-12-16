@@ -18,7 +18,7 @@ from scene_sfx_synth import RECIPES, synthesize_effect
 MAX_SCENE_EFFECTS = 4
 MIN_EFFECT_SPACING = 26
 MAX_SOURCE_BYTES = 10_000_000
-CACHE_REVISION = 1
+CACHE_REVISION = 2
 USER_AGENT = "FolioCase/1.0 (https://github.com/krazy527/FolioCase-uploader)"
 CACHE_ERRORS = (HttpError, http.client.HTTPException, OSError, ValueError, subprocess.SubprocessError)
 
@@ -55,10 +55,26 @@ FOLEY_EFFECTS = frozenset({
     "paper_flip", "keyboard_typing", "clock_tick", "camera_shutter", "phone_vibrate",
     "door_close", "drawer_slide", "light_switch", "page_rustle", "footsteps",
 })
+AMBIENCE = frozenset({"rain", "wind", "room_tone", "ceiling_fan", "street_bed", "food_sizzle"})
+TRANSITIONS = frozenset({"whoosh_transition", "reverse_cymbal"})
+ACCENTS = frozenset({"boom_impact", "riser_tension", "heartbeat_low"})
+ACTION_EFFECTS = frozenset(RECIPES) | RECORDINGS.keys()
+ACTION_EFFECTS -= AMBIENCE | TRANSITIONS | ACCENTS
 BEAT_PRIORITY = {"reveal": 0, "hook": 1, "action": 2, "tension": 3, "chapter": 4}
 
 
-def sfx_prompt():
+def sfx_prompt(*, story_first=False):
+    if story_first:
+        actions = ", ".join(sorted(ACTION_EFFECTS))
+        beds = ", ".join(sorted(AMBIENCE))
+        return (
+            f"In cinematic beats, use sfx_triggers sparingly. Action sounds: {actions}. "
+            f"Ambience options: {beds}. Add a cue only when the named action is actually audible "
+            "in the story. Copy a unique short spoken anchor at the action and choose the cue's "
+            "duration. Keep one foreground sound at a time. Reserve an accent for an earned turn, "
+            "and let important words and quiet reactions have space."
+        )
+
     actions = ", ".join(sorted(FOLEY_EFFECTS | RECORDINGS.keys()))
     editorial = ", ".join(f"{kind} for {' or '.join(beats)}" for kind, beats in EDITORIAL_EFFECTS.items())
     return (
@@ -130,19 +146,20 @@ def plan_scene_sound(scene, duration, pauses, *, cursor, chapter_open=False, pag
     beat = "action" if legacy else cue.get("beat")
     row.update(kind=kind, beat=beat)
     allowed = EDITORIAL_EFFECTS.get(kind, ())
-    if kind in RECORDINGS or kind in FOLEY_EFFECTS:
+    if kind in ACTION_EFFECTS or kind in AMBIENCE:
         allowed = ("action", "chapter") if kind == "paper_flip" else ("action",)
     if beat not in allowed:
         return {**row, "status": "skipped", "reason": "effect does not match the beat"}
 
     sentences = speech_sentences(scene["narration"])
-    index = sfx_anchor_sentence(sentences, cue.get("opening" if legacy else "anchor"), legacy=legacy)
+    row["anchor"] = cue.get("opening" if legacy else "anchor")
+    index = sfx_anchor_sentence(sentences, row["anchor"], legacy=legacy)
     if index is None:
         return {**row, "status": "skipped", "reason": "anchor changed or matches multiple sentences"}
     if beat == "chapter" and (not chapter_open or scene["scene_id"] == 1 or index):
         return {**row, "status": "skipped", "reason": "anchor is outside the chapter boundary"}
     hook_sentences = scene.get("hook_sentence_count")
-    if type(hook_sentences) is not int or hook_sentences not in (1, 2):
+    if type(hook_sentences) is not int or hook_sentences < 1:
         hook_sentences = 2
     if beat == "hook" and (scene["scene_id"] != 1 or index >= hook_sentences):
         return {**row, "status": "skipped", "reason": "anchor is outside the cold open"}
@@ -193,7 +210,8 @@ def select_scene_sounds(rows, cache):
                 length = min(length, limit)
                 effects.append((path, start, length))
                 kinds.add(row["kind"])
-                row.update(status="used", start_seconds=round(start, 3), duration_seconds=round(length, 3))
+                row.update(status="used", start_seconds=round(start, 3), duration_seconds=round(length, 3),
+                           provenance=getattr(cache, "provenance", {}).get(row["kind"], {}))
                 continue
             reason = "sound asset unavailable"
         row.update(status="skipped", reason=reason)
@@ -276,14 +294,14 @@ class SceneSoundCache:
         recording = RECORDINGS.get(kind)
         name = f"{kind}_v{CACHE_REVISION}"
         path = self.work_dir / f"{name}.wav"
-        if self.files is None:
+        if recording and self.files is None:
             try:
                 self.folder = get_or_create_folder(self.drive, "sfx_library", self.state_id)
                 self.files = list_files_in_folder(self.drive, self.folder)
             except CACHE_ERRORS as error:
                 print(f"[Warn] SFX Drive cache unavailable ({type(error).__name__}).")
                 self.files = {}
-        if path.name in self.files and f"{name}.json" in self.files:
+        if recording and self.files and path.name in self.files and f"{name}.json" in self.files:
             try:
                 download_file(self.drive, self.files[path.name], str(path))
                 length = audio_length(path)
@@ -312,13 +330,16 @@ class SceneSoundCache:
         provenance = {
             "source": f"https://commons.wikimedia.org/wiki/File:{recording.file}" if recording
             else "FolioCase local synthesis (src/scene_sfx_synth.py)",
+            "category": ("ambience" if kind in AMBIENCE else "transition" if kind in TRANSITIONS
+                         else "accent" if kind in ACCENTS else "action"),
+            "intended_use": recording.description if recording else kind.replace("_", " "),
             "creator": recording.creator if recording else "FolioCase",
             "license": recording.license if recording else "Project-generated audio",
             "credit": recording.creator if recording else "FolioCase",
             "clip_start_seconds": round(start, 3), "duration_seconds": round(length, 3),
         }
         self.provenance[kind] = provenance
-        if self.folder:
+        if recording and self.folder:
             try:
                 upsert_bytes(self.drive, path.name, path.read_bytes(), "audio/wav", self.folder)
                 upsert_json(self.drive, f"{name}.json", provenance, self.folder)

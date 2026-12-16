@@ -12,6 +12,7 @@ from pathlib import Path
 from PIL import ImageFont
 
 from documentary_cards import DATE, DEVANAGARI, ISO_DATE, card_font, clean, date_keys
+from episode_opening import DISCLOSURE_COPY
 from scene_direction import anchor_offset
 from visual_pacing import spoken_tokens
 
@@ -206,9 +207,15 @@ def overlapping(left, right, row):
 
 
 def plan_context_labels(scene, speech, *, start, previous, limit, blocked=(), cut=None, frame_rate=25,
-                        editorial=()):
+                        editorial=(), disclosure=None):
     """Select small captions over artwork, with one corner by default and at most one opposite pair."""
     labels = []
+    if disclosure:
+        end = min(speech.duration, cut if cut is not None else speech.duration, 3.4)
+        labels.append({"kind": "disclaimer", "origin": "story_disclosure", "disclosure": disclosure,
+                       "text": DISCLOSURE_COPY[disclosure], "language": "hi", "corner": "top_left",
+                       "alignment": "scene_start", "scene_id": scene["scene_id"],
+                       "start_seconds": 0.0, "end_seconds": round(end, 6)})
     candidates = [
         (cue, {"kind": "time_place", "origin": cue.origin, "time": cue.time, "place": cue.place})
         for cue in context_candidates(scene, speech.sentences)
@@ -332,8 +339,10 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         panel_width = min(safe_width, round(text_width * ratio / 100)) + 40
         edge = 48 if short else 74
         right = width - (91 if short else edge)
-        left = right - panel_width if corner in {"top_right", "speaker_right"} else edge
-        if corner == "speaker_right":
+        left = right - panel_width if corner in {"top_right", "speaker_right", "watermark"} else edge
+        if corner == "watermark":
+            top = 23
+        elif corner == "speaker_right":
             top = 597 if short else 235
         else:
             top = (178 if short else 76) if corner.startswith("top") else (980 if short else 560)

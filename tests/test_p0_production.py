@@ -6,6 +6,9 @@ from googleapiclient.errors import HttpError
 from httplib2 import Response
 
 import editorial_review as review
+import artwork_assets
+import buffer_editorial
+import episode_queue
 import m1_write_buffer as m1
 import background_music
 import drive_utils
@@ -53,11 +56,11 @@ class EditorialTests(unittest.TestCase):
                   "issues": review.normalize_issues({"issues": [finding(scene_id=None)]}, []),
                   "mode": "report", "final_sha256": review.review_fingerprint(review.review_input(package, {}))}
         decision = {"approved": True, "script_sha256": report["final_sha256"]}
-        with patch.object(m1, "read_json", return_value=report), patch.object(m1, "upsert_json"), \
-                patch.object(m1, "ScriptProgress"), patch.object(m1, "optional_drive_json", return_value=decision):
+        with patch.object(buffer_editorial, "read_json", return_value=report), patch.object(buffer_editorial, "upsert_json"), \
+                patch.object(buffer_editorial, "ScriptProgress"), patch.object(buffer_editorial, "optional_drive_json", return_value=decision):
             self.assertFalse(m1.apply_editorial_review(None, "folder", package, {}, "report"))
         self.assertTrue(package["editorial_review"]["claim_hold"])
-        with patch.object(m1, "optional_drive_json", return_value=package):
+        with patch.object(episode_queue, "optional_drive_json", return_value=package):
             self.assertTrue(m1.editorial_hold_is_waiting(None, "folder", {}))
             self.assertFalse(m1.editorial_hold_is_waiting(None, "folder", {"editorial_sources": [
                 {"id": "source", "reference": "p. 1", "excerpt": "The investigation began in 2015."},
@@ -150,16 +153,16 @@ class EditorialTests(unittest.TestCase):
         }
         brand = {"tagline": "Stories that stay"}
 
-        with patch.object(m1, "read_json", return_value=report), \
-                patch.object(m1, "reuse_review", return_value=True), \
-                patch.object(m1, "ScriptProgress"), patch.object(m1, "upsert_json"), \
-                patch.object(m1, "cost") as cost, \
-                patch.object(m1, "generate_hinglish_script", return_value=reframed) as generate, \
-                patch.object(m1, "build_review", return_value=(reframed, final_report)) as rebuild, \
-                patch.object(m1, "scene_list", side_effect=lambda scenes, *args, **kwargs: scenes["scenes"]), \
-                patch.object(m1, "length_plan", return_value={"scene_count": 1}), \
-                patch.object(m1, "opening_issue", return_value=""), \
-                patch.object(m1, "run_second_review"):
+        with patch.object(buffer_editorial, "read_json", return_value=report), \
+                patch.object(buffer_editorial, "reuse_review", return_value=True), \
+                patch.object(buffer_editorial, "ScriptProgress"), patch.object(buffer_editorial, "upsert_json"), \
+                patch.object(buffer_editorial, "cost") as cost, \
+                patch.object(buffer_editorial, "generate_hinglish_script", return_value=reframed) as generate, \
+                patch.object(buffer_editorial, "build_review", return_value=(reframed, final_report)) as rebuild, \
+                patch.object(buffer_editorial, "scene_list", side_effect=lambda scenes, *args, **kwargs: scenes["scenes"]), \
+                patch.object(buffer_editorial, "length_plan", return_value={"scene_count": 1}), \
+                patch.object(buffer_editorial, "opening_issue", return_value=""), \
+                patch.object(buffer_editorial, "run_second_review"):
             allowed = m1.apply_editorial_review(
                 None, "folder", package, {"title": "Test case", "author": "An Author"}, "report",
                 brand=brand, recent_example_names=("Meera",),
@@ -183,12 +186,12 @@ class ArtworkTests(unittest.TestCase):
                   "visual_prompt": f"An empty courtroom beyond {subject}", "character_ids": ["char_1"],
                   "visual_basis": "book_case"}], "short_visuals": [{"visual_prompt": f"{subject} at a microphone",
                   "character_ids": ["char_1"]}] * 3}
-        with patch.object(m1, "cloudflare_account", return_value=("url", {})), \
-                patch.object(m1, "check_cloudflare_subscriptions"), \
-                patch.object(m1, "list_files_in_folder", return_value={"scene_001.jpg": "old"}), \
-                patch.object(m1, "get_or_create_folder") as folders, \
-                patch.object(m1, "fetch_cloudflare_flux_image", return_value=b"picture") as generate, \
-                patch.object(m1, "upsert_bytes", return_value="new"):
+        with patch.object(artwork_assets, "cloudflare_account", return_value=("url", {})), \
+                patch.object(artwork_assets, "check_cloudflare_subscriptions"), \
+                patch.object(artwork_assets, "list_files_in_folder", return_value={"scene_001.jpg": "old"}), \
+                patch.object(artwork_assets, "get_or_create_folder") as folders, \
+                patch.object(artwork_assets, "fetch_cloudflare_flux_image", return_value=b"picture") as generate, \
+                patch.object(artwork_assets, "upsert_bytes", return_value="new"):
             m1.upload_visuals(None, "folder", script, {}, "ep_book_test_p1", category="Business", resume=True)
         folders.assert_not_called()
         self.assertEqual(generate.call_count, 5)
@@ -206,13 +209,13 @@ class ArtworkTests(unittest.TestCase):
                  "character_ids": ["char_1"], "visual_basis": "fictional_scene"}
         script = {"opening_mode": "fiction", "characters": [{"id": "char_1", "appearance": "A fictional detective"}],
                   "thumbnail_prompt": "A closed door", "scenes": [copy.copy(scene)]}
-        with patch.object(m1, "cloudflare_account", return_value=("url", {})), \
-                patch.object(m1, "check_cloudflare_subscriptions"), \
-                patch.object(m1, "list_files_in_folder", return_value={}), \
-                patch.object(m1, "get_or_create_folder", return_value="portraits"), \
-                patch.object(m1, "fetch_cloudflare_flux_image", return_value=b"picture") as generate, \
-                patch.object(m1, "cloudflare_image_reference", return_value=b"reference"), \
-                patch.object(m1, "upsert_bytes", return_value="new"), patch.object(m1, "upsert_json"):
+        with patch.object(artwork_assets, "cloudflare_account", return_value=("url", {})), \
+                patch.object(artwork_assets, "check_cloudflare_subscriptions"), \
+                patch.object(artwork_assets, "list_files_in_folder", return_value={}), \
+                patch.object(artwork_assets, "get_or_create_folder", return_value="portraits"), \
+                patch.object(artwork_assets, "fetch_cloudflare_flux_image", return_value=b"picture") as generate, \
+                patch.object(artwork_assets, "cloudflare_image_reference", return_value=b"reference"), \
+                patch.object(artwork_assets, "upsert_bytes", return_value="new"), patch.object(artwork_assets, "upsert_json"):
             m1.upload_visuals(None, "folder", script, {}, "ep_book_test_p1", category="Fiction", include_short=False)
         self.assertIn("character reference portrait", generate.call_args_list[0].args[0])
         self.assertEqual(generate.call_args_list[-1].kwargs["references"], (("char_1", b"reference"),))

@@ -7,6 +7,8 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 from statistics import mean
 
+from categories import category_key
+
 
 PROFILE_FILE = "selection_profiles.json"
 SELECTION_FILE = "selection_report.json"
@@ -18,12 +20,6 @@ MIN_CATEGORY_VIEWS = 300
 FACTOR_WEIGHTS = {"story": 35, "relevance": 20, "research": 20, "variety": 10, "audience": 15}
 PROFILE_SCORES = ("story", "relevance", "research")
 PROFILE_TEXT = ("angle", "hook", "theme", "rationale", "uncertainty")
-
-
-def category_key(label):
-    key = " ".join(str(label or "").casefold().split())
-    return {"business": "entrepreneurship", "startups": "entrepreneurship",
-            "finance": "personal finance", "investing": "personal finance"}.get(key, key or "general")
 
 
 def retelling_allowed(book):

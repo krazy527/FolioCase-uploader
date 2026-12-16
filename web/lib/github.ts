@@ -29,7 +29,8 @@ export async function githubFetch(path: string, init: RequestInit = {}) {
     throw new Error(`GitHub API ${response.status}: ${hint}`);
   }
   if (response.status === 204) return null;
-  return response.json();
+  const body = await response.text();
+  return body ? JSON.parse(body) : null;
 }
 
 export async function dispatchWorkflow(workflow: string, inputs: Record<string, string | boolean> = {}) {

@@ -1,0 +1,125 @@
+export const presets = {
+  book_narration: "Book narration",
+  original_story: "Original story",
+  poetry: "Poetry",
+  kids_story: "Children’s story",
+  custom: "Custom narration",
+} as const;
+
+export const releaseModes = {
+  scheduled: "Schedule eligible uploads",
+  review: "Approve every new preview",
+  private: "Private previews only",
+} as const;
+
+export type ChannelProfile = typeof defaults;
+type JsonObject = Record<string, unknown>;
+
+export const defaults = {
+  channel_name: "FolioCase",
+  tagline: "Every Book is an Investigation.",
+  tagline_hi: "",
+  language: "Hinglish",
+  visual_style_suffix: "",
+  palette: { background: "#121212", accent: "#EF4444", text: "#FAF5EF" },
+  portal: { theme: "graphite", accent: "#C9EF81" },
+  voice: { voice_id: "hi-IN-MadhurNeural", rate: "+4%", pitch: "-2Hz" },
+  publishing: { long_interval_hours: 48, long_lead_hours: 48, short_delay_hours: 12, slot_timezone: "UTC", slot_local_time: "" },
+  content: {
+    preset: "book_narration", publication_mode: "scheduled", youtube_language: "hi", youtube_category_id: "27",
+    default_tags: [] as string[], expected_youtube_channel_id: "", made_for_kids: false, authored_min_seconds: 15,
+  },
+};
+
+export function record(value: unknown): JsonObject {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as JsonObject : {};
+}
+
+const color = /^#[\da-f]{6}$/i;
+const languageCode = /^[a-z]{2,3}(?:-[a-z\d]{2,8}){0,3}$/i;
+const validKey = (values: object, value: unknown) => typeof value === "string" && Object.hasOwn(values, value);
+const validZone = (zone: unknown) => {
+  if (typeof zone !== "string" || zone.length > 64 || !/^[A-Za-z0-9_+/-]+$/.test(zone)) return false;
+  try { new Intl.DateTimeFormat("en", { timeZone: zone }); return true; } catch { return false; }
+};
+
+export function viewProfile(raw: unknown): ChannelProfile {
+  const profile = structuredClone(defaults);
+  const source = record(raw);
+  for (const key of ["channel_name", "tagline", "tagline_hi", "language", "visual_style_suffix"] as const) {
+    if (typeof source[key] === "string") profile[key] = source[key];
+  }
+  for (const group of ["palette", "portal", "voice", "publishing", "content"] as const) {
+    const stored = record(source[group]);
+    const fields = profile[group] as JsonObject;
+    for (const [key, fallback] of Object.entries(fields)) {
+      if (Array.isArray(fallback) && Array.isArray(stored[key])) {
+        fields[key] = stored[key].filter((item): item is string => typeof item === "string");
+      } else if (!Array.isArray(fallback) && typeof stored[key] === typeof fallback) fields[key] = stored[key];
+    }
+  }
+  if (!color.test(profile.portal.accent)) profile.portal.accent = defaults.portal.accent;
+  if (!["graphite", "midnight", "warm"].includes(profile.portal.theme)) profile.portal.theme = defaults.portal.theme;
+  return profile;
+}
+
+export class InvalidProfile extends Error {}
+
+export function mergeProfile(previous: unknown, input: unknown): JsonObject {
+  const saved = record(previous);
+  const incoming = record(input);
+  const current = viewProfile(previous);
+  const result: JsonObject = { ...saved };
+  for (const [key, max] of Object.entries({ channel_name: 50, tagline: 240, tagline_hi: 240, language: 40, visual_style_suffix: 2000 })) {
+    const value = incoming[key];
+    if (typeof value !== "string" || value.trim().length > max || (["channel_name", "language"].includes(key) && !value.trim())) {
+      throw new InvalidProfile(`Enter a valid ${key.replaceAll("_", " ")}.`);
+    }
+    result[key] = value.trim();
+  }
+  for (const group of ["palette", "portal", "voice", "publishing", "content"] as const) {
+    const patch = record(incoming[group]);
+    const original = record(saved[group]);
+    const allowed = Object.keys(current[group]);
+    if (allowed.some((key) => !Object.hasOwn(patch, key))) throw new InvalidProfile(`Complete all ${group} settings.`);
+    result[group] = { ...original, ...Object.fromEntries(allowed.map((key) => [key, patch[key]])) };
+  }
+  const palette = record(result.palette), portal = record(result.portal), voice = record(result.voice);
+  const publishing = record(result.publishing), content = record(result.content);
+  if ([palette.background, palette.accent, palette.text, portal.accent].some((value) => typeof value !== "string" || !color.test(value)) ||
+      !["graphite", "midnight", "warm"].includes(String(portal.theme))) {
+    throw new InvalidProfile("Choose a portal theme and valid six-digit colors.");
+  }
+  if (typeof voice.voice_id !== "string" || !/^[\w-]{3,80}$/.test(voice.voice_id) ||
+      typeof voice.rate !== "string" || !/^[+-](?:[0-8]?\d|90)%$/.test(voice.rate) ||
+      typeof voice.pitch !== "string" || !/^[+-](?:[0-4]?\d|50)Hz$/.test(voice.pitch)) {
+    throw new InvalidProfile("Enter a voice ID and supported signed rate and pitch values.");
+  }
+  if (["long_interval_hours", "long_lead_hours", "short_delay_hours"].some((key) => {
+    const hours = publishing[key];
+    return typeof hours !== "number" || !Number.isFinite(hours) || hours < 1 || hours > 720;
+  }) || !validZone(publishing.slot_timezone) || typeof publishing.slot_local_time !== "string" ||
+      (publishing.slot_local_time !== "" && !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(publishing.slot_local_time))) {
+    throw new InvalidProfile("Enter a valid time zone, optional local time and intervals between 1 and 720 hours.");
+  }
+  if (!validKey(presets, content.preset) || !validKey(releaseModes, content.publication_mode) ||
+      typeof content.youtube_language !== "string" || !languageCode.test(content.youtube_language) ||
+      typeof content.youtube_category_id !== "string" || !/^[1-9]\d?$/.test(content.youtube_category_id) ||
+      typeof content.expected_youtube_channel_id !== "string" || (content.expected_youtube_channel_id !== "" &&
+        !/^UC[\w-]{22}$/.test(content.expected_youtube_channel_id)) || typeof content.made_for_kids !== "boolean" ||
+      typeof content.authored_min_seconds !== "number" || !Number.isInteger(content.authored_min_seconds) ||
+      content.authored_min_seconds < 10 || content.authored_min_seconds > 480) {
+    throw new InvalidProfile("Check format, release mode, YouTube channel ID, language, category and minimum duration.");
+  }
+  if (content.preset === "kids_story" && !content.made_for_kids) {
+    throw new InvalidProfile("Children’s stories require an explicit Made for Kids setting.");
+  }
+  if (!Array.isArray(content.default_tags) || content.default_tags.length > 15 ||
+      content.default_tags.some((tag) => typeof tag !== "string" || tag.trim().length > 60 || /[<>]/.test(tag))) {
+    throw new InvalidProfile("Enter up to 15 tags of at most 60 characters each.");
+  }
+  const tags = [...new Set((content.default_tags as string[]).map((tag) => tag.trim()).filter(Boolean))];
+  if (tags.join(",").length > 450) throw new InvalidProfile("Keep default tags below 450 characters total.");
+  content.default_tags = tags;
+  return result;
+}

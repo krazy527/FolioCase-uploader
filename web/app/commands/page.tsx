@@ -2,11 +2,9 @@
 
 import { useState } from "react";
 import { AppShell } from "@/components/app-shell";
-import { Loading, Notice, PageHeader, postJson, StatusPill, useApi } from "@/components/ui";
+import { Notice, PageHeader, postJson } from "@/components/ui";
+import { ActionsHistory } from "@/components/actions-history";
 
-type Job = { name: string; status: string; conclusion: string | null; steps?: Array<{ name: string; status: string; conclusion: string | null }> };
-type Run = { id: number; name: string; status: string; conclusion: string | null; html_url: string; created_at: string; head_sha: string; jobs?: Job[] };
-type Runs = Record<string, Run[]>;
 type Field = { key: string; value: string | boolean; options?: string[]; bool?: boolean };
 
 const workflows = [
@@ -20,6 +18,7 @@ const workflows = [
   ] },
   { file: "m2_render_upload.yml", title: "M2 · Render & upload", description: "Render a trial to Drive or run the YouTube production flow.", fields: [
     { key: "mode", value: "prod", options: ["prod", "trial"] }, { key: "trial_episode", value: "" },
+    { key: "trial_scene", value: "" },
     { key: "trial_art", value: "reuse", options: ["reuse", "klein", "schnell", "dev", "cards"] },
     { key: "voice_provider", value: "auto", options: ["auto", "edge-tts", "hf-parallel", "hf-indic-parler"] },
     { key: "narrator_avatar", value: "auto", options: ["auto", "male", "female", "off"] },
@@ -41,7 +40,6 @@ const workflows = [
 ];
 
 export default function CommandsPage() {
-  const { data, error, loading, refresh } = useApi<Runs>("/api/workflows", 30_000);
   const [values, setValues] = useState<Record<string, Record<string, string | boolean>>>({});
   const [busy, setBusy] = useState("");
   const [notice, setNotice] = useState("");
@@ -60,13 +58,14 @@ export default function CommandsPage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ workflow: file, inputs: Object.fromEntries(
-          (workflows.find((flow) => flow.file === file)?.fields || []).map((field) => [field.key, getValue(file, field)]),
+          (workflows.find((flow) => flow.file === file)?.fields || []).filter((field) => field.key !== "trial_scene" || getValue(file, field))
+            .map((field) => [field.key, getValue(file, field)]),
         ) }),
       });
       const body = await response.json();
       if (!response.ok) throw new Error(body.error || `Dispatch failed (${response.status})`);
       setNotice(`${workflows.find((flow) => flow.file === file)?.title} dispatched to GitHub Actions.`);
-      void refresh();
+      window.dispatchEvent(new Event("workflow-dispatched"));
     } catch (cause) {
       setFailure(true); setNotice(cause instanceof Error ? cause.message : "Workflow dispatch failed");
     } finally { setBusy(""); }
@@ -87,18 +86,6 @@ export default function CommandsPage() {
         <button className="button primary full" disabled={busy !== ""} onClick={() => void trigger(flow.file)}>{busy === flow.file ? "Dispatching…" : "Run workflow ↗"}</button>
       </article>)}</div>
     </section>
-    <section className="section-block">
-      <div className="section-heading"><div><div className="eyebrow">GITHUB ACTIONS</div><h2>Recent & active runs</h2></div><span className="live-tag"><i /> AUTO-REFRESH · 30 SEC</span></div>
-      {loading ? <Loading rows={4} /> : error ? <Notice tone="error">{error}</Notice> : <div className="active-runs">
-        {workflows.map((flow) => (data?.[flow.file] || []).map((run) => <article className="run-card panel" key={run.id}>
-          <div className="run-card-heading"><div><h3>{run.name}</h3><small>{flow.title} · #{run.id} · {new Date(run.created_at).toLocaleString()}</small></div><StatusPill status={run.status === "completed" ? run.conclusion || "completed" : run.status} /><a className="text-link" href={run.html_url} target="_blank" rel="noreferrer">Open ↗</a></div>
-          {run.jobs?.map((job) => <div className="job-row" key={job.name}>
-            <StatusPill status={job.status === "completed" ? job.conclusion || "completed" : job.status} /><b>{job.name}</b>
-            <div className="step-list">{job.steps?.map((step) => <span className={`step-chip ${step.conclusion || step.status}`} key={step.name}>{step.conclusion === "success" ? "✓" : step.status === "in_progress" ? "◌" : step.conclusion === "failure" ? "!" : "·"} {step.name}</span>)}</div>
-          </div>)}
-        </article>))}
-        {!Object.values(data || {}).some((items) => items.length) && <div className="empty-state">No workflow runs yet. Dispatch a job above to get started.</div>}
-      </div>}
-    </section>
+    <ActionsHistory />
   </AppShell>;
 }

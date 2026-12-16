@@ -1,0 +1,43 @@
+# FolioCase module guide
+
+Start at the narrowest entry point in this table. Code lives under `src/` and tests under `tests/`.
+
+| Task | Start here | Related tests |
+| --- | --- | --- |
+| Change M1 CLI flags or the production buffer flow | `m1_write_buffer.py` `cli`, `buffer_workflow.py` `main` | `test_p0_production.py`, `test_trial_mode.py` |
+| Pick the next book or normalize a category | `episode_queue.py` `choose_next_episode`, `episode_selection.py`, `categories.py` | `test_p3_workflows.py`, `test_example_name_reuse.py` |
+| Change the outline or the Hindi story structure | `draft_outline.py` `generate_outline`, `draft_generation.py` `generate_hinglish_script`, `draft_guidance.py` | `test_episode_length.py`, `test_short_bridge.py` |
+| Fix a writing retry, length problem or invalid draft | `draft_progress.py` `ScriptProgress.run`, `draft_models.py` for provider calls, `draft_validation.py` and `draft_revision.py` | `test_provider_reliability.py`, `test_episode_length.py`, `test_cost_receipt.py` |
+| Review a claim, retry a held draft or prepare title options | `buffer_editorial.py` `apply_editorial_review` and `review_saved_episode`, `editorial_review.py`, `claim_trace.py` | `test_claim_trace.py`, `test_p0_production.py`, `test_editorial_suggestions.py` |
+| Generate, refresh or reuse episode artwork | `artwork_assets.py` `upload_visuals`, `artwork_providers.py`, `render_assets.py` `resolve_long_art`, `visual_direction.py` | `test_visual_pacing.py`, `test_trial_mode.py` |
+| Prepare narration, choose a cast or debug a voice fallback | `speech_pipeline.py` `prepare_episode_voice`, `speech_tracks.py`, `speech_providers.py`, `voice_catalog.py` | `test_cinematic.py`, `test_episode_length.py`, `test_cost_receipt.py` |
+| Fix paid audio, Indic/HF workers or cached timing | `elevenlabs_prefetch.py` `build_elevenlabs_voice`, `elevenlabs_voice.py` for requests, `voice_prefetch.py` `build_hf_voice_shard`, `speech_cache.py` | `test_visual_pacing.py`, `test_episode_length.py`, `test_cinematic.py` |
+| Change Long or Short cuts, captions, cards or narrator overlays | `render_long.py` `render_long_video`, `render_short.py` `build_vertical_short`, `render_opening.py` for Long bookends, `render_clips.py` and `render_shared.py` | `test_visual_pacing.py`, `test_documentary_cards.py`, `test_context_labels.py`, `test_narrator_avatar.py` |
+| Change audio mix, music selection or sound effects | `media_mix.py` `music_mix_graph`, `render_assets.py` `prepare_background_music`, `background_music.py`, `scene_sfx.py` | `test_p0_production.py`, `test_cinematic.py`, `test_visual_pacing.py` |
+| Change M2 CLI, buffered episode selection or preview construction | `m2_render_upload.py` `cli`, `render_queue.py` `m2_input`, `render_workflow.py` `main`, `production_review.py` | `test_episode_length.py`, `test_trial_mode.py`, `test_episode_packaging.py` |
+| Change approval, upload, captions, publishing metadata or archival | `episode_release.py` `pending_review`, `release_preview` and `finalize_episode`, `publish_metadata.py`, `publishing_schedule.py`, `youtube_captions.py` | `test_episode_packaging.py`, `test_p0_production.py`, `test_p3_workflows.py` |
+| Update analytics, approved lessons or the queue replenishment loop | `m3_autonomous_loop.py`, `youtube_analytics.py`, `editorial_lessons.py`, `publishing_schedule.py` | `test_p3_workflows.py`, `test_episode_packaging.py` |
+| Run a private trial, pilot or local audition | `trial_pipeline.py`, `editorial_pilots.py`, `cinematic_audition.py`, `narrator_preview.py` | `test_trial_mode.py`, `test_cinematic.py` |
+| Change Drive-backed channel profiles or authored formats | `channel_profile.py`, `authored_draft.py`, `web/lib/channel-profile.ts` and `/api/channel` | `test_channel_portal.py`, `web/tests/regressions.test.cjs` |
+| Debug episode history, preview approval or Actions administration | `web/lib/episode-library.ts`, `/api/episodes`, `/api/actions`, `episode_release.py` | `test_episode_packaging.py`, `web/tests/regressions.test.cjs` |
+| Debug Drive, dashboard or Actions | `drive_utils.py`, `web/lib/drive.ts`, `web/lib/workflows.ts`, the matching `web/app/api` route and `.github/workflows` | `test_p0_production.py`, dashboard typecheck and route tests |
+
+## Follow a production episode
+
+1. M1 selects a book from `state/books.json` using queue, history and cadence records. `draft_progress.py` saves completed writing passes in `script_progress.json`. The draft, review status and artwork references are saved under the episode's buffer folder.
+2. M2 reads the eligible buffered episode. `speech_pipeline.py` restores or generates voice tracks. The Long and Short renderers use measured audio to build the cuts, captions and timed storyboards. `render_workflow.py` prepares the review assets and records any runtime hold.
+3. `episode_release.py` checks the preview approval and resumes from saved upload IDs when present. The Long establishes the release record before the Short. Archival completes the episode and updates `state/history.json`.
+
+Trial mode reads an eligible source or drafts privately. Its episode, render signatures and voice caches live under `FolioCase/trials`.
+
+## Make a change
+
+- Use the stage module in new imports. The original M1 and M2 scripts still expose their existing functions and CLI flags. In tests, patch dependencies on the module that calls them. For example, patch `render_assets.upload_visuals` when testing `resolve_long_art`.
+- Keep each edit at the stage that owns the decision. Use `drive_utils.py` for Drive primitives. Episode reads and writes stay with the stage responsible for the associated state transition.
+- For prompt edits, check `draft_progress.py` and test an existing checkpoint as well as a fresh story-first draft. Prompt text and stage names determine checkpoint reuse.
+- For speech or render edits, check track names, word timing and saved storyboards. Shared speech files own PCM format and cache identities. Shared rendering files own encoding and reusable overlays.
+- For release edits, check exact preview digest, partial upload handling and archival order. A claim, rights, approval or media hold needs a specific recovery reason. Optional artwork, effects and model advice use their existing fallback paths.
+
+Run `PYTHONPATH=src python -m pytest -q` after installing `requirements.txt` and pytest. FFmpeg and FFprobe should be on `PATH` for encoded media tests. Set `FOLIOCASE_TEST_HINDI_FONTS` to the directory containing a Devanagari test font if it is installed outside the standard paths. The Indic model worker has additional dependencies in `requirements-indic.txt`.
+
+For future channel and format configuration, see the [channel workflow plan](CHANNEL_WORKFLOW_PLAN.md).

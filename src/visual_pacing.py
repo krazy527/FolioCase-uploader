@@ -15,7 +15,7 @@ from scene_direction import SHOT_FRAMING, cue_value, scene_anchor, scene_shot_in
 STORYBOARD_FILE = "timed_storyboard.json"
 AUDIO_FIRST_VERSION = 1
 MAX_EPISODE_PICTURES = 24
-MAX_ADDITIONAL_PICTURES = 4
+MAX_ADDITIONAL_PICTURES = 8
 MIN_SHOT_SECONDS = 4
 MAX_SHOT_SECONDS = 15
 VOICE_TAG = re.compile(r"\[[a-z][a-z -]{0,35}\]", re.IGNORECASE)
@@ -179,7 +179,7 @@ def shot_target(scene, opening):
 
 def plan_visual_shots(scene, speech, frames, frame_rate, *, opening=False, bumper_cut=None, card=None,
                       cinematic_cuts=()):
-    """Select up to three measured sentence cuts. Prefer a hold to a guessed alignment."""
+    """Select up to five measured sentence cuts. Prefer a hold to a guessed alignment."""
     minimum_seconds = 2.5 if cinematic_cuts and card is None else MIN_SHOT_SECONDS
     minimum = minimum_seconds * frame_rate
     total = frames / frame_rate
@@ -246,7 +246,7 @@ def plan_visual_shots(scene, speech, frames, frame_rate, *, opening=False, bumpe
                 by_frame.setdefault(frame, (frame, sentence, 0))
     candidates = sorted(by_frame.values())
     best, best_score = (), (math.inf, math.inf)
-    for count in range(min(3, len(candidates)) + 1):
+    for count in range(min(5, len(candidates)) + 1):
         for selected in combinations(candidates, count):
             stops = [0, *(item[0] for item in selected), frames]
             if not required.issubset(stops):
@@ -288,7 +288,7 @@ def plan_visual_shots(scene, speech, frames, frame_rate, *, opening=False, bumpe
                                     intent=detail, alignment=alignment))
             continue
         if sequence:
-            framing = framing_at_cut[sequence - 1]
+            framing = framing_at_cut[(sequence - 1) % len(framing_at_cut)]
         shots.append(VisualShot(sequence + 1, frame, last, framing, sentence or None,
                                 detail["anchor"] if detail else anchor if sentence == anchor_index else "",
                                 detail, "provider" if sequence and sentence in speech.provider_sentences else
@@ -297,13 +297,27 @@ def plan_visual_shots(scene, speech, frames, frame_rate, *, opening=False, bumpe
 
 
 def additional_art(scenes, shot_plans):
-    """Stay within the former 24-scene artwork budget, and spend it on distinct beats first."""
+    """Use up to eight detail assets within the 24-picture episode cap, spread across scenes first."""
     spare = max(0, min(MAX_ADDITIONAL_PICTURES, MAX_EPISODE_PICTURES - len(scenes)))
-    candidates = [(scene, shot) for scene, shots in zip(scenes, shot_plans, strict=True) for shot in shots
-                  if shot.intent and not (shot.number == 1 and "asset_key" in shot.intent)]
-    ranked = sorted(candidates, key=lambda pair: (
-        -scene_tension(pair[0]), pair[0]["scene_id"], pair[1].number,
-    ))
+    by_scene = {}
+    for scene, shots in zip(scenes, shot_plans, strict=True):
+        candidates = [
+            shot for shot in shots
+            if shot.intent and not (shot.number == 1 and "asset_key" in shot.intent)
+        ]
+        if candidates:
+            by_scene[scene["scene_id"]] = (scene, sorted(candidates, key=lambda shot: shot.number))
+    ranked_scenes = sorted(by_scene.values(), key=lambda row: (-scene_tension(row[0]), row[0]["scene_id"]))
+    ranked = []
+    depth = 0
+    while len(ranked) < spare:
+        round_candidates = [
+            (scene, shots[depth]) for scene, shots in ranked_scenes if depth < len(shots)
+        ]
+        if not round_candidates:
+            break
+        ranked.extend(round_candidates[:spare - len(ranked)])
+        depth += 1
     return {
         shot.intent.get("asset_key", scene["scene_id"]): shot.intent
         for scene, shot in ranked[:spare]

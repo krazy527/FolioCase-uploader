@@ -1,12 +1,13 @@
 "use client";
 
 import { useState } from "react";
+import { AuthoredIntake } from "@/components/authored-intake";
 import { AppShell } from "@/components/app-shell";
 import { Loading, Notice, PageHeader, postJson, useApi } from "@/components/ui";
 import type { EpisodeAngle } from "@/app/api/ideation/route";
 
 type Book = { id: string; title: string; author: string; category: string; status: string; editorial_notes?: string; requires_disclaimer?: boolean; parts_done?: number; [key: string]: unknown };
-type QueueResponse = { books: { queue?: Book[]; [key: string]: unknown } | null; lessons: unknown };
+type QueueResponse = { books: { queue?: Book[]; [key: string]: unknown } | null; lessons: unknown; queueRevision?: string };
 
 export default function QueuePage() {
   const { data, error, loading, refresh } = useApi<QueueResponse>("/api/drive?action=queue");
@@ -27,7 +28,7 @@ export default function QueuePage() {
   async function saveQueue(next: Book[]) {
     if (!data?.books) return;
     setBusy(true); setNotice(""); setFailed(false);
-    try { await postJson("/api/drive", { action: "saveQueue", books: { ...data.books, queue: next } }); await refresh(); setNotice("Book queue saved to Drive."); return true; }
+    try { await postJson("/api/drive", { action: "saveQueue", queueRevision: data.queueRevision, books: { ...data.books, queue: next } }); await refresh(); setNotice("Book queue saved to Drive."); return true; }
     catch (cause) { setFailed(true); setNotice(cause instanceof Error ? cause.message : "Could not save queue"); return false; }
     finally { setBusy(false); }
   }
@@ -67,11 +68,11 @@ export default function QueuePage() {
   }
 
   return <AppShell>
-    <PageHeader eyebrow="PIPELINE INPUTS" title="Book queue & lessons" detail="Prioritize the next documentaries and curate persistent editorial rules." />
+    <PageHeader eyebrow="PIPELINE INPUTS" title="Content queue & lessons" detail="Prioritize book narration and authored episodes, and manage editorial rules." />
     {notice && <Notice tone={failed ? "error" : "success"}>{notice}</Notice>}
     {loading ? <Loading rows={4} /> : error ? <Notice tone="error">{error}</Notice> : <>
       <section className="section-block">
-        <div className="section-heading"><div><div className="eyebrow">BOOKS.JSON · QUEUE</div><h2>Production priority</h2></div><span className="count-chip">{queue.length} books</span></div>
+        <div className="section-heading"><div><div className="eyebrow">BOOKS.JSON · QUEUE</div><h2>Production priority</h2></div><span className="count-chip">{queue.length} entries</span></div>
         {!data?.books ? <Notice tone="error">books.json was not found. Run M0 to initialize Drive state.</Notice> :
           <div className="queue-list">{queue.map((book, index) => <article className="queue-row panel" key={book.id}>
             <span className="queue-rank">{String(index + 1).padStart(2, "0")}</span>
@@ -82,7 +83,7 @@ export default function QueuePage() {
               <input aria-label="Editorial notes" value={editDraft.editorial_notes} onChange={(event) => setEditDraft({ ...editDraft, editorial_notes: event.target.value })} />
             </> : <><b>{book.title}</b><small>{book.author} · {book.category}</small>{book.editorial_notes && <p>{book.editorial_notes}</p>}</>}</div>
             {editingId === book.id ? <button className="button secondary compact" disabled={busy} onClick={() => {
-              const next = [...queue]; next[index] = { ...book, ...editDraft }; setEditingId(""); void saveQueue(next);
+              const next = [...queue]; next[index] = { ...book, ...editDraft }; void saveQueue(next).then((saved) => { if (saved) setEditingId(""); });
             }}>Save</button> : <button className="icon-button" aria-label="Edit book" disabled={busy} onClick={() => {
               setEditingId(book.id); setEditDraft({ title: book.title, author: book.author, category: book.category, editorial_notes: book.editorial_notes || "" });
             }}>✎</button>}
@@ -93,6 +94,7 @@ export default function QueuePage() {
             <button aria-label="Move down" className="icon-button" disabled={index === queue.length - 1 || busy} onClick={() => move(index, 1)}>↓</button>
           </article>)}</div>}
       </section>
+      <section className="section-block"><AuthoredIntake onSave={refresh} /></section>
       <section className="two-column section-block">
         <form className="panel form-panel" onSubmit={addBook}>
           <div className="eyebrow">ADD TO THE PIPELINE</div><h2>New book</h2>
