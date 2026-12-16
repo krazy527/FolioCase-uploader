@@ -8,14 +8,14 @@
         {"id": "viraj", "display_name": "Viraj", "voice_ref": "P1bg08DkjqiVEzOn76yG", "gender": "male", "language": "hi-IN", "roles": ["narrator"]},
         {"id": "pranit", "display_name": "Pranit", "voice_ref": "iM24R9NjtvveWUNfcT9i", "gender": "male", "language": "hi-IN", "roles": ["narrator"], "style": "suspense"},
         {"id": "niraj", "display_name": "Niraj", "voice_ref": "zgqefOY5FPQ3bB7OZTVR", "gender": "male", "language": "hi-IN", "roles": ["narrator"], "style": "smooth"},
-        {"id": "maahir", "display_name": "Maahir", "voice_ref": "XKY3OE9M0UolJqHLtqN5", "gender": "male", "language": "hi-IN", "roles": ["male"], "casting_enabled": false},
-        {"id": "amit", "display_name": "Amit Gupta", "voice_ref": "g0k4YO6pc9QkUXdyUT52", "gender": "male", "language": "hi-IN", "roles": ["male"], "casting_enabled": false},
-        {"id": "mahadev", "display_name": "Mahadev", "voice_ref": "m6ofebWe5rKGL9fZXmGE", "gender": "male", "language": "hi-IN", "roles": ["male_firm"], "casting_enabled": false},
-        {"id": "aravinda", "display_name": "Aravinda", "voice_ref": "SMQ9Cz6R2KznIR4Fr825", "gender": "male", "language": "hi-IN", "roles": ["male"], "casting_enabled": false},
+        {"id": "maahir", "display_name": "Maahir", "voice_ref": "XKY3OE9M0UolJqHLtqN5", "gender": "male", "language": "hi-IN", "roles": ["male"], "casting_enabled": true},
+        {"id": "amit", "display_name": "Amit Gupta", "voice_ref": "g0k4YO6pc9QkUXdyUT52", "gender": "male", "language": "hi-IN", "roles": ["male"], "casting_enabled": true},
+        {"id": "mahadev", "display_name": "Mahadev", "voice_ref": "m6ofebWe5rKGL9fZXmGE", "gender": "male", "language": "hi-IN", "roles": ["male_firm"], "casting_enabled": true},
+        {"id": "aravinda", "display_name": "Aravinda", "voice_ref": "SMQ9Cz6R2KznIR4Fr825", "gender": "male", "language": "hi-IN", "roles": ["male"], "casting_enabled": true},
         {"id": "soham", "display_name": "Soham", "voice_ref": "xXwuGLJu4s1tzhKJjHrm", "gender": "male", "language": "hi-IN", "roles": ["male"], "casting_enabled": false},
-        {"id": "viraj_alt", "display_name": "Alternate Viraj", "voice_ref": "K24eC7JpUgk8zMtQYrpV", "gender": "male", "language": "hi-IN", "roles": ["male"], "casting_enabled": false},
-        {"id": "monika", "display_name": "Monika", "voice_ref": "kvQSb3naDTi3sgHwwBC1", "gender": "female", "language": "hi-IN", "roles": ["female"], "casting_enabled": false},
-        {"id": "kanika", "display_name": "Kanika", "voice_ref": "XcWoPxj7pwnIgM3dQnWv", "gender": "female", "language": "hi-IN", "roles": ["female"], "casting_enabled": false}
+        {"id": "viraj_alt", "display_name": "Alternate Viraj", "voice_ref": "K24eC7JpUgk8zMtQYrpV", "gender": "male", "language": "hi-IN", "roles": ["male"], "casting_enabled": true},
+        {"id": "monika", "display_name": "Monika", "voice_ref": "kvQSb3naDTi3sgHwwBC1", "gender": "female", "language": "hi-IN", "roles": ["female"], "casting_enabled": true},
+        {"id": "kanika", "display_name": "Kanika", "voice_ref": "XcWoPxj7pwnIgM3dQnWv", "gender": "female", "language": "hi-IN", "roles": ["female"], "casting_enabled": true}
       ]
     },
     "edge": {
