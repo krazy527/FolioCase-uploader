@@ -15,6 +15,12 @@ CATEGORY_CINEMATOGRAPHY = {
     "fiction": "anamorphic lens feel, directional light, subtle film grain and natural shadow falloff",
 }
 DEFAULT_CINEMATOGRAPHY = "cinematic directional light, controlled contrast and subtle depth of field"
+STORY_CINEMATOGRAPHY = (
+    "Cinematic editorial storytelling, coherent character design, clear natural faces and "
+    "readable silhouettes. Match the lighting, colour and time of day in this shot's "
+    "description. Keep ordinary daytime scenes bright and reserve low-key light for "
+    "settings that justify it. Maintain the same wardrobe and location across consecutive shots."
+)
 ART_SURFACES = (
     "Text-free illustration. Any visible paper, screen, sign or packaging label has a blank unprinted surface. "
     "Keep lettering, numbers, logos and watermarks out of the artwork."

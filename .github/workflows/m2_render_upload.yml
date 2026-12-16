@@ -52,7 +52,7 @@ on:
         type: string
         required: false
   schedule:
-    - cron: "0 4 */2 * *" # 09:30 AM IST every 2 days (after M1 buffer runs)
+    - cron: "0 4 * * *" # 09:30 AM IST daily cadence check after M1
 
 concurrency:
   group: ${{ inputs.mode == 'trial' && 'foliocase-trials' || 'foliocase-render-upload' }}

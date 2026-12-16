@@ -4,7 +4,7 @@ import re
 
 from brand_copy import DEFAULT_SHORT_CTA, HINDI_TAGLINE
 from caption_timing import speech_sentences
-from episode_opening import DEVANAGARI_LETTER, EXAMPLE_LABEL
+from episode_opening import DEVANAGARI_LETTER, EXAMPLE_LABEL, story_disclosure
 
 
 BRIDGE_CTA = "इसका जवाब फ़ोलियोकेस पर पूरी कहानी में देखिए।"
@@ -21,7 +21,8 @@ If there is no earned follow-up, omit short_bridge.
 
 def validated_short_story(script):
     beats = script.get("short_story")
-    if not isinstance(beats, list) or len(beats) != 3:
+    valid_counts = (2, 3) if script.get("story_first") else (3,)
+    if not isinstance(beats, list) or len(beats) not in valid_counts:
         return []
     scenes = {scene["scene_id"]: scene["narration"] for scene in script["scenes"]}
     result = []
@@ -52,7 +53,9 @@ def validated_short_bridge(script, story):
     if not story or not isinstance(bridge, dict):
         return None
     if script.get("opening_mode") == "idea" and not EXAMPLE_LABEL.match(story[0]["narration"]):
-        return None
+        first = next((scene for scene in script["scenes"] if scene["scene_id"] == story[0]["scene_id"]), {})
+        if not script.get("story_first") or story_disclosure(first) != "original_example":
+            return None
     question = bridge.get("question")
     if not isinstance(question, str):
         return None
@@ -73,7 +76,14 @@ def validated_short_bridge(script, story):
     return {"question": question, "answer_scene_id": scene_id, "answer_excerpt": answer}
 
 
-def short_call_to_action(bridge):
+def short_call_to_action(bridge, script=None):
     if bridge:
         return f"{bridge['question']} {BRIDGE_CTA} {HINDI_TAGLINE}"
+    style = (script or {}).get("ending_invitation")
+    if style in ("quiet", "warm", "takeaway"):
+        return "इस फ़ैसले की पूरी कहानी फ़ोलियोकेस पर सुनिए।"
+    if style in ("community", "question"):
+        return "आप क्या करते? फ़ोलियोकेस पर पूरी कहानी देखकर अपनी राय बताइए।"
+    if style in ("bright", "next_story"):
+        return "पूरी कहानी और ऐसे ही दूसरे क़िस्से फ़ोलियोकेस पर देखिए।"
     return DEFAULT_SHORT_CTA

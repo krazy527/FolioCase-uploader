@@ -25,13 +25,17 @@ The checklist records implementation and live verification separately. A checked
 | **2 · Prepare source-backed episodes and test packaging** | [M0.5 excerpt packs](docs/ENHANCEMENT_BACKLOG.md#m05-book-prep-and-source-excerpt-packs) → [Title and thumbnail review](docs/ENHANCEMENT_BACKLOG.md#p1-title-and-thumbnail-packaging) → [Shorts bridge](docs/ENHANCEMENT_BACKLOG.md#p1-shorts-to-long-video-bridge) → [Sequential public pilots](docs/ENHANCEMENT_BACKLOG.md#p3-compare-two-editorial-pilots) | Prepare the initial excerpt packs, review one release package and compare each pilot in its own seven-day public window. Use the [cost and runtime receipt](docs/ENHANCEMENT_BACKLOG.md#p2-per-episode-cost-and-runtime-receipt) to track what each run used. |
 | **3 · Scale selectively** | [Freeze the minimal cast](docs/ENHANCEMENT_BACKLOG.md#voice-catalog) → [Normalize categories and cadence](docs/ENHANCEMENT_BACKLOG.md#p3-category-normalization-and-publishing-cadence) → [Review automation readiness](docs/ENHANCEMENT_BACKLOG.md#p3-director-and-editorial-feedback-loop) | Review scaling around 10-15 public long videos. Automated M3 → M1 promotion is eligible for review from 15 public long videos onward, subject to the analytics gates and recurring evidence below. |
 
-Phase 1 requires live evidence for all five checks.
+Phase 1 verification is recorded alongside the Actions audit and local media checks.
 
-1. The refreshed YouTube grant can attach and recover the Hindi caption track on the same controlled video.
-2. Drive lookups handle apostrophes and backslashes, and BGM inventory still finds the original filenames.
-3. A lightweight Actions job runs without the Parler stack, and the local Indic Parler synthesis path still works.
-4. M1 `cloudflare_check=samples` returns a usable linked scene pair, portrait, vertical image and thumbnail.
-5. One private M2 production preview passes a phone-speaker review and the opening transition check, with captions, voice joins, BGM and effects verified against the encoded cut.
+| Check | Latest evidence |
+| --- | --- |
+| YouTube caption permissions | Local tests exercise attachment and recovery on the same video ID. M2 logs the confirmed attachment. Live Studio verification of the `Hinglish` track remains open. |
+| Drive lookups and BGM | Local tests cover apostrophes, backslashes and retries. Three Actions renders selected library tracks by filename. A credentialed edge-case Drive fixture remains open. |
+| Install separation | A live lightweight M1 job and local dependency and retry tests cover the split. A credentialed local Indic Parler synth is still needed for live acceptance. |
+| Cloudflare | Inspected five live samples. The linked scenes preserve face, clothing and setting. A revised second prompt calls for a distinctly different pose and framing. The next credentialed sample verifies the action change. |
+| Production playback | The local Long uses a continuous hook-to-bridge transition with a 0.9-second sting and corner branding. Encoded timing regression covers captions, picture continuity and chapter start. Private production playback and physical device listening remain open. |
+
+The latest Actions evidence is recorded in [the live audit](latest-enhancement.md#actions-verification--16-december-2026).
 
 Allow 3-4 working days for the initial stability pass and about a week for excerpt packs and packaging. Pilot comparisons follow their full public reporting windows, one at a time.
 
@@ -82,13 +86,17 @@ The bundled *Bad Blood* excerpts cover the device comparison, Walgreens timeline
 
 ## M0.5 Book prep and source excerpt packs
 
-M0.5 is a planned editorial step when adding a book to the queue, between setup and M1 selection. Start manually with the existing queue-entry `editorial_sources` field. Keep reusable, reviewed packs in [`src/editorial_sources.json`](src/editorial_sources.json) using the existing title-and-author match.
+M0.5 prepares sources before M1 selection. The queue entry can add `editorial_sources` with exact excerpts, locators and scope. The [bundled packs](src/editorial_sources.json) cover the first five titles.
 
-- [ ] Prepare or validate packs for *Bad Blood*, *The Psychology of Money*, *Shoe Dog*, *The Count of Monte Cristo*, and *The Tell-Tale Heart*. Reuse the existing *Bad Blood* pack and fill gaps for the approved angle. Aim for 5-8 verified facts or short passages per title, each with an `id`, `reference`, exact `excerpt`, and chapter, page, section or timestamp in `locator`. Record the edition and any limits on the claim or adaptation in `scope`.
-- [ ] Use the book, primary records, or credible reporting. Use Wikipedia to find references and verify consequential details against the underlying source. Check the approved adaptation scope and the selected edition before using public-domain text or a translation. Open Library synopsis text stays catalog context.
-- [ ] In the existing M1 outline pass, save the supported hook, decisions or events, material numbers with qualifiers, and any unresolved gaps. Link material anchors to their source IDs and exact excerpts. Reuse the outline only for matching book, edition, scope and source fingerprint. Let those anchors guide story structure and documentary cards, then retain the existing post-draft `claim_trace` for spoken narration, the Short and release copy. If the evidence supports a theme without a documented case, use a clearly labeled original example.
+| Title | Proposed focus | Evidence |
+| --- | --- | --- |
+| *Bad Blood* | Follow the gap between the company’s pitch and results that warranted comparison. | Court records, SEC allegations and attributed reporting |
+| *The Psychology of Money* | An original household example about having room for a setback. | The 2020 publisher description and Morgan Housel’s separately attributed essays |
+| *Shoe Dog* | Trace the transition from distribution to a brand with its own identity. | NIKE archives and the company’s retrospective annual report |
+| *The Count of Monte Cristo* | Analyze how captivity and help change Dantès’ choices. | Project Gutenberg’s identified English edition |
+| *The Tell-Tale Heart* | Follow how the narrator’s certainty about a sound leads to the confession. | The Poe Museum’s transcription |
 
-**Done when** each initial title has a reviewed pack, a proposed episode angle tied to those excerpts, and any evidence gaps or rights limits recorded before drafting.
+Each pack records an edition or reference basis, verified excerpts, a suggested angle and its limits. The existing rights gate controls detailed retellings. New M1 outlines save hook and scene evidence links with exact excerpts and an `evidence_gaps` array. The checkpoint fingerprint includes title, author, edition, excerpts and rights scope. Final narration, Shorts and release copy still go through claim trace.
 
 ## Choosing the next episode
 
@@ -115,7 +123,7 @@ For an editorial experiment, record one main change per episode (for example, ho
 1. **Write the spoken beat.** M1 saves `emotion`, `tension`, `visual_anchor`, `shot_type` and optional `music_mood` in the reviewed script. An optional `shot_intent` describes one distinct camera angle or action in the same setting and cast. Its anchor must match the start of a later spoken sentence.
 2. **Measure before choosing the edit.** M2 uses timestamps from new ElevenLabs narration or measured silence for cached and other voices. It can choose up to six shots in a scene, cutting at reliable sentence starts and authored beat anchors where the audio supports them. Hooks and high-tension beats aim for 4-6 seconds per shot. Steady explanation aims for 10-14 seconds. When speech gives no good cut point, M2 holds the image with its scene motion.
 3. **Use the image budget where it adds detail.** M2 can pan a wide shot, push in on an interaction, or crop the scene on a suitable beat. Up to eight new detail images can use spare slots within the 24-image long-video budget, prioritizing distinct scenes before a second detail in the same scene. Saved episode artwork and character references carry through. If a detail image is unavailable, M2 reframes the scene's base image.
-4. **Inspect the final timing.** `timed_storyboard.json` lists shot and scene IDs, assets, start and end times, aligned speech, chapter starts, brand clips, and music and SFX cues. Find it in the Drive episode folder, in the production review package, or in the selected trial render folder. The logged visual changes per story minute exclude brand clips. Captions and SFX share the narration anchors, including the offset after the cold-open bumper.
+4. **Inspect the final timing.** `timed_storyboard.json` lists shot and scene IDs, assets, start and end times, aligned speech, chapter starts, brand clips, and music and SFX cues. Find it in the Drive episode folder, in the production review package, or in the selected trial render folder. The logged visual changes per story minute exclude brand clips. Captions, SFX and branding share the measured narration timeline. Saved drafts with a full-screen bumper also report the inserted time.
 
 ### Corner labels and evidence badges
 
@@ -154,7 +162,7 @@ For a buffered episode awaiting upload, set `refresh_episode` and either `refres
 
 ## Narration, captions, and Short cuts
 
-New scripts currently use a short cold open before the FolioCase bumper. The [planned opening transition](docs/ENHANCEMENT_BACKLOG.md#p0-live-production-preview-and-opening-transition) keeps the hook and context bridge continuous. Scene 1 marks the opening sentences, which introduce a dilemma and a concrete stake and end with one question. A brief context bridge picks up the story after the bumper. M2 looks for a measured pause at the marked sentence boundary and logs the actual cut. Narration and captions use the same spoken Hindi wording.
+New scripts mark the opening sentences and carry the question or stake into a brief context bridge. M2 places a 0.9-second sting and a corner watermark at the measured boundary while the picture and narration continue. The storyboard records the timing or the reason the sting was skipped. Narration and captions use the same spoken Hindi wording. [Production playback check](docs/ENHANCEMENT_BACKLOG.md#p0-live-production-preview-and-opening-transition)
 
 An invented example is identified before its first invented beat, but its opening wording should fit the scene rather than repeat a fixed phrase. Documented hooks do not use a fictional cue. M2 gives the opening narration a more energetic delivery and about a 4 dB voice lift in the Long and Short mixes, easing back to the normal level with peak limiting.
 
@@ -214,9 +222,15 @@ Set `FOLIOCASE_REVIEW_ON_VOICE_FALLBACK=true` to require M2 approval only when t
 
 ### Episode length
 
-M1 saves the outline's target, scope rationale and word budget in `script.episode_length`. Compact covers 8-10 minutes with 12-16 narration scenes. Standard covers over 10 and under 13 minutes with 16-20 scenes. Deep Dive covers 13-15 minutes with 20-24 scenes. M1 prefers a nearby chapter boundary for the two writing passes and adjusts the second pass's word budget based on the first. It keeps coherent scripts within the planning envelope and uses at most two focused repair batches for drafts outside it. Earlier 24-scene drafts and saved writing passes retain their original plan.
+New outlines save a story-based runtime estimate and its rationale in `script.episode_length`. The writer plans 2–24 scenes and can use a nearby chapter boundary to split the two writing passes. Compact, Standard and Deep Dive remain planning profiles. Existing saved drafts and writing checkpoints retain their original planning rules.
 
-M2 measures spoken tracks, scene padding, the bumper and the voiced outro. The plan is a target. Natural pacing is preserved when the episode fits the 8-15 minute delivery window. Near the limits, tempo adjustment stays between 0.94× and 1.08×. M2 checks the encoded result and records the actual duration in the preview or upload receipt. If the episode still falls outside the window, M2 records `duration_review` in `episode.json`. Images and cached narration remain available. Scheduled runs defer an unchanged hold and look for the next eligible episode. A narration, voice configuration or brand clip change makes the draft eligible again.
+M2 measures speech, scene padding, voice and branding. New drafts play their opening sting under the continuous scene at the measured hook boundary. New drafts keep the speaker's natural tempo. Preview metadata flags a runtime outside the planning profile, and an encoded Long outside the 8–15 minute delivery window goes to `duration_review`. Trial mode can render the natural cut for private review. Scheduled production defers an unchanged hold and looks for the next eligible episode. Older adaptive drafts retain their bounded tempo adjustment.
+
+### Story quality previews
+
+New drafts use 15 hook approaches, five book bridges and seven closing invitations. Fiction disclosures appear on screen in Long and Short. The speaker transcript feeds both voice synthesis and captions. Timed storyboards report actual turns, voice and artwork fallbacks, and sound cues with their anchors and provenance. The private preview scorecard marks playback points for editorial listening and visual checks.
+
+Render the local three-scene audition with `PYTHONPATH=src python -m cinematic_audition output/story-quality-preview --story`. It writes a Hindi script, outline, Long and Short renders, captions, measured audio, scorecard and three matched-level readings of the same passage. Use FFmpeg with libass and install a Devanagari font for the captions and disclosure card.
 
 ### Private trial runs
 
@@ -244,7 +258,9 @@ For a book title or your own brief, use **Queue → New book → Generate episod
 
 The enhancement checklist (P0–P3) now lives in [docs/ENHANCEMENT_BACKLOG.md](docs/ENHANCEMENT_BACKLOG.md). The [roadmap above](#enhancement-roadmap) still maps the phases to those sections.
 
-The latest listening feedback and proposed quality direction are captured in [latest-enhancement.md](latest-enhancement.md). It is a design brief for future work, not a checklist of already implemented features.
+The latest listening feedback and proposed quality direction are captured in [latest-enhancement.md](latest-enhancement.md). It records the implemented changes, test evidence and outstanding live acceptance.
+
+For code navigation and planned module extraction, use the [module guide](docs/MODULE_GUIDE.md). The [channel workflow plan](docs/CHANNEL_WORKFLOW_PLAN.md) covers configurable formats, isolated state and the rollout sequence.
 
 ## Implementation references
 

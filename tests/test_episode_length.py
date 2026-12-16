@@ -80,7 +80,7 @@ class PlanningTests(unittest.TestCase):
                 short_ids = [1, split, len(scenes)]
                 short = [{"scene_id": number, "narration": scenes[number - 1]["narration"].split("।")[0] + "।"}
                          for number in short_ids]
-                saved = {"passes": {}}
+                saved = {"passes": {}, "length_mode": "flexible"}
                 calls = []
                 aired_question = "फ़ैसला बदलने के बाद उसने दुकान पर लौटकर क्या देखा?"
 
@@ -231,3 +231,77 @@ class RenderTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StoryFirstPlanningTests(unittest.TestCase):
+    def test_new_draft_keeps_a_short_plot_and_uses_the_same_outro_text_across_render_paths(self):
+        from brand_copy import ending_invitation
+        from cinematic_audition import story_preview
+
+        example, outline = story_preview()
+        draft = example["script"]
+        scenes = draft["scenes"]
+        for scene in scenes:
+            scene["character_ids"] = []
+        outline["length_reason"] = "One phone call and one decision."
+        split = pass_boundary(outline["scenes"])
+        first = {
+            "characters": [], "cast": draft["cast"], "scenes": scenes[:split],
+            "short_visuals": [{"visual_prompt": "A counter in daylight", "character_ids": []}] * 3,
+            "youtube_title": "A tiffin order", "short_title": "One order", "youtube_description": "A tiffin decision",
+            "thumbnail_prompt": "A tiffin on a counter", "thumbnail_hook": "TWELVE TIFFINS", "tags": [],
+            "example_character_names": [],
+        }
+        second = {"scenes": scenes[split:], "cast": draft["cast"], "short_story": draft["short_story"],
+                  "ending_invitation": "takeaway"}
+        drafts = iter((outline, first, second))
+
+        def write(prompt, check, **kwargs):
+            result = copy.deepcopy(next(drafts))
+            check(result)
+            return result
+
+        book = {"title": "A book about customers", "author": "Test Author", "category": "Entrepreneurship"}
+        with patch.dict(os.environ, {"OPENAI_API_KEY": ""}), patch.object(m1, "ask_gemini", side_effect=write):
+            script = m1.generate_hinglish_script(book, {"tagline": "Story"})
+        self.assertEqual(len(script["scenes"]), 3)
+        self.assertEqual(script["episode_length"]["target_minutes"], 1.5)
+        self.assertEqual(script["scenes"][0]["narration"], scenes[0]["narration"])
+        self.assertEqual(script["scenes"][0]["story_disclosure"], "original_example")
+        self.assertEqual(script["hook_strategy"], "impossible_choice")
+        self.assertEqual(script["book_bridge"], "theme_bridge")
+        self.assertEqual(next(beat["speaker"] for beat in script["scenes"][0]["beats"]
+                              if beat["beat_id"] == "meera_reacts"), "meera")
+        self.assertEqual(len(validated_short_story(script)), 3)
+        self.assertEqual(m2.narration_tracks(script["scenes"], outro=ending_invitation(script))[-1][0],
+                         ending_invitation(script)[0])
+
+    def test_sourced_outline_requires_exact_anchors_and_records_gaps(self):
+        outline = outline_for(2, [2])
+        sources = m1.source_excerpts({"title": "Shoe Dog", "author": "Phil Knight"})
+        self.assertEqual(len(sources), 5)
+        source = sources[0]
+        anchor = {"claim": "The partners began Blue Ribbon Sports.",
+                  "source_id": source["id"], "passage": source["excerpt"]}
+        outline.update(hook_strategy="reversal", book_bridge="evidence_first",
+                       hook_evidence=[anchor], evidence_gaps=["A private meeting motive is unsupported."])
+        for scene in outline["scenes"]:
+            scene["evidence"] = []
+        m1.validate_outline(outline, story_first=True, excerpts=sources)
+        anchor["passage"] = "Entirely invented passage"
+        with self.assertRaisesRegex(ValueError, "exact supplied excerpt"):
+            m1.validate_outline(outline, story_first=True, excerpts=sources)
+
+    def test_narrated_hook_can_be_brief_or_long_without_spoken_disclosure(self):
+        for hook in (
+            "मीरा ने चालीस का ऑर्डर लौटा दिया।",
+            "मीरा ने चालीस का ऑर्डर लौटा दिया। फ़ोन फिर बजा। "
+            + " ".join(["इस बार ग्राहक सिर्फ़ सुबह का खाना माँग रहा था।"] * 4),
+        ):
+            from caption_timing import speech_sentences
+
+            scene = {"hook_sentence_count": len(speech_sentences(hook)),
+                     "narration": hook + " इस फैसले में ग्राहक की ज़रूरत समझना सबसे ज़रूरी था।"}
+            self.assertEqual(opening_issue(scene, "idea", flexible=True), "")
+            scene["narration"] = "कल्पना करो, " + scene["narration"]
+            self.assertTrue(opening_issue(scene, "idea", flexible=True))

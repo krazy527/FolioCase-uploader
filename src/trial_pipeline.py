@@ -2,6 +2,7 @@
 
 import asyncio
 import http.client
+import json
 import os
 import re
 import tempfile
@@ -20,7 +21,9 @@ from drive_utils import (
 )
 from model_endpoints import NVIDIA_IMAGE_MODELS, ModelUnavailable, nvidia_art
 from scene_direction import scene_anchor
-from visual_direction import anonymous_art_prompt, normalize_visual_bible, scene_image_prompt, uses_anonymous_art
+from visual_direction import (
+    STORY_CINEMATOGRAPHY, anonymous_art_prompt, normalize_visual_bible, scene_image_prompt, uses_anonymous_art,
+)
 from visual_pacing import AUDIO_FIRST_VERSION, STORYBOARD_FILE, card_only_scenes
 from documentary_cards import TEMPLATE_VERSION
 from context_labels import CONTEXT_LABEL_VERSION
@@ -154,13 +157,14 @@ def trial_artwork(drive, folder, episode, brand, work_dir, choice, *, originals=
     if originals is None:
         originals = list_file_metadata(drive, origin) if origin else {}
     files = list_files_in_folder(drive, folder)
-    style = brand.get("visual_style_suffix", ASSET_STYLE)
+    style = STORY_CINEMATOGRAPHY if script.get("story_first") else brand.get("visual_style_suffix", ASSET_STYLE)
     key = os.environ.get("NVIDIA_API_KEY", "").strip()
+    remaining_calls = MAX_ART_CALLS
     model = "klein" if choice == "reuse" else choice
     preview_indices = {index * (len(scenes) - 1) // (MAX_ART_CALLS - 2) for index in range(MAX_ART_CALLS - 1)}
 
-    def asset(visual, existing_name, slot, allow_model):
-        nonlocal key
+    def asset(visual, existing_name, slot, allow_model, *, allow_card=True):
+        nonlocal key, remaining_calls
         anchor = scene_anchor(visual)
         chapter = visual.get("chapter", episode["book_title"])
         existing = originals.get(existing_name)
@@ -179,7 +183,8 @@ def trial_artwork(drive, folder, episode, brand, work_dir, choice, *, originals=
             if model_filename in files:
                 cost.cache_hit("art")
                 return model_filename, f"nvidia/{model}"
-            if key:
+            if key and remaining_calls:
+                remaining_calls -= 1
                 try:
                     image = fitted_jpeg(nvidia_art(key, model, prompt, int(hash_value[:7], 16)), 1280, 720)
                 except (ModelUnavailable, OSError, ValueError) as error:
@@ -194,6 +199,8 @@ def trial_artwork(drive, folder, episode, brand, work_dir, choice, *, originals=
             signature = review.digest([TRIAL_VERSION, existing["id"], existing.get("md5Checksum") or existing.get("version")])
             kind = "saved_art"
         else:
+            if not allow_card:
+                return None, "scene_reframe"
             signature = review.digest([TRIAL_VERSION, chapter, anchor])
             kind = "documentary_card"
         filename = f"trial_{slot}_{kind}_{signature[:16]}.jpg"
@@ -236,11 +243,15 @@ def trial_artwork(drive, folder, episode, brand, work_dir, choice, *, originals=
                 slot = shot.intent["asset_key"]
                 visual = {**scene, "visual_prompt": shot.intent["visual_prompt"], "shot_type": shot.intent["shot_type"],
                           "visual_anchor": shot.intent["anchor"]}
-                filename, sources[slot] = asset(visual, None, f"shot_{slot}", True)
+                filename, origin = asset(visual, None, f"shot_{slot}", True,
+                                         allow_card=not script.get("story_first"))
+                if not filename:
+                    sources[slot] = origin
+                    continue
                 path = Path(work_dir, filename)
                 if not path.is_file():
-                    download_file(drive, files[filename]["id"], str(path))
-                sources[slot] = {"asset": filename, "source": sources[slot]}
+                    download_file(drive, files[filename], str(path))
+                sources[slot] = {"asset": filename, "source": origin}
     return sources
 
 
@@ -251,6 +262,7 @@ def render_trial(episode_id="", art="reuse", scene_id=None):
         synthesize_episode,
     )
     from cinematic import VERSION as PERFORMANCE_VERSION, enabled as cinematic_enabled, short_story as validated_short_story
+    from brand_copy import ending_invitation
     from short_story import short_call_to_action, validated_short_bridge
     from voice_catalog import CATALOG_PATH
     from documentary_cards import SHORT_STORYBOARD_FILE
@@ -301,6 +313,7 @@ def render_trial(episode_id="", art="reuse", scene_id=None):
         signature = review.digest([TRIAL_VERSION, AUDIO_FIRST_VERSION, TEMPLATE_VERSION, CONTEXT_LABEL_VERSION,
                                    art, bool(os.environ.get("NVIDIA_API_KEY")),
                                    art_versions, review.file_digest(CATALOG_PATH),
+                                   *(["continuous_sting"] if script.get("story_first") else []),
                                    *((PERFORMANCE_VERSION, scene_id) if cinematic_enabled(script)
                                                    or scene_id is not None else ()),
                                    review.preview_source(
@@ -311,7 +324,7 @@ def render_trial(episode_id="", art="reuse", scene_id=None):
         output = list_file_metadata(drive, rendered)
         manifest = read_json(drive, "preview.json", rendered) if "preview.json" in output else {}
         required = {"episode.mp4", "captions.srt", "thumbnail.jpg", STORYBOARD_FILE}
-        if cinematic_enabled(script) or scene_id is not None:
+        if cinematic_enabled(script) or scene_id is not None or script.get("story_first"):
             required.update({"short.mp4", SHORT_STORYBOARD_FILE})
         checksums = manifest.get("checksums", {})
         if (manifest.get("source_sha256") == signature and required <= output.keys() and required <= checksums.keys()
@@ -325,11 +338,13 @@ def render_trial(episode_id="", art="reuse", scene_id=None):
                 audio, voice_provider = synthesize_episode(scenes, brand.get("voice", {}), work_dir, 0, 0, "edge-tts",
                                                            cinematic_script=script, cache=(drive, files, folder),
                                                            short_story=story,
-                                                           short_cta=short_call_to_action(validated_short_bridge(script, story)))
+                                                           short_cta=short_call_to_action(validated_short_bridge(script, story), script))
                 episode["resolved_narration"] = {"provider": voice_provider}
             else:
                 voice_provider = "edge"
-                audio = asyncio.run(synthesize_batch(narration_tracks(scenes), brand.get("voice", {}), work_dir,
+                voice_tracks = narration_tracks(scenes, outro=ending_invitation(script),
+                                                short_cta=short_call_to_action(None, script))
+                audio = asyncio.run(synthesize_batch(voice_tracks, brand.get("voice", {}), work_dir,
                                                      "edge", cache=(drive, files, folder)))
             intro, outro, tracks = prepare_render_assets(drive, state, work_dir, brand, True, episode=episode)
             runtime, music, effects = {}, [], []
@@ -343,12 +358,13 @@ def render_trial(episode_id="", art="reuse", scene_id=None):
 
             def resolve_trial_visuals(plans):
                 skipped = card_only_scenes(scenes, plans)
-                if cinematic_enabled(script) or scene_id is not None:
+                if cinematic_enabled(script) or scene_id is not None or script.get("story_first"):
                     skipped -= {scene["scene_id"] for scene in scenes[:2]}
                     skipped -= {beat["scene_id"] for beat in validated_short_story(script)}
                 sources.update(trial_artwork(drive, folder, episode, brand, work_dir, art,
                                              originals=originals, skip_scene_ids=skipped,
-                                             **({"shots": plans} if scene_id is not None and cinematic_enabled(script) else {})))
+                                             **({"shots": plans} if cinematic_enabled(script)
+                                                and (scene_id is not None or script.get("story_first")) else {})))
                 names = {script["thumbnail_image_file"], *(scene["image_file"] for scene in scenes
                                                            if scene["scene_id"] not in skipped)}
                 for name in names:
@@ -370,7 +386,7 @@ def render_trial(episode_id="", art="reuse", scene_id=None):
             assets = [("episode.mp4", video, "video/mp4"), ("captions.srt", captions, "application/x-subrip"),
                       ("thumbnail.jpg", thumbnail, "image/jpeg"),
                       (STORYBOARD_FILE, Path(work_dir, STORYBOARD_FILE), "application/json")]
-            if cinematic_enabled(script) or scene_id is not None:
+            if cinematic_enabled(script) or scene_id is not None or script.get("story_first"):
                 short = build_vertical_short(episode, files, drive, scene_audio, cta_path, work_dir,
                                              tracks[0] if tracks else None, story_audio_paths=story_audio,
                                              card_cache=card_cache, sound_cache=sound_cache, narrator=narrator)
@@ -381,11 +397,17 @@ def render_trial(episode_id="", art="reuse", scene_id=None):
                 checksums[name] = review.file_digest(path)
                 if stored.get("md5Checksum") != checksums[name]:
                     raise ValueError(f"Drive checksum mismatch for trial {name}.")
+            scorecard = {}
+            if script.get("story_first"):
+                long_board = json.loads(Path(work_dir, STORYBOARD_FILE).read_text(encoding="utf-8"))
+                short_path = Path(work_dir, SHORT_STORYBOARD_FILE)
+                short_board = json.loads(short_path.read_text(encoding="utf-8")) if short_path.is_file() else {}
+                scorecard["story_scorecard"] = review.story_scorecard(script, long_board, short_board)
             upsert_json(drive, "preview.json", {"episode_id": episode_id, "mode": "trial", "voice": voice_provider,
                                                "source_sha256": signature, "checksums": checksums,
                                                "duration": runtime, "art": sources, "chapters": chapters,
                                                **({"scene_id": scene_id} if scene_id is not None else {}),
-                                               "music": music, "effects": effects}, rendered)
+                                               "music": music, "effects": effects, **scorecard}, rendered)
     url = f"https://drive.google.com/drive/folders/{rendered}"
     print(f"Trial preview for {episode_id}: {url}", flush=True)
     if os.environ.get("GITHUB_STEP_SUMMARY"):

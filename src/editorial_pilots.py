@@ -151,9 +151,10 @@ def render_preview(drive, state_id, folder_id, episode, book, brand, output):
     )
     upsert_json(drive, "episode.json", episode, folder_id)
     # Keep the public disclosure even if the writer or reviewer omitted it.
-    context = scenes[1]
-    if book["label"] not in context["narration"]:
-        context["narration"] = f'{book["label"]} {context["narration"]}'
+    if not script.get("story_first"):
+        context = scenes[1]
+        if book["label"] not in context["narration"]:
+            context["narration"] = f'{book["label"]} {context["narration"]}'
     episode["word_count"] = sum(narration_word_count(scene["narration"]) for scene in scenes)
 
     with tempfile.TemporaryDirectory(prefix="foliocase_pilot_") as work_dir:
@@ -167,6 +168,7 @@ def render_preview(drive, state_id, folder_id, episode, book, brand, output):
         audio, provider = synthesize_episode(
             scenes, voice_cfg, work_dir, 0 if plan else episode["word_count"], brand_duration, "edge-tts",
             cache=(drive, files, folder_id) if plan else None,
+            **({"cinematic_script": script} if script.get("story_first") else {}),
         )
         output.mkdir(parents=True, exist_ok=True)
         runtime = {}
@@ -174,7 +176,7 @@ def render_preview(drive, state_id, folder_id, episode, book, brand, output):
             video, captions, chapters, music_credit = render_long_video(
                 episode, audio[:len(scenes)], work_dir, intro, tracks, outro_path=outro,
                 narrator=select_narrator_avatar(provider, None, voice_cfg),
-                sound_cache=SceneSoundCache(drive, state_id, work_dir), outro_voice=audio[-1], duration_report=runtime,
+                sound_cache=SceneSoundCache(drive, state_id, work_dir), outro_voice=audio[len(scenes) + 1], duration_report=runtime,
             )
         except DurationNeedsReview as error:
             (output / "runtime_review.json").write_text(json.dumps(error.details, indent=2), encoding="utf-8")

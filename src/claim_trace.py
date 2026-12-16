@@ -6,7 +6,7 @@ import re
 
 from caption_timing import speech_sentences
 from documentary_cards import clean, normalized, source_passage, units, value_parts
-from episode_opening import EXPLICIT_EXAMPLE_CUE
+from episode_opening import EXPLICIT_EXAMPLE_CUE, story_disclosure
 
 
 TRACE_VERSION = 1
@@ -53,7 +53,9 @@ a material claim for this inventory. This exception does not cover quotations, p
 events in the book, or what the author intended or said; review those separately.
 
 For example, set status to not_present if no original illustration occurs. If the scene introduces
-an original example, set labeled only where the spoken words mark it as imagined before the example
+an original example with a valid story_disclosure field, use unlabeled with its exact spoken
+start if there is no spoken label. The renderer and trace verify the on-screen label separately.
+In other scenes, set labeled only where the spoken words mark it as imagined before the example
 begins. Then provide sentence (the first example sentence) and label_sentence and label (the verbatim
 spoken introduction), plus spoken (the exact opening words of the imagined situation after the
 cue, excluding the label itself). For continued, set sentence and from_scene_id to the immediately preceding
@@ -73,6 +75,8 @@ def trace_input_sha256(episode, sources=None):
         "metadata": {key: script[key] for key in METADATA_FIELDS if key in script},
         "sources": episode.get("documentary_sources", []) if sources is None else sources,
     }
+    if script.get("story_first"):
+        payload["disclosure"] = [story_disclosure(scene) for scene in script["scenes"]]
     if script.get("presentation_profile") == "cinematic":
         payload["performance"] = [
             script.get("performance_schema_version"), script.get("cast"),
@@ -223,6 +227,9 @@ def normalize_trace(result, scenes, sources):
         if len(keys) != len(set(keys)):
             raise ValueError("A material claim should be listed once per sentence")
         example = normalize_example(row.get("example"), sentences)
+        if example["status"] == "unlabeled" and story_disclosure(scene) == "original_example":
+            example.pop("reason", None)
+            example.update(status="labeled", label_origin="on_screen")
         add_untraced_figures(items, sentences, scene, example)
         checked.append({"scene_id": scene["scene_id"], "chapter": scene["chapter"], "claims": items,
                         "example": example})
@@ -241,7 +248,7 @@ def claim_trace_report(episode, sources, rows=None):
                 example["label_scene_id"] = origin
             else:
                 example["status"] = "unlabeled"
-                example["reason"] = "The preceding scene has no verified spoken introduction for this example."
+                example["reason"] = "The preceding scene has no verified introduction for this example."
         item["example"] = example
         scenes.append(item)
     return {

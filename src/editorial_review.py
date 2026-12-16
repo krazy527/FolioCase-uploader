@@ -10,7 +10,9 @@ from book_catalog import catalog_hint
 from brand_copy import strip_outro_tagline
 import cinematic
 from claim_trace import TRACE_GUIDANCE, claim_trace_report, normalize_trace, numbered_trace_scenes, trace_issues
-from episode_opening import COLD_OPEN_GUIDANCE, OPENING_MODES, SPOKEN_HINDI_GUIDANCE
+from episode_opening import (
+    COLD_OPEN_GUIDANCE, OPENING_MODES, SPOKEN_HINDI_GUIDANCE, STORY_OPENING_GUIDANCE, STORY_OPENING_MODES,
+)
 from scene_direction import anchor_offset
 from scene_sfx import sfx_anchor_index
 
@@ -109,6 +111,8 @@ def bundled_sources():
 def bundled_book_entry(book):
     title = short_text(book.get("title"), 300).split(":", 1)[0].strip().casefold()
     author = short_text(book.get("author"), 180).casefold()
+    title = {"tell-tale heart": "the tell-tale heart", "count of monte cristo": "the count of monte cristo",
+             "psychology of money": "the psychology of money"}.get(title, title)
     entry = bundled_sources().get(title, {})
     return entry if author and author == entry.get("author", "").casefold() else {}
 
@@ -289,7 +293,10 @@ the exact line or beat ID and suggest one change to audition. Judge the written 
 Audio balance, pronunciation and the recorded performance require listening to the preview.
 """.strip() if cinematic.enabled(payload["script"]) else ""
     issue_kinds = ISSUE_KINDS if performance_guidance else ISSUE_KINDS - {"delivery"}
-    opening_guidance = OPENING_MODES.get(mode, "") if isinstance(mode, str) else ""
+    story_first = payload["script"].get("story_first")
+    opening_modes = STORY_OPENING_MODES if story_first else OPENING_MODES
+    cold_open_guidance = STORY_OPENING_GUIDANCE if story_first else COLD_OPEN_GUIDANCE
+    opening_guidance = opening_modes.get(mode, "") if isinstance(mode, str) else ""
     short_bridge_guidance = (
         "Check that short_bridge.question follows the Short's own payoff, preserves its framing, and is "
         "answered by the cited long-video sentence without introducing a new claim.\n"
@@ -299,12 +306,15 @@ Audio balance, pronunciation and the recorded performance require listening to t
     draft = {**payload, "script": {**payload["script"], "scenes": numbered_trace_scenes(payload["script"]["scenes"])}}
     return f"""Independently review this complete {scene_count}-scene FolioCase draft before it is recorded.
 {pilot_guidance}{catalog_guidance}
-{COLD_OPEN_GUIDANCE}
+{cold_open_guidance}
 {opening_guidance}
 {SPOKEN_HINDI_GUIDANCE}
 {performance_guidance}
 Apply those rules as a reviewer. Read only the marked opening sentences first. Flag a missing
-crisis, concrete stake or question, a textbook hypothetical, or an unlabeled invented example.
+concrete stake or curiosity, a textbook hypothetical, or an unlabeled invented example. In a
+story_first draft, story_disclosure paired with its matching visual_basis is an on-screen label.
+Check that it covers the original story or example and that the bridge does not attribute its
+events to the book. An implied opening question can work when the ending clearly resolves it.
 Check the following bridge and the end of the script to confirm a new listener gets the context
 and hears an answer to that exact question. Use kind hook for the opening and payoff for the ending.
 Flag unsupported hook figures and misattributed claims as evidence issues, and suggest a simpler
@@ -388,10 +398,13 @@ def revision_prompt(payload, issues, target_ids, *, include_episode_metadata=Fal
             if isinstance(payload["script"].get(field), str)
         }
     mode = payload["script"].get("opening_mode")
-    opening_guidance = OPENING_MODES.get(mode, "") if isinstance(mode, str) else ""
+    story_first = payload["script"].get("story_first")
+    opening_modes = STORY_OPENING_MODES if story_first else OPENING_MODES
+    cold_open_guidance = STORY_OPENING_GUIDANCE if story_first else COLD_OPEN_GUIDANCE
+    opening_guidance = opening_modes.get(mode, "") if isinstance(mode, str) else ""
     hook_guidance = (
         f"Use this opening guidance to repair the flagged issue within the existing sentence boundary.\n"
-        f"{COLD_OPEN_GUIDANCE}\n{opening_guidance}"
+        f"{cold_open_guidance}\n{opening_guidance}"
     ) if 1 in target_ids else ""
     return f"""Make one bounded editorial revision of only these scene IDs in this order: {target_ids}.
 Improve only the listed issues. Keep the same action, evidence, meaning, chapter, and narrative
@@ -783,8 +796,9 @@ def repair_blockers(package, book, report, progress, validate_draft, *, claims_o
             "or resolution: supported with source_id and an exact supplied passage for a corrected claim. "
             "Adding a qualification to an unsupported allegation does not resolve it. "
             "For a trace issue of kind original_example use resolution: framed if the final trace proves "
-            "a spoken introduction or a verified continuation from it, or removed if the invented material "
-            "was removed. A clearly labeled fictional example does not need a factual citation.\n"
+            "an on-screen disclosure in a story_first draft, a spoken introduction, or a verified "
+            "continuation from either. Use removed if the invented material was removed. "
+            "A clearly labeled fictional example does not need a factual citation.\n"
             + json.dumps(checked, ensure_ascii=False, sort_keys=True)
         )
         result = progress.run(

@@ -149,6 +149,7 @@ class EpisodePackagingTests(unittest.TestCase):
         with (
             patch.object(review, "download_preview_asset", side_effect=download) as assets,
             patch.object(m2, "get_youtube_service", return_value="youtube"),
+            patch.object(m2, "read_json", return_value={"uploaded": []}),
             patch.object(m2, "upsert_json") as save, patch.object(m2, "upsert_bytes"),
             patch.object(m2, "upload_video", side_effect=["long-id", "short-id"]) as upload,
             patch.object(m2, "add_long_video_details") as details,

@@ -99,6 +99,7 @@ def preview_source(drive, episode_folder, state_id, episode, brand, *, voice_req
         library = None
     return digest({
         "version": REVIEW_VERSION,
+        **({"opening": "continuous_sting"} if script.get("story_first") else {}),
         "episode": {key: value for key, value in episode.items() if key not in ("status", "youtube_upload", "duration_review")},
         "brand": brand,
         "requested_voice": voice_request or requested_voice(),
@@ -313,3 +314,45 @@ def download_preview_asset(drive, preview, name, directory):
     if file_digest(path) != asset["md5Checksum"]:
         raise ValueError(f"Reviewed asset {name} changed. Create a new preview.")
     return path
+
+
+def story_scorecard(script, long_board, short_board):
+    """Give the reviewer playback anchors without grading subjective quality automatically."""
+    long_turns = [turn for scene in long_board.get("performance", ()) for turn in scene["measured_turns"]]
+    dialogue = next((turn for turn in long_turns
+                     if turn.get("intended_speaker", turn.get("speaker")) != "narrator"), {})
+    opening = next(iter(long_turns), {})
+    close = next((row for row in long_board.get("brand", ()) if row["type"] == "outro"), {})
+    action = next((row for row in long_board.get("sound_effects", ()) if row["status"] == "used"), {})
+    pictures = long_board.get("shots", ())
+    fallbacks = [row for row in pictures if row.get("fallback_reason")]
+    holds = [row for row in pictures if row["end_seconds"] - row["start_seconds"] >= 15]
+    long_disclosure = next((row for row in long_board.get("context_labels", ())
+                            if row.get("origin") == "story_disclosure"), {})
+    short_disclosure = next((row for row in short_board.get("context_labels", ())
+                             if row.get("origin") == "story_disclosure"), {})
+
+    def item(question, row=None, **data):
+        return {"question": question, "timestamp_seconds": (row or {}).get("start_seconds"),
+                "decision": None, "observation": "", **data}
+
+    return {
+        "hook": item("Did the story create and answer a specific reason to keep watching?", opening,
+                     strategy=script.get("hook_strategy"), promise=script.get("story_spine", {}).get("question")),
+        "story_clarity": item("Can a first-time listener explain the problem, decision and payoff?", opening),
+        "narrator": item("Do emphasis, pace, weight and pauses fit the moment?", opening),
+        "character_voices": item("Can a listener follow the distinct voices on phone speakers?", dialogue,
+                                 fallbacks=[row for scene in long_board.get("performance", ())
+                                            for row in scene.get("voice_fallbacks", ())]),
+        "voice_joins": item("Are changes of speaker and scene comfortable to hear?", dialogue),
+        "visual_relevance": item("Does the frame follow the spoken beat?", (fallbacks or holds or list(pictures) or [{}])[0],
+                                 holds=holds, fallbacks=fallbacks),
+        "sound": item("Do the room and action sounds support intelligible speech?", action),
+        "language": item("Is the Hindi easy to follow aloud?", opening),
+        "tone_and_colour": item("Does each shot's light and mood fit its setting?", next(iter(pictures), {})),
+        "length": item("Does the final cut keep the needed context and dialogue?", close),
+        "ending": item("Does the emotional payoff land before the invitation?", close,
+                       invitation=script.get("ending_invitation")),
+        "integrity": item("Are original examples disclosed and material factual claims supported?",
+                          long_disclosure, short_disclosure_seconds=short_disclosure.get("start_seconds")),
+    }

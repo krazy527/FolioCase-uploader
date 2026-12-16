@@ -6,49 +6,57 @@
         "id": "theranos-device-comparison",
         "reference": "Ninth Circuit, United States v. Holmes, p. 24 (2025) — https://www.govinfo.gov/content/pkg/USCOURTS-ca9-22-10338/pdf/USCOURTS-ca9-22-10338-0.pdf#page=24",
         "excerpt": "when the same tests were run on Theranos devices and third-party devices, the significant differences in the results",
-        "scope": "The opinion recounts lab director Mark Pandori's testimony about results differing across devices. Describe that comparison with attribution. This passage does not establish repeat results on a single machine."
+        "scope": "The opinion recounts lab director Mark Pandori's testimony about results differing across devices. Describe that comparison with attribution. This passage does not establish repeat results on a single machine.",
+        "locator": "Opinion, printed p. 24, Pandori testimony"
       },
       {
         "id": "walgreens-delay",
         "reference": "U.S. District Court for Arizona, In re Arizona Theranos Litigation, summary-judgment order, p. 3 — https://www.govinfo.gov/content/pkg/USCOURTS-azd-2_16-cv-02138/pdf/USCOURTS-azd-2_16-cv-02138-3.pdf#page=3",
         "excerpt": "In June 2011, Walgreens postponed the launch of Theranos testing",
-        "scope": "The order describes postponement pending regulatory approval despite possible competition. It does not establish fear of losing the deal as the reason for the eventual rollout."
+        "scope": "The order describes postponement pending regulatory approval despite possible competition. It does not establish fear of losing the deal as the reason for the eventual rollout.",
+        "locator": "Summary-judgment order, printed p. 3"
       },
       {
         "id": "walgreens-pilot",
         "reference": "U.S. District Court for Arizona, In re Arizona Theranos Litigation, summary-judgment order, p. 5 — https://www.govinfo.gov/content/pkg/USCOURTS-azd-2_16-cv-02138/pdf/USCOURTS-azd-2_16-cv-02138-3.pdf#page=5",
         "excerpt": "In September 2013, the parties launched a pilot in a Palo Alto Walgreens store.",
-        "scope": "Keep the earlier postponement and later pilot distinct. The order recounts evidence at summary judgment rather than deciding what motivated the parties."
+        "scope": "Keep the earlier postponement and later pilot distinct. The order recounts evidence at summary judgment rather than deciding what motivated the parties.",
+        "locator": "Summary-judgment order, printed p. 5"
       },
       {
         "id": "theranos-commercial-analyzers",
         "reference": "U.S. Securities and Exchange Commission, summary of its 2018 complaint — https://www.sec.gov/newsroom/press-releases/2018-41",
         "excerpt": "conducted the vast majority of patient tests on modified and industry-standard commercial analyzers manufactured by others.",
-        "scope": "Attribute this statement to the SEC complaint. It describes Theranos patient tests in general and does not establish how any one Walgreens sample was processed."
+        "scope": "Attribute this statement to the SEC complaint. It describes Theranos patient tests in general and does not establish how any one Walgreens sample was processed.",
+        "locator": "SEC release 2018-41, commercial analyzers"
       },
       {
         "id": "theranos-thyroid-retest",
         "reference": "McGill University Office for Science and Society, Bad Blood book review, paragraph on the thyroid retest — https://www.mcgill.ca/oss/article/health-technology-reviews/book-review-bad-blood-secrets-and-lies-silicon-valley-startup",
         "excerpt": "to have increased even higher than usual. […] her doctor had her retested by a trusted lab. Her hormone level was normal.",
-        "scope": "Attribute the episode to Carreyrou as described in the review. The retest challenged the original result. Avoid asserting the doctor's private reasoning or an actual medication change."
+        "scope": "Attribute the episode to Carreyrou as described in the review. The retest challenged the original result. Avoid asserting the doctor's private reasoning or an actual medication change.",
+        "locator": "McGill review, thyroid retest paragraph"
       },
       {
         "id": "theranos-edison-results-voided",
         "reference": "Ars Technica, May 19, 2016, reporting on voided Edison results — https://arstechnica.com/science/2016/05/theranos-corrects-tens-of-thousands-of-blood-tests-voids-2-years-of-edison-results/",
         "excerpt": "voided all of the 2014 and 2015 results reported from its once-famed Edison blood testing machines",
-        "scope": "The dates refer to Edison machine results. Keep separate the broader corrections to other reports."
+        "scope": "The dates refer to Edison machine results. Keep separate the broader corrections to other reports.",
+        "locator": "May 19, 2016 report, opening paragraphs"
       },
       {
         "id": "theranos-pitch",
         "reference": "U.S. Securities and Exchange Commission, summary of the 2018 complaint — https://www.sec.gov/newsroom/press-releases/2018-41",
         "excerpt": "conduct comprehensive blood tests from finger drops of blood",
-        "scope": "This was the capability presented to investors, as recounted in the SEC complaint. Describe it as the company’s pitch rather than as a proven capability."
+        "scope": "This was the capability presented to investors, as recounted in the SEC complaint. Describe it as the company’s pitch rather than as a proven capability.",
+        "locator": "SEC release 2018-41, technology pitch"
       },
       {
         "id": "carreyrou-reporting",
         "reference": "John Carreyrou on Stay Tuned, interview transcript at 26:17 — https://cafe.com/stay-tuned/stay-tuned-exposing-theranos-with-john-carreyrou/",
         "excerpt": "I had at least a half dozen patients’ test results, and I had a handful of doctors participating on the record",
-        "scope": "Supports his account of gathering results and hearing doctors on the record. It does not establish when each employee spoke or what prompted the disclosures."
+        "scope": "Supports his account of gathering results and hearing doctors on the record. It does not establish when each employee spoke or what prompted the disclosures.",
+        "locator": "Interview transcript, 26:17"
       }
     ],
     "draft_correction": {
@@ -137,6 +145,185 @@
           "narration": "अब पिछली दिल्ली वाली काल्पनिक मिसाल पर लौटिए। मान लीजिए, यहाँ रिपोर्ट में संख्या बस थोड़ी बदली है। वह देखने में बिल्कुल मुमकिन लगती है। डॉक्टर को फिर से जाँच लिखने का कोई साफ़ इशारा नहीं मिलता, और मरीज़ के पास दोबारा खून देने की वजह भी नहीं होती। इसी वजह से सिर्फ़ उस रिपोर्ट के अजीब दिखने पर निर्भर रहना कमज़ोर इंतज़ाम है। दो तरीकों की तुलना पहले हो, तो ज़िम्मेदारी उस अकेले डॉक्टर के शक पर नहीं टिकी रहती।"
         }
       }
-    }
+    },
+    "edition": "John Carreyrou, Knopf, 2018. Case evidence comes from the cited records and reporting.",
+    "angle": "Follow the gap between the proposed test and the results that needed independent comparison.",
+    "scope": "Distinguish court findings, reported testimony, and SEC allegations. Leave out unsupported motives and medical conclusions."
+  },
+  "the psychology of money": {
+    "author": "Morgan Housel",
+    "edition": "Harriman House, 2020. Related author essays are labeled separately.",
+    "angle": "Illustrate why a plan needs room to survive a setback through a simple household savings dilemma.",
+    "scope": "Use as education and illustration. Keep the author’s distinctions between risk, luck, endurance and time horizon. Avoid personalized financial advice and hypothetical returns framed as real.",
+    "opening_mode": "idea",
+    "sources": [
+      {
+        "id": "money-risk-luck",
+        "reference": "Morgan Housel, Collaborative Fund, The Psychology of Money (2018 essay) — https://collabfund.com/blog/the-psychology-of-money/",
+        "locator": "Point 1, risk and luck",
+        "excerpt": "luck and risk are different sides",
+        "scope": "Supports the author’s distinction between skill and circumstances."
+      },
+      {
+        "id": "money-compounding",
+        "reference": "Morgan Housel, Collaborative Fund, The Psychology of Money (2018 essay) — https://collabfund.com/blog/the-psychology-of-money/",
+        "locator": "Point 8, compounding",
+        "excerpt": "the power of compounding",
+        "scope": "Supports explaining the time dimension through a labeled analogy."
+      },
+      {
+        "id": "money-time-horizon",
+        "reference": "Morgan Housel, Collaborative Fund, The Psychology of Money (2018 essay) — https://collabfund.com/blog/the-psychology-of-money/",
+        "locator": "Point 14, different financial games",
+        "excerpt": "understanding your own time horizon",
+        "scope": "Supports comparing people with different goals and timelines."
+      },
+      {
+        "id": "money-room",
+        "reference": "Morgan Housel, Collaborative Fund, Getting Wealthy vs. Staying Wealthy — https://collabfund.com/blog/getting-wealthy-vs-staying-wealthy/",
+        "locator": "Room-for-error section",
+        "excerpt": "emphasizes room for error",
+        "scope": "Use the room-for-error idea in an original example. Avoid converting example forecasts into expectations."
+      },
+      {
+        "id": "money-reader-scope",
+        "reference": "Harriman House, The Psychology of Money — https://www.harriman-house.com/authors/morgan-housel/the-psychology-of-money/9780857197696",
+        "locator": "Overview",
+        "excerpt": "the strange ways people think about money",
+        "scope": "Publisher scope supports behavior as the theme; it supplies no investment or historical evidence."
+      }
+    ]
+  },
+  "shoe dog": {
+    "author": "Phil Knight",
+    "edition": "Scribner, 2016 memoir. Evidence below is from NIKE archives and its retrospective annual report.",
+    "angle": "Follow the move from distributing another company’s shoes to creating a brand with its own identity.",
+    "scope": "Attribute the timeline to NIKE’s public records. Keep calendar dates and fiscal years distinct. Boardroom dialogue, undocumented customer reactions and the founders’ private motives remain outside this pack.",
+    "opening_mode": "documented",
+    "sources": [
+      {
+        "id": "shoe-dog-partnership",
+        "reference": "NIKE archives, The Handshake That Started It All — https://about.nike.com/en-GB/magazine/the-handshake-that-started-it-all",
+        "locator": "Founding handshake",
+        "excerpt": "Blue Ribbon Sports was born",
+        "scope": "Supports the partnership origin; it does not supply a private quotation."
+      },
+      {
+        "id": "shoe-dog-basement",
+        "reference": "NIKE archives, The Definitive History of Nike’s World Campus — https://about.nike.com/en/magazine/how-nike-built-its-world-headquarters",
+        "locator": "Early offices",
+        "excerpt": "his parents’ basement",
+        "scope": "Supports the early work location with company attribution."
+      },
+      {
+        "id": "shoe-dog-distribution",
+        "reference": "NIKE archives, The Nike Swoosh Logo — https://about.nike.com/en/magazine/nike-swoosh-logo-history",
+        "locator": "Opening, Blue Ribbon Sports in 1971",
+        "excerpt": "a small distributor of Japanese running shoes",
+        "scope": "Supports the original distribution business."
+      },
+      {
+        "id": "shoe-dog-logo",
+        "reference": "NIKE archives, The Nike Swoosh Logo — https://about.nike.com/en/magazine/nike-swoosh-logo-history",
+        "locator": "Davidson’s invoice",
+        "excerpt": "Davidson sent Knight an invoice for $35.",
+        "scope": "This was the described invoice, not an estimate of the logo’s later value."
+      },
+      {
+        "id": "shoe-dog-supplier-break",
+        "reference": "NIKE, 1985 annual report — https://investors.nike.com/_assets/_670338e20d4eb7961dc9659bd7127c86/nike/db/950/9290/annual_report/Annual_Report_85.pdf",
+        "locator": "Printed p. 5, introduction to the Phil Knight interview",
+        "excerpt": "when the relationship with the foreign producer failed",
+        "scope": "The report refers to fiscal 1972. Do not use it to collapse all design and distribution dates into one event."
+      }
+    ]
+  },
+  "the count of monte cristo": {
+    "author": "Alexandre Dumas",
+    "edition": "Project Gutenberg ebook #1184, English text. Check its rights notice for the release territory.",
+    "angle": "Analyze how Dantès changes through captivity, another person’s help, and the choices that follow his escape.",
+    "scope": "These are fictional plot facts for analysis and short paraphrases. The Gutenberg record identifies U.S. public-domain status for its edition. A full retelling requires the existing rights status and reference. Keep modern translations, scripts and films outside this pack.",
+    "opening_mode": "idea",
+    "sources": [
+      {
+        "id": "monte-imprisonment",
+        "reference": "Alexandre Dumas, The Count of Monte Cristo, Project Gutenberg #1184 English text — https://www.gutenberg.org/files/1184/1184-h/1184-h.htm",
+        "locator": "Chapter 8, The Château d’If",
+        "excerpt": "the Château d’If to be imprisoned",
+        "scope": "Establishes the destination and scene. It is fictional dialogue."
+      },
+      {
+        "id": "monte-faria",
+        "reference": "Alexandre Dumas, The Count of Monte Cristo, Project Gutenberg #1184 English text — https://www.gutenberg.org/files/1184/1184-h/1184-h.htm",
+        "locator": "Chapter 18, The Treasure",
+        "excerpt": "Faria gave Dantès advice",
+        "scope": "Supports the relationship and advice concerning the island treasure."
+      },
+      {
+        "id": "monte-captivity",
+        "reference": "Alexandre Dumas, The Count of Monte Cristo, Project Gutenberg #1184 English text — https://www.gutenberg.org/files/1184/1184-h/1184-h.htm",
+        "locator": "Chapter 21, The Island of Tiboulen",
+        "excerpt": "fourteen years, day for day",
+        "scope": "In this translation, the period is from Dantès’ arrest to his escape."
+      },
+      {
+        "id": "monte-morrel",
+        "reference": "Alexandre Dumas, The Count of Monte Cristo, Project Gutenberg #1184 English text — https://www.gutenberg.org/files/1184/1184-h/1184-h.htm",
+        "locator": "Chapter 30, The Fifth of September",
+        "excerpt": "She was the exact duplicate",
+        "scope": "The vessel aiding the Morrels is a duplicate, not the original lost ship."
+      },
+      {
+        "id": "monte-ending",
+        "reference": "Alexandre Dumas, The Count of Monte Cristo, Project Gutenberg #1184 English text — https://www.gutenberg.org/files/1184/1184-h/1184-h.htm",
+        "locator": "Chapter 117, The Fifth of October",
+        "excerpt": "Wait and hope.",
+        "scope": "The advice closes Dantès’ fictional letter. Preserve the context of the ending."
+      }
+    ]
+  },
+  "the tell-tale heart": {
+    "author": "Edgar Allan Poe",
+    "edition": "Poe Museum English transcription of the original short story. Avoid modern adaptations.",
+    "angle": "Follow how the narrator’s certainty about what they hear turns into a confession.",
+    "scope": "Discuss the narrator’s perception and the story’s use of sound. Avoid clinical conclusions and treat the heartbeat as the narrator’s account. Full retelling still depends on the existing edition and rights approval.",
+    "opening_mode": "idea",
+    "sources": [
+      {
+        "id": "poe-narrator",
+        "reference": "Edgar Allan Poe, The Tell-Tale Heart, Poe Museum transcription — https://poemuseum.org/the-tell-tale-heart/",
+        "locator": "Opening paragraph",
+        "excerpt": "how calmly I can tell",
+        "scope": "The opening is the narrator’s own description of their manner."
+      },
+      {
+        "id": "poe-eye",
+        "reference": "Edgar Allan Poe, The Tell-Tale Heart, Poe Museum transcription — https://poemuseum.org/the-tell-tale-heart/",
+        "locator": "Opening, the old man’s eye",
+        "excerpt": "a pale blue eye",
+        "scope": "The eye is a detail emphasized by the narrator."
+      },
+      {
+        "id": "poe-board",
+        "reference": "Edgar Allan Poe, The Tell-Tale Heart, Poe Museum transcription — https://poemuseum.org/the-tell-tale-heart/",
+        "locator": "After the narrator conceals the body",
+        "excerpt": "I then replaced the boards",
+        "scope": "Supports the floorboards as a story object."
+      },
+      {
+        "id": "poe-neighbor",
+        "reference": "Edgar Allan Poe, The Tell-Tale Heart, Poe Museum transcription — https://poemuseum.org/the-tell-tale-heart/",
+        "locator": "Arrival of the officers",
+        "excerpt": "a neighbor during the night",
+        "scope": "Supports the reason given for the visit, without invented dialogue or motives."
+      },
+      {
+        "id": "poe-confession",
+        "reference": "Edgar Allan Poe, The Tell-Tale Heart, Poe Museum transcription — https://poemuseum.org/the-tell-tale-heart/",
+        "locator": "Final paragraph",
+        "excerpt": "I admit the deed!",
+        "scope": "Supports the confession. No independent observer confirms the claimed heartbeat."
+      }
+    ]
   }
 }

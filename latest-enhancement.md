@@ -4,9 +4,42 @@ This brief captures the latest listening feedback and proposes a direction for t
 
 ## Implementation progress
 
-- [x] **Narrator emotion contrast:** strengthened expressive cues across ElevenLabs and Edge TTS while preserving the calm baseline, prompt restraint, cache invalidation, and a regression test. A rendered listening check is still needed.
-- [x] **Image freshness:** support up to six shot intents and six timed shots in a scene, allow up to eight detail assets distributed across scenes, and retain the 24-picture episode ceiling.
-- [ ] **Next quality work:** hook variation and disclosure, character performance, action-specific sound, story-dependent runtime, language, and CTA variety remain future implementation steps in this brief.
+- [x] **Hook and book bridge.** The writer can choose from 15 hook strategies and five book bridges. New drafts mark the sentence boundary and use an on-screen disclosure for invented examples in both formats.
+- [x] **Narrator and characters.** New drafts use beat-level performance and a consistent cast by default. Short fades preserve speech timing. Preview metadata includes the intended and delivered voices and any fallback.
+- [x] **Visual pacing.** Shots use measured speech and keep the existing 24-image episode limit. New drafts choose lighting per beat. Missing artwork gets a recorded reframe or local card.
+- [x] **Sound design.** The catalogue has 55 entries, including 53 reproducible local effects. Story cues carry an exact anchor, timing, use or skip status, and provenance when selected.
+- [x] **Hindi, runtime and closing.** New drafts give a simple story room to resolve at natural tempo. Runtime deviations are flagged for editorial review. Seven closing delivery patterns follow the payoff, and the captions use the recorded CTA copy.
+- [x] **Private render and comparison.** The local audition can render a complete representative story and a standalone Short, and compare three readings of the same passage at matched loudness. Trial and production previews share a timestamped review scorecard.
+- [ ] **Live editorial approval.** Evaluate the preview on phone speakers and headphones and repeat the checks with a credentialed production episode. The local audition verifies the render path and measured mix.
+
+## Actions verification · 16 December 2026
+
+The 48-hour audit covered 36 runs from 14 December 11:43 IST to 16 December 11:43 IST. All ran on `main` at revisions preceding the story-quality changes in this checkout. Thirty-two runs completed successfully. Three failures were asset-refresh attempts on an ineligible episode, and one older M1 run failed sorting a whole-episode blocker alongside scene IDs. The current checkout handles that mixed scope. [Actions run history](https://github.com/krazy527/FolioCase-uploader/actions) · [M1 failure](https://github.com/krazy527/FolioCase-uploader/actions/runs/49332155253)
+
+- [x] **Live production route and timing.** Three M2 runs assembled ElevenLabs tracks from Drive and scheduled a Long and a Short for each episode. Their reported Long runtimes were 8.3, 8.4 and 8.9 minutes. Two outline profiles were exercised, Compact and Standard. Those runs retained 1.000× narration tempo. [Bad Blood](https://github.com/krazy527/FolioCase-uploader/actions/runs/49294981072) · [The Count of Monte Cristo](https://github.com/krazy527/FolioCase-uploader/actions/runs/49491419394) · [Ep. 010](https://github.com/krazy527/FolioCase-uploader/actions/runs/49679601322)
+- [x] **BGM lookup and logged opening timing.** All three production runs selected library tracks from Drive by filename. The last two measured early bumper cuts at 8.04 s and 11.64 s respectively for episodes 006 and 009. Episode 010 fell back to placing the bumper after Scene 1. The logs establish the selected files and timings. The encoded production mix and music-credit receipt still need inspection. [Ep. 006](https://github.com/krazy527/FolioCase-uploader/actions/runs/49491419394) · [Ep. 009](https://github.com/krazy527/FolioCase-uploader/actions/runs/49294981072) · [Ep. 010](https://github.com/krazy527/FolioCase-uploader/actions/runs/49679601322)
+- [x] **Artwork sample inspection.** Opened all five Cloudflare files. The face, wardrobe, shelves and amber lamp carry between the wide scenes, and the folder and page surfaces are clean. The second wide scene repeats the first pose closely and fails to clearly show the requested folder slide. Keep that action as an open acceptance point for the next sample. [Cloudflare sample run](https://github.com/krazy527/FolioCase-uploader/actions/runs/49363612416)
+- [x] **Trial artifact inspection.** The grounded Meera run returned both encoded cuts, narration, 17 timed long caption cues and two storyboards. The Long measured −16.54 LUFS and the Short −16.67 LUFS. Both timed the phone at 0.04 s and the impact at about 9.37 s. The older Long has 13 out-of-order frame timestamp pairs near the 34 s bumper. The local story-quality Long has 2,772 ordered frame timestamps and passed a seek into the bumper. [Grounded Meera Actions artifact](https://github.com/krazy527/FolioCase-uploader/actions/runs/49261280621)
+- [x] **Live editorial hold and retry.** Scheduled M1 recovered from provider and response-validation errors and completed independent verification. *Shoe Dog* remained on hold with nine blockers. A green workflow here confirms the hold operated. [Scheduled M1 review](https://github.com/krazy527/FolioCase-uploader/actions/runs/49656915389)
+- [ ] **Production acceptance for this checkout.** Repeat the encoded Long/Short and seek checks on a private M2 preview built from the enhanced revision, review the mix on a phone and headphones, and confirm the saved YouTube `Hinglish` track on the same video in Studio. The three production Actions logs report the schedule and mix measurements. They did not attach preview media or log a successful caption recovery. Confirm a Deep Dive render and compare fresh and cached receipts when those artifacts are available.
+
+## Sections 1–11 implementation cross-check
+
+| Section | Delivered change |
+| --- | --- |
+| 1 | Fifteen hook approaches, a variable spoken hook, an outline-to-payoff link and on-screen disclosure. |
+| 2 | Five book bridge approaches with distinct source, idea and fiction guidance. |
+| 3 | Beat-level narrator direction, controlled joins and pauses, synchronized captions and voice metadata. |
+| 4 | Stable cast roles, speaker turns tied to the transcript, and visible fallback notes. |
+| 5 | Audio-timed artwork, continuity references, scene-based light, and a recorded reframe or local card when art is unavailable. |
+| 6 | Fifty-five sound cues with provenance, measured anchors, sparse placement and speech ducking. |
+| 7 | Conversational Devanagari Hindi, familiar local stakes and source evidence tracked separately from original illustrations. |
+| 8 | Story-led scene and runtime estimates, natural delivery pace and an explicit runtime review state. |
+| 9 | Seven closing invitations with the payoff first and matching recorded captions. |
+| 10 | Baseline narration audition, matched-loudness variants and a representative Long and Short. |
+| 11 | Timestamped review scorecards in local and production previews. Live physical device listening remains open. |
+
+The README’s M0.5 step now includes five reference packs and validates exact evidence links in the outline. New Long drafts play a 0.9-second brand sting and a corner watermark at the measured hook transition. The regenerated `बारह टिफ़िन` Long measured 1:47.72 with the sting at 15.36–16.26 seconds. The Short measured 24.07 seconds. Both passed decode and caption checks. The Long had 2,692 strictly increasing frame timestamps and passed a seek into the transition.
 
 ## North-star experience
 

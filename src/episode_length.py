@@ -17,18 +17,24 @@ LENGTH_PROFILES = {
 }
 
 
-def episode_length_plan(target_minutes, scene_count, reason):
-    if type(target_minutes) not in (int, float) or not 8 <= target_minutes <= 15 or target_minutes * 2 % 1:
+def episode_length_plan(target_minutes, scene_count, reason, *, story_first=False):
+    if story_first:
+        if type(target_minutes) not in (int, float) or not math.isfinite(target_minutes) or target_minutes <= 0:
+            raise ValueError("Estimate a positive runtime in minutes")
+        if not 2 <= scene_count <= 24:
+            raise ValueError("Plan 2-24 distinct scenes")
+    elif (type(target_minutes) not in (int, float) or not 8 <= target_minutes <= 15
+          or target_minutes * 2 % 1):
         raise ValueError("Choose target_minutes from 8 to 15 in half-minute increments")
     profile = "Compact" if target_minutes <= 10 else "Standard" if target_minutes < 13 else "Deep Dive"
     _, (min_scenes, max_scenes), _ = LENGTH_PROFILES[profile]
-    if not min_scenes <= scene_count <= max_scenes:
+    if not story_first and not min_scenes <= scene_count <= max_scenes:
         raise ValueError(f"{profile} needs {min_scenes}-{max_scenes} scene beats")
     if not isinstance(reason, str) or not reason.strip():
         raise ValueError("Explain why this episode needs this length")
     min_words, max_words = FLEXIBLE_WORD_RANGE
     # Use a planning estimate. Actual synthesis, pauses and brand clips determine runtime.
-    midpoint = min(max_words - 90, max(min_words + 90, round(target_minutes * 147)))
+    midpoint = min(max_words - 90, max(min_words + 90, round(min(target_minutes, 15) * 147)))
     return {"version": LENGTH_PLAN_VERSION, "profile": profile, "target_minutes": target_minutes,
             "scene_count": scene_count, "reason": " ".join(reason.split()),
             "word_range": [midpoint - 90, midpoint + 90]}
@@ -41,7 +47,7 @@ def length_plan(script):
 
 def pass_boundary(scenes):
     midpoint = len(scenes) // 2
-    boundaries = [index for index in range(midpoint - 2, midpoint + 3)
+    boundaries = [index for index in range(max(1, midpoint - 2), min(len(scenes), midpoint + 3))
                   if scenes[index - 1]["chapter"].strip() != scenes[index]["chapter"].strip()]
     return min(boundaries, key=lambda index: (abs(index - midpoint), index), default=midpoint)
 
