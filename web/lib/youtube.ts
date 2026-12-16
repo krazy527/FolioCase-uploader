@@ -66,7 +66,16 @@ export type VideoResource = {
 export async function ownChannel(): Promise<ChannelResource> {
   const data = await youtubeFetch("/channels?part=snippet,statistics,contentDetails&mine=true&maxResults=50");
   const channels = (data.items || []) as ChannelResource[];
-  const pinned = process.env.YOUTUBE_CHANNEL_ID;
+  let pinned = process.env.YOUTUBE_CHANNEL_ID;
+  if (process.env.GOOGLE_DRIVE_REFRESH_TOKEN && process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET) {
+    const [{ readChannel }, { record }] = await Promise.all([import("@/lib/channel-store"), import("@/lib/channel-profile")]);
+    const { saved } = await readChannel();
+    const expected = record(record(saved.data).content).expected_youtube_channel_id;
+    if (typeof expected === "string" && expected) {
+      if (pinned && pinned !== expected) throw new YouTubeError("YouTube channel IDs in Drive and deployment settings differ.", 409);
+      pinned = expected;
+    }
+  }
   const channel = pinned ? channels.find((item) => item.id === pinned) : channels.length === 1 ? channels[0] : undefined;
   if (!channel) throw new YouTubeError("No matching authorized channel. Authorize the correct YouTube/Brand Account and set YOUTUBE_CHANNEL_ID if needed.", 403);
   return channel;

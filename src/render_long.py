@@ -257,6 +257,8 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
                 shot_type=pictures[0][2], trial=trial, pictures=pictures, labels=[*labels, *dialogue_labels],
                 chapter_window=chapter_window, dialogue_avatar=dialogue, hook_seconds=hook_seconds,
                 **({"watermark": watermark} if idx == 1 and watermark else {}),
+                **({"watermark_label": episode["content_profile"]["channel_name"]}
+                   if idx == 1 and watermark and episode.get("content_profile") else {}),
             )
         if avatar_composited:
             avatar_scene_ids.append(scene_id)
@@ -483,6 +485,15 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
                                    scene_count=len(scenes), within_profile=within_profile, **measurements)
             if story_first and not within_profile:
                 duration_report["editorial_flag"] = "Measured runtime differs from the planning profile"
+    elif minimum := (episode.get("content_profile") or {}).get("min_long_seconds"):
+        measurements = {"natural_seconds": round(sum(durations) + outro_duration, 2),
+                        "duration_seconds": round(final_duration, 2), "pace": round(pace, 4)}
+        if not minimum <= final_duration <= 1200:
+            raise DurationNeedsReview(f"Encoded video is outside the {minimum}–1200 second delivery window.",
+                                      stage="encoded", **measurements)
+        if duration_report is not None:
+            duration_report.update(status="ready", profile=episode["content_profile"]["preset"],
+                                   min_seconds=minimum, **measurements)
     elif episode.get("word_count", 0) >= 1800 and not 780 <= final_duration <= 900:
         raise RuntimeError(f"Rendered video is {final_duration / 60:.1f} minutes. Expected 13-15 minutes.")
     print(f"Final long video assembled ({final_duration / 60:.1f} mins).")

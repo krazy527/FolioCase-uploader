@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { apiError, requireUser } from "@/lib/api-auth";
-import { downloadFile, fileMetadata } from "@/lib/drive";
+import { downloadFile } from "@/lib/drive";
+import { channelMedia } from "@/lib/drive-scope";
 import { mediaRange } from "@/lib/media-range";
 
 export const runtime = "nodejs";
@@ -11,13 +12,14 @@ export async function GET(request: NextRequest) {
   const fileId = request.nextUrl.searchParams.get("fileId");
   if (!fileId || !/^[\w-]{10,}$/.test(fileId)) return NextResponse.json({ error: "Invalid file ID" }, { status: 400 });
   try {
-    const metadata = await fileMetadata(fileId);
+    const metadata = await channelMedia(fileId);
+    if (!metadata) return NextResponse.json({ error: "File not found in this channel." }, { status: 404 });
     const type = metadata.mimeType || "application/octet-stream";
-    if (!type.startsWith("image/") && !type.startsWith("audio/")) {
+    if (!["image/jpeg", "image/png", "image/webp", "image/gif", "video/mp4"].includes(type) && !type.startsWith("audio/")) {
       return NextResponse.json({ error: "Unsupported preview type" }, { status: 415 });
     }
     const size = Number(metadata.size);
-    const partial = type.startsWith("audio/") || request.headers.has("range");
+    const partial = type.startsWith("audio/") || type === "video/mp4" || request.headers.has("range");
     const range = partial ? mediaRange(request.headers.get("range"), size) : undefined;
     if (partial && !range) return new NextResponse(null, { status: 416, headers: { "Content-Range": `bytes */${size}` } });
     if (!partial && (!Number.isSafeInteger(size) || size > 4 * 1024 * 1024)) {

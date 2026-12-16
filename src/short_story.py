@@ -77,6 +77,9 @@ def validated_short_bridge(script, story):
 
 
 def short_call_to_action(bridge, script=None):
+    custom = ((script or {}).get("channel_copy") or {}).get("short_cta")
+    if isinstance(custom, str) and custom.strip():
+        return f"{bridge['question']} {custom}" if bridge else custom
     if bridge:
         return f"{bridge['question']} {BRIDGE_CTA} {HINDI_TAGLINE}"
     style = (script or {}).get("ending_invitation")

@@ -42,5 +42,8 @@ separate outro speaks the invitation. Leave subscribe copy out of the story tran
 
 
 def ending_invitation(script):
+    custom = (script.get("channel_copy") or {}).get("outro")
+    if isinstance(custom, str) and custom.strip():
+        return custom, ""
     key = script.get("ending_invitation")
     return ENDING_INVITATIONS.get(key, (OUTRO_NARRATION, "")) if isinstance(key, str) else (OUTRO_NARRATION, "")

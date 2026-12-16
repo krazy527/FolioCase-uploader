@@ -1,5 +1,8 @@
 name: M1 - Write Script & Visuals Buffer
 
+env:
+  FOLIOCASE_DRIVE_ROOT_ID: ${{ vars.FOLIOCASE_DRIVE_ROOT_ID }}
+
 on:
   workflow_dispatch:
     inputs:

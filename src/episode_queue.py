@@ -267,6 +267,8 @@ def editorial_selection_profiles(service, state_id, candidates, brand):
         stored = {}
     inputs = []
     for book in candidates:
+        if book.get("content_submission"):
+            continue
         profile = selection.profile_input(book)
         references = [source["reference"] for source in source_excerpts(book)]
         profile["source_references"] = list(dict.fromkeys([*profile["source_references"], *references]))[:8]

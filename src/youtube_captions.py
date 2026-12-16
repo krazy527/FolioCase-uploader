@@ -8,28 +8,30 @@ from tempfile import TemporaryDirectory
 from googleapiclient.errors import HttpError
 from googleapiclient.http import MediaFileUpload
 
+from channel_profile import verify_youtube_channel
 import cost_receipt as cost
-from drive_utils import download_file, find_folder, get_drive_service, get_youtube_service, list_files_in_folder, read_json, upsert_json
+from drive_utils import channel_drive_root, download_file, find_folder, get_drive_service, get_youtube_service, list_files_in_folder, read_json, upsert_json
 
 
 CAPTIONS_FILE = "captions.srt"
 
 
-def attach_hinglish(youtube, receipt, srt_path):
+def attach_hinglish(youtube, receipt, srt_path, *, language="hi"):
+    name = "Hinglish" if language == "hi" else language
     video_id = receipt["youtube_video_id"]
     captions = youtube.captions()
     try:
         tracks = captions.list(part="snippet", videoId=video_id).execute().get("items", [])
         for track in tracks:
             info = track["snippet"]
-            if info.get("language") == "hi" and info.get("name") == "Hinglish":
+            if info.get("language") == language and info.get("name") == name:
                 if info.get("status") == "failed" or info.get("isDraft"):
-                    raise ValueError(f"Review the existing Hindi Hinglish track for {video_id} in YouTube Studio.")
+                    raise ValueError(f"Review the existing {name} track for {video_id} in YouTube Studio.")
                 receipt["captions"] = {"status": "attached", "track_id": track["id"]}
                 return
         track = captions.insert(
             part="snippet",
-            body={"snippet": {"videoId": video_id, "language": "hi", "name": "Hinglish", "isDraft": False}},
+            body={"snippet": {"videoId": video_id, "language": language, "name": name, "isDraft": False}},
             media_body=MediaFileUpload(srt_path, mimetype="application/octet-stream"),
         ).execute()
         receipt["captions"] = {"status": "attached", "track_id": track["id"]}
@@ -43,7 +45,7 @@ def retry_episode_captions(episode_id):
     if not re.fullmatch(r"ep_[A-Za-z0-9_-]+", episode_id):
         raise ValueError("Enter the saved FolioCase episode ID, for example ep_book_005_p1.")
     drive = get_drive_service()
-    root = find_folder(drive, "FolioCase")
+    root = channel_drive_root(drive, find_folder)
     parents = [find_folder(drive, name, root) for name in ("buffer", "archive")] if root else []
     folders = [folder for parent in parents if parent and (folder := find_folder(drive, episode_id, parent))]
     if len(folders) != 1:
@@ -60,7 +62,14 @@ def retry_episode_captions(episode_id):
     with TemporaryDirectory(prefix="foliocase_captions_") as work_dir:
         srt = str(Path(work_dir) / CAPTIONS_FILE)
         download_file(drive, file_id, srt)
-        attach_hinglish(get_youtube_service(), receipt, srt)
+        youtube = get_youtube_service()
+        profile = episode.get("content_profile") or {}
+        if profile or receipt.get("youtube_channel_id"):
+            state = find_folder(drive, "state", root)
+            brand = read_json(drive, "brand.json", state)
+            verify_youtube_channel(youtube, brand, receipt.get("youtube_channel_id"))
+        language = profile.get("youtube_language", "hi")
+        attach_hinglish(youtube, receipt, srt, **({"language": language} if language != "hi" else {}))
     upsert_json(drive, "episode.json", episode, folder)
     print(f"Hinglish captions attached to saved video {receipt['youtube_video_id']}.", flush=True)
 

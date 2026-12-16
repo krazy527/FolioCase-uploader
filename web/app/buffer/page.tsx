@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Image from "next/image";
 import { AppShell } from "@/components/app-shell";
 import { SceneRepairDialog } from "@/components/scene-repair-dialog";
@@ -41,6 +41,10 @@ export default function BufferPage() {
   const [repair, setRepair] = useState<{ scene: Scene; finding: SceneFinding } | null>(null);
   const [applied, setApplied] = useState<string[]>([]);
   const folders = useApi<{ episodes: EpisodeFolder[] }>("/api/drive?action=buffer");
+  useEffect(() => {
+    const episode = new URLSearchParams(window.location.search).get("episode");
+    if (episode && /^[\w-]{10,200}$/.test(episode)) setSelectedId(episode);
+  }, []);
   const episodeUrl = selectedId ? `/api/drive?action=episode&id=${encodeURIComponent(selectedId)}` : "";
   const selected = useApi<EpisodeResponse>(episodeUrl);
   const data = selected.data && "episode" in selected.data ? selected.data : null;

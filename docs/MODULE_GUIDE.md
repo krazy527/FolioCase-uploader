@@ -18,6 +18,8 @@ Start at the narrowest entry point in this table. Code lives under `src/` and te
 | Change approval, upload, captions, publishing metadata or archival | `episode_release.py` `pending_review`, `release_preview` and `finalize_episode`, `publish_metadata.py`, `publishing_schedule.py`, `youtube_captions.py` | `test_episode_packaging.py`, `test_p0_production.py`, `test_p3_workflows.py` |
 | Update analytics, approved lessons or the queue replenishment loop | `m3_autonomous_loop.py`, `youtube_analytics.py`, `editorial_lessons.py`, `publishing_schedule.py` | `test_p3_workflows.py`, `test_episode_packaging.py` |
 | Run a private trial, pilot or local audition | `trial_pipeline.py`, `editorial_pilots.py`, `cinematic_audition.py`, `narrator_preview.py` | `test_trial_mode.py`, `test_cinematic.py` |
+| Change Drive-backed channel profiles or authored formats | `channel_profile.py`, `authored_draft.py`, `web/lib/channel-profile.ts` and `/api/channel` | `test_channel_portal.py`, `web/tests/regressions.test.cjs` |
+| Debug episode history, preview approval or Actions administration | `web/lib/episode-library.ts`, `/api/episodes`, `/api/actions`, `episode_release.py` | `test_episode_packaging.py`, `web/tests/regressions.test.cjs` |
 | Debug Drive, dashboard or Actions | `drive_utils.py`, `web/lib/drive.ts`, `web/lib/workflows.ts`, the matching `web/app/api` route and `.github/workflows` | `test_p0_production.py`, dashboard typecheck and route tests |
 
 ## Follow a production episode

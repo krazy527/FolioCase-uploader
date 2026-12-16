@@ -267,3 +267,7 @@ Use the [module guide](docs/MODULE_GUIDE.md) to find the code and tests for each
 - Audio-first storyboards that use word timestamps. Review the beat and asset planning for automated SFX cues. [prajwal-y/video_explainer](https://github.com/prajwal-y/video_explainer)
 - Low-resolution previews, narration cached per changed beat and scene-level rerenders. Use its storyboard and transition workflow as a reference for match cuts and continuity. [joaopauloschuler/schu-video-generator](https://github.com/joaopauloschuler/schu-video-generator)
 - Timestamped ElevenLabs narration, free local Piper alongside FolioCase's Edge path, ElevenLabs SFX and FFmpeg assembly and transitions. Apply the provider patterns with FolioCase's Hindi voices and Visual Bible. [sharmiladevi888/full-automation](https://github.com/sharmiladevi888/full-automation)
+
+### Channel portal
+
+Open [the web setup guide](web/README.md) for channel settings, the episode library and Actions controls. The [portal roadmap](docs/CHANNEL_PORTAL_ROADMAP.md) records the implementation phases, Drive contracts and live rollout checks.

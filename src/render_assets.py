@@ -209,9 +209,10 @@ def prepare_render_assets(drive, state_id, work_dir, brand, needs_brand_clips, *
 
     intro_path = outro_path = None
     if needs_brand_clips:
+        clip_brand = brand if episode.get("content_profile") else {key: value for key, value in brand.items() if key != "content"}
         if not episode.get("script", {}).get("story_first"):
-            intro_path = prepare_brand_clip(drive, state_files, work_dir, brand, "intro")
-        outro_path = prepare_brand_clip(drive, state_files, work_dir, brand, "outro")
+            intro_path = prepare_brand_clip(drive, state_files, work_dir, clip_brand, "intro")
+        outro_path = prepare_brand_clip(drive, state_files, work_dir, clip_brand, "outro")
     return intro_path, outro_path, tracks
 
 

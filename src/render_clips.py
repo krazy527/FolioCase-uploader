@@ -7,6 +7,7 @@ import subprocess
 from PIL import Image, ImageDraw, ImageFont
 
 from brand_copy import HINDI_TAGLINE
+from channel_profile import video_colors
 from context_labels import write_context_ass
 from episode_opening import DEVANAGARI_LETTER
 from media_tools import ffmpeg
@@ -56,7 +57,7 @@ def fixed_card_filter(frames, width, height, frame_rate):
 
 def render_scene_clip(img_path, audio_path, clip_path, duration, zoom_in=True, chapter=None, pace=1.0, opening=False,
                       *, chapter_fade_in=False, chapter_fade_out=False, avatar_track=None, shot_type="",
-                      trial=False, pictures=(), labels=(), chapter_window=None, dialogue_avatar=False, hook_seconds=0, watermark=None):
+                      trial=False, pictures=(), labels=(), chapter_window=None, dialogue_avatar=False, hook_seconds=0, watermark=None, watermark_label="FolioCase"):
     frames = round(duration * FRAME_RATE)
     extra_inputs = []
     if len(pictures) > 1:
@@ -89,7 +90,7 @@ def render_scene_clip(img_path, audio_path, clip_path, duration, zoom_in=True, c
     if opening and watermark:
         left, right = watermark
         write_context_ass(Path(work_dir, "opening_brand.ass"), [{
-            "kind": "watermark", "corner": "watermark", "language": "en", "text": "FolioCase",
+            "kind": "watermark", "corner": "watermark", "language": "en", "text": watermark_label,
             "start_seconds": left, "end_seconds": right,
         }])
         picture += ",ass=opening_brand.ass"
@@ -145,7 +146,10 @@ def render_brand_clip(clip_path, brand=None, *, outro=False):
     title_path = Path(clip_path).with_suffix(".png")
     brand = brand or {}
     duration = OUTRO_DURATION if outro else INTRO_DURATION
-    subtitle = "अगली कहानी के लिए सब्सक्राइब करें।" if outro else HINDI_TAGLINE
+    configured = bool(brand.get("content"))
+    background, accent, text = video_colors(brand if configured else {})
+    subtitle = ((brand.get("tagline_hi") or brand.get("tagline") or "") if configured
+                else "अगली कहानी के लिए सब्सक्राइब करें।" if outro else HINDI_TAGLINE)
     title = Image.new("RGBA", (1040, 228))
     lettering = ImageDraw.Draw(title)
     for value, y, size in (
@@ -157,9 +161,9 @@ def render_brand_clip(clip_path, brand=None, *, outro=False):
         width = lettering.textlength(value, font=font)
         if width > 1000:
             font = ImageFont.truetype(font_path, max(1, int(size * 1000 / width)))
-        lettering.text((520, y), value, font=font, anchor="mm", fill="#faf5ef")
+        lettering.text((520, y), value, font=font, anchor="mm", fill=text)
     title.save(title_path)
-    lower_line = f"color=c=0xef4444:s=270x4:r={FRAME_RATE}:d={duration}"
+    lower_line = f"color=c=0x{accent[1:]}:s=270x4:r={FRAME_RATE}:d={duration}"
     chime = (
         "aevalsrc=(0.18*sin(2*PI*65.4*t)+0.06*sin(2*PI*130.8*t))*exp(-1.8*t)*"
         rf"min(1\,t/0.06):s={PCM_RATE}:d={duration}"
@@ -174,7 +178,7 @@ def render_brand_clip(clip_path, brand=None, *, outro=False):
         f"enable='gte(t,0.1)',fade=t=in:st=0:d=0.24,fade=t=out:st={duration - 0.5:.2f}:d=0.50,format=yuv420p[v]"
     )
     ffmpeg(
-        "-f", "lavfi", "-i", f"color=c=0x111016:s=1280x720:r={FRAME_RATE}:d={duration}",
+        "-f", "lavfi", "-i", f"color=c=0x{background[1:]}:s=1280x720:r={FRAME_RATE}:d={duration}",
         "-loop", "1", "-framerate", str(FRAME_RATE), "-i", str(title_path),
         "-f", "lavfi", "-i", lower_line, "-f", "lavfi", "-i", chime,
         "-filter_complex_threads", "2", "-filter_complex", graph, "-map", "[v]", "-map", "3:a",

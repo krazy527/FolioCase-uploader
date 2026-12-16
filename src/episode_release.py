@@ -8,6 +8,7 @@ import tempfile
 from googleapiclient.http import MediaFileUpload
 
 from categories import category_label
+from channel_profile import needs_preview, publication_mode, upload_profile, verify_youtube_channel
 import cost_receipt as cost
 from drive_utils import (
     find_folder, get_drive_service, get_youtube_service, move_folder, read_json, upsert_bytes, upsert_json,
@@ -35,17 +36,18 @@ def record_narration(receipt, output, voice, levels):
             receipt["elevenlabs_model"] = voice["model"]
 
 
-def upload_video(youtube, path, title, description, tags, publish_at, *, music_credit=""):
+def upload_video(youtube, path, title, description, tags, publish_at, *, music_credit="",
+                 category_id="27", language="hi", made_for_kids=False):
     if music_credit:
         credit_block = f"\n\nMusic credits\n{music_credit}"
         description = description[:4900 - len(credit_block)].rstrip() + credit_block
     body = {
         "snippet": {
             "title": title[:UPLOAD_TITLE_LIMIT], "description": description[:4900], "tags": tags[:15],
-            "categoryId": "27", "defaultLanguage": "hi",
+            "categoryId": category_id, "defaultLanguage": language,
         },
         "status": {
-            "privacyStatus": "private", "publishAt": publish_at, "selfDeclaredMadeForKids": False,
+            "privacyStatus": "private", "publishAt": publish_at, "selfDeclaredMadeForKids": made_for_kids,
             "containsSyntheticMedia": True,
         },
     }
@@ -57,7 +59,7 @@ def upload_video(youtube, path, title, description, tags, publish_at, *, music_c
     return response["id"]
 
 
-def add_long_video_details(youtube, receipt, thumbnail, srt, category):
+def add_long_video_details(youtube, receipt, thumbnail, srt, category, *, profile=None):
     video_id = receipt["youtube_video_id"]
     try:
         youtube.thumbnails().set(
@@ -71,14 +73,17 @@ def add_long_video_details(youtube, receipt, thumbnail, srt, category):
     if "packaging" in receipt:
         receipt["packaging"]["thumbnail_status"] = thumbnail_status
     try:
-        attach_hinglish(youtube, receipt, srt)
+        language = (profile or {}).get("youtube_language", "hi")
+        attach_hinglish(youtube, receipt, srt, **({"language": language} if language != "hi" else {}))
     except Exception as error:
         print(f"[Warn] Captions upload skipped: {error}")
     else:
         if receipt.get("captions", {}).get("status") == "attached":
             print(f"Hinglish captions attached to saved video {video_id}.", flush=True)
     try:
-        playlist = get_or_create_playlist(youtube, f"FolioCase — {category_label(category)}")
+        channel = (profile or {}).get("channel_name", "FolioCase")
+        playlist = get_or_create_playlist(youtube, f"{channel} — {category_label(category)}",
+                                          **({"channel_name": channel} if profile else {}))
         youtube.playlistItems().insert(
             part="snippet",
             body={"snippet": {"playlistId": playlist, "resourceId": {"kind": "youtube#video", "videoId": video_id}}},
@@ -114,7 +119,9 @@ def finalize_episode(drive, state_id, episode, folder_id, buffer_id, archive_id)
         uploaded.append({
             "episode_id": episode["episode_id"], "book_id": episode["book_id"], "book_title": episode["book_title"],
             "part": episode.get("part", 1), "category": episode["category"],
-            "selection_theme": (episode.get("selection") or {}).get("theme"), **episode["youtube_upload"],
+            "selection_theme": (episode.get("selection") or {}).get("theme"),
+            **({"content_profile": episode["content_profile"]} if episode.get("content_profile") else {}),
+            **episode["youtube_upload"],
         })
         upsert_json(drive, "history.json", history_data, state_id)
 
@@ -140,6 +147,12 @@ def finalize_episode(drive, state_id, episode, folder_id, buffer_id, archive_id)
 
 def release_preview(drive, inputs, preview, *, review_folder=None):
     state_id, buffer_id, archive_id, brand, (episode_folder, episode) = inputs
+    if publication_mode(brand) == "private":
+        raise ValueError("The channel is configured for private previews.")
+    fields = upload_profile(episode)
+    if fields and any(any(preview["metadata"][cut].get(key) != value for key, value in fields.items())
+                      for cut in ("long", "short")):
+        raise ValueError("The preview does not match the episode’s declared upload settings.")
     cost.cache_hit("preview")
     receipt = episode.setdefault("youtube_upload", {})
     music_mix = preview["metadata"].get("background_music_mix") or {}
@@ -152,6 +165,9 @@ def release_preview(drive, inputs, preview, *, review_folder=None):
             if name in preview["assets"] and (name == "short.mp4" or not receipt.get("youtube_video_id"))
         }
         youtube = get_youtube_service()
+        pinned = verify_youtube_channel(youtube, brand, receipt.get("youtube_channel_id"))
+        if pinned:
+            receipt["youtube_channel_id"] = pinned
         # Persist the approval before uploading so a later run can retry the same package.
         if review_folder and receipt.get("approved_preview_sha256") != preview["preview_sha256"]:
             upsert_json(drive, review.APPROVED_MANIFEST_FILE, preview, review_folder)
@@ -188,7 +204,9 @@ def release_preview(drive, inputs, preview, *, review_folder=None):
                            short_delay_hours=policy(brand)[2].total_seconds() / 3600)
             upsert_json(drive, "episode.json", episode, episode_folder)
             print(f"Uploaded approved long video {video_id}. Scheduled for {publish_at}.", flush=True)
-            add_long_video_details(youtube, receipt, paths["thumbnail.jpg"], paths[CAPTIONS_FILE], episode["category"])
+            profile = episode.get("content_profile")
+            add_long_video_details(youtube, receipt, paths["thumbnail.jpg"], paths[CAPTIONS_FILE], episode["category"],
+                                   **({"profile": profile} if profile else {}))
             upsert_json(drive, "episode.json", episode, episode_folder)
 
         short_publish_at = timestamp(short_slot(brand, receipt["publish_at"], datetime.now(timezone.utc),
@@ -214,8 +232,14 @@ def pending_review(drive, inputs, approval_code=""):
         finalize_episode(drive, state_id, episode, episode_folder, buffer_id, archive_id)
         return False, None
 
+    private = publication_mode(brand) == "private"
+    if private and approval_code:
+        raise ValueError("The channel is configured for private previews.")
+    if private and receipt.get("youtube_video_id"):
+        print("Short release is paused while the channel is in private preview mode.", flush=True)
+        return False, None
     folder, preview = review.existing_preview(drive, episode_folder)
-    approved = receipt.get("approved_preview_sha256")
+    approved = None if private else receipt.get("approved_preview_sha256")
     voice_request = preview["metadata"].get("voice_request") if preview and (approval_code or approved) else None
     source = review.preview_source(drive, episode_folder, state_id, episode, brand, voice_request=voice_request)
     current = preview and preview["source_sha256"] == source
@@ -262,13 +286,24 @@ def pending_review(drive, inputs, approval_code=""):
 
 
 def review_preflight(approval_code):
-    if approval_code and not (review.review_required() or review.review_voice_fallback()):
-        raise ValueError("Enable production review or review on voice fallback to approve a preview.")
     drive = get_drive_service()
     inputs = m2_input(drive, find_folder)
     if not inputs and approval_code:
         raise ValueError("No eligible buffered episode for this approval code.")
-    render = pending_review(drive, inputs, approval_code)[0] if inputs else False
+    render = False
+    if inputs:
+        brand, (_, episode) = inputs[-2:]
+        receipt = episode.get("youtube_upload") or {}
+        configured_review = needs_preview(brand, episode) or review.review_required() or review.review_voice_fallback()
+        if approval_code and not (configured_review or receipt.get("approved_preview_sha256")):
+            raise ValueError("Enable production review to approve a preview.")
+        continuing = receipt.get("youtube_video_id") and not receipt.get("approved_preview_sha256")
+        if approval_code or receipt.get("approved_preview_sha256") or (
+            configured_review and (not continuing or publication_mode(brand) == "private")
+        ):
+            render = pending_review(drive, inputs, approval_code)[0]
+        else:
+            render = True
     if os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
             print(f"render={'true' if render else 'false'}", file=output)

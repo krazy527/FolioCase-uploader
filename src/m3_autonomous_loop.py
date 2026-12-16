@@ -3,7 +3,9 @@ from datetime import datetime, timedelta, timezone
 from categories import CATEGORY_LABELS, category_key, category_label
 from episode_selection import category_audience
 from editorial_lessons import save_observations
+from channel_profile import channel_content, verify_youtube_channel
 from drive_utils import (
+    channel_drive_root,
     get_drive_service,
     get_or_create_folder,
     get_youtube_service,
@@ -167,7 +169,7 @@ def prune_old_archive_images(drive, archive_id):
 def main():
     drive = get_drive_service()
 
-    root_id = get_or_create_folder(drive, "FolioCase")
+    root_id = channel_drive_root(drive, get_or_create_folder)
     state_id = get_or_create_folder(drive, "state", root_id)
     buffer_id = get_or_create_folder(drive, "buffer", root_id)
     archive_id = get_or_create_folder(drive, "archive", root_id)
@@ -179,7 +181,9 @@ def main():
     # 1. Sync YouTube performance metrics
     if history_data.get("uploaded"):
         try:
-            sync_youtube_statistics(get_youtube_service(), history_data)
+            youtube = get_youtube_service()
+            verify_youtube_channel(youtube, brand)
+            sync_youtube_statistics(youtube, history_data)
         except Exception as error:
             log_youtube_sync_failure("YouTube basic statistics", error)
         try:
@@ -196,7 +200,9 @@ def main():
     except Exception as error:
         log_youtube_sync_failure("Editorial observations", error)
 
-    # 2. Replenish books.json if pending queue is low
+    # Replenish generated book queues. Authored formats are supplied by an editor.
+    if channel_content(brand).get("preset", "book_narration") != "book_narration":
+        return
     queue = books_data.setdefault("queue", [])
     pending, _, _ = available_pending_episodes(drive, buffer_id, books_data, history_data)
     pending_count = len(pending)

@@ -1,5 +1,8 @@
 name: M3 - Analytics Sync & Queue Replenishment
 
+env:
+  FOLIOCASE_DRIVE_ROOT_ID: ${{ vars.FOLIOCASE_DRIVE_ROOT_ID }}
+
 on:
   workflow_dispatch:
   schedule:

@@ -35,6 +35,7 @@ from visual_pacing import STORYBOARD_FILE
 REVIEW_FOLDER = "production_review"
 MANIFEST_FILE = "preview.json"
 APPROVED_MANIFEST_FILE = "approved_preview.json"
+APPROVAL_OPTIONS_FILE = "approval_options.json"
 MOBILE_THUMBNAIL = "thumbnail_160px.jpg"
 REVIEW_VERSION = 6
 MEDIA_TYPES = {
@@ -101,7 +102,7 @@ def preview_source(drive, episode_folder, state_id, episode, brand, *, voice_req
         "version": REVIEW_VERSION,
         **({"opening": "continuous_sting"} if script.get("story_first") else {}),
         "episode": {key: value for key, value in episode.items() if key not in ("status", "youtube_upload", "duration_review")},
-        "brand": brand,
+        "brand": {key: value for key, value in brand.items() if key not in {"portal", "content"}},
         "requested_voice": voice_request or requested_voice(),
         **({"dialogue_avatar_version": AVATAR_EDIT_VERSION,
             "dialogue_avatar_mode": os.environ.get("FOLIOCASE_NARRATOR_AVATAR") or "auto"}
@@ -137,14 +138,14 @@ def existing_preview(drive, episode_folder):
     return folder, preview
 
 
-def check_media(path, *, short=False, brand_ranges=()):
+def check_media(path, *, short=False, brand_ranges=(), min_long_seconds=480):
     report = json.loads(subprocess.check_output([
         "ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type", "-of", "json", str(path),
     ], text=True, timeout=30))
     if not {"video", "audio"}.issubset({stream["codec_type"] for stream in report["streams"]}):
         raise ValueError(f"{Path(path).name} needs playable video and audio streams.")
     duration = float(report["format"]["duration"])
-    minimum, maximum = (5, 180) if short else (8 * 60, 20 * 60)
+    minimum, maximum = (5, 180) if short else (min_long_seconds, 20 * 60)
     if not minimum <= duration <= maximum:
         raise ValueError(f"{Path(path).name} duration {duration:.1f}s is outside {minimum}-{maximum}s.")
     decoded = subprocess.run([
@@ -230,6 +231,16 @@ def preview_for_approval(preview, code):
     return None
 
 
+def save_approval_options(drive, folder, preview):
+    options = preview["metadata"].get("packaging", {}).get("title_options", [])
+    if options:
+        upsert_json(drive, APPROVAL_OPTIONS_FILE, {
+            "preview_sha256": preview["preview_sha256"],
+            "titles": [{"title": item["title"], "code": preview_with_title(preview, item)["preview_sha256"]}
+                       for item in options],
+        }, folder)
+
+
 def preview_asset(drive, folder, name, path, cached):
     checksum = file_digest(path)
     asset = cached if cached.get("md5Checksum") == checksum else upload_review_asset(
@@ -255,6 +266,7 @@ def refresh_preview_packaging(drive, folder, preview, packaging):
         **preview, "assets": assets, "metadata": {**preview["metadata"], "packaging": packaging},
     })
     upsert_json(drive, MANIFEST_FILE, updated, folder)
+    save_approval_options(drive, folder, updated)
     return updated
 
 
@@ -274,6 +286,7 @@ def save_preview(drive, episode_folder, episode, source, media, metadata, qa):
     with suppress(FileNotFoundError):
         upsert_json(drive, REVIEW_FILE, read_json(drive, REVIEW_FILE, episode_folder), folder)
     upsert_json(drive, MANIFEST_FILE, preview, folder)
+    save_approval_options(drive, folder, preview)
     announce_preview(folder, preview)
 
 
@@ -299,7 +312,9 @@ def announce_preview(folder, preview):
                           f"`{approved['preview_sha256']}`", file=summary)
             runtime = preview["metadata"].get("duration")
             if runtime:
-                print(f"\n{runtime['profile']} · target {runtime['target_minutes']} min · "
+                target = (f"target {runtime['target_minutes']} min" if "target_minutes" in runtime
+                          else f"minimum {runtime['min_seconds']} seconds")
+                print(f"\n{runtime['profile']} · {target} · "
                       f"rendered {runtime['duration_seconds'] / 60:.2f} min · tempo {runtime['pace']:.3f}×", file=summary)
             for name, checks in preview["media_checks"].items():
                 print(f"\n- {name} · {checks['duration_seconds']} seconds · "

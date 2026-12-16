@@ -8,7 +8,7 @@ import tempfile
 
 import cinematic
 import cost_receipt as cost
-from drive_utils import find_folder, get_drive_service, list_files_in_folder, read_json, upsert_json
+from drive_utils import channel_drive_root, find_folder, get_drive_service, list_files_in_folder, read_json, upsert_json
 from render_queue import m2_input
 from speech_cache import restore_voice_track, save_voice_track
 from speech_pipeline import synthesize_performance
@@ -23,7 +23,7 @@ def find_episode_for_hf_audio(drive, episode_id):
     episode_id = episode_id.strip()
     if not re.fullmatch(r"ep_[A-Za-z0-9_-]+_p[1-9][0-9]*", episode_id):
         raise ValueError("Enter a FolioCase episode ID such as ep_book_002_p1.")
-    root_id = find_folder(drive, "FolioCase")
+    root_id = channel_drive_root(drive, find_folder)
     state_id = find_folder(drive, "state", root_id) if root_id else None
     if not state_id:
         raise FileNotFoundError("FolioCase/state was not found on Drive.")

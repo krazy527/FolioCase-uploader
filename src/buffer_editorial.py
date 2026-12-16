@@ -3,13 +3,14 @@
 import re
 import time
 
+from channel_profile import authored_episode
 from claim_trace import current_claim_trace
 import cost_receipt as cost
 from draft_generation import generate_hinglish_script
 from draft_models import advisory_fallback
 from draft_progress import ScriptProgress
 from draft_validation import draft_narration, narration_word_count, scene_list
-from drive_utils import find_folder, get_drive_service, read_json, upsert_json
+from drive_utils import channel_drive_root, find_folder, get_drive_service, read_json, upsert_json
 from editorial_review import (
     DECISION_FILE, REVIEW_FILE, REVIEW_VERSION, build_review, corrected_script, decision_matches,
     draft_correction, editorial_service_unavailable, has_claim_blockers, repair_blockers, reuse_review,
@@ -262,7 +263,7 @@ def review_saved_episode(episode_id, *, retry_held=False):
     if not re.fullmatch(r"ep_[A-Za-z0-9_-]+_p[1-9][0-9]*", episode_id):
         raise ValueError("Enter a saved FolioCase episode ID such as ep_book_005_p1.")
     service = get_drive_service()
-    root = find_folder(service, "FolioCase")
+    root = channel_drive_root(service, find_folder)
     if not root:
         raise FileNotFoundError("FolioCase Drive folder was not found.")
     for location in ("buffer", "archive"):
@@ -275,6 +276,9 @@ def review_saved_episode(episode_id, *, retry_held=False):
     package = read_json(service, "episode.json", folder)
     if package.get("episode_id") != episode_id or package.get("generation_mode") == "trial":
         raise ValueError("The saved episode must be a matching production draft.")
+    if authored_episode(package):
+        print("Authored narration is reviewed in its saved production preview.", flush=True)
+        return
     cost.bind(episode_id, service, folder)
     state = find_folder(service, "state", root)
     queue = optional_drive_json(service, "books.json", state).get("queue", []) if state else []

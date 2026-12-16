@@ -188,8 +188,9 @@ def generate_hinglish_script(book, brand, *, service=None, folder_id=None, selec
         )
     legacy = progress.state["length_mode"] == "legacy"
     chapter_rule = "Use 6-8 chapters" if legacy else "Use the planned chapters"
+    channel_name = brand.get("channel_name", "FolioCase") if brand.get("content") else "FolioCase"
     common = f"""
-Write a thriller-documentary Hinglish episode for FolioCase, covering "{book['title']}" by {book['author']},
+Write a thriller-documentary Hinglish episode for {channel_name}, covering "{book['title']}" by {book['author']},
 category {book['category']}.
 Part {part_num} of {part_total}. Channel tagline: {brand['tagline']}.
 {original_example_guidance(recent_example_names)}

@@ -8,6 +8,7 @@ from pathlib import Path
 import tempfile
 
 import cinematic
+from channel_profile import authored_episode, needs_preview, publication_mode, upload_profile, verify_youtube_channel
 from documentary_cards import SHORT_STORYBOARD_FILE
 from drive_utils import (
     download_file, get_drive_service, get_or_create_folder, get_youtube_service, list_files_in_folder,
@@ -23,8 +24,8 @@ from media_mix import music_metadata
 from media_tools import ffmpeg, measure_mix, media_duration
 import production_review as review
 from publish_metadata import (
-    ELEVENLABS_TITLE_CREDIT, build_noir_thumbnail, long_upload_metadata, preview_packaging,
-    short_upload_title,
+    ELEVENLABS_TITLE_CREDIT, build_noir_thumbnail, episode_tags, long_upload_metadata, preview_packaging,
+    short_upload_description, short_upload_title,
 )
 from publishing_schedule import next_long_slot, policy, short_slot, timestamp
 from render_assets import prepare_render_assets, resolve_long_art
@@ -33,7 +34,6 @@ from render_queue import brand_clip_versions, duration_fingerprint, m2_input
 from render_shared import drive_card_cache, select_narrator_avatar
 from render_short import build_vertical_short
 from scene_sfx import SceneSoundCache
-from short_story import short_call_to_action
 from speech_cache import cached_voice_timing
 from speech_pipeline import prepare_episode_voice, voice_run_details
 from speech_tracks import episode_voice_config
@@ -52,8 +52,12 @@ def main():
     state_id, buffer_id, archive_id, brand, (ep_folder_id, episode) = inputs
     receipt = episode.setdefault("youtube_upload", {})
     source = None
-    review_enabled = review.review_required()
-    fallback_review = review.review_voice_fallback()
+    authored = authored_episode(episode)
+    profile = episode.get("content_profile") or {}
+    private = publication_mode(brand) == "private"
+    continuing = receipt.get("youtube_video_id") and not receipt.get("approved_preview_sha256")
+    review_enabled = (not continuing or private) and (review.review_required() or needs_preview(brand, episode))
+    fallback_review = not continuing and review.review_voice_fallback()
     if review_enabled or fallback_review or receipt.get("approved_preview_sha256"):
         render, source = pending_review(drive, inputs)
         if not render:
@@ -66,6 +70,7 @@ def main():
         return
 
     script = episode["script"]
+    upload_settings = upload_profile(episode)
     voice_cfg = episode_voice_config(episode, brand.get("voice", {}))
     with tempfile.TemporaryDirectory(prefix="foliocase_") as work_dir:
         files_map = list_files_in_folder(drive, ep_folder_id)
@@ -83,7 +88,7 @@ def main():
         brand_clip_duration = sum(media_duration(path) for path in (intro_path, outro_path) if path)
         voice_paths, voice_provider, elevenlabs_voice_id = prepare_episode_voice(
             drive, files_map, episode, voice_cfg, work_dir,
-            word_count=episode.get("word_count", 0) if not video_id else 0,
+            word_count=episode.get("word_count", 0) if not video_id and not authored else 0,
             brand_clip_duration=brand_clip_duration,
             episode_folder_id=ep_folder_id, include_outro=not video_id,
         )
@@ -157,9 +162,10 @@ def main():
                     ),
                 )
             except DurationNeedsReview as error:
-                plan = length_plan(script)
+                plan = length_plan(script) or {}
                 episode["duration_review"] = {
-                    **error.details, "profile": plan["profile"], "target_minutes": plan["target_minutes"],
+                    **error.details, "profile": plan.get("profile", profile.get("preset")),
+                    "target_minutes": plan.get("target_minutes"),
                     "scene_count": len(scenes),
                     "input_sha256": duration_fingerprint(episode, brand, brand_clip_versions(drive, state_id)),
                 }
@@ -182,13 +188,15 @@ def main():
             download_file(drive, files_map[thumbnail_name], thumbnail_base)
             thumbnail = os.path.join(work_dir, "thumbnail.jpg")
             build_noir_thumbnail(thumbnail_base, thumbnail, episode["book_title"], episode["category"],
-                                 script.get("thumbnail_hook"))
+                                 script.get("thumbnail_hook"), **({"brand": brand} if profile else {}))
             title, description = long_upload_metadata(episode, brand, chapter_lines, title_credit=title_credit)
             long_metadata = {"title": title, "description": description,
-                             "tags": script.get("tags", ["FolioCase", "Book Summary Hindi"]),
-                             "music_credit": long_music_credit}
+                             "tags": episode_tags(episode), "music_credit": long_music_credit, **upload_settings}
             if source:
-                qa["episode.mp4"] = review.check_media(final_mp4, brand_ranges=brand_ranges)
+                qa["episode.mp4"] = review.check_media(
+                    final_mp4, brand_ranges=brand_ranges,
+                    **({"min_long_seconds": profile["min_long_seconds"]} if authored else {}),
+                )
                 preview_media.update({"episode.mp4": final_mp4, CAPTIONS_FILE: srt_path, "thumbnail.jpg": thumbnail,
                                       review.MOBILE_THUMBNAIL: review.build_mobile_thumbnail(thumbnail, work_dir),
                                       STORYBOARD_FILE: str(storyboard_path)})
@@ -202,6 +210,9 @@ def main():
                 publish_at = timestamp(next_long_slot(brand, read_json(drive, "history.json", state_id), now))
                 upsert_bytes(drive, CAPTIONS_FILE, Path(srt_path).read_bytes(), "application/x-subrip", ep_folder_id)
                 youtube = get_youtube_service()
+                pinned = verify_youtube_channel(youtube, brand, receipt.get("youtube_channel_id"))
+                if pinned:
+                    receipt["youtube_channel_id"] = pinned
                 video_id = upload_video(youtube, final_mp4, publish_at=publish_at, **long_metadata)
                 receipt.update(youtube_video_id=video_id, publish_at=publish_at, captions={"status": "pending"},
                            short_delay_hours=policy(brand)[2].total_seconds() / 3600)
@@ -219,13 +230,15 @@ def main():
                     receipt["cinematic_cast_voices"] = cast_voices
                 upsert_json(drive, "episode.json", episode, ep_folder_id)
                 print(f"Uploaded long video {video_id}. Scheduled for {publish_at}.")
-                add_long_video_details(youtube, receipt, thumbnail, srt_path, episode["category"])
+                add_long_video_details(youtube, receipt, thumbnail, srt_path, episode["category"],
+                                       **({"profile": profile} if profile else {}))
                 upsert_json(drive, "episode.json", episode, ep_folder_id)
 
         else:
             resolve_long_art(drive, ep_folder_id, render_episode, brand, work_dir, files_map)
         if youtube is None and not source:
             youtube = get_youtube_service()
+            verify_youtube_channel(youtube, brand, receipt.get("youtube_channel_id"))
         try:
             final_short = build_vertical_short(
                 render_episode, files_map, drive, audio_paths, cta_path, work_dir, bgm, narrator=narrator,
@@ -243,13 +256,9 @@ def main():
             label = bgm.filename or "saved track" if bgm else "FFmpeg ambient synth"
             print(f"BGM Short: {primary_music['source']} ({label}).", flush=True)
             short_title = short_upload_title(episode, title_credit, standalone=bool(short_story_audio))
-            short_description = (
-                f"{short_call_to_action(short_bridge, script)}\n\n"
-                f"Book: {episode['book_title']} by {episode['author']}\n"
-                f"#Shorts #FolioCase #BookSummaryHindi #{episode['category'].replace(' ', '')}"
-            )
+            short_description = short_upload_description(episode, brand, short_bridge)
             short_metadata = {"title": short_title, "description": short_description,
-                              "tags": script.get("tags", []) + ["Shorts", "FolioCase"], "music_credit": music_credit}
+                              "tags": episode_tags(episode, short=True), "music_credit": music_credit, **upload_settings}
             if source:
                 sample = str(Path(work_dir) / "voice_sample.mp3")
                 ffmpeg("-i", audio_paths[0], "-t", "25", "-codec:a", "libmp3lame", sample)

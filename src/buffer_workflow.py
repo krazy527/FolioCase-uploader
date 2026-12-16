@@ -3,11 +3,13 @@
 from datetime import datetime, timezone
 
 from artwork_assets import refresh_buffered_visuals, upload_visuals
+from authored_draft import authored_draft
 from buffer_editorial import apply_editorial_review, prepare_title_packaging
+from channel_profile import authored_episode, branded_copy, episode_content
 import cost_receipt as cost
 from draft_generation import generate_hinglish_script
 from draft_validation import narration_word_count
-from drive_utils import get_drive_service, get_or_create_folder, read_json, upsert_json
+from drive_utils import channel_drive_root, get_drive_service, get_or_create_folder, read_json, upsert_json
 from editorial_lessons import load_lessons
 from editorial_review import source_excerpts
 from episode_queue import (
@@ -22,7 +24,7 @@ from visual_pacing import AUDIO_FIRST_VERSION
 
 def main(refresh_episode=None, *, review_mode="report", selection_only=False, refresh_scene=None, refresh_asset=None):
     service = get_drive_service()
-    root_id = get_or_create_folder(service, "FolioCase")
+    root_id = channel_drive_root(service, get_or_create_folder)
     state_id = get_or_create_folder(service, "state", root_id)
     buffer_id = get_or_create_folder(service, "buffer", root_id)
     brand = read_json(service, "brand.json", state_id)
@@ -71,30 +73,38 @@ def main(refresh_episode=None, *, review_mode="report", selection_only=False, re
             history_data, archived, recent_buffer_records(service, buffer_id), episode_id,
         )
     if package is None:
-        book = prepare_book_context(service, state_id, book)
         upsert_json(service, selection.SELECTION_FILE, selection_notes, ep_folder_id)
-        script = generate_hinglish_script(book, brand, service=service, folder_id=ep_folder_id,
-                                         selection_notes=selection_notes,
-                                         recent_example_names=prior_example_names,
-                                         lessons=load_lessons(service, state_id))
+        if book.get("content_submission"):
+            script, profile = authored_draft(book, brand)
+        else:
+            book = prepare_book_context(service, state_id, book)
+            profile = episode_content(brand)
+            script = generate_hinglish_script(book, brand, service=service, folder_id=ep_folder_id,
+                                             selection_notes=selection_notes,
+                                             recent_example_names=prior_example_names,
+                                             lessons=load_lessons(service, state_id))
+            if profile:
+                script["channel_copy"] = branded_copy(brand, profile)
         script["visual_asset_cache"] = 1
         package = {
             "episode_id": episode_id, "book_id": book["id"], "book_title": book["title"],
             "author": book["author"], "category": book["category"], "part": part_num,
             "parts_total": book.get("parts_total", 1), "status": "awaiting_visuals", "script": script,
             "selection": selection_notes,
+            **({"content_profile": profile} if profile else {}),
             "audio_first_visuals": AUDIO_FIRST_VERSION,
             "word_count": sum(narration_word_count(scene["narration"]) for scene in script["scenes"]),
         }
         upsert_json(service, "episode.json", package, ep_folder_id)
     if package.get("status") == "awaiting_visuals":
-        if not apply_editorial_review(
-            service, ep_folder_id, package, book, review_mode, brand=brand,
-            recent_example_names=prior_example_names,
-        ):
-            return
-        package["documentary_sources"] = source_excerpts(book)
-        prepare_title_packaging(service, ep_folder_id, package, brand)
+        if not authored_episode(package):
+            if not apply_editorial_review(
+                service, ep_folder_id, package, book, review_mode, brand=brand,
+                recent_example_names=prior_example_names,
+            ):
+                return
+            package["documentary_sources"] = source_excerpts(book)
+            prepare_title_packaging(service, ep_folder_id, package, brand)
         prefix = "" if package["script"].get("visual_asset_cache") == 1 else package.get("visual_file_prefix", "")
         upload_visuals(service, ep_folder_id, package["script"], brand, episode_id,
                        category=package.get("category", ""), prefix=prefix,

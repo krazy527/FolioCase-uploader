@@ -14,6 +14,7 @@ function load(relative, mocks = {}) {
   const mod = { exports: {} };
   const localRequire = (name) => {
     if (Object.hasOwn(mocks, name)) return mocks[name];
+    if (name.startsWith('@/lib/') && fs.existsSync(path.resolve(__dirname, '..', name.slice(2) + '.ts'))) return load(name.slice(2) + '.ts', mocks);
     if (name === '@/lib/scene-repair') return load('lib/scene-repair.ts');
     return require(name);
   };
@@ -31,9 +32,11 @@ function harness(relative, apiData, extraMocks = {}) {
     Notice: 'notice', Loading: 'loading', PageHeader: 'header', StatusPill: 'status',
   };
   const page = load(relative, {
-    react: { useMemo: (build) => build(), useState: (initial) => { const i = cursor++; if (!(i in states)) states[i] = initial; return [states[i], (v) => { states[i] = typeof v === 'function' ? v(states[i]) : v; }]; } },
+    react: { useEffect: () => {}, useMemo: (build) => build(), useState: (initial) => { const i = cursor++; if (!(i in states)) states[i] = initial; return [states[i], (v) => { states[i] = typeof v === 'function' ? v(states[i]) : v; }]; } },
     '@/components/ui': ui,
     '@/components/app-shell': { AppShell: 'shell' },
+    '@/components/actions-history': { ActionsHistory: 'actions-history' },
+    '@/components/authored-intake': { AuthoredIntake: 'authored-intake' },
     ...extraMocks,
   }).default;
   function render() { cursor = 0; return page(); }
@@ -687,4 +690,150 @@ test('usage page visibly labels estimates and does not render missing reports as
   assert.equal(h.nodes(tree, (n) => n.props?.className === 'estimate-tag').length, 1);
   assert.equal(h.nodes(tree, (n) => n.props?.className === 'empty-state' && n.props.children === 'Reporting credentials needed').length, 1);
   assert.equal(h.nodes(tree, (n) => n.type === 'dd').length, 1);
+});
+
+const routeAuth = { requireUser: async () => ({ response: null, session: { user: { name: 'editor' } } }),
+  apiError: (error) => { throw error; } };
+function portalRequest(path, body, origin = 'http://localhost', method = 'POST') {
+  return new Request(`http://localhost${path}`, { method, headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+}
+
+test('channel settings preserve unfamiliar Drive fields and refuse stale or cross-origin writes', async () => {
+  const { defaults } = load('lib/channel-profile.ts');
+  const writes = [];
+  const { PUT } = load('app/api/channel/route.ts', {
+    '@/lib/api-auth': routeAuth,
+    '@/lib/channel-store': { readChannel: async () => ({ state: 'state', revision: 'current',
+      saved: { id: 'brand', data: { old_field: true, voice: { provider: 'edge-tts', unknown: 'keep' } } } }) },
+    '@/lib/drive': { putFile: async (...args) => writes.push(args) },
+  });
+  const profile = { ...defaults, channel_name: 'कहानी घर', content: { ...defaults.content, default_tags: ['Hindi', ' Hindi '] } };
+  assert.equal((await PUT(portalRequest('/api/channel', { profile, revision: 'current' }, 'https://other.test', 'PUT'))).status, 403);
+  assert.equal((await PUT(portalRequest('/api/channel', { profile, revision: 'old' }, 'http://localhost', 'PUT'))).status, 409);
+  assert.equal((await PUT(portalRequest('/api/channel', { profile, revision: 'current' }, 'http://localhost', 'PUT'))).status, 200);
+  const saved = JSON.parse(writes[0][2]);
+  assert.equal(saved.old_field, true);
+  assert.equal(saved.voice.unknown, 'keep');
+  assert.deepEqual(saved.content.default_tags, ['Hindi']);
+  assert.equal(writes[0][4], 'brand');
+});
+
+test('authored intake preserves Hindi line breaks and checks rights and children’s audience', () => {
+  const { authoredQueueEntry } = load('lib/authored-queue.ts');
+  const scene = { chapter: 'Opening', narration: 'पहली पंक्ति\nदूसरी पंक्ति', visual_prompt: 'A garden at dawn' };
+  const input = { title: 'नई कविता', author: 'Creator', category: 'Poetry', preset: 'poetry', rights_reference: 'Original work', scenes: [scene, scene] };
+  assert.equal(authoredQueueEntry(input, 'authored_1', false).content_submission.scenes[0].narration, scene.narration);
+  assert.equal(authoredQueueEntry({ ...input, rights_reference: '' }, 'authored_1', false), null);
+  assert.equal(authoredQueueEntry({ ...input, preset: 'kids_story' }, 'authored_1', false), null);
+  assert.equal(authoredQueueEntry({ ...input, preset: 'kids_story' }, 'authored_1', true).parts_total, 1);
+});
+
+test('episode approvals dispatch only currently verified preview codes', async () => {
+  const code = 'a'.repeat(64);
+  const calls = [];
+  const library = load('lib/episode-library.ts');
+  const { POST } = load('app/api/episodes/route.ts', {
+    '@/lib/api-auth': routeAuth, '@/lib/episode-library': { ...library, episodeDetail: async () => ({ approvals: [{ code }] }) },
+    '@/lib/github': { dispatchWorkflow: async (...args) => calls.push(args) },
+  });
+  const request = (value, origin) => portalRequest('/api/episodes', { action: 'approvePreview', id: 'buffer-folder-01', code: value }, origin);
+  assert.equal((await POST(request(code, 'https://wrong.test'))).status, 403);
+  assert.equal((await POST(request('b'.repeat(64)))).status, 409);
+  assert.equal((await POST(request(code))).status, 202);
+  assert.deepEqual(calls, [['m2_render_upload.yml', { approve_preview: code }]]);
+});
+
+test('Actions refuses unrelated runs and validates current retry status', async () => {
+  let run = { path: '.github/workflows/unrelated.yml', status: 'completed', conclusion: 'failure' };
+  const calls = [];
+  const { POST } = load('app/api/actions/route.ts', {
+    '@/lib/api-auth': routeAuth, '@/lib/github': { repositoryPath: () => 'owner/repo',
+      githubFetch: async (path, init) => { if (init) calls.push([path, init.method]); return run; } },
+  });
+  const request = () => portalRequest('/api/actions', { action: 'rerunFailed', id: '12345' });
+  assert.equal((await POST(request())).status, 404);
+  run = { ...run, path: '.github/workflows/m2_render_upload.yml', conclusion: 'success' };
+  assert.equal((await POST(request())).status, 409);
+  run.conclusion = 'failure';
+  assert.equal((await POST(request())).status, 202);
+  assert.deepEqual(calls, [['/repos/owner/repo/actions/runs/12345/rerun-failed-jobs', 'POST']]);
+});
+
+test('Drive media scope uses real parent ancestry and blocks unrelated or trashed assets', async () => {
+  const folderType = 'application/vnd.google-apps.folder';
+  const files = {
+    inside: { id: 'inside', parents: ['episode'], mimeType: 'video/mp4' },
+    episode: { id: 'episode', parents: ['channel'], mimeType: folderType },
+    outside: { id: 'outside', parents: ['other'], mimeType: 'video/mp4' },
+    other: { id: 'other', mimeType: folderType },
+    trashed: { id: 'trashed', parents: ['channel'], mimeType: 'video/mp4', trashed: true },
+  };
+  const { channelMedia } = load('lib/drive-scope.ts', {
+    '@/lib/drive': { folioCaseRoot: async () => 'channel', fileMetadata: async (id) => files[id] },
+  });
+  assert.equal((await channelMedia('inside')).id, 'inside');
+  assert.equal(await channelMedia('outside'), null);
+  assert.equal(await channelMedia('trashed'), null);
+});
+
+test('portal allowlist exposes every declared workflow_dispatch input', () => {
+  const { workflows } = load('lib/workflows.ts');
+  for (const [file, config] of Object.entries(workflows)) {
+    const yaml = fs.readFileSync(path.resolve(__dirname, '..', '..', '.github', 'workflows', file), 'utf8');
+    const triggers = yaml.split(/^on:\s*$/m)[1].split(/^(?:env|jobs|concurrency):\s*$/m)[0];
+    const inputs = [...triggers.matchAll(/^      ([a-z_]+):\s*$/gm)].map((match) => match[1]).sort();
+    assert.deepEqual(Object.keys(config.inputs).sort(), inputs, file);
+  }
+});
+
+test('episode library exposes approval only for the current manifest assets in this buffer', async () => {
+  const expected = 'a'.repeat(64);
+  const previewName = 'production_review';
+  const folder = { id: 'buffer-folder-test', name: 'ep_author_001_p1' };
+  const assets = ['episode.mp4', 'thumbnail.jpg', 'captions.srt', 'short.mp4'];
+  const assetRows = assets.map((name, index) => ({ name, id: `asset-${index}`, md5Checksum: `md5-${index}` }));
+  const manifest = { episode_id: folder.name, preview_sha256: expected,
+    metadata: { long: { title: 'Reviewed title' } },
+    assets: Object.fromEntries(assetRows.map(({ name, id, md5Checksum }) => [name, { id, md5Checksum }])) };
+  let checksum = 'md5-0';
+  let mode = 'review';
+  const { episodeDetail } = load('lib/episode-library.ts', {
+    '@/lib/channel-store': { channelFolders: async () => ({ root: 'root', state: 'state' }) },
+    '@/lib/drive': {
+      findFolder: async (name) => ({ id: name, name }),
+      getNamedJson: async () => ({ data: { content: { publication_mode: mode } } }),
+      listFiles: async (id) => id === 'buffer' ? [folder] : id === folder.id ? [{ id: 'episode-json', name: 'episode.json' }]
+        : id === previewName ? [{ id: 'preview-json', name: 'preview.json' }, ...assetRows.map((asset, index) => index === 0 ? { ...asset, md5Checksum: checksum } : asset)] : [],
+      getJson: async (id) => id === 'episode-json' ? { episode_id: folder.name, status: 'buffered' } : manifest,
+    },
+  });
+  const read = () => episodeDetail('buffer', folder.id);
+  assert.deepEqual((await read()).approvals, [{ title: 'Reviewed title', code: expected }]);
+  checksum = 'changed';
+  assert.deepEqual((await read()).approvals, []);
+  checksum = 'md5-0';
+  mode = 'private';
+  assert.deepEqual((await read()).approvals, []);
+  assert.equal(await episodeDetail('archive', folder.id), null);
+});
+
+test('scoped media returns partial video and refuses active image documents', async () => {
+  const downloads = [];
+  let file = { mimeType: 'video/mp4', size: '1000' };
+  const { GET } = load('app/api/drive/media/route.ts', {
+    '@/lib/api-auth': routeAuth,
+    '@/lib/drive-scope': { channelMedia: async () => file },
+    '@/lib/drive': { downloadFile: async (id, range) => { downloads.push({ id, range }); return { body: Buffer.alloc(10) }; } },
+  });
+  const request = { nextUrl: new URL('http://localhost/api/drive/media?fileId=media-fixture-01'),
+    headers: new Headers({ Range: 'bytes=20-29' }) };
+  const response = await GET(request);
+  assert.equal(response.status, 206);
+  assert.equal(response.headers.get('content-range'), 'bytes 20-29/1000');
+  assert.deepEqual(downloads, [{ id: 'media-fixture-01', range: { start: 20, end: 29 } }]);
+  file = { mimeType: 'image/svg+xml', size: '100' };
+  assert.equal((await GET(request)).status, 415);
+  file = null;
+  assert.equal((await GET(request)).status, 404);
+  assert.equal(downloads.length, 1);
 });

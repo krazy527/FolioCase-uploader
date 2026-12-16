@@ -1,5 +1,8 @@
 name: M0 - Initialize FolioCase Drive State
 
+env:
+  FOLIOCASE_DRIVE_ROOT_ID: ${{ vars.FOLIOCASE_DRIVE_ROOT_ID }}
+
 on:
   workflow_dispatch:
 

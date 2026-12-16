@@ -49,7 +49,7 @@ def render_vertical_silent_clip(img_path, clip_path, frames, zoom_in=True, *, sh
            "-c:v", "libx264", "-threads:v", "2", "-preset", "veryfast", "-crf", "22", clip_path)
 
 
-def build_short_ass_captions(segments, ass_path, book_title):
+def build_short_ass_captions(segments, ass_path, book_title, *, channel_name="FolioCase"):
     header = """[Script Info]
 ScriptType: v4.00+
 PlayResX: 720
@@ -65,7 +65,7 @@ Style: BrandPill,Noto Sans Devanagari,26,&H00EFF5FA,&H00EFF5FA,&H004444EF,&HFF44
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
     total = sum(segment["duration"] for segment in segments)
-    badge = ass_text(f"FOLIOCASE | {book_title[:24]}")
+    badge = ass_text(f"{channel_name.upper()} | {book_title[:24]}")
     events = [f"Dialogue: 1,0:00:00.00,{format_ass_time(total)},BrandPill,,0,0,0,,{badge}"]
     cursor = 0.0
     for segment in segments:
@@ -316,7 +316,9 @@ def build_vertical_short(episode, files_map, drive, audio_paths, cta_path, work_
     concat = work_dir / "v_concat.txt"
     concat.write_text("".join(f"file '{clip}'\n" for clip in clip_paths), encoding="utf-8")
     ffmpeg("-f", "concat", "-safe", "0", "-i", str(concat), "-c", "copy", str(work_dir / "short_raw.mp4"))
-    build_short_ass_captions(segments, work_dir / "short_captions.ass", episode["book_title"])
+    profile = episode.get("content_profile") or {}
+    build_short_ass_captions(segments, work_dir / "short_captions.ass", episode["book_title"],
+                             **({"channel_name": profile["channel_name"]} if profile else {}))
     effects = select_cinematic_effects(cinematic_sounds, sound_cache, limit=3)
     effects.extend(schedule_label_sounds(context_labels, work_dir, PCM_RATE, limit=2,
                                          occupied=[(start, start + length) for _, start, length in effects]))

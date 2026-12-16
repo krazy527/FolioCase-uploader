@@ -1,11 +1,12 @@
 import io
 import json
+import os
 
 from googleapiclient.http import MediaIoBaseUpload
 
 from brand_copy import HINDI_TAGLINE
 from editorial_lessons import LESSONS_FILE, seed_lessons
-from drive_utils import create_drive_file, drive_call, get_drive_service, get_or_create_folder, list_files_in_folder
+from drive_utils import channel_drive_root, create_drive_file, drive_call, get_drive_service, get_or_create_folder, list_files_in_folder
 
 
 BRAND_CONFIG = {
@@ -100,15 +101,17 @@ INITIAL_HISTORY = {
 def main():
     service = get_drive_service()
 
-    root_id = get_or_create_folder(service, "FolioCase")
+    root_id = channel_drive_root(service, get_or_create_folder)
     state_id = get_or_create_folder(service, "state", root_id)
     get_or_create_folder(service, "buffer", root_id)
     get_or_create_folder(service, "archive", root_id)
 
     state_files = list_files_in_folder(service, state_id)
+    configured = bool(os.environ.get("FOLIOCASE_DRIVE_ROOT_ID", "").strip())
     defaults = {
-        "brand.json": BRAND_CONFIG,
-        "books.json": INITIAL_BOOKS,
+        "brand.json": {"channel_name": "My channel", "tagline": "", "content": {"publication_mode": "private"}}
+        if configured else BRAND_CONFIG,
+        "books.json": {"queue": []} if configured else INITIAL_BOOKS,
         "history.json": INITIAL_HISTORY,
         LESSONS_FILE: seed_lessons(),
     }

@@ -8,10 +8,12 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 from caption_timing import speech_sentences
 from categories import category_key, known_category
+from channel_profile import AUTHORED_PRESETS, authored_episode, video_colors
 from draft_validation import normalize_thumbnail_hook
 from drive_utils import read_json
 from episode_opening import DEVANAGARI_LETTER
 from episode_packaging import TITLE_PACKAGING_FILE, current_title_variants, title_key, title_review_input
+from short_story import short_call_to_action
 from render_settings import FONT_BOLD_PATH
 
 
@@ -47,21 +49,22 @@ def fit_thumbnail_text(draw, text, width, max_lines, max_size, min_size):
     return "\n".join(trimmed), font
 
 
-def build_noir_thumbnail(base_path, out_path, book_title, category, thumbnail_hook=None):
+def build_noir_thumbnail(base_path, out_path, book_title, category, thumbnail_hook=None, *, brand=None):
     with Image.open(base_path) as source:
         img = ImageOps.fit(source.convert("RGB"), (1280, 720), Image.Resampling.LANCZOS)
 
     # Darken the headline area and fade into the focal subject on the right.
     shade = Image.new("L", (img.width, 1))
     shade.putdata([round(228 * (1 - min(1, max(0, (x - 330) / 550))) ** 1.5) for x in range(img.width)])
-    img = Image.composite(Image.new("RGB", img.size, (8, 9, 14)), img, shade.resize(img.size))
+    background, accent, cream = video_colors(brand or {}, background="#08090e", accent="#ec4c58")
+    img = Image.composite(Image.new("RGB", img.size, background), img, shade.resize(img.size))
     draw = ImageDraw.Draw(img)
 
-    cream = "#faf5ef"
-    crimson = "#a31d37"
-    label = "FOLIOCASE" if thumbnail_hook or not category else f"FOLIOCASE  /  {category.upper()}"
+    crimson = accent if brand else "#a31d37"
+    channel = (brand or {}).get("channel_name", "FolioCase").upper()
+    label = channel if thumbnail_hook or not category else f"{channel}  /  {category.upper()}"
     label, label_font = fit_thumbnail_text(draw, label, 475, max_lines=1, max_size=28, min_size=20)
-    draw.rectangle((80, 150, 117, 155), fill="#ec4c58")
+    draw.rectangle((80, 150, 117, 155), fill=accent)
     draw.text((132, 154), label, font=label_font, fill=cream, anchor="lm")
 
     hook = normalize_thumbnail_hook(thumbnail_hook)
@@ -80,8 +83,8 @@ def build_noir_thumbnail(base_path, out_path, book_title, category, thumbnail_ho
     img.save(out_path, format="JPEG", quality=91, optimize=True)
 
 
-def get_or_create_playlist(youtube, title):
-    prefix = "FolioCase — "
+def get_or_create_playlist(youtube, title, *, channel_name="FolioCase"):
+    prefix = f"{channel_name} — "
     aliases = []
     page_token = None
     while True:
@@ -105,7 +108,8 @@ def get_or_create_playlist(youtube, title):
         body={
             "snippet": {
                 "title": title,
-                "description": f"{title} — Movie-recap style Hinglish book breakdowns by FolioCase.",
+                "description": (f"{title} — Movie-recap style Hinglish book breakdowns by FolioCase."
+                                if channel_name == "FolioCase" else f"{title} · {channel_name}"),
             },
             "status": {"privacyStatus": "public"},
         },
@@ -171,6 +175,37 @@ def long_title_suffix(brand, title_credit):
     return f" | {brand['channel_name']}{title_credit}"
 
 
+def episode_tags(episode, *, short=False):
+    script = episode["script"]
+    profile = episode.get("content_profile")
+    if not profile:
+        return script.get("tags", []) + ["Shorts", "FolioCase"] if short else script.get(
+            "tags", ["FolioCase", "Book Summary Hindi"],
+        )
+    sources = [*(["Shorts"] if short else []), *profile["default_tags"], *script.get("tags", []), profile["channel_name"]]
+    tags = []
+    for tag in dict.fromkeys(tag.strip() for tag in sources if isinstance(tag, str) and tag.strip()):
+        if "<" not in tag and ">" not in tag and len(",".join([*tags, tag])) + 2 * len(tags) <= 480:
+            tags.append(tag)
+    return tags[:15]
+
+
+def content_credit(episode):
+    profile = episode.get("content_profile") or {}
+    label = AUTHORED_PRESETS.get(profile.get("preset"), "Book")
+    return f"{label}: {episode['book_title']} by {episode['author']}"
+
+
+def short_upload_description(episode, brand, bridge):
+    script = episode["script"]
+    if episode.get("content_profile"):
+        return f"{short_call_to_action(bridge, script)}\n\n{content_credit(episode)}\nChannel: {brand['channel_name']}\n#Shorts"
+    return (
+        f"{short_call_to_action(bridge, script)}\n\n{content_credit(episode)}\n"
+        f"#Shorts #FolioCase #BookSummaryHindi #{episode['category'].replace(' ', '')}"
+    )
+
+
 def long_upload_metadata(episode, brand, chapter_lines, *, title_credit=""):
     script = episode["script"]
     channel_name = brand["channel_name"]
@@ -189,10 +224,12 @@ def long_upload_metadata(episode, brand, chapter_lines, *, title_credit=""):
         base_title = base_title[:-len(hindi_suffix)].rstrip()
     title = base_title[:title_room - len(hindi_suffix)].rstrip(" :-—|-") + hindi_suffix + suffix
 
+    opening = ((script.get("youtube_description") or episode["book_title"])
+               if authored_episode(episode) else description_opening(episode))
     description = (
-        f"{description_opening(episode)}\n\nChapters:\n"
+        f"{opening}\n\nChapters:\n"
         + "\n".join(chapter_lines)
-        + f"\n\nBook: {episode['book_title']} by {episode['author']}\n"
+        + f"\n\n{content_credit(episode)}\n"
         f"Channel: {channel_name} — {brand['tagline']}"
     )
     return title, description

@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from brand_copy import ending_invitation
 from claim_trace import current_claim_trace
 import cost_receipt as cost
-from drive_utils import list_file_metadata, read_json
+from drive_utils import channel_drive_root, list_file_metadata, read_json
 from episode_length import length_plan
 from episode_queue import archive_records, episode_matches, list_episode_folders, normalize_title
 import production_review as review
@@ -76,7 +76,7 @@ def select_buffered_episode(drive, buffer_id, archive_id, books_data, history_da
 
 
 def m2_input(drive, get_folder):
-    root_id = get_folder(drive, "FolioCase")
+    root_id = channel_drive_root(drive, get_folder)
     if not root_id:
         return None
     state_id = get_folder(drive, "state", root_id)

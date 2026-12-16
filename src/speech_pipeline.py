@@ -298,7 +298,7 @@ def prepare_episode_voice(drive, files, episode, voice_cfg, work_dir, word_count
         try_local_indic=preference == "auto" and bool(elevenlabs_folder), include_outro=include_outro,
         cache=(drive, files, episode_folder_id),
         short_story=story, short_cta=short_call_to_action(validated_short_bridge(script, story), script),
-        **({"outro": ending_invitation(script)} if script.get("ending_invitation") else {}),
+        **({"outro": ending_invitation(script)} if script.get("ending_invitation") or script.get("channel_copy") else {}),
         **({"cinematic_script": script} if cinematic.enabled(script) else {}),
     )
     return paths, provider, None

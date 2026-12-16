@@ -16,6 +16,7 @@ import production_review as review
 import cost_receipt as cost
 from book_catalog import cached_catalog, lookup_catalog
 from drive_utils import (
+    channel_drive_root,
     download_file, find_folder, get_drive_service, get_or_create_folder, list_file_metadata, list_files_in_folder,
     read_json, upload_review_asset, upsert_bytes, upsert_json,
 )
@@ -25,6 +26,8 @@ from visual_direction import (
     STORY_CINEMATOGRAPHY, anonymous_art_prompt, normalize_visual_bible, scene_image_prompt, uses_anonymous_art,
 )
 from visual_pacing import AUDIO_FIRST_VERSION, STORYBOARD_FILE, card_only_scenes
+from authored_draft import authored_draft
+from channel_profile import authored_episode
 from artwork_providers import ASSET_STYLE, fitted_jpeg, flux_prompt, jpeg_bytes
 from brand_copy import ending_invitation
 from buffer_editorial import apply_editorial_review
@@ -54,7 +57,7 @@ TRIAL_VERSION = 1
 
 
 def trial_state(drive):
-    root = find_folder(drive, "FolioCase")
+    root = channel_drive_root(drive, find_folder)
     state = find_folder(drive, "state", root) if root else None
     if not state:
         raise ValueError("Initialize FolioCase with M0 before running a trial.")
@@ -111,25 +114,30 @@ def prepare_trial(episode_id="", *, reuse_only=False):
         if source:
             origin, saved = source
             fields = ("episode_id", "book_title", "book_id", "author", "category", "part", "word_count", "script",
-                      "documentary_sources")
+                      "documentary_sources", "content_profile")
             episode = {field: deepcopy(saved[field]) for field in fields if field in saved}
             episode["trial_source_folder"] = origin
         else:
-            if not cached_catalog(book) and not any(row["excerpt"] for row in source_excerpts(book)):
+            profile = {}
+            if book.get("content_submission"):
+                script, profile = authored_draft(book, brand)
+            elif not cached_catalog(book) and not any(row["excerpt"] for row in source_excerpts(book)):
                 try:
                     book = {**book, "catalog_context": lookup_catalog(book)}
                 except (OSError, ValueError, http.client.HTTPException):
                     print("Catalog lookup unavailable. Using the saved book brief.", flush=True)
-            script = generate_hinglish_script(book, brand, service=drive, folder_id=folder, trial=True)
+            if not profile:
+                script = generate_hinglish_script(book, brand, service=drive, folder_id=folder, trial=True)
             episode = {"episode_id": episode_id, "book_id": book["id"], "book_title": book["title"],
                        "author": book["author"], "category": book["category"], "script": script,
-                       "documentary_sources": source_excerpts(book),
+                       "documentary_sources": [] if profile else source_excerpts(book),
+                       **({"content_profile": profile} if profile else {}),
                        "word_count": sum(narration_word_count(scene["narration"]) for scene in script["scenes"])}
         episode.update(generation_mode="trial", status="trial_ready")
         upsert_json(drive, "episode.json", episode, folder)
     if episode.get("generation_mode") != "trial":
         raise ValueError(f"{episode_id} is missing the trial marker in its trial folder.")
-    if book and not episode.get("trial_source_folder") and not episode.get("editorial_review"):
+    if book and not authored_episode(episode) and not episode.get("trial_source_folder") and not episode.get("editorial_review"):
         apply_editorial_review(drive, folder, episode, book, "report", trial=True)
     upsert_json(drive, "latest_trial.json", {"episode_id": episode_id}, trials)
     print(f"Trial script {episode_id} is ready in FolioCase/trials/{episode_id}.", flush=True)
@@ -166,7 +174,8 @@ def trial_artwork(drive, folder, episode, brand, work_dir, choice, *, originals=
     if originals is None:
         originals = list_file_metadata(drive, origin) if origin else {}
     files = list_files_in_folder(drive, folder)
-    style = STORY_CINEMATOGRAPHY if script.get("story_first") else brand.get("visual_style_suffix", ASSET_STYLE)
+    style = brand.get("visual_style_suffix") if script.get("channel_copy") else None
+    style = style or (STORY_CINEMATOGRAPHY if script.get("story_first") else brand.get("visual_style_suffix") or ASSET_STYLE)
     key = os.environ.get("NVIDIA_API_KEY", "").strip()
     remaining_calls = MAX_ART_CALLS
     model = "klein" if choice == "reuse" else choice
@@ -379,7 +388,8 @@ def render_trial(episode_id="", art="reuse", scene_id=None):
             )
             thumbnail = str(Path(work_dir, "thumbnail.jpg"))
             build_noir_thumbnail(str(Path(work_dir, script["thumbnail_image_file"])), thumbnail,
-                                 episode["book_title"], episode["category"], script.get("thumbnail_hook"))
+                                 episode["book_title"], episode["category"], script.get("thumbnail_hook"),
+                                 **({"brand": brand} if episode.get("content_profile") else {}))
             checksums = {}
             assets = [("episode.mp4", video, "video/mp4"), ("captions.srt", captions, "application/x-subrip"),
                       ("thumbnail.jpg", thumbnail, "image/jpeg"),

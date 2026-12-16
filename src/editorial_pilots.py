@@ -13,6 +13,7 @@ from time import monotonic
 from google.auth.transport.requests import AuthorizedSession
 
 from drive_utils import (
+    channel_drive_root,
     download_file,
     find_folder,
     get_drive_service,
@@ -377,7 +378,7 @@ def main():
     args = parser.parse_args()
 
     drive = get_drive_service()
-    root_id = find_folder(drive, "FolioCase")
+    root_id = channel_drive_root(drive, find_folder)
     state_id = find_folder(drive, "state", root_id) if root_id else None
     if not state_id:
         raise ValueError("Run M0 to initialize FolioCase state before using editorial pilots.")

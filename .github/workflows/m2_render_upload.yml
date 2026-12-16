@@ -59,6 +59,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  FOLIOCASE_DRIVE_ROOT_ID: ${{ vars.FOLIOCASE_DRIVE_ROOT_ID }}
   FOLIOCASE_TTS_PROVIDER: ${{ inputs.voice_provider || 'auto' }}
   FOLIOCASE_NARRATOR_AVATAR: ${{ inputs.narrator_avatar || vars.FOLIOCASE_NARRATOR_AVATAR || 'auto' }}
   FOLIOCASE_ELEVENLABS_MODEL: ${{ vars.FOLIOCASE_ELEVENLABS_MODEL || 'auto' }}
@@ -153,7 +154,7 @@ jobs:
           python src/youtube_captions.py "$EPISODE_ID"
 
   production-review:
-    if: ${{ inputs.mode != 'trial' && inputs.trial_episode == '' && inputs.trial_scene == '' && (inputs.trial_art == '' || inputs.trial_art == 'reuse') && inputs.retry_captions_episode == '' && (inputs.approve_preview != '' || ((vars.FOLIOCASE_REVIEW_REQUIRED == 'true' || vars.FOLIOCASE_REVIEW_ON_VOICE_FALLBACK == 'true') && inputs.hf_voice_only_episode == '')) }}
+    if: ${{ inputs.mode != 'trial' && inputs.trial_episode == '' && inputs.trial_scene == '' && (inputs.trial_art == '' || inputs.trial_art == 'reuse') && inputs.retry_captions_episode == '' && (inputs.approve_preview != '' || inputs.hf_voice_only_episode == '') }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     outputs:

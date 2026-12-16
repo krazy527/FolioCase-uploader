@@ -9,7 +9,7 @@ from copy import deepcopy
 from datetime import datetime
 
 from categories import CATEGORY_LABELS, category_key
-from drive_utils import find_folder, get_drive_service, list_subfolders, read_json, upsert_json
+from drive_utils import channel_drive_root, find_folder, get_drive_service, list_subfolders, read_json, upsert_json
 from episode_selection import MIN_CATEGORY_LONG_VIDEOS, MIN_CATEGORY_VIEWS, MIN_VIDEO_VIEWS, number
 from youtube_analytics import REPORT_TIMEZONE, launch_window_dates, thumbnail_metrics
 
@@ -248,7 +248,7 @@ def main():
     parser.add_argument("--editor", required=True)
     args = parser.parse_args()
     drive = get_drive_service()
-    root = find_folder(drive, "FolioCase")
+    root = channel_drive_root(drive, find_folder)
     state_id = find_folder(drive, "state", root) if root else None
     if not state_id:
         raise ValueError("FolioCase/state must exist before approving a lesson")

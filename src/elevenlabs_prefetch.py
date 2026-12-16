@@ -11,6 +11,7 @@ import wave
 from googleapiclient.errors import HttpError
 
 import cost_receipt as cost
+from channel_profile import authored_episode
 from drive_utils import find_folder, get_drive_service, list_files_in_folder, upsert_json
 from elevenlabs_voice import (
     decode_elevenlabs_part, elevenlabs_audio_tracks, elevenlabs_model_config, elevenlabs_model_rates,
@@ -158,7 +159,7 @@ def build_elevenlabs_voice():
                 save_voice_timing(drive, folder_id, filename,
                                   join_voice_timing([frames for frames, _ in chunks], offsets, timings))
                 paths[filename] = wav_path
-        if not receipt.get("youtube_video_id") and not length_plan(episode["script"]):
+        if not receipt.get("youtube_video_id") and not length_plan(episode["script"]) and not authored_episode(episode):
             scene_paths = list(tracks)[:len(episode["script"]["scenes"])]
             narration_pace([media_duration(paths[name]) for name in scene_paths], episode.get("word_count", 0))
     print(f"ElevenLabs audio ready for {episode['episode_id']} on {model} with voice {voice_id}.", flush=True)

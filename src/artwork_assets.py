@@ -52,11 +52,12 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, category=""
     existing_files = list_files_in_folder(service, folder_id) if resume else {}
     content_cache = script.get("visual_asset_cache") == 1
     reused = 0
-    style = brand.get("visual_style_suffix", ASSET_STYLE)
+    style = brand.get("visual_style_suffix") or ASSET_STYLE
     bible = normalize_visual_bible(script.get("visual_bible"))
     scene_style = style
     if script.get("story_first"):
-        scene_style = STORY_CINEMATOGRAPHY
+        scene_style = (brand.get("visual_style_suffix") or STORY_CINEMATOGRAPHY
+                       if script.get("channel_copy") else STORY_CINEMATOGRAPHY)
     elif content_cache or not resume or script.get("visual_prompt_version") == VISUAL_PROMPT_VERSION or bible:
         scene_style = f"{style}. Cinematography: {category_cinematography(category)}"
     seed_base = int.from_bytes(hashlib.sha256(episode_id.encode()).digest()[:3], "big")

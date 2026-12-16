@@ -28,8 +28,9 @@ opening_hook, viewer_question (the explicit or implied promise), hook_strategy, 
 thumbnail_angle and scenes (sequential scene_id, chapter and distinct beat)."""
     part_num = book.get("parts_done", 0) + 1
     part_total = book.get("parts_total", 1)
+    channel_name = brand.get("channel_name", "FolioCase") if brand.get("content") else "FolioCase"
     prompt = f"""
-Plan a FolioCase thriller-documentary episode about "{book['title']}" by {book['author']},
+Plan a {channel_name} thriller-documentary episode about "{book['title']}" by {book['author']},
 category {book['category']}, part {part_num} of {part_total}. Channel tagline: {brand['tagline']}.
 {editorial_brief}
 Design a cold-open dilemma, escalating chapter beats and a payoff that answers the opening question.

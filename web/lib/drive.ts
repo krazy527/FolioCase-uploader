@@ -70,6 +70,8 @@ export interface DriveFile {
   modifiedTime?: string;
   size?: string;
   md5Checksum?: string;
+  parents?: string[];
+  trashed?: boolean;
   webViewLink?: string;
 }
 
@@ -92,6 +94,13 @@ export async function ensureFolder(name: string, parentId: string) {
 }
 
 export async function folioCaseRoot() {
+  const configured = process.env.FOLIOCASE_DRIVE_ROOT_ID?.trim();
+  if (configured) {
+    if (!/^[\w-]{10,}$/.test(configured)) throw new Error("Invalid FOLIOCASE_DRIVE_ROOT_ID");
+    const root = await fileMetadata(configured);
+    if (root.trashed || root.mimeType !== "application/vnd.google-apps.folder") throw new Error("Configured Drive root is not an available folder");
+    return configured;
+  }
   const folder = await findFolder("FolioCase");
   if (!folder?.id) throw new Error("Google Drive folder FolioCase was not found");
   return folder.id;
@@ -109,9 +118,8 @@ export async function getNamedJson(parentId: string, name: string) {
   return { id: file.id, data: await getJson(file.id) };
 }
 
-export async function putFile(parentId: string, name: string, content: string | Buffer, mimeType: string) {
-  const files = await listFiles(parentId, false);
-  const existing = files.find((item) => item.name === name);
+export async function putFile(parentId: string, name: string, content: string | Buffer, mimeType: string, existingId?: string) {
+  const existing = existingId ? { id: existingId } : (await listFiles(parentId, false)).find((item) => item.name === name);
   const boundary = `foliocase_${crypto.randomUUID()}`;
   const metadata = JSON.stringify({ name, mimeType, ...(existing ? {} : { parents: [parentId] }) });
   const raw = Buffer.isBuffer(content) ? content : Buffer.from(content);
@@ -134,7 +142,7 @@ export async function putFile(parentId: string, name: string, content: string | 
 }
 
 export async function fileMetadata(fileId: string): Promise<DriveFile> {
-  return (await driveFetch(`/files/${encodeURIComponent(fileId)}?fields=id,name,mimeType,size`)).json();
+  return (await driveFetch(`/files/${encodeURIComponent(fileId)}?fields=id,name,mimeType,size,parents,trashed`)).json();
 }
 
 export async function downloadFile(fileId: string, range?: { start: number; end: number }) {

@@ -1,0 +1,121 @@
+from copy import deepcopy
+from unittest.mock import Mock, patch
+
+import pytest
+
+from authored_draft import authored_draft
+import buffer_workflow
+from channel_profile import needs_preview, upload_profile, verify_youtube_channel
+import episode_release
+import production_review as review
+from publish_metadata import episode_tags, long_upload_metadata
+
+
+def brand(**content):
+    return {
+        "channel_name": "कहानी घर", "tagline": "New stories", "tagline_hi": "नई कहानियाँ।",
+        "content": {"default_tags": ["कहानी"], **content},
+    }
+
+
+def submission(preset="original_story"):
+    return {
+        "id": "authored_fixture", "title": "नई राह", "author": "Creator", "category": "Fiction",
+        "status": "pending", "content_submission": {
+            "preset": preset, "rights_reference": "Original script by Creator",
+            "scenes": [
+                {"chapter": "Opening", "narration": "उसने सुबह दरवाज़ा खोला।\nबाहर कोई नहीं था।", "visual_prompt": "Morning doorway"},
+                {"chapter": "Ending", "narration": "वह चुपचाप घर की तरफ चला।", "visual_prompt": "Path to a quiet house"},
+            ],
+        },
+    }
+
+
+def test_authored_episode_preserves_narration_rights_and_preset():
+    item = submission("poetry")
+    settings = brand(youtube_category_id="22", youtube_language="hi", authored_min_seconds=25)
+    script, profile = authored_draft(item, settings)
+    assert script["scenes"][0]["narration"] == item["content_submission"]["scenes"][0]["narration"]
+    assert profile["rights_reference"] == "Original script by Creator"
+    assert profile["min_long_seconds"] == 25
+    assert "कहानी घर" in script["channel_copy"]["short_cta"]
+    episode = {"book_title": item["title"], "author": item["author"], "script": script, "content_profile": profile}
+    assert episode_tags(episode, short=True) == ["Shorts", "कहानी", "कहानी घर"]
+    assert "Poetry: नई राह by Creator" in long_upload_metadata(episode, settings, [])[1]
+    assert needs_preview(settings, episode)
+
+
+def test_kids_profile_requires_explicit_audience_and_sends_it_to_each_cut():
+    with pytest.raises(ValueError, match="Made for Kids"):
+        authored_draft(submission("kids_story"), brand())
+    _, profile = authored_draft(submission("kids_story"), brand(made_for_kids=True))
+    episode = {"content_profile": profile}
+    assert upload_profile(episode)["made_for_kids"] is True
+    youtube = Mock()
+    youtube.videos.return_value.insert.return_value.next_chunk.return_value = (None, {"id": "video"})
+    with patch.object(episode_release, "MediaFileUpload"):
+        for cut in ("long.mp4", "short.mp4"):
+            episode_release.upload_video(youtube, cut, "Title", "", [], "2027-02-01T00:00:00Z", **upload_profile(episode))
+    assert youtube.videos.return_value.insert.call_count == 2
+    assert all(call.kwargs["body"]["status"]["selfDeclaredMadeForKids"]
+               for call in youtube.videos.return_value.insert.call_args_list)
+
+
+def test_buffer_packages_authored_queue_entry_without_calling_book_writer():
+    item = submission()
+    settings = brand()
+    values = {("state", "brand.json"): settings, ("state", "books.json"): {"queue": [item]},
+              ("state", "history.json"): {"uploaded": []}}
+    def read(_drive, name, folder):
+        if (folder, name) not in values:
+            raise FileNotFoundError(name)
+        return deepcopy(values[folder, name])
+
+    def save(_drive, name, data, folder):
+        values[folder, name] = deepcopy(data)
+
+    with (
+        patch.object(buffer_workflow, "get_drive_service", return_value=Mock()),
+        patch.object(buffer_workflow, "get_or_create_folder", side_effect=lambda _drive, name, *_: name),
+        patch.object(buffer_workflow, "read_json", side_effect=read),
+        patch.object(buffer_workflow, "upsert_json", side_effect=save),
+        patch.object(buffer_workflow, "archive_records", return_value=[]),
+        patch.object(buffer_workflow, "recent_buffer_records", return_value=[]),
+        patch.object(buffer_workflow, "choose_next_episode", return_value=(item, {"angle": "Opening"})),
+        patch.object(buffer_workflow, "generate_hinglish_script") as writer,
+        patch.object(buffer_workflow, "apply_editorial_review") as editorial,
+        patch.object(buffer_workflow, "upload_visuals") as artwork,
+    ):
+        buffer_workflow.main()
+    saved = values["ep_authored_fixture_p1", "episode.json"]
+    assert saved["status"] == "buffered"
+    assert saved["content_profile"]["preset"] == "original_story"
+    assert values["state", "books.json"]["queue"][0]["parts_done"] == 1
+    writer.assert_not_called()
+    editorial.assert_not_called()
+    artwork.assert_called_once()
+
+
+def test_preview_theme_does_not_stale_an_approval_and_private_mode_blocks_release():
+    episode = {"episode_id": "ep_authored_fixture_p1", "script": {"scenes": []}}
+    settings = brand(publication_mode="private")
+    with patch.object(review, "find_folder", return_value=None), patch.object(review, "list_file_metadata", return_value={}):
+        before = review.preview_source(None, "episode", "state", episode, settings)
+        after = review.preview_source(None, "episode", "state", episode, {**settings, "portal": {"theme": "warm"}})
+    assert before == after
+    inputs = ("state", "buffer", "archive", settings, ("episode", episode))
+    with patch.object(episode_release, "get_youtube_service") as connect, pytest.raises(ValueError, match="private"):
+        episode_release.release_preview(None, inputs, {})
+    connect.assert_not_called()
+
+
+def test_resume_detects_changed_youtube_account_before_writes():
+    first = "UC" + "A" * 22
+    second = "UC" + "B" * 22
+    youtube = Mock()
+    youtube.channels.return_value.list.return_value.execute.return_value = {"items": [{"id": second}]}
+    with pytest.raises(ValueError, match="different YouTube"):
+        verify_youtube_channel(youtube, brand(expected_youtube_channel_id=second), first)
+    youtube.channels.assert_not_called()
+    with pytest.raises(ValueError, match="expected YouTube"):
+        verify_youtube_channel(youtube, brand(expected_youtube_channel_id=first))
