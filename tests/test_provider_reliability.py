@@ -1,5 +1,6 @@
 import io
 import json
+import os
 import unittest
 from contextlib import redirect_stdout
 from unittest.mock import Mock, patch
@@ -10,6 +11,9 @@ from httplib2 import Response
 
 import drive_utils as drive
 import editorial_review
+import elevenlabs_voice
+import production_review
+import speech_pipeline
 import m1_write_buffer as m1
 import m3_autonomous_loop as m3
 
@@ -22,6 +26,25 @@ def gemini_response(text):
     return io.BytesIO(json.dumps({
         "candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": text}]}}],
     }).encode())
+
+
+class ElevenLabsReliabilityTests(unittest.TestCase):
+    def test_pasted_model_value_is_shared_by_preflight_and_render_receipts(self):
+        with patch.dict(os.environ, {"FOLIOCASE_ELEVENLABS_MODEL": "\u200beleven_v3",
+                                     "FOLIOCASE_ELEVENLABS_READY_MODEL": "eleven_multilingual_v2"}):
+            self.assertEqual(elevenlabs_voice.elevenlabs_model_config({}, True), "eleven_v3")
+            self.assertEqual(production_review.requested_voice()[1], "eleven_v3")
+            details = speech_pipeline.voice_run_details("elevenlabs", {}, "voice")
+            self.assertEqual(details["requested_model"], "eleven_v3")
+            self.assertTrue(details["fallback"])
+
+    def test_unsupported_model_keeps_clear_error_and_saved_upload_model_wins(self):
+        with patch.dict(os.environ, {"FOLIOCASE_ELEVENLABS_MODEL": "\ufeffunsupported"}):
+            with self.assertRaisesRegex(elevenlabs_voice.ElevenLabsModelConfigurationError, "FOLIOCASE_ELEVENLABS_MODEL"):
+                elevenlabs_voice.elevenlabs_model_config({}, True)
+            episode = {"youtube_upload": {"youtube_video_id": "saved", "voice_provider": "elevenlabs",
+                                          "elevenlabs_model": "eleven_flash_v2_5"}}
+            self.assertEqual(elevenlabs_voice.elevenlabs_model_config(episode, True), "eleven_flash_v2_5")
 
 
 class GeminiReliabilityTests(unittest.TestCase):

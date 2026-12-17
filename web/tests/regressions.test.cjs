@@ -837,3 +837,19 @@ test('scoped media returns partial video and refuses active image documents', as
   assert.equal((await GET(request)).status, 404);
   assert.equal(downloads.length, 1);
 });
+
+test('Actions model setting normalizes pasted invisible characters before updating GitHub', async () => {
+  const name = 'FOLIOCASE_ELEVENLABS_MODEL';
+  const calls = [];
+  const { GET, PUT } = load('app/api/settings/route.ts', {
+    '@/lib/api-auth': routeAuth,
+    '@/lib/github': { repositoryPath: () => 'owner/repo', githubFetch: async (path, init) => {
+      if (init) { calls.push([path, init.method, JSON.parse(init.body)]); return null; }
+      return path.includes('/secrets') ? { secrets: [] } : { variables: [{ name, value: '\u200beleven_v3' }] };
+    } },
+  });
+  assert.equal((await (await GET()).json()).variables.find((item) => item.name === name).value, 'eleven_v3');
+  assert.equal((await PUT(portalRequest('/api/settings', { name, value: '\ufeffother_model' }, undefined, 'PUT'))).status, 400);
+  assert.equal((await PUT(portalRequest('/api/settings', { name, value: '\u200beleven_v3' }, undefined, 'PUT'))).status, 200);
+  assert.deepEqual(calls, [[`/repos/owner/repo/actions/variables/${name}`, 'PATCH', { value: 'eleven_v3' }]]);
+});

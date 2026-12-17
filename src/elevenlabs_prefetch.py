@@ -20,7 +20,7 @@ from elevenlabs_voice import (
 )
 from episode_length import length_plan
 from media_tools import ffmpeg, media_duration
-from narration_delivery import ELEVEN_FLASH
+from narration_delivery import ELEVEN_FLASH, configured_elevenlabs_model
 from render_queue import m2_input
 from speech_audio import (
     ELEVENLABS_FLASH_MASTER, ELEVENLABS_VOICE_MASTER, read_voice_frames, write_joined_voice,
@@ -70,7 +70,7 @@ def build_elevenlabs_voice():
     files = list_files_in_folder(drive, folder_id)
     # An automatic run can finish from a full existing Flash cache without buying a second recording.
     flash = elevenlabs_audio_tracks(episode, voice_id, commercial=commercial, include_outro=include_outro)
-    auto_model = os.environ.get("FOLIOCASE_ELEVENLABS_MODEL", "").strip() in {"", "auto"}
+    auto_model = configured_elevenlabs_model() == "auto"
     if auto_model and include_outro and flash.keys() <= files.keys():
         preferred = ELEVEN_FLASH
     tracks = flash if preferred == ELEVEN_FLASH else elevenlabs_audio_tracks(

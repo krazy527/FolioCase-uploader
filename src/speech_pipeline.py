@@ -19,7 +19,7 @@ from drive_utils import upsert_json
 from elevenlabs_voice import elevenlabs_audio_tracks
 from episode_length import length_plan
 from media_tools import media_duration
-from narration_delivery import DELIVERY, ELEVEN_FLASH, ELEVEN_MODELS
+from narration_delivery import DELIVERY, ELEVEN_FLASH, ELEVEN_MODELS, configured_elevenlabs_model
 import production_review as review
 from short_story import short_call_to_action, validated_short_bridge
 from speech_audio import VOICE_MASTER, read_voice_frames, write_joined_voice
@@ -325,7 +325,7 @@ def voice_run_details(provider, voice_cfg, elevenlabs_voice_id, receipt=None):
         model, voice = "edge-tts", voice_cfg.get("voice_id", EDGE_NARRATOR["voice_id"])
     else:
         model, voice = "gTTS", voice_cfg.get("gtts_language", GTTS_LANGUAGE)
-    requested_model = os.environ.get("FOLIOCASE_ELEVENLABS_MODEL")
+    requested_model = configured_elevenlabs_model()
     model_fallback = provider == "elevenlabs" and requested_model in ELEVEN_MODELS and requested_model != model
     return {
         "provider": provider, "model": model, "voice": voice,

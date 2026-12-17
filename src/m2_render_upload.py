@@ -14,7 +14,7 @@ from googleapiclient.errors import HttpError
 
 import cost_receipt as cost
 from elevenlabs_prefetch import build_elevenlabs_voice
-from elevenlabs_voice import elevenlabs_quota_exceeded
+from elevenlabs_voice import ElevenLabsModelConfigurationError, elevenlabs_quota_exceeded
 from episode_release import review_preflight
 from render_workflow import main
 from speech_pipeline import run_indic_worker
@@ -64,6 +64,9 @@ def cli():
                     print("[Warn] ElevenLabs has insufficient credits. Trying HF.", flush=True)
                 else:
                     log_provider_failure("ElevenLabs", error)
+            ready = None
+        except ElevenLabsModelConfigurationError as error:
+            print(f"[Warn] {error} Trying HF.", flush=True)
             ready = None
         except (HttpError, http.client.HTTPException, OSError, subprocess.SubprocessError, ValueError) as error:
             log_provider_failure("ElevenLabs", error)

@@ -24,6 +24,7 @@ from model_endpoints import NVIDIA_IMAGE_MODELS, ModelUnavailable, nvidia_art
 from scene_direction import scene_anchor
 from visual_direction import (
     STORY_CINEMATOGRAPHY, anonymous_art_prompt, normalize_visual_bible, scene_image_prompt, uses_anonymous_art,
+    visual_character_entries,
 )
 from visual_pacing import AUDIO_FIRST_VERSION, STORYBOARD_FILE, card_only_scenes
 from authored_draft import authored_draft
@@ -169,7 +170,7 @@ def trial_artwork(drive, folder, episode, brand, work_dir, choice, *, originals=
     script = episode["script"]
     scenes = script["scenes"]
     bible = normalize_visual_bible(script.get("visual_bible"))
-    cast = {char["id"]: char["appearance"] for char in script.get("characters", [])}
+    cast = {char["id"]: char["appearance"] for _, char in visual_character_entries(script.get("characters"))}
     origin = episode.get("trial_source_folder")
     if originals is None:
         originals = list_file_metadata(drive, origin) if origin else {}

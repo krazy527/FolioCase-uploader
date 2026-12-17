@@ -28,6 +28,7 @@ from drive_utils import (
 from editorial_review import REVIEW_FILE
 from episode_packaging import TITLE_STYLES
 from documentary_cards import SHORT_STORYBOARD_FILE
+from narration_delivery import configured_elevenlabs_model
 from narrator_avatar import AVATAR_EDIT_VERSION
 from visual_pacing import STORYBOARD_FILE
 
@@ -71,7 +72,7 @@ def file_digest(path):
 
 def requested_voice():
     return [os.environ.get("FOLIOCASE_TTS_PROVIDER") or "auto",
-            os.environ.get("FOLIOCASE_ELEVENLABS_MODEL") or "auto"]
+            configured_elevenlabs_model()]
 
 
 def preview_source(drive, episode_folder, state_id, episode, brand, *, voice_request=None):

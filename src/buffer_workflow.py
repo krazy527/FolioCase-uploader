@@ -18,7 +18,7 @@ from episode_queue import (
 )
 import episode_selection as selection
 from publishing_schedule import scheduled_slot_due
-from visual_direction import normalize_visual_bible
+from visual_direction import normalize_visual_bible, visual_character_entries
 from visual_pacing import AUDIO_FIRST_VERSION
 
 
@@ -121,7 +121,7 @@ def main(refresh_episode=None, *, review_mode="report", selection_only=False, re
                 queued["visual_bible"] = bible
                 queued["visual_cast"] = [
                     {"id": char["id"], "appearance": char["appearance"]}
-                    for char in package["script"].get("characters", [])
+                    for _, char in visual_character_entries(package["script"].get("characters"))
                 ]
             queued["parts_done"] = max(part_num, queued.get("parts_done", 0))
             if queued["parts_done"] >= queued.get("parts_total", 1):

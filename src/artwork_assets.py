@@ -27,6 +27,7 @@ from visual_direction import (
     VISUAL_PROMPT_VERSION, ANONYMOUS_ART_VERSION, STORY_CINEMATOGRAPHY, anonymous_art_prompt,
     category_cinematography, continues_previous_frame, normalize_visual_bible, scene_image_prompt,
     thumbnail_composition, uses_anonymous_art,
+    visual_character_entries,
 )
 from visual_pacing import MAX_EPISODE_PICTURES
 
@@ -63,8 +64,8 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, category=""
     seed_base = int.from_bytes(hashlib.sha256(episode_id.encode()).digest()[:3], "big")
     # Up to 31 assets, each with its own request timeout, plus Drive uploads.
     deadline = time.monotonic() + 18 * 60
-    cast = script.get("characters", [])
-    characters = {character["id"]: character["appearance"] for character in cast}
+    cast = visual_character_entries(script.get("characters"))
+    characters = {character["id"]: character["appearance"] for _, character in cast}
     portrait_images = {}
 
     def generate_picture(filename, prompt, seed, width, height, render_style, *, thumbnail, references):
@@ -202,10 +203,14 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, category=""
         if not anonymous(visual) and visual.get("visual_basis") not in ("illustrative", "metaphor")
         for char_id in (visual.get("character_ids") or []) if isinstance(char_id, str)
     }
-    needed_cast = [character for character in cast if character["id"] in chosen_ids]
+    needed_cast = [(position, character) for position, character in cast if character["id"] in chosen_ids]
+    missing_appearances = chosen_ids - characters.keys()
+    if missing_appearances:
+        print(f"[Warn] {len(missing_appearances)} visual characters lack a saved appearance. Using scene prompts.",
+              flush=True)
 
     if selected_visual is None and not defer_long and not long_only:
-        for character in cast:
+        for _, character in cast:
             if character["id"] not in chosen_ids:
                 character.pop("reference", None)
 
@@ -214,9 +219,7 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, category=""
         ref_folder = get_or_create_folder(service, "character_references", folder_id)
         files = list_files_in_folder(service, ref_folder)
         generated_portraits = 0
-        for index, character in enumerate(cast, start=1):
-            if character not in needed_cast:
-                continue
+        for index, character in needed_cast:
             char_id = character["id"]
             appearance = character["appearance"]
             prompt = (
