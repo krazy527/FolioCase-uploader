@@ -3,13 +3,13 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from authored_draft import authored_draft
-import buffer_workflow
-from channel_profile import needs_preview, upload_profile, verify_youtube_channel
-import episode_release
-import production_review as review
-import render_queue
-from publish_metadata import episode_tags, long_upload_metadata
+from foliocase.drafting.authored_draft import authored_draft
+from foliocase.pipeline import buffer_workflow
+from foliocase.channel.channel_profile import needs_preview, upload_profile, verify_youtube_channel
+from foliocase.publishing import episode_release
+from foliocase.publishing import production_review as review
+from foliocase.pipeline import render_queue
+from foliocase.publishing.publish_metadata import episode_tags, long_upload_metadata
 
 
 def brand(**content):

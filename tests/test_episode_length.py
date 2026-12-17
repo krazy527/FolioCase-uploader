@@ -6,16 +6,16 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-import draft_generation
-import draft_progress
-import render_queue
-import render_workflow
-import speech_pipeline
-import m1_write_buffer as m1
-import m2_render_upload as m2
-from episode_length import DurationNeedsReview, episode_length_plan, flexible_pace, pass_boundary
-from episode_opening import opening_issue
-from short_story import validated_short_story
+from foliocase.drafting import draft_generation
+from foliocase.drafting import draft_progress
+from foliocase.pipeline import render_queue
+from foliocase.pipeline import render_workflow
+from foliocase.audio import speech_pipeline
+from foliocase.pipeline import m1_write_buffer as m1
+from foliocase.pipeline import m2_render_upload as m2
+from foliocase.drafting.episode_length import DurationNeedsReview, episode_length_plan, flexible_pace, pass_boundary
+from foliocase.drafting.episode_opening import opening_issue
+from foliocase.drafting.short_story import validated_short_story
 
 
 def beats(chapter_sizes):
@@ -229,7 +229,8 @@ class RenderTests(unittest.TestCase):
                 patch.object(m2.subprocess, "run") as worker, patch.object(speech_pipeline, "save_voice_track") as save:
             paths = m2.local_indic_episode(tracks, {}, directory, [1, 2], ("drive", {}, "episode"))
             command = worker.call_args.args[0]
-            self.assertEqual(Path(command[1]).resolve(), Path(m2.__file__).resolve())
+            launcher = Path(__file__).resolve().parents[1] / "src" / "m2_render_upload.py"
+            self.assertEqual(Path(command[1]).resolve(), launcher)
             self.assertEqual(command[2], "--indic-worker")
             request = json.loads(command[-1].read_text())
         self.assertEqual(request["texts"][0][0], tracks[1][0])
@@ -244,8 +245,8 @@ if __name__ == "__main__":
 
 class StoryFirstPlanningTests(unittest.TestCase):
     def test_new_draft_keeps_a_short_plot_and_uses_the_same_outro_text_across_render_paths(self):
-        from brand_copy import ending_invitation
-        from cinematic_audition import story_preview
+        from foliocase.channel.brand_copy import ending_invitation
+        from foliocase.trials.cinematic_audition import story_preview
 
         example, outline = story_preview()
         draft = example["script"]
@@ -307,7 +308,7 @@ class StoryFirstPlanningTests(unittest.TestCase):
             "मीरा ने चालीस का ऑर्डर लौटा दिया। फ़ोन फिर बजा। "
             + " ".join(["इस बार ग्राहक सिर्फ़ सुबह का खाना माँग रहा था।"] * 4),
         ):
-            from caption_timing import speech_sentences
+            from foliocase.video.caption_timing import speech_sentences
 
             scene = {"hook_sentence_count": len(speech_sentences(hook)),
                      "narration": hook + " इस फैसले में ग्राहक की ज़रूरत समझना सबसे ज़रूरी था।"}

@@ -75,7 +75,7 @@ Create a fine-grained personal access token in GitHub and restrict **Repository 
 | Actions | Read and write | Browse runs and jobs, dispatch, cancel, retry, enable and disable workflows |
 | Secrets | Read and write | List secret names/timestamps and encrypt/update secrets |
 | Variables | Read and write | Read and update Actions variables |
-| Contents | Read | Read `src/youtube_audio_library.json` |
+| Contents | Read | Read `src/foliocase/audio/youtube_audio_library.json` |
 
 Store it as `GITHUB_TOKEN` in Vercel. Do not put it in a client environment variable. The portal stores channel settings, episodes, queues and assets in Google Drive.
 

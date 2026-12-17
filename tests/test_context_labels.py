@@ -8,11 +8,11 @@ from tempfile import TemporaryDirectory
 
 from PIL import Image
 
-import context_labels as context
-import m2_render_upload as m2
-from documentary_cards import SHORT_STORYBOARD_FILE
+from foliocase.video import context_labels as context
+from foliocase.pipeline import m2_render_upload as m2
+from foliocase.video.documentary_cards import SHORT_STORYBOARD_FILE
 from test_visual_pacing import aligned_text, create_brand, create_voice
-from visual_pacing import STORYBOARD_FILE, measure_speech
+from foliocase.video.visual_pacing import STORYBOARD_FILE, measure_speech
 
 
 def scene(text, **extra):

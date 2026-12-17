@@ -5,14 +5,14 @@ from unittest.mock import Mock, patch
 from googleapiclient.errors import HttpError
 from httplib2 import Response
 
-import editorial_review as review
-import artwork_assets
-import buffer_editorial
-import episode_queue
-import m1_write_buffer as m1
-import background_music
-import drive_utils
-from youtube_captions import attach_hinglish, retry_episode_captions
+from foliocase.editorial import editorial_review as review
+from foliocase.artwork import artwork_assets
+from foliocase.editorial import buffer_editorial
+from foliocase.channel import episode_queue
+from foliocase.pipeline import m1_write_buffer as m1
+from foliocase.audio import background_music
+from foliocase.services import drive_utils
+from foliocase.publishing.youtube_captions import attach_hinglish, retry_episode_captions
 
 
 def finding(severity="major", scene_id=1, **evidence):
@@ -323,13 +323,13 @@ class CaptionTests(unittest.TestCase):
 
     def test_retry_uses_the_archived_episode_and_its_saved_srt(self):
         episode = {"episode_id": "ep_book_test_p1", "youtube_upload": {"youtube_video_id": "saved"}}
-        with patch("youtube_captions.get_drive_service", return_value="drive"), \
-                patch("youtube_captions.find_folder", side_effect=["root", "buffer", "archive", None, "episode"]), \
-                patch("youtube_captions.read_json", return_value=episode), \
-                patch("youtube_captions.list_files_in_folder", return_value={"captions.srt": "srt-file"}), \
-                patch("youtube_captions.download_file") as download, \
-                patch("youtube_captions.get_youtube_service", return_value="youtube"), \
-                patch("youtube_captions.attach_hinglish") as attach, patch("youtube_captions.upsert_json") as save:
+        with patch("foliocase.publishing.youtube_captions.get_drive_service", return_value="drive"), \
+                patch("foliocase.publishing.youtube_captions.find_folder", side_effect=["root", "buffer", "archive", None, "episode"]), \
+                patch("foliocase.publishing.youtube_captions.read_json", return_value=episode), \
+                patch("foliocase.publishing.youtube_captions.list_files_in_folder", return_value={"captions.srt": "srt-file"}), \
+                patch("foliocase.publishing.youtube_captions.download_file") as download, \
+                patch("foliocase.publishing.youtube_captions.get_youtube_service", return_value="youtube"), \
+                patch("foliocase.publishing.youtube_captions.attach_hinglish") as attach, patch("foliocase.publishing.youtube_captions.upsert_json") as save:
             retry_episode_captions(episode["episode_id"])
         download.assert_called_once()
         self.assertEqual(download.call_args.args[:2], ("drive", "srt-file"))

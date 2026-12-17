@@ -10,10 +10,10 @@ from urllib.error import HTTPError
 
 from PIL import Image
 
-import cost_receipt as cost
-import elevenlabs_voice
-import m1_write_buffer as m1
-import m2_render_upload as m2
+from foliocase.services import cost_receipt as cost
+from foliocase.audio import elevenlabs_voice
+from foliocase.pipeline import m1_write_buffer as m1
+from foliocase.pipeline import m2_render_upload as m2
 
 
 class CostReceiptTests(unittest.TestCase):
@@ -47,9 +47,9 @@ class CostReceiptTests(unittest.TestCase):
             "cost_receipt_m2_trial_120_2_render-trial.json": {**current, "mode": "trial", "runner_seconds": 600},
         }
         with (
-            patch("drive_utils.upsert_json", side_effect=lambda _drive, name, row, _folder: historical.update({name: row})),
-            patch("drive_utils.list_files_in_folder", return_value=historical),
-            patch("drive_utils.read_json", side_effect=lambda _drive, name, _folder: historical[name]),
+            patch("foliocase.services.drive_utils.upsert_json", side_effect=lambda _drive, name, row, _folder: historical.update({name: row})),
+            patch("foliocase.services.drive_utils.list_files_in_folder", return_value=historical),
+            patch("foliocase.services.drive_utils.read_json", side_effect=lambda _drive, name, _folder: historical[name]),
             patch.object(cost.time, "time", return_value=160),
         ):
             cost.publish()
@@ -91,7 +91,7 @@ class CostReceiptTests(unittest.TestCase):
 
     def test_drive_receipt_failure_still_writes_job_summary(self):
         cost.bind("ep_book_008_p1", "drive", "folder")
-        with patch("drive_utils.upsert_json", side_effect=TimeoutError()):
+        with patch("foliocase.services.drive_utils.upsert_json", side_effect=TimeoutError()):
             cost.publish()
         self.assertIn("Cost & Time Receipt · ep_book_008_p1", self.summary.read_text())
 

@@ -53,6 +53,30 @@ function harness(relative, apiData, extraMocks = {}, exportName = 'default', pro
   return { render, nodes, requests };
 }
 
+test('audio catalog looks up the packaged file and supports repositories before the source move', async () => {
+  const paths = [];
+  const track = { track: 'Night Train', artist: 'Artist' };
+  const content = Buffer.from(JSON.stringify({ music: { suspense: [track, track] } })).toString('base64');
+  const packaged = '/repos/owner/repo/contents/src/foliocase/audio/youtube_audio_library.json';
+  const previous = '/repos/owner/repo/contents/src/youtube_audio_library.json';
+  let preMigration = false;
+  const { expectedMusicFiles } = load('lib/audio-library.ts', {
+    '@/lib/github': {
+      repositoryPath: () => 'owner/repo',
+      githubFetch: async (url) => {
+        paths.push(url);
+        if (preMigration && url === packaged) throw new Error('GitHub API 404: file not found');
+        return { content };
+      },
+    },
+  });
+  assert.deepEqual([...await expectedMusicFiles()], ['Night Train - Artist.mp3']);
+  assert.deepEqual(paths, [packaged]);
+  preMigration = true;
+  assert.deepEqual([...await expectedMusicFiles()], ['Night Train - Artist.mp3']);
+  assert.deepEqual(paths, [packaged, packaged, previous]);
+});
+
 test('saving untouched editorial lessons preserves the loaded rules', async () => {
   const lessons = [{ rule: 'Do not invent citations' }];
   const h = harness('app/queue/page.tsx', { books: { queue: [] }, lessons });

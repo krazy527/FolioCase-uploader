@@ -10,18 +10,18 @@ from unittest.mock import AsyncMock, patch
 
 from PIL import Image
 
-import cinematic
-import editorial_review
-import render_workflow
-import speech_pipeline
-import speech_tracks
-import m2_render_upload as m2
-import trial_pipeline as trials
-from cinematic_audition import audition_episode
-from documentary_cards import SHORT_STORYBOARD_FILE
-from narrator_avatar import NarratorAvatar, avatar_frames
+from foliocase.drafting import cinematic
+from foliocase.editorial import editorial_review
+from foliocase.pipeline import render_workflow
+from foliocase.audio import speech_pipeline
+from foliocase.audio import speech_tracks
+from foliocase.pipeline import m2_render_upload as m2
+from foliocase.trials import trial_pipeline as trials
+from foliocase.trials.cinematic_audition import audition_episode
+from foliocase.video.documentary_cards import SHORT_STORYBOARD_FILE
+from foliocase.video.narrator_avatar import NarratorAvatar, avatar_frames
 from test_visual_pacing import create_brand, create_voice
-from visual_pacing import STORYBOARD_FILE, SpeechTiming, measure_speech, plan_visual_shots, shot_target
+from foliocase.video.visual_pacing import STORYBOARD_FILE, SpeechTiming, measure_speech, plan_visual_shots, shot_target
 
 
 def meera_episode():
@@ -256,7 +256,7 @@ class CinematicContractTests(unittest.TestCase):
                   for index in range(1, 4)]
         script["scenes"] = scenes
         script["short_story"] = [{"scene_id": index, "narration": excerpt} for index in range(1, 4)]
-        from short_story import validated_short_story
+        from foliocase.drafting.short_story import validated_short_story
         self.assertEqual(len(validated_short_story(script)), 3)
         self.assertEqual(cinematic.short_story(script), [])
         script["short_story"] = [{"scene_id": scene["scene_id"], "narration": scene["narration"]} for scene in scenes]
@@ -471,7 +471,7 @@ class CinematicRenderTests(unittest.TestCase):
         class Foley:
             def get(self, kind):
                 if kind not in cache:
-                    from scene_sfx_synth import synthesize_effect
+                    from foliocase.audio.scene_sfx_synth import synthesize_effect
                     path = Path(root, f"{kind}.wav")
                     cache[kind] = str(path), synthesize_effect(kind, path)
                 return cache[kind]
@@ -482,7 +482,7 @@ class CinematicRenderTests(unittest.TestCase):
         with (
             TemporaryDirectory() as root,
             patch.object(speech_pipeline, "synthesize_text", AsyncMock(side_effect=fake_tts)) as synth,
-            patch("narrator_avatar.mouth_cues", return_value=([0], ["D"])),
+            patch("foliocase.video.narrator_avatar.mouth_cues", return_value=([0], ["D"])),
         ):
             audio, cta, outro_audio = asyncio.run(m2.synthesize_cinematic_batch(script, {}, root, "edge"))
             rows = m2.read_performance(audio)

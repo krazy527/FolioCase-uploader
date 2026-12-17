@@ -6,12 +6,12 @@ import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError, URLError
 
-import buffer_editorial
-import draft_models
-import m1_write_buffer as m1
-import model_endpoints
-from editorial_suggestions import NVIDIA_ADVISORY_TIMEOUT, SUGGESTIONS_FILE, run_second_review, validate_suggestions
-from model_endpoints import ModelUnavailable
+from foliocase.editorial import buffer_editorial
+from foliocase.drafting import draft_models
+from foliocase.pipeline import m1_write_buffer as m1
+from foliocase.services import model_endpoints
+from foliocase.editorial.editorial_suggestions import NVIDIA_ADVISORY_TIMEOUT, SUGGESTIONS_FILE, run_second_review, validate_suggestions
+from foliocase.services.model_endpoints import ModelUnavailable
 
 
 def draft():
@@ -42,9 +42,9 @@ class AdvisoryTests(unittest.TestCase):
             saved.update(copy.deepcopy(data))
 
         with patch.dict(os.environ, self.env), \
-                patch("editorial_suggestions.read_json", side_effect=lambda *_: copy.deepcopy(saved)), \
-                patch("editorial_suggestions.upsert_json", side_effect=write), \
-                patch("editorial_suggestions.ask_nvidia", return_value=suggestions()) as provider:
+                patch("foliocase.editorial.editorial_suggestions.read_json", side_effect=lambda *_: copy.deepcopy(saved)), \
+                patch("foliocase.editorial.editorial_suggestions.upsert_json", side_effect=write), \
+                patch("foliocase.editorial.editorial_suggestions.ask_nvidia", return_value=suggestions()) as provider:
             first = run_second_review(None, "episode", episode, {}, {})
             replay = run_second_review(None, "episode", episode, {}, {})
             self.assertEqual(first, replay)
@@ -57,9 +57,9 @@ class AdvisoryTests(unittest.TestCase):
     def test_failure_is_cached_and_can_be_retried_explicitly(self):
         saved = {}
         with patch.dict(os.environ, self.env), \
-                patch("editorial_suggestions.read_json", side_effect=lambda *_: copy.deepcopy(saved)), \
-                patch("editorial_suggestions.upsert_json", side_effect=lambda _, __, data, ___: saved.update(data)), \
-                patch("editorial_suggestions.ask_nvidia", side_effect=[ModelUnavailable("HTTP 429"), suggestions()]) as provider:
+                patch("foliocase.editorial.editorial_suggestions.read_json", side_effect=lambda *_: copy.deepcopy(saved)), \
+                patch("foliocase.editorial.editorial_suggestions.upsert_json", side_effect=lambda _, __, data, ___: saved.update(data)), \
+                patch("foliocase.editorial.editorial_suggestions.ask_nvidia", side_effect=[ModelUnavailable("HTTP 429"), suggestions()]) as provider:
             self.assertEqual(run_second_review(None, "episode", draft(), {}, {})["status"], "unavailable")
             self.assertEqual(run_second_review(None, "episode", draft(), {}, {})["status"], "unavailable")
             self.assertEqual(run_second_review(None, "episode", draft(), {}, {}, retry=True)["status"], "reviewed")
@@ -69,9 +69,9 @@ class AdvisoryTests(unittest.TestCase):
         saved = {}
         with (
             patch.dict(os.environ, self.env),
-            patch("editorial_suggestions.read_json", side_effect=lambda *_: copy.deepcopy(saved)),
-            patch("editorial_suggestions.upsert_json", side_effect=lambda _, __, data, ___: saved.update(data)),
-            patch("editorial_suggestions.ask_nvidia", side_effect=[
+            patch("foliocase.editorial.editorial_suggestions.read_json", side_effect=lambda *_: copy.deepcopy(saved)),
+            patch("foliocase.editorial.editorial_suggestions.upsert_json", side_effect=lambda _, __, data, ___: saved.update(data)),
+            patch("foliocase.editorial.editorial_suggestions.ask_nvidia", side_effect=[
                 ModelUnavailable("TimeoutError", transport_failure=True),
                 ModelUnavailable("TimeoutError", transport_failure=True),
                 suggestions(),
@@ -92,8 +92,8 @@ class AdvisoryTests(unittest.TestCase):
         with (
             patch.dict(os.environ, {**self.env, "NVIDIA_REVIEW_ENDPOINT": model_endpoints.NVIDIA_TRIAL_CHAT,
                                     "GEMINI_API_KEY": "gemini-key"}, clear=True),
-            patch("editorial_suggestions.read_json", side_effect=FileNotFoundError),
-            patch("editorial_suggestions.upsert_json"),
+            patch("foliocase.editorial.editorial_suggestions.read_json", side_effect=FileNotFoundError),
+            patch("foliocase.editorial.editorial_suggestions.upsert_json"),
             patch.object(model_endpoints, "post_json", return_value=output) as post,
             patch.object(draft_models, "ask_gemini", return_value=(suggestions(), "gemini-fallback")) as gemini,
         ):
@@ -116,8 +116,8 @@ class AdvisoryTests(unittest.TestCase):
         with (
             patch.dict(os.environ, {**self.env, "NVIDIA_REVIEW_ENDPOINT": model_endpoints.NVIDIA_TRIAL_CHAT,
                                     "GEMINI_API_KEY": "gemini-key", "OPENAI_API_KEY": "openai-key"}, clear=True),
-            patch("editorial_suggestions.read_json", side_effect=FileNotFoundError),
-            patch("editorial_suggestions.upsert_json"),
+            patch("foliocase.editorial.editorial_suggestions.read_json", side_effect=FileNotFoundError),
+            patch("foliocase.editorial.editorial_suggestions.upsert_json"),
             patch.object(model_endpoints.urllib.request, "build_opener") as opener,
             patch.object(draft_models, "ask_gemini", side_effect=RuntimeError("HTTP 503")) as gemini,
             patch.object(draft_models, "ask_openai", return_value=suggestions()) as openai,
@@ -140,8 +140,8 @@ class AdvisoryTests(unittest.TestCase):
         output = {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(response)}}]}
         with (
             patch.dict(os.environ, {**self.env, "NVIDIA_REVIEW_ENDPOINT": model_endpoints.NVIDIA_TRIAL_CHAT}),
-            patch("editorial_suggestions.read_json", side_effect=FileNotFoundError),
-            patch("editorial_suggestions.upsert_json"),
+            patch("foliocase.editorial.editorial_suggestions.read_json", side_effect=FileNotFoundError),
+            patch("foliocase.editorial.editorial_suggestions.upsert_json"),
             patch.object(model_endpoints, "post_json", return_value=output) as post,
         ):
             report = run_second_review(None, "episode", draft(), {}, {})
@@ -155,10 +155,10 @@ class AdvisoryTests(unittest.TestCase):
     def test_custom_endpoint_keeps_its_configured_model_after_a_timeout(self):
         with (
             patch.dict(os.environ, {**self.env, "NVIDIA_REVIEW_MODEL": "deployment-model"}),
-            patch("editorial_suggestions.read_json", side_effect=FileNotFoundError),
-            patch("editorial_suggestions.upsert_json"),
-            patch("editorial_suggestions.time.sleep"),
-            patch("editorial_suggestions.ask_nvidia", side_effect=[
+            patch("foliocase.editorial.editorial_suggestions.read_json", side_effect=FileNotFoundError),
+            patch("foliocase.editorial.editorial_suggestions.upsert_json"),
+            patch("foliocase.editorial.editorial_suggestions.time.sleep"),
+            patch("foliocase.editorial.editorial_suggestions.ask_nvidia", side_effect=[
                 ModelUnavailable("TimeoutError", transport_failure=True), suggestions(),
             ]) as provider,
         ):
@@ -169,8 +169,8 @@ class AdvisoryTests(unittest.TestCase):
     def test_truncated_advisory_exposes_the_actual_reason(self):
         with (
             patch.dict(os.environ, self.env),
-            patch("editorial_suggestions.read_json", side_effect=FileNotFoundError),
-            patch("editorial_suggestions.upsert_json"),
+            patch("foliocase.editorial.editorial_suggestions.read_json", side_effect=FileNotFoundError),
+            patch("foliocase.editorial.editorial_suggestions.upsert_json"),
             patch.object(model_endpoints, "post_json", return_value={
                 "choices": [{"finish_reason": "length", "message": {"content": "{\"summ"}}],
             }) as post,
@@ -185,7 +185,7 @@ class AdvisoryTests(unittest.TestCase):
 
     def test_trial_key_cannot_enable_a_production_review(self):
         with patch.dict(os.environ, {"NVIDIA_API_KEY": "trial-key"}, clear=True), \
-                patch("editorial_suggestions.ask_nvidia") as provider:
+                patch("foliocase.editorial.editorial_suggestions.ask_nvidia") as provider:
             self.assertIsNone(run_second_review(None, "episode", draft(), {}, {}))
         provider.assert_not_called()
 

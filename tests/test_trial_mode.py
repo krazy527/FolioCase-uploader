@@ -8,15 +8,15 @@ from unittest.mock import AsyncMock, patch
 
 from PIL import Image
 
-import artwork_assets
-import artwork_providers
-import draft_progress
-import render_queue
-import render_workflow
-import m1_write_buffer as m1
-import m2_render_upload as m2
-import model_endpoints
-import trial_pipeline as trial
+from foliocase.artwork import artwork_assets
+from foliocase.artwork import artwork_providers
+from foliocase.drafting import draft_progress
+from foliocase.pipeline import render_queue
+from foliocase.pipeline import render_workflow
+from foliocase.pipeline import m1_write_buffer as m1
+from foliocase.pipeline import m2_render_upload as m2
+from foliocase.services import model_endpoints
+from foliocase.trials import trial_pipeline as trial
 
 
 def episode():

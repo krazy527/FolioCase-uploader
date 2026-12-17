@@ -1,8 +1,8 @@
 import unittest
 from unittest.mock import Mock, patch
 
-import episode_queue
-import m1_write_buffer as m1
+from foliocase.channel import episode_queue
+from foliocase.pipeline import m1_write_buffer as m1
 
 
 class OriginalExampleNameTests(unittest.TestCase):

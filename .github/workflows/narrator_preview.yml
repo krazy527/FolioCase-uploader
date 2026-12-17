@@ -58,7 +58,7 @@ jobs:
           if [ -n "$AUDIO_FILE_ID" ]; then
             args+=(--drive-audio-id "$AUDIO_FILE_ID")
           fi
-          python src/narrator_preview.py "${args[@]}"
+          PYTHONPATH=src python -m foliocase.trials.narrator_preview "${args[@]}"
 
       - uses: actions/upload-artifact@v4
         with:

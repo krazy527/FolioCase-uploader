@@ -14,13 +14,13 @@ from unittest.mock import patch
 
 from PIL import Image, ImageDraw
 
-import artwork_assets
-import elevenlabs_voice
-import render_assets
-import m1_write_buffer as m1
-import m2_render_upload as m2
-from scene_direction import clean_scene_direction
-from visual_pacing import (
+from foliocase.artwork import artwork_assets
+from foliocase.audio import elevenlabs_voice
+from foliocase.video import render_assets
+from foliocase.pipeline import m1_write_buffer as m1
+from foliocase.pipeline import m2_render_upload as m2
+from foliocase.artwork.scene_direction import clean_scene_direction
+from foliocase.video.visual_pacing import (
     STORYBOARD_FILE, VisualShot, additional_art, measure_speech, plan_visual_shots, provider_words, spoken_tokens,
 )
 

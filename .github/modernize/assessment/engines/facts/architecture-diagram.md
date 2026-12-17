@@ -176,19 +176,21 @@ flowchart LR
 
 ### Component Inventory
 
+Python paths in this table are relative to `src/foliocase/`.
+
 | Component | Layer | Type | Responsibility |
 | --- | --- | --- | --- |
-| `m1_write_buffer.py` | Workflow and selection | Python orchestrator | Coordinates book selection, staged script generation, review, packaging, artwork, and buffer updates. |
-| `episode_selection.py` | Workflow and selection | Selection module | Scores eligible books, applies duplicate and rights filters, and records the selection rationale. |
+| `pipeline/buffer_workflow.py` | Workflow and selection | Python orchestrator | Coordinates book selection, staged script generation, review, packaging, artwork, and buffer updates. |
+| `channel/episode_selection.py` and `channel/episode_queue.py` | Workflow and selection | Selection modules | Score eligible books, apply duplicate and rights filters, and record the selection rationale. |
 | Book and source context | Workflow and selection | Catalog and evidence preparation | Uses available queue sources and optional Open Library context to ground a new draft. |
-| `ScriptProgress` in `m1_write_buffer.py` | Draft and checkpoints | Resumable generation component | Runs validated generation passes, provider fallback, and Drive-backed progress reuse. |
-| Scene response normalization in `m1_write_buffer.py` | Draft and checkpoints | Validation boundary | Accepts supported scene response shapes while still enforcing required fields, IDs, and order. |
-| `editorial_review.py` | Editorial gate and recovery | Review and repair module | Validates structured editorial output, tracks claims and evidence, attempts bounded repairs, and preserves holds when checks fail. |
-| Review retry path in `m1_write_buffer.py` | Editorial gate and recovery | Workflow recovery | Retries temporary provider failures later or rechecks a specifically requested held episode without requiring manual JSON edits. |
-| Visual direction in `visual_direction.py` | Packaging and persistence | Art direction module | Turns the reviewed script, setting, and cast into scene and thumbnail direction. |
-| `drive_utils.py` | Packaging and persistence | Storage adapter | Provides shared Google Drive access, file operations, retries, and JSON persistence. |
-| `cost_receipt.py` | Packaging and persistence | Usage reporting | Records model and media usage and emits run summaries. |
-| `m2_render_upload.py` | M2 selection and orchestration | Python production runner | Selects a safe buffered episode, restores or prepares its assets, coordinates rendering, uploads, and finalization. |
+| `ScriptProgress` in `drafting/draft_progress.py` | Draft and checkpoints | Resumable generation component | Runs validated generation passes, provider fallback, and Drive-backed progress reuse. |
+| Scene response normalization in `drafting/draft_validation.py` | Draft and checkpoints | Validation boundary | Accepts supported scene response shapes while enforcing required fields, IDs, and order. |
+| `editorial/editorial_review.py` and `editorial/buffer_editorial.py` | Editorial gate and recovery | Review and repair | Validate structured editorial output, track claims and evidence, attempt bounded repairs, and preserve holds. |
+| Saved review in `editorial/buffer_editorial.py` | Editorial gate and recovery | Workflow recovery | Rechecks a saved episode after a temporary provider failure or editorial hold. |
+| `artwork/visual_direction.py` | Packaging and persistence | Art direction module | Turns the reviewed script, setting, and cast into scene and thumbnail direction. |
+| `services/drive_utils.py` | Packaging and persistence | Storage adapter | Provides shared Google Drive access, file operations, retries, and JSON persistence. |
+| `services/cost_receipt.py` | Packaging and persistence | Usage reporting | Records model and media usage and emits run summaries. |
+| `pipeline/render_queue.py` and `pipeline/render_workflow.py` | M2 selection and orchestration | Python production runner | Select a buffered episode, restore or prepare assets, and coordinate rendering and release. |
 | M2 workflow in `.github/workflows/m2_render_upload.yml` | M2 selection and orchestration | GitHub Actions workflow | Runs review preflight, optional ElevenLabs and parallel Indic voice jobs, rendering, preview release, and caption recovery paths. |
 | M2 voice preparation | M2 audio | Synthesis and cache layer | Reuses saved tracks or selects configured ElevenLabs, Indic Parler, Edge TTS, Gemini TTS, or gTTS paths; keeps scene and Short narration aligned. |
 | M2 speech timing and shot planning | M2 editing | Timing and storyboard layer | Measures narration, aligns captions and scene beats, and plans long-video shots and the vertical edit. |

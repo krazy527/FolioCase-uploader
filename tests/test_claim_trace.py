@@ -2,13 +2,13 @@ import unittest
 from copy import deepcopy
 from unittest.mock import Mock, patch
 
-import editorial_review as review
-import artwork_assets
-import buffer_editorial
-import render_queue
-import m1_write_buffer as m1
-import m2_render_upload as m2
-from claim_trace import claim_trace_report, current_claim_trace, normalize_trace, trace_issues
+from foliocase.editorial import editorial_review as review
+from foliocase.artwork import artwork_assets
+from foliocase.editorial import buffer_editorial
+from foliocase.pipeline import render_queue
+from foliocase.pipeline import m1_write_buffer as m1
+from foliocase.pipeline import m2_render_upload as m2
+from foliocase.editorial.claim_trace import claim_trace_report, current_claim_trace, normalize_trace, trace_issues
 
 
 def make_episode(lines, *, mode="documented", book_title="Test Book", author="Test Author"):

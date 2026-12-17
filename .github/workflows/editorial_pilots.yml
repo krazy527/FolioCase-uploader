@@ -93,7 +93,7 @@ jobs:
               args+=(--decision="$PILOT_DECISION")
             fi
           fi
-          python src/editorial_pilots.py "${args[@]}"
+          PYTHONPATH=src python -m foliocase.trials.editorial_pilots "${args[@]}"
 
       - uses: actions/upload-artifact@v4
         if: inputs.action == 'preview'

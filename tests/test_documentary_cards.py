@@ -13,13 +13,13 @@ from unittest.mock import patch
 
 from PIL import Image, ImageChops
 
-import documentary_cards as cards
-import render_assets
-import m2_render_upload as m2
-from caption_timing import speech_sentences
-from editorial_review import source_excerpts
+from foliocase.video import documentary_cards as cards
+from foliocase.video import render_assets
+from foliocase.pipeline import m2_render_upload as m2
+from foliocase.video.caption_timing import speech_sentences
+from foliocase.editorial.editorial_review import source_excerpts
 from test_visual_pacing import create_brand, create_voice
-from visual_pacing import STORYBOARD_FILE, VisualShot, measure_speech, plan_visual_shots
+from foliocase.video.visual_pacing import STORYBOARD_FILE, VisualShot, measure_speech, plan_visual_shots
 
 
 SOURCES = [
