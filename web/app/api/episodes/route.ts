@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { apiError, requireUser } from "@/lib/api-auth";
 import { approvalPattern, driveIdPattern, episodeDetail, episodeIndex, episodeSections, type EpisodeSection } from "@/lib/episode-library";
 import { dispatchWorkflow } from "@/lib/github";
+import { episodeIdPattern } from "@/lib/workflows";
 import { sameOrigin } from "@/lib/request-origin";
 
 export const runtime = "nodejs";
@@ -39,10 +40,11 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Invalid preview approval." }, { status: 400 });
     }
     const detail = await episodeDetail("buffer", body.id);
-    if (!detail?.approvals.some((option) => option.code === body.code)) {
+    if (typeof detail?.episodeId !== "string" || !episodeIdPattern.test(detail.episodeId) ||
+        !detail.approvals.some((option) => option.code === body.code)) {
       return NextResponse.json({ error: "Preview is stale or unavailable. Reload the episode and review the current preview." }, { status: 409 });
     }
-    await dispatchWorkflow("m2_render_upload.yml", { approve_preview: body.code });
+    await dispatchWorkflow("m2_render_upload.yml", { episode: detail.episodeId, approve_preview: body.code });
     return NextResponse.json({ ok: true }, { status: 202 });
   } catch (error) {
     if (error instanceof SyntaxError) return NextResponse.json({ error: "Invalid approval JSON." }, { status: 400 });

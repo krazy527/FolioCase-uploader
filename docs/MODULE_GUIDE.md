@@ -20,6 +20,7 @@ Start at the narrowest entry point in this table. Code lives under `src/` and te
 | Run a private trial, pilot or local audition | `trial_pipeline.py`, `editorial_pilots.py`, `cinematic_audition.py`, `narrator_preview.py` | `test_trial_mode.py`, `test_cinematic.py` |
 | Change Drive-backed channel profiles or authored formats | `channel_profile.py`, `authored_draft.py`, `web/lib/channel-profile.ts` and `/api/channel` | `test_channel_portal.py`, `web/tests/regressions.test.cjs` |
 | Debug episode history, preview approval or Actions administration | `web/lib/episode-library.ts`, `/api/episodes`, `/api/actions`, `episode_release.py` | `test_episode_packaging.py`, `web/tests/regressions.test.cjs` |
+| Change portal run options or the dependent Drive selectors | `web/components/pipeline-run-form.tsx`, `/api/workflow-options`, `web/lib/workflows.ts` | `web/tests/regressions.test.cjs` |
 | Debug Drive, dashboard or Actions | `drive_utils.py`, `web/lib/drive.ts`, `web/lib/workflows.ts`, the matching `web/app/api` route and `.github/workflows` | `test_p0_production.py`, dashboard typecheck and route tests |
 
 ## Follow a production episode
@@ -35,7 +36,7 @@ Trial mode reads an eligible source or drafts privately. Its episode, render sig
 
 M1 production buffers the thumbnail and Short artwork and can defer Long scene art until narration is timed. M1 refresh writes the selected scene, thumbnail, Short image or full artwork set under new names and saves those references in the buffered episode. M2 reuses saved Long scene images. It can generate missing base frames and distinct detail shots selected from the measured audio. Repeated detail requests matching a saved base use the base image.
 
-M1 refresh targets an explicit episode. A standard M2 run selects the eligible episode from the buffer, with an unfinished release taking priority. Private trials use their own Drive folder and artwork options. HF voice-only prepares audio without a render. Caption retry attaches the existing SRT to the saved Long video ID.
+M1 refresh targets an explicit episode. M2 Production and Drive Preview accept a buffered episode ID. Leaving it blank lets the queue select the next eligible episode, with an unfinished release taking priority in Production. Both modes use the full Long and Short renderer. Drive Preview saves the review package in Drive. Approval uses the saved package and its exact code. The portal offers scene selection for M1 artwork refresh and private M2 Trial, which writes to the existing trial folder and uses free-resource providers. HF voice-only prepares audio without a render. Caption retry attaches the existing SRT to the saved Long video ID.
 
 ## Make a change
 

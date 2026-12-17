@@ -4,10 +4,14 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'Render privately into Drive, or run the production upload flow.'
+        description: 'Production release, full Drive Preview, or private free-resource Trial.'
         type: choice
-        options: [prod, trial]
+        options: [prod, preview, trial]
         default: prod
+      episode:
+        description: 'Buffer episode for Production, Drive Preview or approval. Blank uses the queue.'
+        type: string
+        required: false
       trial_episode:
         description: 'Episode ID for trial mode. Use meera or meera-grounded for a private cast audition.'
         type: string
@@ -44,7 +48,7 @@ on:
         type: string
         required: false
       approve_preview:
-        description: 'Optional approval code from the M2 review summary. With review enabled, empty builds or shows a preview.'
+        description: 'Release a saved preview with its approval code and buffer episode. Leave blank for a regular run.'
         type: string
         required: false
       retry_captions_episode:
@@ -59,6 +63,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  FOLIOCASE_M2_MODE: ${{ inputs.mode || 'prod' }}
+  FOLIOCASE_M2_EPISODE: ${{ inputs.episode }}
   FOLIOCASE_DRIVE_ROOT_ID: ${{ vars.FOLIOCASE_DRIVE_ROOT_ID }}
   FOLIOCASE_TTS_PROVIDER: ${{ inputs.voice_provider || 'auto' }}
   FOLIOCASE_NARRATOR_AVATAR: ${{ inputs.narrator_avatar || vars.FOLIOCASE_NARRATOR_AVATAR || 'auto' }}
@@ -70,11 +76,11 @@ jobs:
   render-trial:
     if: ${{ inputs.mode == 'trial' || inputs.trial_episode != '' || inputs.trial_scene != '' || (inputs.trial_art != '' && inputs.trial_art != 'reuse') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 90
     steps:
       - name: Start cost receipt clock
         run: |
-          printf "FOLIOCASE_JOB_STARTED_AT=%s\nFOLIOCASE_JOB_BUDGET_MINUTES=%s\n" "$(date +%s)" "40" >> "$GITHUB_ENV"
+          printf "FOLIOCASE_JOB_STARTED_AT=%s\nFOLIOCASE_JOB_BUDGET_MINUTES=%s\n" "$(date +%s)" "90" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
@@ -95,10 +101,10 @@ jobs:
           TRIAL_EPISODE: ${{ inputs.trial_episode }}
           TRIAL_SCENE: ${{ inputs.trial_scene }}
           TRIAL_ART: ${{ inputs.trial_art || 'reuse' }}
-          PROD_ACTION: ${{ inputs.approve_preview }}${{ inputs.hf_voice_only_episode }}${{ inputs.retry_captions_episode }}
+          PROD_ACTION: ${{ inputs.episode }}${{ inputs.approve_preview }}${{ inputs.hf_voice_only_episode }}${{ inputs.retry_captions_episode }}
         run: |
           if [ "$RUN_MODE" != trial ] || [ -n "$PROD_ACTION" ]; then
-            echo 'Choose trial mode and leave production approval, HF audio and caption recovery blank.'
+            echo 'For Trial, use the trial episode, scene and artwork fields.'
             exit 1
           fi
           if [ "$TRIAL_EPISODE" = meera ] || [ "$TRIAL_EPISODE" = meera-grounded ]; then
@@ -151,8 +157,8 @@ jobs:
           APPROVE_PREVIEW: ${{ inputs.approve_preview }}
           HF_AUDIO_EPISODE: ${{ inputs.hf_voice_only_episode }}
         run: |
-          if [ -n "$APPROVE_PREVIEW" ] || [ -n "$HF_AUDIO_EPISODE" ]; then
-            echo 'For caption recovery, leave HF audio and preview approval blank.'
+          if [ -n "$APPROVE_PREVIEW" ] || [ -n "$HF_AUDIO_EPISODE" ] || [ -n "$FOLIOCASE_M2_EPISODE" ] || [ "$FOLIOCASE_M2_MODE" = preview ]; then
+            echo 'For caption recovery, use Production mode and fill only the caption episode.'
             exit 1
           fi
           python src/youtube_captions.py "$EPISODE_ID"
@@ -163,6 +169,7 @@ jobs:
     timeout-minutes: 40
     outputs:
       render: ${{ steps.preview.outputs.render }}
+      episode_id: ${{ steps.preview.outputs.episode_id }}
     steps:
       - name: Start cost receipt clock
         run: |
@@ -179,7 +186,7 @@ jobs:
           GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
           GOOGLE_DRIVE_REFRESH_TOKEN: ${{ secrets.GOOGLE_DRIVE_REFRESH_TOKEN }}
-          GOOGLE_YT_REFRESH_TOKEN: ${{ secrets.GOOGLE_YT_REFRESH_TOKEN }}
+          GOOGLE_YT_REFRESH_TOKEN: ${{ inputs.mode != 'preview' && secrets.GOOGLE_YT_REFRESH_TOKEN || '' }}
           FOLIOCASE_REVIEW_REQUIRED: ${{ vars.FOLIOCASE_REVIEW_REQUIRED }}
           PREVIEW_APPROVAL: ${{ inputs.approve_preview }}
           HF_AUDIO_EPISODE: ${{ inputs.hf_voice_only_episode }}
@@ -242,6 +249,7 @@ jobs:
           GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
           GOOGLE_DRIVE_REFRESH_TOKEN: ${{ secrets.GOOGLE_DRIVE_REFRESH_TOKEN }}
+          FOLIOCASE_M2_EPISODE: ${{ needs.production-review.outputs.episode_id || inputs.episode }}
           ELEVENLABS_PAID_API_KEY: ${{ secrets.ELEVENLABS_PAID_API_KEY }}
           ELEVENLABS_UNFUNDED_API_KEY: ${{ secrets.ELEVENLABS_UNFUNDED_API_KEY }}
           ELEVENLABS_VOICE_ID: ${{ vars.ELEVENLABS_VOICE_ID }}
@@ -295,9 +303,15 @@ jobs:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           HF_HUB_DISABLE_XET: '1'
           HF_HUB_DOWNLOAD_TIMEOUT: '120'
+          FOLIOCASE_M2_EPISODE: ${{ needs.production-review.outputs.episode_id || inputs.episode }}
           HF_VOICE_SHARD: ${{ matrix.shard }}
           HF_VOICE_ONLY_EPISODE: ${{ inputs.hf_voice_only_episode }}
-        run: python src/m2_render_upload.py --hf-voice-shard "$HF_VOICE_SHARD" --hf-voice-episode "$HF_VOICE_ONLY_EPISODE"
+        run: |
+          if [ -n "$HF_VOICE_ONLY_EPISODE" ] && { [ -n "$FOLIOCASE_M2_EPISODE" ] || [ "$FOLIOCASE_M2_MODE" = preview ]; }; then
+            echo 'Use the HF voice-only episode field on its own.'
+            exit 1
+          fi
+          python src/m2_render_upload.py --hf-voice-shard "$HF_VOICE_SHARD" --hf-voice-episode "$HF_VOICE_ONLY_EPISODE"
 
   render-and-upload:
     needs: [production-review, elevenlabs-voice, hf-voice]
@@ -341,7 +355,7 @@ jobs:
           GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
           GOOGLE_DRIVE_REFRESH_TOKEN: ${{ secrets.GOOGLE_DRIVE_REFRESH_TOKEN }}
-          GOOGLE_YT_REFRESH_TOKEN: ${{ secrets.GOOGLE_YT_REFRESH_TOKEN }}
+          GOOGLE_YT_REFRESH_TOKEN: ${{ inputs.mode != 'preview' && secrets.GOOGLE_YT_REFRESH_TOKEN || '' }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           POLLINATIONS_API_KEY: ${{ secrets.POLLINATIONS_API_KEY }}
@@ -350,6 +364,7 @@ jobs:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           HF_HUB_DISABLE_XET: '1'
           HF_HUB_DOWNLOAD_TIMEOUT: '120'
+          FOLIOCASE_M2_EPISODE: ${{ needs.production-review.outputs.episode_id || inputs.episode }}
           FOLIOCASE_ELEVENLABS_READY_FOLDER: ${{ needs.elevenlabs-voice.outputs.folder_id }}
           FOLIOCASE_ELEVENLABS_READY_VOICE: ${{ needs.elevenlabs-voice.outputs.voice_id }}
           FOLIOCASE_ELEVENLABS_READY_MODEL: ${{ needs.elevenlabs-voice.outputs.model }}

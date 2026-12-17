@@ -22,12 +22,12 @@ function load(relative, mocks = {}) {
   return mod.exports;
 }
 
-function harness(relative, apiData, extraMocks = {}) {
+function harness(relative, apiData, extraMocks = {}, exportName = 'default', props) {
   const states = [];
   const requests = [];
   let cursor = 0;
   const ui = {
-    useApi: () => ({ data: apiData, loading: false, error: '', refresh: async () => {}, setData: () => {} }),
+    useApi: (url) => ({ data: typeof apiData === 'function' ? apiData(url) : apiData, loading: false, error: '', refresh: async () => {}, setData: () => {} }),
     postJson: async (url, payload) => { requests.push({ url, payload }); },
     Notice: 'notice', Loading: 'loading', PageHeader: 'header', StatusPill: 'status',
   };
@@ -38,8 +38,8 @@ function harness(relative, apiData, extraMocks = {}) {
     '@/components/actions-history': { ActionsHistory: 'actions-history' },
     '@/components/authored-intake': { AuthoredIntake: 'authored-intake' },
     ...extraMocks,
-  }).default;
-  function render() { cursor = 0; return page(); }
+  })[exportName];
+  function render() { cursor = 0; return page(props); }
   function nodes(root, predicate) {
     const found = [];
     function visit(node) {
@@ -70,36 +70,64 @@ test('empty lesson edits stay empty and cannot silently erase rules', async () =
   assert.equal(h.requests.length, 0);
 });
 
-test('workflow dispatch includes displayed defaults and edited fields', async () => {
-  const sent = [];
-  const originalFetch = global.fetch;
-  global.fetch = async (_, init) => { sent.push(JSON.parse(init.body)); return { ok: true, json: async () => ({ ok: true }) }; };
+test('Drive episode and scene choices dispatch only inputs for the selected action', async () => {
+  const episode = 'ep_book_014_p1';
+  const driveFolder = 'buffer-folder-14';
+  const code = 'a'.repeat(64);
+  const urls = [];
+  const data = (url) => {
+    urls.push(url);
+    if (!url) return null;
+    if (url.includes('&id=')) return { scenes: [{ id: 3, chapter: 'Choice' }], approvals: [{ code, title: 'Reviewed title' }] };
+    return { items: [{ id: driveFolder, episode, title: 'Selected book' }] };
+  };
+  const form = (stage) => harness('components/pipeline-run-form.tsx', data, {}, 'PipelineRunForm', { stage });
+  const field = (h, label) => h.nodes(h.render(), (n) => n.props?.label === label)[0]?.props;
+  const set = (h, label, value) => field(h, label).onChange(value);
+  const run = (h) => h.render().props.onSubmit({ preventDefault() {} });
+  const originalWindow = global.window;
+  global.window = { dispatchEvent() {} };
   try {
-    const h = harness('app/commands/page.tsx', {});
-    const tree = h.render();
-    const setChoice = (label, value) => {
-      const field = h.nodes(tree, (n) => n.type === 'label' && n.props.children[0] === label)[0];
-      h.nodes(field, (n) => n.type === 'select')[0].props.onChange({ target: { value } });
-    };
-    setChoice('voice provider', 'edge-tts');
-    setChoice('cloudflare check', 'samples');
-    const buttons = h.nodes(h.render(), (n) => n.type === 'button' && n.props.children === 'Run workflow ↗');
-    await buttons[1].props.onClick();
-    assert.deepEqual(sent[0], { workflow: 'm2_render_upload.yml', inputs: {
-      mode: 'prod', trial_episode: '', trial_art: 'reuse',
-      voice_provider: 'edge-tts', narrator_avatar: 'auto', hf_voice_only_episode: '', approve_preview: '', retry_captions_episode: '',
-    } });
-    await buttons[0].props.onClick();
-    assert.deepEqual(sent[1], { workflow: 'm1_write_buffer.yml', inputs: {
-      mode: 'prod', trial_episode: '', review_episode: '',
-      editorial_review: 'report', refresh_episode: '', refresh_scene: '', selection_only: false,
-      refresh_asset: 'all', cloudflare_check: 'samples',
-    } });
-    const captionsField = h.nodes(tree, (n) => n.type === 'label' && n.props.children[0] === 'retry captions episode')[0];
-    h.nodes(captionsField, (n) => n.type === 'input')[0].props.onChange({ target: { value: 'ep_book_005_p1' } });
-    await h.nodes(h.render(), (n) => n.type === 'button' && n.props.children === 'Run workflow ↗')[1].props.onClick();
-    assert.equal(sent[2].inputs.retry_captions_episode, 'ep_book_005_p1');
-  } finally { global.fetch = originalFetch; }
+    const m2 = form('m2');
+    set(m2, 'Episode', episode);
+    set(m2, 'Voice provider', 'edge-tts');
+    await run(m2);
+    set(m2, 'Render action', 'preview');
+    assert.equal(field(m2, 'Episode').value, '');
+    set(m2, 'Episode', episode);
+    await run(m2);
+    for (const [index, mode] of ['prod', 'preview'].entries()) {
+      assert.deepEqual(m2.requests[index].payload, { workflow: 'm2_render_upload.yml', inputs: {
+        mode, episode, voice_provider: 'edge-tts', narrator_avatar: 'auto',
+      } });
+    }
+    set(m2, 'Render action', 'trial');
+    set(m2, 'Episode folder', 'buffer');
+    set(m2, 'Episode', episode);
+    assert.deepEqual(field(m2, 'Trial scene').options, [['', 'Whole episode'], ['3', 'Scene 3 · Choice']]);
+    assert.ok(urls.includes(`/api/workflow-options?section=buffer&id=${driveFolder}&trial=true`));
+    await run(m2);
+    set(m2, 'Trial scene', '3');
+    await run(m2);
+    for (const [index, scene] of ['', '3'].entries()) {
+      assert.deepEqual(m2.requests[index + 2].payload.inputs, { mode: 'trial', trial_episode: episode,
+        trial_scene: scene, trial_art: 'reuse', narrator_avatar: 'auto' });
+    }
+    set(m2, 'Render action', 'approve');
+    set(m2, 'Episode', episode);
+    await run(m2);
+    assert.equal(m2.requests.length, 4);
+    set(m2, 'Saved preview title', code);
+    await run(m2);
+    assert.deepEqual(m2.requests[4], { url: '/api/episodes', payload: { action: 'approvePreview', id: driveFolder, code } });
+
+    const m1 = form('m1');
+    set(m1, 'Draft action', 'refresh');
+    set(m1, 'Episode', episode);
+    set(m1, 'Artwork to refresh', 'scene:3');
+    await run(m1);
+    assert.deepEqual(m1.requests[0].payload.inputs, { refresh_episode: episode, refresh_scene: '3' });
+  } finally { global.window = originalWindow; }
 });
 
 test('ideation accepts a standalone brief and uses only its dedicated key', async () => {
@@ -733,14 +761,37 @@ test('episode approvals dispatch only currently verified preview codes', async (
   const calls = [];
   const library = load('lib/episode-library.ts');
   const { POST } = load('app/api/episodes/route.ts', {
-    '@/lib/api-auth': routeAuth, '@/lib/episode-library': { ...library, episodeDetail: async () => ({ approvals: [{ code }] }) },
+    '@/lib/api-auth': routeAuth, '@/lib/episode-library': { ...library, episodeDetail: async () => ({ episodeId: 'ep_book_014_p1', approvals: [{ code }] }) },
     '@/lib/github': { dispatchWorkflow: async (...args) => calls.push(args) },
   });
   const request = (value, origin) => portalRequest('/api/episodes', { action: 'approvePreview', id: 'buffer-folder-01', code: value }, origin);
   assert.equal((await POST(request(code, 'https://wrong.test'))).status, 403);
   assert.equal((await POST(request('b'.repeat(64)))).status, 409);
   assert.equal((await POST(request(code))).status, 202);
-  assert.deepEqual(calls, [['m2_render_upload.yml', { approve_preview: code }]]);
+  assert.deepEqual(calls, [['m2_render_upload.yml', { episode: 'ep_book_014_p1', approve_preview: code }]]);
+});
+
+test('workflow picker scopes folders to Drive and returns the scenes of an existing trial snapshot', async () => {
+  const episode = 'ep_book_014_p1';
+  const folder = { id: 'buffer-folder-14', name: episode };
+  const snapshot = { id: 'trial-folder-14', name: episode };
+  const { GET } = load('app/api/workflow-options/route.ts', {
+    '@/lib/api-auth': routeAuth,
+    '@/lib/channel-store': { channelFolders: async () => ({ root: 'root', state: 'state' }) },
+    '@/lib/drive': {
+      findFolder: async (name, parent) => ({ buffer: { id: 'buffer' }, trials: { id: 'trials' },
+        [episode]: parent === 'trials' ? snapshot : null })[name],
+      listFiles: async (id) => id === 'buffer' ? [folder, { id: 'misc-folder-01', name: 'misc' }] : [],
+      getNamedJson: async (id, name) => ({ data: name === 'books.json' ? { queue: [{ id: 'book_014', title: 'Selected book', status: 'pending' }] }
+        : { episode_id: episode, script: { scenes: [{ scene_id: id === snapshot.id ? 3 : 8, chapter: 'Choice' }] } } }),
+    },
+  });
+  const get = (query) => GET({ nextUrl: new URL(`https://portal.test/api/workflow-options?${query}`) });
+  assert.deepEqual(await (await get('section=buffer')).json(), { items: [{ id: folder.id, episode, title: 'Selected book' }] });
+  assert.deepEqual((await (await get(`section=buffer&id=${folder.id}&trial=true`)).json()).scenes, [{ id: 3, chapter: 'Choice' }]);
+  assert.deepEqual((await (await get(`section=buffer&id=${folder.id}`)).json()).scenes, [{ id: 8, chapter: 'Choice' }]);
+  assert.equal((await get(`section=buffer&id=${snapshot.id}`)).status, 404);
+  assert.equal((await get('section=state')).status, 400);
 });
 
 test('Actions refuses unrelated runs and validates current retry status', async () => {
@@ -868,6 +919,7 @@ test('M1 and M2 workflow modes dispatch separately and reject conflicting option
     ...['all', 'thumbnail', 'short_1', 'short_2', 'short_3'].map(refresh_asset => [m1, { refresh_episode: id, refresh_asset }]),
     [m1, { cloudflare_check: 'access' }], [m1, { cloudflare_check: 'samples' }],
     ...['auto', 'edge-tts', 'hf-parallel', 'hf-indic-parler'].map(voice_provider => [m2, { voice_provider }]),
+    [m2, { mode: 'prod', episode: id }], [m2, { mode: 'preview', episode: id }], [m2, { mode: 'preview' }],
     ...['auto', 'male', 'female', 'off'].map(narrator_avatar => [m2, { narrator_avatar }]),
     ...['reuse', 'klein', 'schnell', 'dev', 'cards'].map(trial_art => [m2, { mode: 'trial', trial_episode: id, trial_scene: '3', trial_art }]),
     [m2, { mode: 'trial', trial_episode: 'meera-grounded' }], [m2, { hf_voice_only_episode: id }],
@@ -884,6 +936,8 @@ test('M1 and M2 workflow modes dispatch separately and reject conflicting option
     [m2, { trial_scene: '1' }], [m2, { mode: 'trial', approve_preview: 'a'.repeat(64) }],
     [m2, { hf_voice_only_episode: id, retry_captions_episode: id }],
     [m2, { mode: 'trial', trial_episode: 'meera-grounded', trial_art: 'cards' }],
+    [m2, { mode: 'trial', episode: id }], [m2, { mode: 'preview', approve_preview: 'a'.repeat(64) }],
+    [m2, { mode: 'preview', retry_captions_episode: id }], [m2, { mode: 'preview', hf_voice_only_episode: id }],
   ]) {
     assert.equal((await send(workflow, inputs)).status, 400, JSON.stringify([workflow, inputs]));
   }

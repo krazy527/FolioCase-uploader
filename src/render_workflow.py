@@ -30,14 +30,14 @@ from publish_metadata import (
 from publishing_schedule import next_long_slot, policy, short_slot, timestamp
 from render_assets import prepare_render_assets, resolve_long_art
 from render_long import render_long_video
-from render_queue import brand_clip_versions, duration_fingerprint, m2_input
+from render_queue import brand_clip_versions, duration_fingerprint, m2_input, preview_only
 from render_shared import drive_card_cache, select_narrator_avatar
 from render_short import build_vertical_short
 from scene_sfx import SceneSoundCache
 from speech_cache import cached_voice_timing
 from speech_pipeline import prepare_episode_voice, voice_run_details
 from speech_tracks import episode_voice_config
-from visual_pacing import STORYBOARD_FILE
+from visual_pacing import AUDIO_FIRST_VERSION, STORYBOARD_FILE
 from voice_catalog import CATALOG_PATH
 from youtube_captions import CAPTIONS_FILE
 
@@ -54,9 +54,10 @@ def main():
     source = None
     authored = authored_episode(episode)
     profile = episode.get("content_profile") or {}
-    private = publication_mode(brand) == "private"
+    forced_preview = preview_only()
+    private = forced_preview or publication_mode(brand) == "private"
     continuing = receipt.get("youtube_video_id") and not receipt.get("approved_preview_sha256")
-    review_enabled = (not continuing or private) and (review.review_required() or needs_preview(brand, episode))
+    review_enabled = (not continuing or private) and (forced_preview or review.review_required() or needs_preview(brand, episode))
     fallback_review = not continuing and review.review_voice_fallback()
     if review_enabled or fallback_review or receipt.get("approved_preview_sha256"):
         render, source = pending_review(drive, inputs)
@@ -270,6 +271,7 @@ def main():
                     short=short_metadata, voice_provider=voice_provider, elevenlabs_voice_id=elevenlabs_voice_id,
                     background_music=primary_music, background_music_mix=music_mix,
                     narration=voice_mix, audio_mix=levels, voice_request=review.requested_voice(),
+                    requested_avatar=os.environ.get("FOLIOCASE_NARRATOR_AVATAR") or "auto",
                 )
                 if short_bridge:
                     preview_metadata["short_bridge"] = short_bridge
@@ -280,6 +282,9 @@ def main():
                     long_board = json.loads(Path(work_dir, STORYBOARD_FILE).read_text(encoding="utf-8"))
                     short_board = json.loads(Path(work_dir, SHORT_STORYBOARD_FILE).read_text(encoding="utf-8"))
                     preview_metadata["story_scorecard"] = review.story_scorecard(script, long_board, short_board)
+                if episode.get("audio_first_visuals") == AUDIO_FIRST_VERSION:
+                    # The render may have added referenced base artwork to Drive.
+                    source = review.preview_source(drive, ep_folder_id, state_id, episode, brand)
                 review.save_preview(drive, ep_folder_id, episode, source, preview_media, preview_metadata, qa)
                 return
             short_publish_at = timestamp(short_slot(brand, receipt["publish_at"], datetime.now(timezone.utc),

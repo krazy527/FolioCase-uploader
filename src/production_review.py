@@ -75,8 +75,10 @@ def requested_voice():
             configured_elevenlabs_model()]
 
 
-def preview_source(drive, episode_folder, state_id, episode, brand, *, voice_request=None):
+def preview_source(drive, episode_folder, state_id, episode, brand, *, voice_request=None, avatar_mode=None):
     script = episode["script"]
+    avatar_mode = avatar_mode or os.environ.get("FOLIOCASE_NARRATOR_AVATAR") or "auto"
+    cinematic = script.get("presentation_profile") == "cinematic"
     names = [
         *(scene.get("image_file", f"scene_{index:03d}.jpg") for index, scene in enumerate(script["scenes"], 1)),
         *(script.get("short_image_files") or ["short_001.jpg", "short_002.jpg", "short_003.jpg"]),
@@ -105,9 +107,8 @@ def preview_source(drive, episode_folder, state_id, episode, brand, *, voice_req
         "episode": {key: value for key, value in episode.items() if key not in ("status", "youtube_upload", "duration_review")},
         "brand": {key: value for key, value in brand.items() if key not in {"portal", "content"}},
         "requested_voice": voice_request or requested_voice(),
-        **({"dialogue_avatar_version": AVATAR_EDIT_VERSION,
-            "dialogue_avatar_mode": os.environ.get("FOLIOCASE_NARRATOR_AVATAR") or "auto"}
-           if script.get("presentation_profile") == "cinematic" else {}),
+        **({"dialogue_avatar_version": AVATAR_EDIT_VERSION, "dialogue_avatar_mode": avatar_mode} if cinematic else {}),
+        **({"narrator_avatar_mode": avatar_mode} if not cinematic and avatar_mode != "auto" else {}),
         **({"cast_voice_config": os.environ.get("ELEVENLABS_CAST_VOICE_IDS", "")}
            if script.get("presentation_profile") == "cinematic" and (voice_request or ["prod"])[0] != "trial" else {}),
         "episode_images": versions(episode_folder, names),
