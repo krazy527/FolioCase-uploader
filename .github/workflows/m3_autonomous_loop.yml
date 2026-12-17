@@ -36,4 +36,4 @@ jobs:
           GOOGLE_YT_REFRESH_TOKEN: ${{ secrets.GOOGLE_YT_REFRESH_TOKEN }}
           GOOGLE_YT_ANALYTICS_REFRESH_TOKEN: ${{ secrets.GOOGLE_YT_ANALYTICS_REFRESH_TOKEN }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-        run: python src/m3_autonomous_loop.py
+        run: PYTHONPATH=src python -m foliocase.pipeline.m3_autonomous_loop

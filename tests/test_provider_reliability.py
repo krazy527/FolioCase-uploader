@@ -9,13 +9,13 @@ from urllib.error import HTTPError
 from googleapiclient.errors import HttpError
 from httplib2 import Response
 
-import drive_utils as drive
-import editorial_review
-import elevenlabs_voice
-import production_review
-import speech_pipeline
-import m1_write_buffer as m1
-import m3_autonomous_loop as m3
+from foliocase.services import drive_utils as drive
+from foliocase.editorial import editorial_review
+from foliocase.audio import elevenlabs_voice
+from foliocase.publishing import production_review
+from foliocase.audio import speech_pipeline
+from foliocase.pipeline import m1_write_buffer as m1
+from foliocase.pipeline import m3_autonomous_loop as m3
 
 
 def drive_error(status):

@@ -116,7 +116,7 @@ jobs:
             if [ "$TRIAL_EPISODE" = meera-grounded ]; then
               args+=(--grounded)
             fi
-            python src/cinematic_audition.py "${args[@]}"
+            PYTHONPATH=src python -m foliocase.trials.cinematic_audition "${args[@]}"
             exit
           fi
           args=(--mode trial --trial-episode "$TRIAL_EPISODE" --trial-art "$TRIAL_ART")
@@ -161,7 +161,7 @@ jobs:
             echo 'For caption recovery, use Production mode and fill only the caption episode.'
             exit 1
           fi
-          python src/youtube_captions.py "$EPISODE_ID"
+          PYTHONPATH=src python -m foliocase.publishing.youtube_captions "$EPISODE_ID"
 
   production-review:
     if: ${{ inputs.mode != 'trial' && inputs.trial_episode == '' && inputs.trial_scene == '' && (inputs.trial_art == '' || inputs.trial_art == 'reuse') && inputs.retry_captions_episode == '' && (inputs.approve_preview != '' || inputs.hf_voice_only_episode == '') }}

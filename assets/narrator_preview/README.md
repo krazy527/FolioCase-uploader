@@ -15,7 +15,7 @@ Run **M2 - Narrator Avatar Preview** manually in GitHub Actions. The demo altern
 The desktop preview can also render a local voice file with Pillow, FFmpeg, and [Rhubarb Lip Sync](https://github.com/DanielSWolf/rhubarb-lip-sync). The built-in Hindi demo uses eSpeak NG.
 
 ```bash
-python src/narrator_preview.py --audio scene.wav --avatar male --side right
+PYTHONPATH=src python -m foliocase.trials.narrator_preview --audio scene.wav --avatar male --side right
 ```
 
 The preview samples up to 30 seconds. Rhubarb's phonetic recognizer supplies approximate mouth timing for Hindi or Hinglish. The four demo phrases show calm, curious, reveal, and reflective expressions.

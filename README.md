@@ -6,14 +6,14 @@ FolioCase makes Hindi and Hinglish videos about books. The next goal is to help 
 
 | Stage | What it does today |
 | --- | --- |
-| [M0 · Setup](src/m0_init.py) | Creates missing Drive state files and preserves existing channel settings, queue progress, and publication history. |
-| [M1 · Write and buffer](src/m1_write_buffer.py) | Ranks eligible books, plans the episode length, writes and reviews the script, and prepares the thumbnail and Short art. The [visual direction](src/visual_direction.py) carries the book setting and cast into the episode. |
-| [M2 · Render and upload](src/m2_render_upload.py) | Synthesizes or restores narration, plans and resolves long-video shots, mixes BGM and [scene effects](src/scene_sfx.py), and renders and schedules both videos. |
-| [M3 · Learn and refill](src/m3_autonomous_loop.py) | Syncs stats and refills the queue. [Optional analytics](src/youtube_analytics.py) records watch time, thumbnail reach and retention. M1 and M3 use comparable long-video watch data when enough exists. |
+| [M0 · Setup](src/foliocase/pipeline/m0_init.py) | Creates missing Drive state files and preserves existing channel settings, queue progress, and publication history. |
+| [M1 · Write and buffer](src/foliocase/pipeline/m1_write_buffer.py) | Ranks eligible books, plans the episode length, writes and reviews the script, and prepares the thumbnail and Short art. The [visual direction](src/foliocase/artwork/visual_direction.py) carries the book setting and cast into the episode. |
+| [M2 · Render and upload](src/foliocase/pipeline/m2_render_upload.py) | Synthesizes or restores narration, plans and resolves long-video shots, mixes BGM and [scene effects](src/foliocase/audio/scene_sfx.py), and renders and schedules both videos. |
+| [M3 · Learn and refill](src/foliocase/pipeline/m3_autonomous_loop.py) | Syncs stats and refills the queue. [Optional analytics](src/foliocase/publishing/youtube_analytics.py) records watch time, thumbnail reach and retention. M1 and M3 use comparable long-video watch data when enough exists. |
 
 Run [M0 from Actions](.github/workflows/m0_init.yml) for first-time setup or to recreate missing files in `FolioCase/state/`. Each missing file starts with defaults. M0 uses the same concurrency group as M1, M2, and M3 so only one of these workflows runs at a time.
 
-For the full stage flow, Drive data movement, external services, and M1 component interactions, see the [detailed architecture diagram](.github/modernize/assessment/engines/facts/architecture-diagram.md).
+Use the [module guide](docs/MODULE_GUIDE.md) to find Python packages, local commands and regression tests. For the stage flow and Drive data handoffs, see the [architecture diagram](.github/modernize/assessment/engines/facts/architecture-diagram.md).
 
 ## Enhancement roadmap
 
@@ -50,7 +50,7 @@ Allow 3-4 working days for the initial stability pass and about a week for excer
 
 ## Running the editorial review
 
-[M1 editorial review](src/editorial_review.py) runs after script and length checks and before image generation. Look for `editorial_review.json` beside `episode.json` in `FolioCase/buffer/<episode_id>/`. The report lists scene IDs, suggested fixes, evidence status and the final script fingerprint. Identical drafts reuse saved results. M1 uses the existing script credentials.
+[M1 editorial review](src/foliocase/editorial/editorial_review.py) runs after script and length checks and before image generation. Look for `editorial_review.json` beside `episode.json` in `FolioCase/buffer/<episode_id>/`. The report lists scene IDs, suggested fixes, evidence status and the final script fingerprint. Identical drafts reuse saved results. M1 uses the existing script credentials.
 
 For the reported M1 script-generation failure on `ep_book_009_p1`, see the [incident notes](issue.readme.md).
 
@@ -78,7 +78,7 @@ For scheduled M1 runs, set the optional repository variable `FOLIOCASE_EDITORIAL
 {"approved": true, "script_sha256": "<final_sha256 from editorial_review.json>"}
 ```
 
-M1 uses the same source excerpts for the outline, both writing passes, and review. It matches [bundled sources](src/editorial_sources.json) by title and author, and also accepts optional `editorial_sources` from the book's queue entry. Each source has an `id`, a `reference`, and an `excerpt`. Optional `locator` and `scope` fields can record the page, timestamp, or limits of the source. A book without excerpts starts from one idea or interpretation with a clearly labeled original example. An example does not need a named character, and new examples avoid names used in recent original examples. If one unsupported claim crosses multiple scenes, the reviewer can group those scenes for a single bounded repair.
+M1 uses the same source excerpts for the outline, both writing passes, and review. It matches [bundled sources](src/foliocase/editorial/editorial_sources.json) by title and author, and also accepts optional `editorial_sources` from the book's queue entry. Each source has an `id`, a `reference`, and an `excerpt`. Optional `locator` and `scope` fields can record the page, timestamp, or limits of the source. A book without excerpts starts from one idea or interpretation with a clearly labeled original example. An example does not need a named character, and new examples avoid names used in recent original examples. If one unsupported claim crosses multiple scenes, the reviewer can group those scenes for a single bounded repair.
 
 For a new selected book without excerpts, M1 automatically checks Open Library for a title-and-author match. It caches the catalog context or an empty match in the existing queue entry. The synopsis helps orient the writer to the book's theme. Documented events and material factual claims still need evidence excerpts. If the lookup is unavailable or the match is ambiguous, the original-example approach can proceed. [Open Library Search API](https://openlibrary.org/dev/docs/api/search)
 
@@ -86,7 +86,7 @@ The bundled *Bad Blood* excerpts cover the device comparison, Walgreens timeline
 
 ## M0.5 Book prep and source excerpt packs
 
-M0.5 prepares sources before M1 selection. The queue entry can add `editorial_sources` with exact excerpts, locators and scope. The [bundled packs](src/editorial_sources.json) cover the first five titles.
+M0.5 prepares sources before M1 selection. The queue entry can add `editorial_sources` with exact excerpts, locators and scope. The [bundled packs](src/foliocase/editorial/editorial_sources.json) cover the first five titles.
 
 | Title | Proposed focus | Evidence |
 | --- | --- | --- |
@@ -100,7 +100,7 @@ Each pack records an edition or reference basis, verified excerpts, a suggested 
 
 ## Choosing the next episode
 
-[M1 selection](src/episode_selection.py) starts with the creative case for each book. The editor sees the title, author, category, and any notes or source references, without channel metrics. It proposes a concrete hook, one episode angle, a reason it fits the audience, and what still needs research. Add `editorial_notes` to a book's queue entry to bring your own angle. M1 caches profiles and uses neutral scores if no assessment is available.
+[M1 selection](src/foliocase/channel/episode_selection.py) starts with the creative case for each book. The editor sees the title, author, category, and any notes or source references, without channel metrics. It proposes a concrete hook, one episode angle, a reason it fits the audience, and what still needs research. Add `editorial_notes` to a book's queue entry to bring your own angle. M1 caches profiles and uses neutral scores if no assessment is available.
 
 | Initial scoring factor | Weight |
 | --- | ---: |
@@ -230,7 +230,7 @@ M2 measures speech, scene padding, voice and branding. New drafts play their ope
 
 New drafts use 15 hook approaches, five book bridges and seven closing invitations. Fiction disclosures appear on screen in Long and Short. The speaker transcript feeds both voice synthesis and captions. Timed storyboards report actual turns, voice and artwork fallbacks, and sound cues with their anchors and provenance. The private preview scorecard marks playback points for editorial listening and visual checks.
 
-Render the local three-scene audition with `PYTHONPATH=src python -m cinematic_audition output/story-quality-preview --story`. It writes a Hindi script, outline, Long and Short renders, captions, measured audio, scorecard and three matched-level readings of the same passage. Use FFmpeg with libass and install a Devanagari font for the captions and disclosure card.
+Render the local three-scene audition with `PYTHONPATH=src python -m foliocase.trials.cinematic_audition output/story-quality-preview --story`. It writes a Hindi script, outline, Long and Short renders, captions, measured audio, scorecard and three matched-level readings of the same passage. Use FFmpeg with libass and install a Devanagari font for the captions and disclosure card.
 
 ### Private trial runs
 

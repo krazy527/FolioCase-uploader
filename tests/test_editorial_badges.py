@@ -7,13 +7,13 @@ from tempfile import TemporaryDirectory
 
 from PIL import Image
 
-import m2_render_upload as m2
-from context_labels import badges_can_share, chapter_overlay_window, plan_context_labels, schedule_label_sounds
-from documentary_cards import SHORT_STORYBOARD_FILE, qualify_card
-from editorial_badges import EditorialCue, artwork_transitions, editorial_candidates
+from foliocase.pipeline import m2_render_upload as m2
+from foliocase.video.context_labels import badges_can_share, chapter_overlay_window, plan_context_labels, schedule_label_sounds
+from foliocase.video.documentary_cards import SHORT_STORYBOARD_FILE, qualify_card
+from foliocase.video.editorial_badges import EditorialCue, artwork_transitions, editorial_candidates
 from test_context_labels import scene
 from test_visual_pacing import aligned_text, create_brand, create_voice
-from visual_pacing import STORYBOARD_FILE, measure_speech
+from foliocase.video.visual_pacing import STORYBOARD_FILE, measure_speech
 
 
 LEDGER = {"id": "ledger", "reference": "Ledger Office, Exhibit B — https://example.com/ledger",

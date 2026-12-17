@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { apiError, requireUser } from "@/lib/api-auth";
+import { expectedMusicFiles } from "@/lib/audio-library";
 import { ensureFolder, findFolder, folioCaseRoot, getJson, getNamedJson, listFiles, putFile } from "@/lib/drive";
-import { dispatchWorkflow, githubFetch, repositoryPath } from "@/lib/github";
+import { dispatchWorkflow } from "@/lib/github";
 import { savedSceneBeats, type Scene } from "@/lib/scene-repair";
 
 export const runtime = "nodejs";
@@ -71,15 +72,7 @@ export async function GET(request: NextRequest) {
     if (action === "assets") {
       const bgm = await findFolder("bgm_library", state);
       const sfx = await findFolder("sfx_library", state);
-      const library = await githubFetch(`/repos/${repositoryPath()}/contents/src/youtube_audio_library.json`) as { content?: string };
-      if (!library.content) throw new Error("Unable to read the audio library from GitHub");
-      const catalog = JSON.parse(Buffer.from(library.content, "base64").toString("utf8"));
-      const expectedBgm = new Set<string>();
-      for (const categories of Object.values(catalog) as Array<Record<string, Array<{ track: string; artist: string }>>>) {
-        for (const tracks of Object.values(categories)) {
-          for (const item of tracks) expectedBgm.add(`${item.track} - ${item.artist}.mp3`);
-        }
-      }
+      const expectedBgm = await expectedMusicFiles();
       return NextResponse.json({
         bgm: bgm?.id ? await listFiles(bgm.id, false) : [],
         sfx: sfx?.id ? await listFiles(sfx.id, false) : [],

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireUser, apiError } from "@/lib/api-auth";
+import { expectedMusicFiles } from "@/lib/audio-library";
 import { githubFetch, repositoryPath } from "@/lib/github";
 import { findFolder, folioCaseRoot, getNamedJson, listFiles } from "@/lib/drive";
 import { workflows } from "@/lib/workflows";
@@ -26,15 +27,7 @@ async function driveSummary() {
   try {
   const bgm = await findFolder("bgm_library", state.id);
   const sfx = await findFolder("sfx_library", state.id);
-  const audio = await githubFetch(`/repos/${repositoryPath()}/contents/src/youtube_audio_library.json`) as { content?: string };
-  if (!audio.content) throw new Error("Unable to read the audio library from GitHub");
-  const catalog = JSON.parse(Buffer.from(audio.content, "base64").toString("utf8"));
-  const expected = new Set<string>();
-  for (const categories of Object.values(catalog) as Array<Record<string, Array<{ track: string; artist: string }>>>) {
-    for (const tracks of Object.values(categories)) {
-      for (const item of tracks) expected.add(`${item.track} - ${item.artist}.mp3`);
-    }
-  }
+  const expected = await expectedMusicFiles();
   const currentBgm = bgm?.id ? await listFiles(bgm.id, false) : [];
   const currentSfx = sfx?.id ? await listFiles(sfx.id, false) : [];
   const names = new Set(currentBgm.map((file) => file.name));

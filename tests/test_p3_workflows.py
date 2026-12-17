@@ -3,11 +3,11 @@ import os
 from datetime import date, datetime, timezone
 from unittest.mock import Mock, patch
 
-from categories import CATEGORY_LABELS, category_key, category_label
-from editorial_lessons import approve_rule, approved_rules, seed_lessons, update_observations
-from m2_render_upload import get_or_create_playlist
-from publishing_schedule import next_long_slot, scheduled_slot_due, short_slot
-from youtube_analytics import sync_launch_metrics
+from foliocase.channel.categories import CATEGORY_LABELS, category_key, category_label
+from foliocase.editorial.editorial_lessons import approve_rule, approved_rules, seed_lessons, update_observations
+from foliocase.pipeline.m2_render_upload import get_or_create_playlist
+from foliocase.publishing.publishing_schedule import next_long_slot, scheduled_slot_due, short_slot
+from foliocase.publishing.youtube_analytics import sync_launch_metrics
 
 
 def test_music_categories_and_playlist_lookup_reuse_legacy_group():

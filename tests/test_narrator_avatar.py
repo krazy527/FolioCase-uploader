@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 
 from PIL import Image, ImageChops
 
-from narrator_avatar import (
+from foliocase.video.narrator_avatar import (
     MOUTH_SHAPES, SAMPLE_RATE, Shot, add_gesture, avatar_frames, gesture_schedule, mouth_pose, posed_sprite,
     speech_energy,
 )

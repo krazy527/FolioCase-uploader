@@ -7,16 +7,16 @@ from unittest.mock import DEFAULT, Mock, patch
 
 from PIL import Image
 
-import episode_packaging as packaging
-import episode_release
-import publish_metadata
-import m2_render_upload as m2
-import production_review as review
-import render_workflow
-from documentary_cards import SHORT_STORYBOARD_FILE
-from editorial_review import review_fingerprint
-from visual_pacing import STORYBOARD_FILE
-from youtube_analytics import record_packaging_reach
+from foliocase.editorial import episode_packaging as packaging
+from foliocase.publishing import episode_release
+from foliocase.publishing import publish_metadata
+from foliocase.pipeline import m2_render_upload as m2
+from foliocase.publishing import production_review as review
+from foliocase.pipeline import render_workflow
+from foliocase.video.documentary_cards import SHORT_STORYBOARD_FILE
+from foliocase.editorial.editorial_review import review_fingerprint
+from foliocase.video.visual_pacing import STORYBOARD_FILE
+from foliocase.publishing.youtube_analytics import record_packaging_reach
 
 
 def episode_fixture():

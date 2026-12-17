@@ -10,10 +10,10 @@ from unittest.mock import patch
 
 from PIL import Image
 
-import speech_pipeline
-import m2_render_upload as m2
-from brand_copy import DEFAULT_SHORT_CTA
-from short_story import short_call_to_action, validated_short_bridge, validated_short_story
+from foliocase.audio import speech_pipeline
+from foliocase.pipeline import m2_render_upload as m2
+from foliocase.channel.brand_copy import DEFAULT_SHORT_CTA
+from foliocase.drafting.short_story import short_call_to_action, validated_short_bridge, validated_short_story
 from test_visual_pacing import create_voice
 
 

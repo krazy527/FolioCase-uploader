@@ -1,0 +1,436 @@
+{
+  "entrepreneurship": {
+    "hustle_and_momentum": [
+      {
+        "track": "Vishnu",
+        "artist": "Patrick Patrikios",
+        "source": "YouTube Studio Audio Library",
+        "attribution_required": false,
+        "intensity": "high",
+        "vibe": "Punchy dark beat, bold startup aur strategy hooks ke liye",
+        "recommended_gain_db": -20
+      },
+      {
+        "track": "Lifelong",
+        "artist": "Anno Domini Beats",
+        "source": "YouTube Studio Audio Library",
+        "attribution_required": false,
+        "intensity": "medium",
+        "vibe": "Confident modern groove, steady business breakdown ke liye",
+        "recommended_gain_db": -22
+      }
+    ],
+    "high_stakes_risk": [
+      {
+        "track": "Heaven and Hell",
+        "artist": "Jeremy Blake",
+        "source": "YouTube Studio Audio Library",
+        "attribution_required": false,
+        "intensity": "very_high",
+        "vibe": "Dark-to-epic build-up, failure ya high-risk turning point ke liye",
+        "recommended_gain_db": -18
+      },
+      {
+        "track": "Dark Side",
+        "artist": "Patrick Patrikios",
+        "source": "YouTube Studio Audio Library",
+        "attribution_required": false,
+        "intensity": "high",
+        "vibe": "Heavy gritty tension, market competition aur crisis scenes ke liye",
+        "recommended_gain_db": -20
+      }
+    ],
+    "breakthrough_triumph": [
+      {
+        "track": "Eyes of Glory",
+        "artist": "Aakash Gandhi",
+        "source": "YouTube Studio Audio Library",
+        "attribution_required": false,
+        "intensity": "high",
+        "vibe": "Dramatic orchestral swell, success story aur ending takeaway ke liye",
+        "recommended_gain_db": -17
+      },
+      {
+        "track": "Chariots of War",
+        "artist": "Aakash Gandhi",
+        "source": "YouTube Studio Audio Library",
+        "attribution_required": false,
+        "intensity": "very_high",
+        "vibe": "Epic intense momentum, big vision aur comeback arcs ke liye",
+        "recommended_gain_db": -18
+      }
+    ]
+  },
+  "productivity": {
+    "deep_focus_flow": [
+      {
+        "track": "Tak",
+        "artist": "Bobby Richards",
+        "source": "YouTube Studio Audio Library",
+        "attribution_required": false,
+        "intensity": "medium",
+        "vibe": "Clean ticking pulse, deep work aur habit systems samjhane ke liye",
+        "recommended_gain_db": -22
+      },
+      {
+        "track": "Fog Mist",
+        "artist": "TrackTribe",
+        "source": "YouTube Studio Audio Library",
+        "attribution_required": false,
+        "intensity": "low_medium",
+        "vibe": "Minimal ambient bed, late-night focus aur routine topics ke liye",
+        "recommended_gain_db": -23
+      }
+    ],
+    "urgency_and_execution": [
+      {
+        "track": "Action Time",
+        "artist": "Biz Baz Studio",
+        "source": "YouTube Studio Audio Library",
+        "attribution_required": false,
+        "intensity": "high",
+        "vibe": "Fast-paced drive, deadlines aur time-blocking hooks ke liye",
+        "recommended_gain_db": -20
+      },
+      {
+        "track": "Hologram",
+        "artist": "Bobby Richards",
+        "source": "YouTube Studio Audio Library",
+        "attribution_required": false,
+        "intensity": "medium_high",
+        "vibe": "Sharp futuristic synth, modern productivity hacks ke liye",
+        "recommended_gain_db": -21
+      }
+    ],
+    "calm_clarity": [
+      {
+        "track": "Parasail",
+        "artist": "Silent Partner",
+        "source": "YouTube Studio Audio Library",
+        "attribution_required": false,
+        "intensity": "low_medium",
+        "vibe": "Steady upward flow, burnout recovery aur clarity segments ke liye",
+        "recommended_gain_db": -23
+      },
+      {
+        "track": "Train Of Thoughts",
+        "artist": "Hanu Dixit",
+        "source": "YouTube Studio Audio Library",
+        "attribution_required": false,
+        "intensity": "low",
+        "vibe": "Reflective minimal tone, journaling aur mental decluttering ke liye",
+        "recommended_gain_db": -24
+      }
+    ]
+  },
+  "critical thinking": {
+    "investigative_mystery": [
+      {
+        "track": "Something is Going On",
+        "artist": "Godmode",
+        "source": "YouTube Studio Audio Library",
+        "attribution_required": false,
+        "intensity": "medium_high",
+        "vibe": "Classic analytical suspense, logical fallacies aur bias expose karne ke liye",
+        "recommended_gain_db": -21
+      },
+      {
+        "track": "Keys To Unravel",
+        "artist": "The Soundlings",
+        "source": "YouTube Studio Audio Library",
+        "attribution_required": false,
+        "intensity": "medium",
+        "vibe": "Curious mystery puzzle vibe, case studies decode karne ke liye",
+        "recommended_gain_db": -22
+      }
+    ],
+    "contrarian_tension": [
+      {
+        "track": "Awful",
+        "artist": "Josh Pan",
+        "source": "YouTube Studio Audio Library",
+        "attribution_required": false,
+        "intensity": "high",
+        "vibe": "Gritty bold beat, myths todne aur unpopular opinions dene ke liye",
+        "recommended_gain_db": -19
+      },
+      {
+        "track": "Nemesis",
+        "artist": "ALBIS",
+        "source": "YouTube Studio Audio Library",
+        "attribution_required": false,
+        "intensity": "high",
+        "vibe": "Sharp confrontational energy, hard facts aur counter-arguments ke liye",
+        "recommended_gain_db": -20
+      }
+    ],
+    "analytical_depth": [
+      {
+        "track": "Spade Theory",
+        "artist": "Unicorn Heads",
+        "source": "YouTube Studio Audio Library",
+        "attribution_required": false,
+        "intensity": "medium",
+        "vibe": "Layered dark synth, mental models aur first-principles thinking ke liye",
+        "recommended_gain_db": -22
+      },
+      {
+        "track": "Lights",
+        "artist": "Patrick Patrikios",
+        "source": "YouTube Studio Audio Library",
+        "attribution_required": false,
+        "intensity": "low_medium",
+        "vibe": "Atmospheric modern ambient, deep step-by-step explanations ke liye",
+        "recommended_gain_db": -23
+      }
+    ]
+  },
+  "personal finance": {
+    "modern_wealth_confidence": [
+      {
+        "track": "19th Floor",
+        "artist": "Bobby Richards",
+        "source": "YouTube Studio Audio Library",
+        "attribution_required": false,
+        "intensity": "medium_high",
+        "vibe": "Sleek dark electronic, smart money aur wealth-building mindset ke liye",
+        "recommended_gain_db": -21
+      },
+      {
+        "track": "Desert Drive",
+        "artist": "Patrick Patrikios",
+        "source": "YouTube Studio Audio Library",
+        "attribution_required": false,
+        "intensity": "medium",
+        "vibe": "Smooth focused groove, long-term investing concepts ke liye",
+        "recommended_gain_db": -22
+      }
+    ],
+    "market_crisis_and_risk": [
+      {
+        "track": "Subway Dreams",
+        "artist": "Dan Henig",
+        "source": "YouTube Studio Audio Library",
+        "attribution_required": false,
+        "intensity": "high",
+        "vibe": "Dramatic electronic pulse, market crashes aur financial warnings ke liye",
+        "recommended_gain_db": -19
+      },
+      {
+        "track": "Evil Bodega",
+        "artist": "Adam MacDougall",
+        "source": "YouTube Studio Audio Library",
+        "attribution_required": false,
+        "intensity": "high",
+        "vibe": "Ominous gritty tension, debt traps aur scams expose karne ke liye",
+        "recommended_gain_db": -20
+      }
+    ],
+    "disciplined_growth": [
+      {
+        "track": "June",
+        "artist": "Bobby Richards",
+        "source": "YouTube Studio Audio Library",
+        "attribution_required": false,
+        "intensity": "low_medium",
+        "vibe": "Clean composed ambience, compounding aur budgeting frameworks ke liye",
+        "recommended_gain_db": -23
+      },
+      {
+        "track": "Introspective Taal",
+        "artist": "Aakash Gandhi",
+        "source": "YouTube Studio Audio Library",
+        "attribution_required": false,
+        "intensity": "medium",
+        "vibe": "Thoughtful rhythmic build, financial discipline aur Indian-context storytelling ke liye",
+        "recommended_gain_db": -22
+      }
+    ]
+  },
+  "psychology": {
+    "dark_shadow_and_manipulation": [
+      {
+        "track": "Apprehensive at Best",
+        "artist": "Biz Baz Studio",
+        "source": "YouTube Studio Audio Library",
+        "attribution_required": false,
+        "intensity": "high",
+        "vibe": "Unsettling tension, dark psychology, manipulation aur red flags ke liye",
+        "recommended_gain_db": -20
+      },
+      {
+        "track": "Dark Tranquility",
+        "artist": "Anno Domini Beats",
+        "source": "YouTube Studio Audio Library",
+        "attribution_required": false,
+        "intensity": "high",
+        "vibe": "Moody dark beat, human ego, toxic traits aur shadow self ke liye",
+        "recommended_gain_db": -20
+      }
+    ],
+    "rising_mental_tension": [
+      {
+        "track": "Controlled Distress",
+        "artist": "Biz Baz Studio",
+        "source": "YouTube Studio Audio Library",
+        "attribution_required": false,
+        "intensity": "high",
+        "vibe": "Tight psychological pressure, anxiety aur cognitive dissonance ke liye",
+        "recommended_gain_db": -20
+      },
+      {
+        "track": "Danger Snow",
+        "artist": "Dan Henig",
+        "source": "YouTube Studio Audio Library",
+        "attribution_required": false,
+        "intensity": "very_high",
+        "vibe": "Cold suspenseful tension, psychological experiments aur triggers ke liye",
+        "recommended_gain_db": -19
+      }
+    ],
+    "emotional_introspection": [
+      {
+        "track": "Good For The Soul",
+        "artist": "Asher Fulero",
+        "source": "YouTube Studio Audio Library",
+        "attribution_required": false,
+        "intensity": "low_medium",
+        "vibe": "Warm reflective tone, healing, empathy aur self-awareness ke liye",
+        "recommended_gain_db": -23
+      },
+      {
+        "track": "Wandering Soul",
+        "artist": "Asher Fulero",
+        "source": "YouTube Studio Audio Library",
+        "attribution_required": false,
+        "intensity": "medium",
+        "vibe": "Deep introspective ambient, loneliness aur inner thoughts samjhane ke liye",
+        "recommended_gain_db": -22
+      }
+    ]
+  },
+  "philosophical fiction": {
+    "existential_melancholy": [
+      {
+        "track": "Nocturne",
+        "artist": "Asher Fulero",
+        "source": "YouTube Studio Audio Library",
+        "attribution_required": false,
+        "intensity": "medium",
+        "vibe": "Haunting classical piano, Dostoevsky/Camus style inner conflict ke liye",
+        "recommended_gain_db": -21
+      },
+      {
+        "track": "Golden Cage",
+        "artist": "Jimena Contreras",
+        "source": "YouTube Studio Audio Library",
+        "attribution_required": false,
+        "intensity": "medium_high",
+        "vibe": "Cinematic melancholic score, existential emptiness aur deep monologues ke liye",
+        "recommended_gain_db": -21
+      }
+    ],
+    "deep_weight_and_stoicism": [
+      {
+        "track": "Requiem In Cello",
+        "artist": "Hanu Dixit",
+        "source": "YouTube Studio Audio Library",
+        "attribution_required": false,
+        "intensity": "high",
+        "vibe": "Heavy intense cello, moral dilemmas aur stoic weight dene ke liye",
+        "recommended_gain_db": -19
+      },
+      {
+        "track": "Broken Promise",
+        "artist": "Jimena Contreras",
+        "source": "YouTube Studio Audio Library",
+        "attribution_required": false,
+        "intensity": "high",
+        "vibe": "Dramatic cinematic strings, tragic philosophical turning points ke liye",
+        "recommended_gain_db": -19
+      }
+    ],
+    "ethereal_reflection": [
+      {
+        "track": "The Immortal Soul",
+        "artist": "Jesse Gallagher",
+        "source": "YouTube Studio Audio Library",
+        "attribution_required": false,
+        "intensity": "low_medium",
+        "vibe": "Floating spiritual texture, destiny, time aur consciousness themes ke liye",
+        "recommended_gain_db": -23
+      },
+      {
+        "track": "Spirit of Fire",
+        "artist": "Jesse Gallagher",
+        "source": "YouTube Studio Audio Library",
+        "attribution_required": false,
+        "intensity": "medium",
+        "vibe": "Contemplative ambient flow, meaning-of-life aur timeless parables ke liye",
+        "recommended_gain_db": -22
+      }
+    ]
+  },
+  "fiction": {
+    "cinematic_worldbuilding": [
+      {
+        "track": "Old World Saga",
+        "artist": "Hanu Dixit",
+        "source": "YouTube Studio Audio Library",
+        "attribution_required": false,
+        "intensity": "medium_high",
+        "vibe": "Storybook orchestral immersion, setting aur character intro ke liye",
+        "recommended_gain_db": -20
+      },
+      {
+        "track": "Wind Riders",
+        "artist": "Asher Fulero",
+        "source": "YouTube Studio Audio Library",
+        "attribution_required": false,
+        "intensity": "medium",
+        "vibe": "Sweeping atmospheric depth, fantasy ya sci-fi lore narration ke liye",
+        "recommended_gain_db": -21
+      }
+    ],
+    "plot_twist_and_thriller": [
+      {
+        "track": "Spine Chilling Cardiac Tension",
+        "artist": "Biz Baz Studio",
+        "source": "YouTube Studio Audio Library",
+        "attribution_required": false,
+        "intensity": "very_high",
+        "vibe": "Heartbeat-style suspense, sudden twists aur cliffhangers ke liye",
+        "recommended_gain_db": -18
+      },
+      {
+        "track": "In The Bushes Creepin'",
+        "artist": "The Soundlings",
+        "source": "YouTube Studio Audio Library",
+        "attribution_required": false,
+        "intensity": "high",
+        "vibe": "Creeping mystery tension, thriller chapters aur suspense reveals ke liye",
+        "recommended_gain_db": -20
+      }
+    ],
+    "epic_climax_and_drama": [
+      {
+        "track": "The Emperor's Army",
+        "artist": "Jeremy Blake",
+        "source": "YouTube Studio Audio Library",
+        "attribution_required": false,
+        "intensity": "very_high",
+        "vibe": "Grand dramatic buildup, final showdown aur high-stakes climax ke liye",
+        "recommended_gain_db": -17
+      },
+      {
+        "track": "Inception",
+        "artist": "Aakash Gandhi",
+        "source": "YouTube Studio Audio Library",
+        "attribution_required": false,
+        "intensity": "very_high",
+        "vibe": "Cinematic dramatic swell, emotional betrayal aur intense finale ke liye",
+        "recommended_gain_db": -17
+      }
+    ]
+  }
+}
