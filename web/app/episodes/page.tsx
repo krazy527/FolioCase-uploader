@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AppShell } from "@/components/app-shell";
 import { Loading, Notice, PageHeader, postJson, StatusPill, useApi } from "@/components/ui";
 import { record, presets } from "@/lib/channel-profile";
@@ -15,7 +15,8 @@ const sections: { key: EpisodeSection; label: string }[] = [
 type Row = Record<string, unknown>;
 type Library = { items: Row[]; total: number; page: number; pages: number };
 type Detail = { folder: DriveFile; files: DriveFile[]; records: Record<string, unknown>; previewFolder?: DriveFile;
-  previewFiles: DriveFile[]; previewRecords: Record<string, unknown>; variants: DriveFile[]; approvals: Array<{ title: string; code: string }> };
+  previewFiles: DriveFile[]; previewRecords: Record<string, unknown>; variants: DriveFile[]; approvals: Array<{ title: string; code: string }>;
+  approvalUnavailableReason?: string };
 const asText = (value: unknown) => typeof value === "string" ? value : "";
 const date = (value: unknown) => value && Number.isFinite(Date.parse(String(value))) ? new Date(String(value)).toLocaleString() : "—";
 const folderUrl = (id: string) => `https://drive.google.com/drive/folders/${encodeURIComponent(id)}`;
@@ -33,8 +34,8 @@ function ReceiptLinks({ row }: { row: Row }) {
   </span>;
 }
 
-function EpisodeDetail({ data, section }: { data: Detail; section: EpisodeSection }) {
-  const [tab, setTab] = useState("script");
+function EpisodeDetail({ data, section, initialTab }: { data: Detail; section: EpisodeSection; initialTab: string }) {
+  const [tab, setTab] = useState(initialTab);
   const [choice, setChoice] = useState("");
   const [confirm, setConfirm] = useState(false);
   const [sending, setSending] = useState(false);
@@ -79,6 +80,7 @@ function EpisodeDetail({ data, section }: { data: Detail; section: EpisodeSectio
     </div>}
     {tab === "preview" && <>
       {notice && <Notice tone={notice.failed ? "error" : "success"}>{notice.text} {!notice.failed && <Link href="/commands">Open Actions</Link>}</Notice>}
+      {data.approvalUnavailableReason && <Notice>{data.approvalUnavailableReason}</Notice>}
       {data.previewFolder ? <>
         <div className="portal-preview-grid">{data.previewFiles.filter((file) => ["episode.mp4", "short.mp4"].includes(file.name)).map((file) =>
           <section key={file.id}><h3>{file.name === "episode.mp4" ? "Long preview" : "Short preview"}</h3><video controls preload="none" poster={file.name === "episode.mp4" && thumbnail ? mediaUrl(thumbnail.id) : undefined} src={mediaUrl(file.id)} /></section>)}</div>
@@ -92,7 +94,7 @@ function EpisodeDetail({ data, section }: { data: Detail; section: EpisodeSectio
           <label className="check-field"><input type="checkbox" checked={confirm} onChange={(e) => setConfirm(e.target.checked)} /> I reviewed both cuts and want to schedule this exact preview.</label>
           <button className="button primary" disabled={!confirm || sending || notice?.failed === false} onClick={() => void approve()}>{sending ? "Submitting…" : "Approve and schedule"}</button>
         </div>}
-      </> : <Notice>No saved render preview. Run the relevant workflow from Actions.</Notice>}
+      </> : !data.approvalUnavailableReason && <Notice>No saved render preview. Run the relevant workflow from Actions.</Notice>}
     </>}
     {tab === "reports" && <div className="episode-script">
       {receipt.youtube_video_id ? <details open><summary>Upload receipt</summary><pre>{JSON.stringify(receipt, null, 2)}</pre></details> : <Notice>No upload receipt yet.</Notice>}
@@ -107,9 +109,18 @@ function EpisodeDetail({ data, section }: { data: Detail; section: EpisodeSectio
 export default function EpisodesPage() {
   const [section, setSection] = useState<EpisodeSection>("buffer");
   const [selected, setSelected] = useState("");
+  const [initialTab, setInitialTab] = useState("script");
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("");
   const [page, setPage] = useState(1);
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const episode = params.get("episode");
+    if (episode && /^[\w-]{10,200}$/.test(episode)) {
+      if (params.get("tab") === "preview") setInitialTab("preview");
+      setSelected(episode);
+    }
+  }, []);
   const list = useApi<Library>(`/api/episodes?section=${section}&page=${page}&q=${encodeURIComponent(filter)}`);
   const detail = useApi<Detail>(selected && section !== "history" ? `/api/episodes?section=${section}&id=${encodeURIComponent(selected)}` : "");
   return <AppShell>
@@ -137,7 +148,7 @@ export default function EpisodesPage() {
         </>}
       </section>
       {section !== "history" && (detail.loading ? <Loading /> : detail.error ? <Notice tone="error">{detail.error}</Notice> :
-        detail.data ? <EpisodeDetail data={detail.data} key={detail.data.folder.id} section={section} /> : <div className="panel empty-state tall">Select an episode to inspect its script and files.</div>)}
+        detail.data ? <EpisodeDetail data={detail.data} key={detail.data.folder.id} section={section} initialTab={initialTab} /> : <div className="panel empty-state tall">Select an episode to inspect its script and files.</div>)}
     </div>
   </AppShell>;
 }

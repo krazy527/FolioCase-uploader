@@ -42,7 +42,8 @@ export async function POST(request: Request) {
     const detail = await episodeDetail("buffer", body.id);
     if (typeof detail?.episodeId !== "string" || !episodeIdPattern.test(detail.episodeId) ||
         !detail.approvals.some((option) => option.code === body.code)) {
-      return NextResponse.json({ error: "Preview is stale or unavailable. Reload the episode and review the current preview." }, { status: 409 });
+      return NextResponse.json({ error: detail?.approvalUnavailableReason ||
+        "Preview is stale or unavailable. Reload the episode and review the current preview." }, { status: 409 });
     }
     await dispatchWorkflow("m2_render_upload.yml", { episode: detail.episodeId, approve_preview: body.code });
     return NextResponse.json({ ok: true }, { status: 202 });
