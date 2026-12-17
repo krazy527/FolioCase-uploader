@@ -13,6 +13,7 @@ from PIL import Image
 from foliocase.drafting import cinematic
 from foliocase.editorial import editorial_review
 from foliocase.pipeline import render_workflow
+from foliocase.audio.media_mix import long_cinematic_effect_limit
 from foliocase.audio import speech_pipeline
 from foliocase.audio import speech_tracks
 from foliocase.pipeline import m2_render_upload as m2
@@ -406,6 +407,24 @@ class CinematicContractTests(unittest.TestCase):
         self.assertEqual(len(result), 3)
         self.assertIn("chapter-transition", rows[-1]["reason"])
         self.assertEqual([row["status"] for row in rows], ["used", "skipped", "used", "used", "skipped"])
+
+    def test_long_effect_budget_scales_and_keeps_all_32_eligible_cues_at_nine_minutes(self):
+        for minutes, cap in ((1, 12), (8, 35), (9, 40), (12, 55), (12.5, 68), (13, 80), (20, 80)):
+            with self.subTest(minutes=minutes):
+                self.assertEqual(long_cinematic_effect_limit(minutes * 60), cap)
+
+        class Cache:
+            def get(self, kind):
+                return f"{kind}.wav", 1
+
+        rows = [
+            {"kind": "door_close", "status": "planned", "start_seconds": index * 15,
+             "duration_seconds": 1, "priority": "action"}
+            for index in range(32)
+        ]
+        effects = m2.select_cinematic_effects(rows, Cache(), limit=long_cinematic_effect_limit(9 * 60))
+        self.assertEqual(len(effects), 32)
+        self.assertTrue(all(row["status"] == "used" for row in rows))
 
     def test_trial_scene_is_isolated_from_production_and_saves_both_edits(self):
         episode = {**meera_episode(), "episode_id": "ep_meera_p1", "generation_mode": "trial"}

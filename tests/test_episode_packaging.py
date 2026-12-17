@@ -7,6 +7,8 @@ from unittest.mock import DEFAULT, Mock, patch
 
 from PIL import Image
 
+from foliocase.audio.media_mix import CINEMATIC_SFX_VERSION
+from foliocase.drafting import cinematic
 from foliocase.editorial import episode_packaging as packaging
 from foliocase.publishing import episode_release
 from foliocase.publishing import publish_metadata
@@ -135,6 +137,27 @@ class EpisodePackagingTests(unittest.TestCase):
                 self.assertEqual(release.call_args.args[-1], approved)
                 with self.assertRaisesRegex(ValueError, "differs"):
                     m2.pending_review("drive", inputs, preview["preview_sha256"])
+
+    def test_cinematic_preview_refreshes_old_mix_and_preserves_exact_approval(self):
+        episode = episode_fixture()
+        episode["script"].update(presentation_profile="cinematic", performance_schema_version=cinematic.VERSION)
+        inputs = ("state", "buffer", "archive", {}, ("folder", episode))
+        preview = review.set_preview_digest({"episode_id": episode["episode_id"], "source_sha256": "source",
+                                             "assets": {}, "metadata": {}})
+        with (
+            patch.object(review, "existing_preview", return_value=("review", preview)) as existing,
+            patch.object(review, "preview_source", return_value="source"),
+            patch.object(review, "announce_preview") as announce,
+            patch.object(episode_release, "release_preview") as release,
+        ):
+            self.assertEqual(m2.pending_review("drive", inputs), (True, "source"))
+            release.assert_not_called()
+            self.assertEqual(m2.pending_review("drive", inputs, preview["preview_sha256"]), (False, None))
+            self.assertEqual(release.call_args.args[-1], preview)
+            existing.return_value = ("review", review.set_preview_digest({**preview,
+                "metadata": {"cinematic_sfx_version": CINEMATIC_SFX_VERSION}}))
+            self.assertEqual(m2.pending_review("drive", inputs), (False, None))
+            announce.assert_called_once()
 
     def test_forced_preview_runs_both_production_cuts_before_saving_to_drive(self):
         episode = episode_fixture()
