@@ -21,6 +21,13 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: "Invalid episode picker." }, { status: 400 });
     }
     const { root, state } = await channelFolders();
+    if (params.get("music") === "true" && !id) {
+      const library = await findFolder("bgm_library", state);
+      const files = library ? await listFiles(library.id, false) : [];
+      const tracks = files.filter((file) => /\.mp3$/i.test(file.name) && driveIdPattern.test(file.id))
+        .map(({ id, name }) => ({ id, name }));
+      return NextResponse.json({ tracks });
+    }
     if (id) {
       const parent = await findFolder(section, root);
       const folder = parent && (await listFiles(parent.id, true)).find((row) => row.id === id);

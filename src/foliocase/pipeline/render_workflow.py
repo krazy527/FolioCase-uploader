@@ -34,6 +34,7 @@ from foliocase.pipeline.render_queue import brand_clip_versions, duration_finger
 from foliocase.video.render_shared import drive_card_cache, select_narrator_avatar
 from foliocase.video.render_short import build_vertical_short
 from foliocase.audio.scene_sfx import SceneSoundCache
+from foliocase.audio.soundtrack import music_override, requested_music
 from foliocase.audio.speech_cache import cached_voice_timing
 from foliocase.audio.speech_pipeline import prepare_episode_voice, voice_run_details
 from foliocase.audio.speech_tracks import episode_voice_config
@@ -83,6 +84,13 @@ def main():
         intro_path, outro_path, tracks = prepare_render_assets(
             drive, state_id, work_dir, brand, needs_brand_clips=not video_id, episode=episode,
         )
+        choice = requested_music(episode)
+        if music_override() and choice != episode.get("background_music_choice", ""):
+            if choice:
+                episode["background_music_choice"] = choice
+            else:
+                episode.pop("background_music_choice", None)
+            upsert_json(drive, "episode.json", episode, ep_folder_id)
         bgm = tracks[0] if tracks else None
         primary_music = music_metadata(bgm)
         music_credit = bgm.credit if bgm else ""

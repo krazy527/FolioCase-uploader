@@ -191,7 +191,9 @@ The preview and upload receipt record `narration` and `audio_mix` separately for
 
 Put Audio Library MP3s in `FolioCase/state/bgm_library/`. Use `Track - Artist.mp3` as the preferred name. M2 also accepts normalized artist-first names and a unique title-only match. Put attribution text in a `.txt` file with the same stem as the actual MP3. M2 logs duplicate matches, credit problems and unreadable audio, then tries the next candidate.
 
-`<book_id>.mp3` in the library overrides the catalog for that episode. If the library has no playable match, M2 tries `FolioCase/state/bgm.mp3` and then the FFmpeg ambient synth. The `background_music_mix` field in preview metadata and upload receipts records the actual sources for the long video and Short, with timestamps for long-video changes. Completed upload receipts remain the reference on a retry.
+For a custom episode, add an MP3 under **Asset library → Background music** or upload it directly to `FolioCase/state/bgm_library/`. In **Workflow runner → M2 → Drive Preview**, select the episode and the track under **Background music**. For a manual GitHub Actions run, set `episode` and enter the exact MP3 filename in `background_music`. Use `horror_piano` for the built-in original score or `auto` to reset the episode to automatic selection. Leaving the field blank uses the saved episode choice. Production and Drive Preview save an explicit choice for future runs. Trial applies the choice to its private render.
+
+Both cuts keep the selected track through cinematic mood changes and lower its volume under dialogue. Review both cuts before approving the saved media. When music is left on automatic, `<book_id>.mp3` in the library overrides the catalog for that book. If the library has no playable match, M2 tries `FolioCase/state/bgm.mp3` and then the FFmpeg ambient synth. Preview metadata and upload receipts record the soundtrack and actual music sections in `background_music_mix`.
 
 ## Narrative sound effects
 
@@ -203,7 +205,9 @@ M1 can mark an action, hook, reveal, moment of tension or chapter change with an
 
 M2 uses measured narration timing and leaves space for bumper and chapter audio. The scene-level `sfx` path uses up to four effects per Long, with at least 26 seconds between cues and one use per effect. Cinematic `beats[].sfx_triggers` have a separate Long cap that scales with the measured cut. An 8-minute Long can use up to 35 cues, a 12-minute Long up to 55, and cuts of 13 minutes or more up to 80. Cinematic Shorts have up to three cues. M2 uses eligible authored cues and ducks the effects under the narration. Check `sound_effects` in the corresponding timed storyboard for placements and skip reasons.
 
-The cache in `FolioCase/state/sfx_library/` fills on demand. It holds the trimmed WAV and a JSON sidecar with the source, creator, license, credit and trim timing. Four source recordings are available for literal ambience and actions. The other fourteen effects are synthesized locally. [Doorbell](https://commons.wikimedia.org/wiki/File:Sound_Effect_-_Door_Bell.ogg) · [Rain](https://commons.wikimedia.org/wiki/File:Rain_clip.theora.ogv) · [Wind](https://commons.wikimedia.org/wiki/File:Joseph_SARDIN_-_Vent.ogg) · [Steam whistle](https://commons.wikimedia.org/wiki/File:Parovoz_sound.ogg)
+The **Horror piano** score uses an original dissonant piano motif and a low drone. It turns anchored cinematic impact cues into piano stings. For supernatural fiction, use `ghost_whisper` or `ghost_growl` at spoken anchors where the story calls for an audible presence. These are locally synthesized, nonverbal effects.
+
+The cache in `FolioCase/state/sfx_library/` fills on demand. It holds the trimmed WAV and a JSON sidecar with the source, creator, license, credit and trim timing. Recorded ambience and local synthesis both use the same cue timing and mix. [Doorbell](https://commons.wikimedia.org/wiki/File:Sound_Effect_-_Door_Bell.ogg) · [Rain](https://commons.wikimedia.org/wiki/File:Rain_clip.theora.ogv) · [Wind](https://commons.wikimedia.org/wiki/File:Joseph_SARDIN_-_Vent.ogg) · [Steam whistle](https://commons.wikimedia.org/wiki/File:Parovoz_sound.ogg)
 
 ## Production review before scheduling
 

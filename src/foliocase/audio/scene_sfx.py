@@ -49,6 +49,7 @@ EDITORIAL_EFFECTS = {
     "whoosh_transition": ("chapter",),
     "riser_tension": ("tension", "hook"),
     "boom_impact": ("reveal", "hook"),
+    "horror_sting": ("reveal", "hook"),
     "heartbeat_low": ("tension",),
 }
 FOLEY_EFFECTS = frozenset({
@@ -57,7 +58,7 @@ FOLEY_EFFECTS = frozenset({
 })
 AMBIENCE = frozenset({"rain", "wind", "room_tone", "ceiling_fan", "street_bed", "food_sizzle"})
 TRANSITIONS = frozenset({"whoosh_transition", "reverse_cymbal"})
-ACCENTS = frozenset({"boom_impact", "riser_tension", "heartbeat_low"})
+ACCENTS = frozenset(EDITORIAL_EFFECTS) - TRANSITIONS
 ACTION_EFFECTS = frozenset(RECIPES) | RECORDINGS.keys()
 ACTION_EFFECTS -= AMBIENCE | TRANSITIONS | ACCENTS
 BEAT_PRIORITY = {"reveal": 0, "hook": 1, "action": 2, "tension": 3, "chapter": 4}
@@ -72,7 +73,9 @@ def sfx_prompt(*, story_first=False):
             f"Ambience options: {beds}. Add a cue only when the named action is actually audible "
             "in the story. Copy a unique short spoken anchor at the action and choose the cue's "
             "duration. Keep one foreground sound at a time. Reserve an accent for an earned turn, "
-            "and let important words and quiet reactions have space."
+            "and let important words and quiet reactions have space. For supernatural fiction, use "
+            "ghost_whisper or ghost_growl only when the story describes an audible presence. "
+            "Save horror_sting for a sudden reveal."
         )
 
     actions = ", ".join(sorted(FOLEY_EFFECTS | RECORDINGS.keys()))
@@ -81,7 +84,8 @@ def sfx_prompt(*, story_first=False):
         "For at most two important scenes in this half, optionally include an sfx object with kind, beat "
         "and anchor. Copy the first 4-8 words of the exact sentence where the moment starts into anchor. "
         "That sentence may occur anywhere in the scene. Use beat=action only for audible activity or atmosphere "
-        f"actually described: {actions}. Reserve editorial accents for the real narrative turn: {editorial}; "
+        f"actually described: {actions}. In supernatural fiction, ghost_whisper and ghost_growl can mark an audible presence. "
+        f"Reserve editorial accents for the real narrative turn: {editorial}. "
         "paper_flip can also mark a chapter boundary. A chapter cue belongs at the first sentence of the "
         "incoming chapter. A hook cue belongs only before the bumper in Scene 1. Use silence elsewhere. "
         "Keep directions and sound names out of the spoken text."

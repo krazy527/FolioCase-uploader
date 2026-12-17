@@ -19,6 +19,7 @@ from foliocase.drafting import cinematic
 from foliocase.drafting.cinematic import short_story as validated_short_story
 from foliocase.services.drive_utils import download_file, find_folder, iter_file_metadata, list_files_in_folder, read_json
 from foliocase.audio.media_mix import BackgroundMusic
+from foliocase.audio.soundtrack import HORROR_PIANO, horror_piano_source, requested_music
 from foliocase.video.media_tools import ffmpeg, media_duration
 from foliocase.video.render_clips import normalize_brand_clip, render_brand_clip
 from foliocase.video.visual_pacing import AUDIO_FIRST_VERSION, STORYBOARD_FILE, additional_art, card_only_scenes
@@ -168,6 +169,8 @@ def prepare_background_music(drive, state_id, state_files, episode, work_dir, *,
     saved = receipt.get("background_music")
     uploaded = receipt.get("youtube_video_id") or receipt.get("short_video_id")
     if "background_music" in receipt and uploaded:
+        if saved and saved.get("source") == HORROR_PIANO:
+            return (horror_piano_track(),)
         if saved and saved.get("file_id"):
             bgm = load_background_music(
                 drive, saved["file_id"], work_dir, min(saved["volume"], 10 ** (-22 / 20)), saved.get("credit", ""),
@@ -178,6 +181,29 @@ def prepare_background_music(drive, state_id, state_files, episode, work_dir, *,
         reason = "saved track unavailable" if saved and saved.get("file_id") else "saved upload used synth"
         print(f"BGM source: synth ({reason}).", flush=True)
         return ()
+
+    choice = requested_music(episode)
+    if choice == HORROR_PIANO:
+        print("BGM selected: Horror piano (local synthesis).", flush=True)
+        return (horror_piano_track(),)
+    if choice:
+        library_id = find_folder(drive, "bgm_library", state_id)
+        files = tuple(iter_file_metadata(drive, library_id)) if library_id else ()
+        selected_id = choice.removeprefix("file:") if choice.startswith("file:") else ""
+        matches = [(name, file_id) for name, file_id in files_with_suffix(files, ".mp3")
+                   if (file_id == selected_id if selected_id else name.casefold() == choice.casefold())]
+        if len(matches) != 1:
+            raise ValueError("The selected MP3 is missing or ambiguous in Drive's bgm_library. Choose an exact track.")
+        name, file_id = matches[0]
+        required = any(track.needs_credit and catalog_files for track, catalog_files in catalog_matches(matches))
+        credit = load_music_credit(drive, files_with_suffix(files, ".txt"), name, work_dir, required=required)
+        if credit is None:
+            raise ValueError(f"Add a valid attribution file for {name} in Drive's bgm_library.")
+        track = load_background_music(drive, file_id, work_dir, 10 ** (-22 / 20), credit,
+                                      source="episode_override", filename=name)
+        if track is None:
+            raise ValueError(f"The selected background track {name} could not be decoded.")
+        return (track,)
 
     try:
         library_id = find_folder(drive, "bgm_library", state_id)
@@ -199,6 +225,10 @@ def prepare_background_music(drive, state_id, state_files, episode, work_dir, *,
             return (bgm,)
     print("BGM source: synth (no playable library track or state/bgm.mp3).", flush=True)
     return ()
+
+
+def horror_piano_track():
+    return BackgroundMusic(horror_piano_source(), "", .78, source=HORROR_PIANO, filename="Horror piano")
 
 
 def prepare_render_assets(drive, state_id, work_dir, brand, needs_brand_clips, *, episode):

@@ -102,6 +102,7 @@ test('Drive episode and scene choices dispatch only inputs for the selected acti
   const data = (url) => {
     urls.push(url);
     if (!url) return null;
+    if (url.endsWith('music=true')) return { tracks: [{ id: 'music-fixture-01', name: 'Dark Piano.mp3' }] };
     if (url.includes('&id=')) return { scenes: [{ id: 3, chapter: 'Choice' }], approvals: [{ code, title: 'Reviewed title' }] };
     return { items: [{ id: driveFolder, episode, title: 'Selected book' }] };
   };
@@ -118,11 +119,16 @@ test('Drive episode and scene choices dispatch only inputs for the selected acti
     await run(m2);
     set(m2, 'Render action', 'preview');
     assert.equal(field(m2, 'Episode').value, '');
+    assert.ok(field(m2, 'Background music').options.some(([value, name]) => value === 'file:music-fixture-01' && name === 'Dark Piano.mp3'));
+    set(m2, 'Background music', 'file:music-fixture-01');
+    await run(m2);
+    assert.equal(m2.requests.length, 1);
     set(m2, 'Episode', episode);
     await run(m2);
     for (const [index, mode] of ['prod', 'preview'].entries()) {
       assert.deepEqual(m2.requests[index].payload, { workflow: 'm2_render_upload.yml', inputs: {
         mode, episode, voice_provider: 'edge-tts', narrator_avatar: 'auto',
+        ...(mode === 'preview' ? { background_music: 'file:music-fixture-01' } : {}),
       } });
     }
     set(m2, 'Render action', 'trial');
@@ -960,6 +966,9 @@ test('M1 and M2 workflow modes dispatch separately and reject conflicting option
     [m1, { cloudflare_check: 'access' }], [m1, { cloudflare_check: 'samples' }],
     ...['auto', 'edge-tts', 'hf-parallel', 'hf-indic-parler'].map(voice_provider => [m2, { voice_provider }]),
     [m2, { mode: 'prod', episode: id }], [m2, { mode: 'preview', episode: id }], [m2, { mode: 'preview' }],
+    [m2, { mode: 'preview', episode: id, background_music: 'Horror Score.mp3' }],
+    [m2, { mode: 'prod', episode: id, background_music: 'horror_piano' }],
+    [m2, { mode: 'trial', trial_episode: id, background_music: 'file:music-fixture-01' }],
     ...['auto', 'male', 'female', 'off'].map(narrator_avatar => [m2, { narrator_avatar }]),
     ...['reuse', 'klein', 'schnell', 'dev', 'cards'].map(trial_art => [m2, { mode: 'trial', trial_episode: id, trial_scene: '3', trial_art }]),
     [m2, { mode: 'trial', trial_episode: 'meera-grounded' }], [m2, { hf_voice_only_episode: id }],
@@ -978,6 +987,9 @@ test('M1 and M2 workflow modes dispatch separately and reject conflicting option
     [m2, { mode: 'trial', trial_episode: 'meera-grounded', trial_art: 'cards' }],
     [m2, { mode: 'trial', episode: id }], [m2, { mode: 'preview', approve_preview: 'a'.repeat(64) }],
     [m2, { mode: 'preview', retry_captions_episode: id }], [m2, { mode: 'preview', hf_voice_only_episode: id }],
+    [m2, { mode: 'prod', background_music: 'horror_piano' }],
+    [m2, { mode: 'prod', episode: id, approve_preview: 'a'.repeat(64), background_music: 'auto' }],
+    [m2, { mode: 'preview', episode: id, background_music: '../../bad.mp3' }],
   ]) {
     assert.equal((await send(workflow, inputs)).status, 400, JSON.stringify([workflow, inputs]));
   }

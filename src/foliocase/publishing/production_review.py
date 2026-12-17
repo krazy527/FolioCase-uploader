@@ -29,6 +29,7 @@ from foliocase.editorial.editorial_review import REVIEW_FILE
 from foliocase.editorial.episode_packaging import TITLE_STYLES
 from foliocase.video.documentary_cards import SHORT_STORYBOARD_FILE
 from foliocase.audio.narration_delivery import configured_elevenlabs_model
+from foliocase.audio.soundtrack import requested_music
 from foliocase.video.narrator_avatar import AVATAR_EDIT_VERSION
 from foliocase.video.visual_pacing import STORYBOARD_FILE
 
@@ -77,6 +78,7 @@ def requested_voice():
 
 def preview_source(drive, episode_folder, state_id, episode, brand, *, voice_request=None, avatar_mode=None):
     script = episode["script"]
+    music = requested_music(episode)
     avatar_mode = avatar_mode or os.environ.get("FOLIOCASE_NARRATOR_AVATAR") or "auto"
     cinematic = script.get("presentation_profile") == "cinematic"
     names = [
@@ -104,7 +106,9 @@ def preview_source(drive, episode_folder, state_id, episode, brand, *, voice_req
     return digest({
         "version": REVIEW_VERSION,
         **({"opening": "continuous_sting"} if script.get("story_first") else {}),
-        "episode": {key: value for key, value in episode.items() if key not in ("status", "youtube_upload", "duration_review")},
+        "episode": {key: value for key, value in episode.items()
+                    if key not in ("status", "youtube_upload", "duration_review", "background_music_choice")},
+        **({"background_music_choice": music} if music else {}),
         "brand": {key: value for key, value in brand.items() if key not in {"portal", "content"}},
         "requested_voice": voice_request or requested_voice(),
         **({"dialogue_avatar_version": AVATAR_EDIT_VERSION, "dialogue_avatar_mode": avatar_mode} if cinematic else {}),

@@ -5,6 +5,7 @@ import os
 import re
 
 from foliocase.channel.brand_copy import ending_invitation
+from foliocase.audio.soundtrack import music_override
 from foliocase.editorial.claim_trace import current_claim_trace
 from foliocase.services import cost_receipt as cost
 from foliocase.services.drive_utils import channel_drive_root, list_file_metadata, read_json
@@ -110,6 +111,9 @@ def m2_input(drive, get_folder):
         raise ValueError(f"{episode_id} is not eligible in the production buffer. Check its episode status.")
     if target:
         folder, episode = target
+        receipt = episode.get("youtube_upload") or {}
+        if music_override() and (receipt.get("youtube_video_id") or receipt.get("approved_preview_sha256")):
+            raise ValueError("This episode's release has started. Its existing soundtrack is locked to the release.")
         if (not (episode_id or preview_only() or (episode.get("youtube_upload") or {}).get("youtube_video_id"))
                 and not scheduled_slot_due(brand, history, datetime.now(timezone.utc))):
             print("The next Long slot is outside the current scheduled run window.", flush=True)

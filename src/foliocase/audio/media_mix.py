@@ -10,6 +10,7 @@ from foliocase.channel.categories import category_key
 from foliocase.drafting import cinematic
 from foliocase.video.media_tools import ffmpeg
 from foliocase.audio.scene_sfx import AMBIENCE
+from foliocase.audio.soundtrack import HORROR_PIANO
 from foliocase.audio.speech_audio import PCM_RATE
 
 
@@ -87,7 +88,7 @@ def music_metadata(track):
 
 
 def music_input(episode, bgm):
-    if bgm and bgm.source == "cinematic_synth":
+    if bgm and bgm.source in {"cinematic_synth", HORROR_PIANO}:
         return "-f", "lavfi", "-i", bgm.path
     if bgm:
         return "-stream_loop", "-1", "-i", bgm.path
@@ -197,6 +198,9 @@ def cinematic_music_sections(sections, episode, tracks, cues, quiet_windows, *, 
                 cue.update(status="bed_dip", end_seconds=round(end, 6))
                 cue_count += 1
                 continue
+            if current and current.source in {"episode_override", "book_override", HORROR_PIANO}:
+                cue.update(status="current_bed_matches", end_seconds=round(end, 6), asset=music_metadata(current))
+                continue
             if .01 < at - cursor < 1.1 or .01 < boundary - end < 1.1:
                 cue.update(status="skipped", reason="music cue overlaps a section crossfade")
                 continue
@@ -221,7 +225,7 @@ def cinematic_music_sections(sections, episode, tracks, cues, quiet_windows, *, 
     return output
 
 
-def select_cinematic_effects(rows, cache, *, limit=12, occupied=()):
+def select_cinematic_effects(rows, cache, *, limit=12, occupied=(), horror_score=False):
     effects, used = [], []
     groups = {**dict.fromkeys(AMBIENCE, "ambience"), **dict.fromkeys(cinematic.ACCENTS, "impact")}
     ranks = {"reveal": 0, "action": 1, "ambience": 2}
@@ -229,7 +233,8 @@ def select_cinematic_effects(rows, cache, *, limit=12, occupied=()):
                       key=lambda row: (ranks[row["priority"]], row["start_seconds"])):
         start = row["start_seconds"]
         end = start + row["duration_seconds"]
-        group = groups.get(row["kind"], "foley")
+        kind = "horror_sting" if horror_score and row["kind"] == "boom_impact" else row["kind"]
+        group = groups.get(kind, "foley")
         reason = None
         if len(effects) >= limit:
             reason = "episode effect budget reached"
@@ -239,7 +244,7 @@ def select_cinematic_effects(rows, cache, *, limit=12, occupied=()):
             kind == group and start < b + .35 and end > a - .35 for a, b, kind in used
         ):
             reason = "another effect already occupies this layer"
-        loaded = cache.get(row["kind"]) if cache and reason is None else None
+        loaded = cache.get(kind) if cache and reason is None else None
         if not loaded:
             row.update(status="skipped", reason=reason or "sound asset unavailable")
             continue
@@ -247,8 +252,10 @@ def select_cinematic_effects(rows, cache, *, limit=12, occupied=()):
         length = min(available, row["duration_seconds"])
         effects.append((path, start, length))
         used.append((start, start + length, group))
+        if kind != row["kind"]:
+            row.update(original_kind=row["kind"], kind=kind)
         row.update(status="used", asset=Path(path).name, duration_seconds=round(length, 6),
-                   end_seconds=round(start + length, 6), provenance=getattr(cache, "provenance", {}).get(row["kind"], {}))
+                   end_seconds=round(start + length, 6), provenance=getattr(cache, "provenance", {}).get(kind, {}))
     return effects
 
 

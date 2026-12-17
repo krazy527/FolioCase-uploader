@@ -12,6 +12,10 @@ on:
         description: 'Buffer episode for Production, Drive Preview or approval. Blank uses the queue.'
         type: string
         required: false
+      background_music:
+        description: 'Use horror_piano, an exact Drive bgm_library MP3 filename, or auto. Blank keeps the episode choice.'
+        type: string
+        required: false
       trial_episode:
         description: 'Episode ID for trial mode. Use meera or meera-grounded for a private cast audition.'
         type: string
@@ -65,6 +69,7 @@ concurrency:
 env:
   FOLIOCASE_M2_MODE: ${{ inputs.mode || 'prod' }}
   FOLIOCASE_M2_EPISODE: ${{ inputs.episode }}
+  FOLIOCASE_BACKGROUND_MUSIC: ${{ inputs.background_music }}
   FOLIOCASE_DRIVE_ROOT_ID: ${{ vars.FOLIOCASE_DRIVE_ROOT_ID }}
   FOLIOCASE_TTS_PROVIDER: ${{ inputs.voice_provider || 'auto' }}
   FOLIOCASE_NARRATOR_AVATAR: ${{ inputs.narrator_avatar || vars.FOLIOCASE_NARRATOR_AVATAR || 'auto' }}
@@ -108,8 +113,8 @@ jobs:
             exit 1
           fi
           if [ "$TRIAL_EPISODE" = meera ] || [ "$TRIAL_EPISODE" = meera-grounded ]; then
-            if [ -n "$TRIAL_SCENE" ] || [ "$TRIAL_ART" != reuse ]; then
-              echo 'Meera auditions use their own scenes and artwork. Clear the trial scene and leave artwork on reuse.'
+            if [ -n "$TRIAL_SCENE" ] || [ "$TRIAL_ART" != reuse ] || [ -n "$FOLIOCASE_BACKGROUND_MUSIC" ]; then
+              echo 'Meera auditions use their own scenes, artwork and music.'
               exit 1
             fi
             args=("$RUNNER_TEMP/meera-audition")
@@ -157,7 +162,7 @@ jobs:
           APPROVE_PREVIEW: ${{ inputs.approve_preview }}
           HF_AUDIO_EPISODE: ${{ inputs.hf_voice_only_episode }}
         run: |
-          if [ -n "$APPROVE_PREVIEW" ] || [ -n "$HF_AUDIO_EPISODE" ] || [ -n "$FOLIOCASE_M2_EPISODE" ] || [ "$FOLIOCASE_M2_MODE" = preview ]; then
+          if [ -n "$APPROVE_PREVIEW" ] || [ -n "$HF_AUDIO_EPISODE" ] || [ -n "$FOLIOCASE_M2_EPISODE" ] || [ -n "$FOLIOCASE_BACKGROUND_MUSIC" ] || [ "$FOLIOCASE_M2_MODE" = preview ]; then
             echo 'For caption recovery, use Production mode and fill only the caption episode.'
             exit 1
           fi

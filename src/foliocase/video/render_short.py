@@ -32,6 +32,7 @@ from foliocase.video.render_shared import (
 from foliocase.artwork.scene_direction import SHOT_FRAMING, cue_value
 from foliocase.drafting.short_story import short_call_to_action, validated_short_bridge
 from foliocase.audio.speech_audio import PCM_RATE
+from foliocase.audio.soundtrack import HORROR_PIANO
 from foliocase.audio.speech_tracks import measured_performance, performance_report
 from foliocase.video.visual_pacing import STORYBOARD_FILE, measure_speech
 
@@ -319,7 +320,8 @@ def build_vertical_short(episode, files_map, drive, audio_paths, cta_path, work_
     profile = episode.get("content_profile") or {}
     build_short_ass_captions(segments, work_dir / "short_captions.ass", episode["book_title"],
                              **({"channel_name": profile["channel_name"]} if profile else {}))
-    effects = select_cinematic_effects(cinematic_sounds, sound_cache, limit=3)
+    effects = select_cinematic_effects(cinematic_sounds, sound_cache, limit=3,
+                                       horror_score=bool(bgm and bgm.source == HORROR_PIANO))
     effects.extend(schedule_label_sounds(context_labels, work_dir, PCM_RATE, limit=2,
                                          occupied=[(start, start + length) for _, start, length in effects]))
     turns = [turn for scene in performance_story for turn in scene["measured_turns"]]

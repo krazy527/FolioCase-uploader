@@ -31,6 +31,7 @@ from foliocase.video.render_shared import (
 )
 from foliocase.artwork.scene_direction import EMOTIONS, MUSIC_MOODS, cue_value, scene_anchor, scene_tension
 from foliocase.audio.scene_sfx import CACHE_ERRORS, plan_scene_sound, select_scene_sounds
+from foliocase.audio.soundtrack import HORROR_PIANO
 from foliocase.audio.speech_audio import PCM_RATE
 from foliocase.audio.speech_tracks import cinematic_render_summary, measured_performance, narration_pace, performance_report
 from foliocase.video.visual_pacing import (
@@ -397,7 +398,8 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
     occupied.extend((event["page_turn_start_seconds"], event["start_seconds"])
                     for event in chapter_events if event.get("page_turn"))
     cinematic_effect_limit = long_cinematic_effect_limit(cursor)
-    story_effects = select_cinematic_effects(cinematic_sounds, sound_cache, limit=cinematic_effect_limit, occupied=occupied)
+    story_effects = select_cinematic_effects(cinematic_sounds, sound_cache, limit=cinematic_effect_limit,
+                                            occupied=occupied, horror_score=bool(tracks and tracks[0].source == HORROR_PIANO))
     scene_effects.extend(story_effects)
     if sting:
         scene_effects.append(sting)

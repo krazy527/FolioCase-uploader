@@ -7,7 +7,8 @@ from unittest.mock import DEFAULT, Mock, patch
 
 from PIL import Image
 
-from foliocase.audio.media_mix import CINEMATIC_SFX_VERSION
+from foliocase.audio.media_mix import BackgroundMusic, CINEMATIC_SFX_VERSION
+from foliocase.audio.soundtrack import MUSIC_OVERRIDE_ENV
 from foliocase.drafting import cinematic
 from foliocase.editorial import episode_packaging as packaging
 from foliocase.publishing import episode_release
@@ -163,6 +164,7 @@ class EpisodePackagingTests(unittest.TestCase):
         episode = episode_fixture()
         inputs = ("state", "buffer", "archive", {"channel_name": "FolioCase"}, ("folder", episode))
         scene_audio = ["scene-1.wav", "scene-2.wav"]
+        track = BackgroundMusic("score.mp3", "drive-track-01", .07, source="episode_override", filename="score.mp3")
 
         def render_long(_, audio, directory, *args, **kwargs):
             self.assertEqual(audio, scene_audio)
@@ -177,15 +179,15 @@ class EpisodePackagingTests(unittest.TestCase):
             return "short.mp4"
 
         with (
-            patch.dict("os.environ", {"FOLIOCASE_M2_MODE": "preview"}),
+            patch.dict("os.environ", {"FOLIOCASE_M2_MODE": "preview", MUSIC_OVERRIDE_ENV: "file:drive-track-01"}),
             patch.multiple(
                 render_workflow, get_drive_service=Mock(return_value="drive"), m2_input=Mock(return_value=inputs),
                 pending_review=Mock(return_value=(True, "fingerprint")),
                 list_files_in_folder=Mock(return_value={"thumbnail_base.jpg": "art"}),
-                prepare_render_assets=Mock(return_value=(None, None, ())),
+                prepare_render_assets=Mock(return_value=(None, None, (track,))),
                 prepare_episode_voice=Mock(return_value=([*scene_audio, "cta.wav", "outro.wav"], "edge", None)),
                 voice_run_details=Mock(return_value={}), select_narrator_avatar=Mock(return_value=None),
-                render_long_video=DEFAULT, build_vertical_short=DEFAULT, download_file=DEFAULT, upsert_bytes=DEFAULT,
+                render_long_video=DEFAULT, build_vertical_short=DEFAULT, download_file=DEFAULT, upsert_bytes=DEFAULT, upsert_json=DEFAULT,
                 build_noir_thumbnail=DEFAULT, measure_mix=DEFAULT, ffmpeg=DEFAULT,
                 long_upload_metadata=Mock(return_value=("Long title", "Long description")),
                 short_upload_description=Mock(return_value="Short description"), preview_packaging=Mock(return_value={}),
@@ -198,13 +200,31 @@ class EpisodePackagingTests(unittest.TestCase):
             m2.main()
         renderer["render_long_video"].assert_called_once()
         renderer["build_vertical_short"].assert_called_once()
+        self.assertEqual(renderer["render_long_video"].call_args.args[4], (track,))
+        self.assertIs(renderer["build_vertical_short"].call_args.args[6], track)
+        renderer["upsert_json"].assert_called_once_with("drive", "episode.json", episode, "folder")
+        self.assertEqual(episode["background_music_choice"], "file:drive-track-01")
         self.assertNotIn("trial", renderer["render_long_video"].call_args.kwargs)
         self.assertEqual(package["check_media"].call_count, 2)
         saved = package["save_preview"].call_args.args
         self.assertEqual(saved[3], "fingerprint")
+        self.assertEqual(saved[5]["background_music"]["filename"], "score.mp3")
         self.assertTrue({"episode.mp4", "short.mp4", "captions.srt", "thumbnail.jpg"} <= saved[4].keys())
         renderer["get_youtube_service"].assert_not_called()
         renderer["finalize_episode"].assert_not_called()
+
+    def test_soundtrack_request_stays_bound_to_the_preview_after_saving(self):
+        episode = episode_fixture()
+        arguments = ("drive", "folder", "state", episode, {})
+        with patch.object(review, "find_folder", return_value=None), patch.object(review, "list_file_metadata", return_value={}):
+            with patch.dict("os.environ", {MUSIC_OVERRIDE_ENV: "horror_piano"}):
+                rendered = review.preview_source(*arguments)
+            with patch.dict("os.environ", {MUSIC_OVERRIDE_ENV: ""}):
+                self.assertNotEqual(review.preview_source(*arguments), rendered)
+                episode["background_music_choice"] = "horror_piano"
+                self.assertEqual(review.preview_source(*arguments), rendered)
+            with patch.dict("os.environ", {MUSIC_OVERRIDE_ENV: "auto"}):
+                self.assertNotEqual(review.preview_source(*arguments), rendered)
 
     def test_release_uploads_selected_title_and_full_thumbnail(self):
         episode = episode_fixture()

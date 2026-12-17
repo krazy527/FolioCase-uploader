@@ -19,6 +19,7 @@ from foliocase.publishing.episode_release import review_preflight
 from foliocase.pipeline.render_workflow import main
 from foliocase.audio.speech_pipeline import run_indic_worker
 from foliocase.audio.speech_providers import log_provider_failure
+from foliocase.audio.soundtrack import MUSIC_OVERRIDE_ENV, music_override, validate_music_choice
 from foliocase.audio.voice_prefetch import HF_VOICE_SHARDS, build_hf_voice_shard
 
 
@@ -32,6 +33,7 @@ def cli():
     parser.add_argument("--approve-preview", default="", help="Schedule the exact preview matching this approval code.")
     parser.add_argument("--mode", choices=("trial", "prod", "preview"), default=os.environ.get("FOLIOCASE_M2_MODE") or "prod")
     parser.add_argument("--episode", default="", help="Target a saved buffered episode, or leave empty for the queue.")
+    parser.add_argument("--background-music", help="Use horror_piano, a Drive library MP3, or auto to clear the saved choice.")
     parser.add_argument("--trial-episode", default="", help="Render an episode from the private trial folder.")
     parser.add_argument("--trial-art", choices=("reuse", "klein", "schnell", "dev", "cards"), default="reuse")
     parser.add_argument("--trial-scene", type=int, help="Render one scene privately in Long and Short formats.")
@@ -43,6 +45,17 @@ def cli():
         parser.error("Use the episode input for production, Drive Preview or preview approval.")
     if args.episode:
         os.environ["FOLIOCASE_M2_EPISODE"] = args.episode.strip()
+    if args.background_music is not None:
+        os.environ[MUSIC_OVERRIDE_ENV] = args.background_music.strip()
+    if not args.indic_worker and music_override():
+        try:
+            validate_music_choice(music_override())
+        except ValueError as error:
+            parser.error(str(error))
+        if args.approve_preview or args.hf_voice_episode:
+            parser.error("Background music applies to rendering. Approval uses the soundtrack from the saved preview.")
+        if args.mode != "trial" and not os.environ.get("FOLIOCASE_M2_EPISODE", "").strip():
+            parser.error("Select an episode when changing its background music.")
     os.environ["FOLIOCASE_M2_MODE"] = args.mode
     if not args.indic_worker:
         cost.start("m2", args.mode)

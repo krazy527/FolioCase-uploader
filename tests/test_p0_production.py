@@ -11,7 +11,10 @@ from foliocase.editorial import buffer_editorial
 from foliocase.channel import episode_queue
 from foliocase.pipeline import m1_write_buffer as m1
 from foliocase.audio import background_music
+from foliocase.audio.media_mix import BackgroundMusic, cinematic_music_sections
+from foliocase.audio.soundtrack import MUSIC_OVERRIDE_ENV
 from foliocase.services import drive_utils
+from foliocase.video import render_assets
 from foliocase.publishing.youtube_captions import attach_hinglish, retry_episode_captions
 
 
@@ -287,6 +290,24 @@ class DriveQueryTests(unittest.TestCase):
         mix = background_music.match_filename(files, r"In The Bushes Creepin'\Mix", ".mp3")
         self.assertEqual([name for name, _ in army], ["The Emperor's Army.mp3"])
         self.assertEqual([name for name, _ in mix], [r"In The Bushes Creepin'\Mix.mp3"])
+
+    def test_explicit_soundtrack_uses_the_channel_library_and_stays_pinned(self):
+        track = BackgroundMusic("/tmp/fixture.mp3", "music-fixture-01", .08, source="episode_override", filename="Dark Piano.mp3")
+        files = [{"id": track.file_id, "name": track.filename}]
+        args = ("drive", "state", {}, {"episode_id": "ep_book_test_p1"}, "/tmp")
+        with patch.dict("os.environ", {MUSIC_OVERRIDE_ENV: "Dark Piano.mp3"}), \
+                patch.object(render_assets, "find_folder", return_value="library"), \
+                patch.object(render_assets, "iter_file_metadata", return_value=files), \
+                patch.object(render_assets, "load_background_music", return_value=track) as load:
+            self.assertEqual(render_assets.prepare_background_music(*args, needs_long=True), (track,))
+            load.assert_called_once_with("drive", track.file_id, "/tmp", 10 ** (-22 / 20), "",
+                                         source="episode_override", filename=track.filename)
+            with patch.dict("os.environ", {MUSIC_OVERRIDE_ENV: "file:another-scope-01"}):
+                with self.assertRaisesRegex(ValueError, "missing or ambiguous"):
+                    render_assets.prepare_background_music(*args, needs_long=True)
+        mood = {"status": "planned", "start_seconds": 4.0, "end_seconds": 12.0, "mood": "tension"}
+        self.assertEqual(cinematic_music_sections([(30, track)], args[3], (), [mood], []), [(30, track)])
+        self.assertEqual(mood["asset"]["file_id"], track.file_id)
 
     def test_dependencies_are_split_by_heavy_local_voice_stack(self):
         root = __import__("pathlib").Path(__file__).resolve().parents[1]

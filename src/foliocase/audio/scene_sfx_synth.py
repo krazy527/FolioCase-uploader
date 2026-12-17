@@ -99,6 +99,22 @@ RECIPES = {
 
 # Each entry has a distinct sound source shape, timing and envelope. Room beds use longer sustains.
 RECIPES.update({
+    "horror_sting": (
+        Layer(0, 1.14, 146.83, noise=.06, attack=.008, decay=2.1),
+        Layer(.013, .87, 311.13, .70, noise=.08, attack=.009, decay=3.0),
+        Layer(.018, .64, 415.30, .54, noise=.11, attack=.009, decay=3.6),
+        Layer(.01, .46, 73.42, .58, noise=.14, cutoff=330, attack=.012, end_frequency=63),
+    ),
+    "ghost_whisper": (
+        Layer(0, 1.3, 286, .31, noise=.73, cutoff=1320, attack=.18, end_frequency=221, decay=.91),
+        Layer(.10, 1.07, 788, .58, noise=.82, cutoff=2500, attack=.22, end_frequency=1090, decay=1.2),
+        Layer(.27, .84, 1430, .31, noise=.89, cutoff=3600, attack=.12, end_frequency=948),
+    ),
+    "ghost_growl": (
+        Layer(0, 1.46, 88, noise=.27, cutoff=520, attack=.18, end_frequency=56, decay=.7),
+        Layer(.07, 1.3, 176, .52, noise=.29, cutoff=740, attack=.17, end_frequency=122, decay=.95),
+        Layer(.16, 1.04, 420, .40, noise=.61, cutoff=1150, attack=.24, end_frequency=296, decay=1.2),
+    ),
     "door_latch": (Layer(.02, .07, 970, noise=.65), Layer(.12, .15, 420, .8, noise=.72)),
     "lock_click": (Layer(0, .07, 1660, noise=.45), Layer(.065, .09, 925, .65, noise=.56)),
     "knock_wood": tuple(Layer(t, .14, 206, gain, noise=.61, cutoff=940)

@@ -54,6 +54,7 @@ export function PipelineRunForm({ stage }: { stage: Stage }) {
   const [approval, setApproval] = useState("");
   const [voice, setVoice] = useState("auto");
   const [avatar, setAvatar] = useState("auto");
+  const [music, setMusic] = useState("");
   const [editorial, setEditorial] = useState("report");
   const [art, setArt] = useState("reuse");
   const [cloudflare, setCloudflare] = useState("access");
@@ -70,10 +71,13 @@ export function PipelineRunForm({ stage }: { stage: Stage }) {
     ? `/api/workflow-options?section=${section}&id=${encodeURIComponent(selected.id)}${detailFlag}` : "");
   const optionalEpisode = task === "prod" || task === "preview" ||
     (task === "trial" && (section === "queue" || section === "trials"));
+  const productionSettings = stage === "m2" && (task === "prod" || task === "preview");
+  const allowMusic = productionSettings || (stage === "m2" && task === "trial" && section !== "audition");
+  const musicLibrary = useApi<{ tracks: Array<{ id: string; name: string }> }>(allowMusic ? "/api/workflow-options?music=true" : "");
   const canRun = (!section || !!selected || (optionalEpisode && !episodeId)) &&
+    !(productionSettings && music && !selected) &&
     (task !== "approve" || !!detail.data?.approvals.some((option) => option.code === approval));
   const scenes = detail.data?.scenes ?? [];
-  const productionSettings = stage === "m2" && (task === "prod" || task === "preview");
 
   function clearTarget() { setEpisodeId(""); setTarget(""); setApproval(""); }
   function changeTask(value: string) {
@@ -81,6 +85,7 @@ export function PipelineRunForm({ stage }: { stage: Stage }) {
     setLocation("");
     clearTarget();
     setArt("reuse");
+    setMusic("");
     setEditorial("report");
     setAdvanced(false);
     setNotice(null);
@@ -106,6 +111,7 @@ export function PipelineRunForm({ stage }: { stage: Stage }) {
       if (productionSettings) Object.assign(inputs, { mode: task, episode, voice_provider: voice, narrator_avatar: avatar });
       if (task === "trial") Object.assign(inputs, { mode: "trial", trial_episode: episode,
         ...(section !== "audition" ? { trial_scene: target, trial_art: art, narrator_avatar: avatar } : {}) });
+      if (allowMusic && music) inputs.background_music = music;
       if (task === "hf") inputs.hf_voice_only_episode = episode;
       if (task === "captions") inputs.retry_captions_episode = episode;
     }
@@ -136,6 +142,17 @@ export function PipelineRunForm({ stage }: { stage: Stage }) {
       ]} onChange={(value) => { setEpisodeId(value); setTarget(""); setApproval(""); }} />}
     {listing.error && section !== "audition" && <Notice tone="error">{listing.error}</Notice>}
     {listing.loading && section && section !== "audition" && <p className="muted small">Loading episodes from Drive…</p>}
+    {allowMusic && <div>
+      <WorkflowSelect label="Background music" value={music} onChange={setMusic} options={[
+        ["", "Use saved episode choice"], ["auto", "Automatic"], ["horror_piano", "Horror piano"],
+        ...(musicLibrary.data?.tracks ?? []).map((track) => ["file:" + track.id, track.name]),
+      ]} />
+      {music.startsWith("file:") && <audio className="w-full" aria-label="Selected background music" controls preload="none" key={music}
+        src={`/api/drive/media?fileId=${encodeURIComponent(music.slice(5))}`} />}
+      {productionSettings && music && !selected && <p className="muted small">Select the episode to save this music choice.</p>}
+      {musicLibrary.error && <Notice tone="error">{musicLibrary.error}</Notice>}
+      <Link className="text-link small" href="/assets">Add an MP3 to the music library</Link>
+    </div>}
     {detail.error && needsDetails && selected && <Notice tone="error">{detail.error}</Notice>}
     {task === "refresh" && selected && <WorkflowSelect label="Artwork to refresh" value={target} onChange={setTarget}
       options={[["", "All artwork"], ["thumbnail", "Thumbnail"], ["short_1", "Short image 1"], ["short_2", "Short image 2"], ["short_3", "Short image 3"],

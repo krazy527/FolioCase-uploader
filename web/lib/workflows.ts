@@ -18,6 +18,7 @@ export const workflows = {
     inputs: {
       mode: ["prod", "preview", "trial"],
       episode: "text",
+      background_music: "text",
       trial_episode: "text",
       trial_scene: "text",
       trial_art: ["reuse", "klein", "schnell", "dev", "cards"],
@@ -74,6 +75,17 @@ export function workflowInputIssue(workflow: keyof typeof workflows, inputs: Rec
     }
     if (inputs.mode === "preview" && (inputs.approve_preview || inputs.hf_voice_only_episode || inputs.retry_captions_episode)) {
       return "Choose Drive Preview separately from release, voice-only and caption repair.";
+    }
+    if (inputs.background_music) {
+      const choice = String(inputs.background_music).trim();
+      const mp3 = choice.length <= 200 && /\.mp3$/i.test(choice) && !/[\\/\x00-\x1f\x7f]/.test(choice);
+      if (!["auto", "horror_piano"].includes(choice) && !/^file:[\w-]{10,200}$/.test(choice) && !mp3) {
+        return "Choose a Drive library MP3, Horror piano, or Automatic.";
+      }
+      if ((!trial && !inputs.episode) || inputs.approve_preview || inputs.hf_voice_only_episode || inputs.retry_captions_episode ||
+          ["meera", "meera-grounded"].includes(String(inputs.trial_episode))) {
+        return "Background music applies to a selected Production or Drive Preview episode, or a private episode trial.";
+      }
     }
     const trialArt = inputs.trial_art && inputs.trial_art !== "reuse";
     if (!trial && (inputs.trial_episode || inputs.trial_scene || trialArt)) return "Choose trial mode for trial episode, scene or artwork inputs.";
