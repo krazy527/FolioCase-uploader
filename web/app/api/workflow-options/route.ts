@@ -41,6 +41,7 @@ export async function GET(request: NextRequest) {
         listFiles(folder.id, false), reviewFolder ? listFiles(reviewFolder.id, false) : [],
       ])).flat() : [];
       return NextResponse.json({ scenes, approvals: approval?.approvals ?? [], previewFolderId: approval?.previewFolder?.id,
+        approvalUnavailableReason: approval?.approvalUnavailableReason,
         audio: files.filter((file) =>
         file.mimeType?.startsWith("audio/") || /\.(?:flac|wav|mp3)$/i.test(file.name)) });
     }

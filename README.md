@@ -201,7 +201,7 @@ M1 can mark an action, hook, reveal, moment of tension or chapter change with an
 {"sfx": {"kind": "boom_impact", "beat": "reveal", "anchor": "लेकिन आख़िरी रसीद पर किसी और"}}
 ```
 
-M2 uses measured pauses at the final playback speed, maps the cue around the bumper, and leaves space for the existing chapter page turn. It uses at most four effects per long video, with at least 26 seconds between cues and one use per effect. Narration ducks the effect bus. Check `sound_effects` in preview metadata or the upload receipt for actual timings and skip reasons.
+M2 uses measured narration timing and leaves space for bumper and chapter audio. The scene-level `sfx` path uses up to four effects per Long, with at least 26 seconds between cues and one use per effect. Cinematic `beats[].sfx_triggers` have a separate Long cap that scales with the measured cut. An 8-minute Long can use up to 35 cues, a 12-minute Long up to 55, and cuts of 13 minutes or more up to 80. Cinematic Shorts have up to three cues. M2 uses eligible authored cues and ducks the effects under the narration. Check `sound_effects` in the corresponding timed storyboard for placements and skip reasons.
 
 The cache in `FolioCase/state/sfx_library/` fills on demand. It holds the trimmed WAV and a JSON sidecar with the source, creator, license, credit and trim timing. Four source recordings are available for literal ambience and actions. The other fourteen effects are synthesized locally. [Doorbell](https://commons.wikimedia.org/wiki/File:Sound_Effect_-_Door_Bell.ogg) · [Rain](https://commons.wikimedia.org/wiki/File:Rain_clip.theora.ogv) · [Wind](https://commons.wikimedia.org/wiki/File:Joseph_SARDIN_-_Vent.ogg) · [Steam whistle](https://commons.wikimedia.org/wiki/File:Parovoz_sound.ogg)
 

@@ -92,17 +92,31 @@ export async function episodeDetail(section: FolderSection, id: string) {
     return previewFiles.some((file) => file.name === name && file.id === asset.id && file.md5Checksum && file.md5Checksum === asset.md5Checksum);
   };
   const assets = Object.entries(record(preview.assets));
-  const ready = section === "buffer" && storedEpisode.status === "buffered" && !release.youtube_video_id &&
-    !release.short_status && preview.episode_id === storedEpisode.episode_id && preview.episode_id === folder.name &&
-    typeof preview.preview_sha256 === "string" && approvalPattern.test(preview.preview_sha256) &&
-    ["episode.mp4", "thumbnail.jpg", "captions.srt", "short.mp4"].every((name) => Object.hasOwn(record(preview.assets), name)) &&
-    assets.every(fileMatches);
   const brand = section === "buffer" ? await getNamedJson(state, "brand.json") : null;
-  const canApprove = ready && record(record(brand?.data).content).publication_mode !== "private";
+  let approvalUnavailableReason: string | undefined;
+  if (section === "buffer") {
+    if (release.youtube_video_id || release.short_status) {
+      approvalUnavailableReason = "This episode already has a release receipt. Follow its upload in Actions.";
+    } else if (record(record(brand?.data).content).publication_mode === "private") {
+      approvalUnavailableReason = "Channel settings use Private previews only. Select Approve every new preview to enable scheduling after review.";
+    } else if (storedEpisode.status !== "buffered") {
+      approvalUnavailableReason = "This draft needs to reach Buffered status in M1 before it can be scheduled.";
+    } else if (!previewFolder) {
+      approvalUnavailableReason = "Run M2 Drive Preview for this episode to prepare both cuts for approval.";
+    } else if (preview.episode_id !== storedEpisode.episode_id || preview.episode_id !== folder.name ||
+        typeof preview.preview_sha256 !== "string" || !approvalPattern.test(preview.preview_sha256)) {
+      approvalUnavailableReason = "The preview manifest is missing, unreadable, or belongs to a different episode. Run Drive Preview again.";
+    } else if (!["episode.mp4", "thumbnail.jpg", "captions.srt", "short.mp4"].every((name) => Object.hasOwn(record(preview.assets), name)) ||
+        !assets.every(fileMatches)) {
+      approvalUnavailableReason = "The saved preview files are incomplete or have changed. Run Drive Preview again and review both new cuts.";
+    }
+  }
+  const canApprove = section === "buffer" && !approvalUnavailableReason;
   const approvalOptions = record(previewRecords["approval_options.json"]);
   const options = approvalOptions.preview_sha256 === preview.preview_sha256 && Array.isArray(approvalOptions.titles)
     ? approvalOptions.titles.map(record).filter((option) => typeof option.title === "string" && approvalPattern.test(String(option.code))) : [];
   const defaultTitle = record(record(preview.metadata).long).title;
   const approvals = canApprove ? [{ title: defaultTitle || storedEpisode.book_title, code: preview.preview_sha256 }, ...options] : [];
-  return { folder, files, records, previewFolder, previewFiles, previewRecords, variants, approvals, episodeId: storedEpisode.episode_id };
+  return { folder, files, records, previewFolder, previewFiles, previewRecords, variants, approvals, approvalUnavailableReason,
+    episodeId: storedEpisode.episode_id };
 }

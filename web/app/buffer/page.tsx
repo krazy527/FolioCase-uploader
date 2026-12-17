@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Image from "next/image";
+import Link from "next/link";
 import { AppShell } from "@/components/app-shell";
 import { SceneRepairDialog } from "@/components/scene-repair-dialog";
 import { Loading, Notice, PageHeader, postJson, StatusPill, useApi } from "@/components/ui";
@@ -144,6 +145,7 @@ export default function BufferPage() {
             <div className="episode-toolbar panel">
               <div><div className="eyebrow">SELECTED DRAFT</div><h2>{data.folder.name}</h2><p>{lengthPlan && `${lengthPlan.profile} · ${lengthPlan.target_minutes} min target · `}{scenes.length} scenes · {issues.length} findings · {progressPasses.length} progress checkpoints · Last modified {data.folder.modifiedTime ? new Date(data.folder.modifiedTime).toLocaleString() : "unknown"}</p></div>
               <div className="toolbar-actions">
+                {!dirty && <Link className="button secondary" href={`/episodes?episode=${encodeURIComponent(data.folder.id)}&tab=preview`}>Review render preview</Link>}
                 {dirty && <button className="button secondary" disabled={saving} onClick={() => { setDirty(false); setApplied([]); void selected.refresh(); }}>Discard edits</button>}
                 <button className="button secondary" disabled={saving} onClick={() => void save()}>Save edits</button>
                 <button className="button secondary" disabled={saving || dirty} onClick={() => void action({ action: "requestAdvisoryReview" }, "Advisory review dispatched. Reopen this episode after M1 finishes.")}>Request second review</button>

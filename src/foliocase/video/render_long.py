@@ -21,7 +21,7 @@ from foliocase.drafting.episode_length import (
     length_plan,
 )
 from foliocase.drafting.episode_opening import HOOK_TARGET_SECONDS, OPENING_MODES, hook_sentence_count, story_disclosure
-from foliocase.audio.media_mix import assemble_long_video, select_cinematic_effects
+from foliocase.audio.media_mix import assemble_long_video, long_cinematic_effect_limit, select_cinematic_effects
 from foliocase.video.media_tools import ffmpeg, format_chapter_time, format_srt_time, media_duration
 from foliocase.video.render_clips import render_brand_clip, render_scene_clip
 from foliocase.video.render_opening import planned_hook, split_hook_clip, voice_brand_outro
@@ -396,7 +396,8 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
                     if event["type"] in ("intro", "outro") or event.get("status") == "used")
     occupied.extend((event["page_turn_start_seconds"], event["start_seconds"])
                     for event in chapter_events if event.get("page_turn"))
-    story_effects = select_cinematic_effects(cinematic_sounds, sound_cache, occupied=occupied)
+    cinematic_effect_limit = long_cinematic_effect_limit(cursor)
+    story_effects = select_cinematic_effects(cinematic_sounds, sound_cache, limit=cinematic_effect_limit, occupied=occupied)
     scene_effects.extend(story_effects)
     if sting:
         scene_effects.append(sting)
@@ -428,6 +429,10 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
             label.pop("sound", None)
         for row in mood_cues:
             row.update(status="skipped", reason="scene-aware mix failed")
+    if cinematic_profile:
+        mixed = sum(cue["status"] == "used" for cue in cinematic_sounds)
+        print(f"Long cinematic SFX: {mixed} of {len(cinematic_sounds)} cues mixed "
+              f"(limit {cinematic_effect_limit} for {cursor / 60:.1f} min).", flush=True)
     for cue in sound_plan:
         label = f"Scene {cue['scene_id']} SFX {cue.get('kind') or 'cue'}"
         if cue["status"] == "used":

@@ -12,6 +12,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 from googleapiclient.errors import HttpError
 
+from foliocase.audio.media_mix import CINEMATIC_SFX_VERSION
 from foliocase.publishing import production_review as review
 from foliocase.services import cost_receipt as cost
 from foliocase.channel.book_catalog import cached_catalog, lookup_catalog
@@ -324,6 +325,7 @@ def render_trial(episode_id="", art="reuse", scene_id=None):
                                    art, bool(os.environ.get("NVIDIA_API_KEY")),
                                    art_versions, review.file_digest(CATALOG_PATH),
                                    *(["continuous_sting"] if script.get("story_first") else []),
+                                   *([CINEMATIC_SFX_VERSION] if cinematic_enabled(script) else []),
                                    *((PERFORMANCE_VERSION, scene_id) if cinematic_enabled(script)
                                                    or scene_id is not None else ()),
                                    review.preview_source(

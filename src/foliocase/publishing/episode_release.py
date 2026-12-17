@@ -7,6 +7,8 @@ import tempfile
 
 from googleapiclient.http import MediaFileUpload
 
+from foliocase.audio.media_mix import CINEMATIC_SFX_VERSION
+from foliocase.drafting import cinematic
 from foliocase.channel.categories import category_label
 from foliocase.channel.channel_profile import needs_preview, publication_mode, upload_profile, verify_youtube_channel
 from foliocase.services import cost_receipt as cost
@@ -255,6 +257,8 @@ def pending_review(drive, inputs, approval_code=""):
         catalog_checksum = preview["metadata"].get("voice_catalog_checksum")
         if catalog_checksum:
             current = catalog_checksum == review.file_digest(CATALOG_PATH)
+        if cinematic.enabled(episode["script"]) and preview["metadata"].get("cinematic_sfx_version") != CINEMATIC_SFX_VERSION:
+            current = False
     if approved:
         uploaded_long = receipt.get("youtube_video_id")
         approved_preview = review.preview_for_approval(preview, approved)

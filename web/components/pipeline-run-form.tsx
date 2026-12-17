@@ -1,11 +1,13 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
+import Link from "next/link";
 import { Notice, postJson, useApi } from "@/components/ui";
 
 type Stage = "m1" | "m2";
 type Choice = { id: string; episode: string; title: string };
-type Details = { scenes: Array<{ id: number; chapter: string }>; approvals: Array<{ code: string; title: string }>; previewFolderId?: string };
+type Details = { scenes: Array<{ id: number; chapter: string }>; approvals: Array<{ code: string; title: string }>;
+  previewFolderId?: string; approvalUnavailableReason?: string };
 const tasks = {
   m1: [
     ["draft", "Draft next episode"], ["selection", "Preview queue selection"], ["trial", "Prepare private trial"],
@@ -123,7 +125,7 @@ export function PipelineRunForm({ stage }: { stage: Stage }) {
     <h2>{stage === "m1" ? "M1 · Draft & artwork" : "M2 · Render & release"}</h2>
     <WorkflowSelect label={stage === "m1" ? "Draft action" : "Render action"} value={task} options={tasks[stage]} onChange={changeTask} />
     {task === "preview" && <p className="muted small">Build the complete production preview in Drive. Approve it when you’re ready to schedule the release.</p>}
-    {task === "prod" && <p className="muted small">Run the channel’s release policy for the selected episode or next eligible episode.</p>}
+    {task === "prod" && <p className="muted small">Run the channel’s release policy. Use Drive Preview to review both cuts before scheduling.</p>}
     {task === "trial" && stage === "m2" && <p className="muted small">Render privately with Edge TTS and saved art, trial image access or local cards.</p>}
     {options.length > 1 && <WorkflowSelect label="Episode folder" value={section}
       options={options.map((key) => [key, sectionLabels[key]])} onChange={(value) => { setLocation(value); clearTarget(); }} />}
@@ -144,10 +146,11 @@ export function PipelineRunForm({ stage }: { stage: Stage }) {
       <WorkflowSelect label="Trial artwork" value={art} options={artworkChoices} onChange={setArt} />
     </>}
     {task === "approve" && selected && detail.data?.previewFolderId &&
-      <a href={`https://drive.google.com/drive/folders/${encodeURIComponent(detail.data.previewFolderId)}`} target="_blank" rel="noreferrer">Review both cuts in Drive ↗</a>}
+      <Link href={`/episodes?episode=${encodeURIComponent(selected.id)}&tab=preview`}>Review both cuts</Link>}
     {task === "approve" && selected && <WorkflowSelect label="Saved preview title" required value={approval}
       options={[["", "Select a reviewed title"], ...(detail.data?.approvals ?? []).map((item) => [item.code, item.title])]} onChange={setApproval} />}
-    {task === "approve" && selected && detail.data && !detail.data.approvals.length && <Notice>No eligible saved preview for this episode.</Notice>}
+    {task === "approve" && selected && detail.data && !detail.data.approvals.length &&
+      <Notice>{detail.data.approvalUnavailableReason || "No eligible saved preview for this episode."}</Notice>}
     {["draft", "review"].includes(task) && <WorkflowSelect label="Editorial review" value={editorial} options={editorialChoices} onChange={setEditorial} />}
     {task === "cloudflare" && <WorkflowSelect label="Provider check" value={cloudflare} onChange={setCloudflare}
       options={[["access", "Check access"], ["samples", "Generate artwork samples"]]} />}

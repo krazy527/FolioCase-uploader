@@ -872,6 +872,9 @@ test('episode library exposes approval only for the current manifest assets in t
     assets: Object.fromEntries(assetRows.map(({ name, id, md5Checksum }) => [name, { id, md5Checksum }])) };
   let checksum = 'md5-0';
   let mode = 'review';
+  let status = 'buffered';
+  let manifestAvailable = true;
+  let release = {};
   const { episodeDetail } = load('lib/episode-library.ts', {
     '@/lib/channel-store': { channelFolders: async () => ({ root: 'root', state: 'state' }) },
     '@/lib/drive': {
@@ -879,16 +882,29 @@ test('episode library exposes approval only for the current manifest assets in t
       getNamedJson: async () => ({ data: { content: { publication_mode: mode } } }),
       listFiles: async (id) => id === 'buffer' ? [folder] : id === folder.id ? [{ id: 'episode-json', name: 'episode.json' }]
         : id === previewName ? [{ id: 'preview-json', name: 'preview.json' }, ...assetRows.map((asset, index) => index === 0 ? { ...asset, md5Checksum: checksum } : asset)] : [],
-      getJson: async (id) => id === 'episode-json' ? { episode_id: folder.name, status: 'buffered' } : manifest,
+      getJson: async (id) => id === 'episode-json' ? { episode_id: folder.name, status, youtube_upload: release }
+        : manifestAvailable ? manifest : Promise.reject(new Error('Missing preview manifest')),
     },
   });
   const read = () => episodeDetail('buffer', folder.id);
   assert.deepEqual((await read()).approvals, [{ title: 'Reviewed title', code: expected }]);
+  assert.equal((await read()).approvalUnavailableReason, undefined);
   checksum = 'changed';
   assert.deepEqual((await read()).approvals, []);
+  assert.match((await read()).approvalUnavailableReason, /files are incomplete or have changed/);
   checksum = 'md5-0';
+  manifestAvailable = false;
+  assert.match((await read()).approvalUnavailableReason, /manifest is missing, unreadable/);
+  manifestAvailable = true;
   mode = 'private';
   assert.deepEqual((await read()).approvals, []);
+  assert.match((await read()).approvalUnavailableReason, /Private previews only/);
+  mode = 'review';
+  status = 'awaiting_visuals';
+  assert.match((await read()).approvalUnavailableReason, /Buffered status in M1/);
+  status = 'buffered';
+  release = { youtube_video_id: 'already-scheduled' };
+  assert.match((await read()).approvalUnavailableReason, /already has a release receipt/);
   assert.equal(await episodeDetail('archive', folder.id), null);
 });
 

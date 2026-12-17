@@ -13,6 +13,19 @@ from foliocase.audio.scene_sfx import AMBIENCE
 from foliocase.audio.speech_audio import PCM_RATE
 
 
+CINEMATIC_SFX_VERSION = 2
+LONG_EFFECT_BUDGETS = ((0, 0), (8 * 60, 35), (12 * 60, 55), (13 * 60, 80))
+
+
+def long_cinematic_effect_limit(duration):
+    """Scale the cinematic cue cap with the measured Long runtime."""
+    for (start, lower), (end, upper) in zip(LONG_EFFECT_BUDGETS, LONG_EFFECT_BUDGETS[1:]):
+        if duration <= end:
+            fraction = (duration - start) / (end - start)
+            return max(12, round(lower + (upper - lower) * fraction))
+    return LONG_EFFECT_BUDGETS[-1][1]
+
+
 def ambient_source(category, episode_id, mood="steady"):
     category = category.casefold()
     if any(word in category for word in ("fiction", "novel", "literature", "thriller", "mystery", "crime")):

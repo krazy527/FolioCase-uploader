@@ -20,7 +20,7 @@ from foliocase.publishing.episode_release import (
     add_long_video_details, announce_short_release, finalize_episode, pending_review, record_narration,
     upload_video,
 )
-from foliocase.audio.media_mix import music_metadata
+from foliocase.audio.media_mix import CINEMATIC_SFX_VERSION, music_metadata
 from foliocase.video.media_tools import ffmpeg, measure_mix, media_duration
 from foliocase.publishing import production_review as review
 from foliocase.publishing.publish_metadata import (
@@ -204,6 +204,8 @@ def main():
                 preview_metadata["long"] = long_metadata
                 preview_metadata["packaging"] = preview_packaging(drive, ep_folder_id, episode, brand, title, title_credit)
                 preview_metadata["sound_effects"] = sound_effects
+                if cinematic.enabled(script):
+                    preview_metadata["cinematic_sfx_version"] = CINEMATIC_SFX_VERSION
                 if runtime:
                     preview_metadata["duration"] = runtime
             else:
