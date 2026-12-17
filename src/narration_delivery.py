@@ -1,5 +1,6 @@
 """Turn editorial delivery cues into bounded, provider-specific performances."""
 
+import os
 import re
 from dataclasses import dataclass
 from itertools import groupby
@@ -42,6 +43,12 @@ ELEVEN_FLASH = "eleven_flash_v2_5"
 ELEVEN_MULTILINGUAL = "eleven_multilingual_v2"
 ELEVEN_V3 = "eleven_v3"
 ELEVEN_MODELS = frozenset({ELEVEN_FLASH, ELEVEN_MULTILINGUAL, ELEVEN_V3})
+
+
+def configured_elevenlabs_model():
+    # Repository variables can retain zero-width spaces or a BOM from pasted text.
+    value = os.environ.get("FOLIOCASE_ELEVENLABS_MODEL", "")
+    return value.translate(str.maketrans("", "", "\u200b\u200c\u200d\u2060\ufeff")).strip() or "auto"
 
 
 def scene_delivery(scene):

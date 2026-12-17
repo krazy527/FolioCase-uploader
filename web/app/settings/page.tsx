@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { elevenLabsModels } from "@/lib/elevenlabs-model";
 import { AppShell } from "@/components/app-shell";
 import { Loading, Notice, PageHeader, useApi } from "@/components/ui";
 
@@ -52,10 +53,18 @@ export default function SettingsPage() {
         <div className="section-heading"><div><div className="eyebrow">ACTIONS VARIABLES</div><h2>Runtime toggles</h2></div></div>
         <div className="settings-list panel">{data.variables.map((item) => {
           const isBoolean = ["FOLIOCASE_REVIEW_REQUIRED", "FOLIOCASE_REVIEW_ON_VOICE_FALLBACK", "FOLIOCASE_ELEVENLABS_NONCOMMERCIAL"].includes(item.name);
+          const options = isBoolean ? ["false", "true"] : item.name === "FOLIOCASE_ELEVENLABS_MODEL" ? elevenLabsModels : null;
+          const value = item.value || options?.[0] || "";
+          function update(value: string) {
+            setData((current) => current && ({ ...current, variables: current.variables.map((variable) =>
+              variable.name === item.name ? { ...variable, value } : variable) }));
+          }
           return <div className="setting-row" key={item.name}><div className="setting-info"><b>{item.name}</b><small>{variableHelp[item.name]}</small></div>
-            <div className="setting-control">{isBoolean ? <select value={item.value || "false"} onChange={(event) => setData((current) => current && ({ ...current, variables: current.variables.map((variable) => variable.name === item.name ? { ...variable, value: event.target.value } : variable) }))}><option value="false">false</option><option value="true">true</option></select> :
-              <input value={item.value} onChange={(event) => setData((current) => current && ({ ...current, variables: current.variables.map((variable) => variable.name === item.name ? { ...variable, value: event.target.value } : variable) }))} placeholder="Not set" />}
-              <button className="button secondary compact" disabled={busy !== ""} onClick={() => void save(item.name, item.value, false)}>{busy === item.name ? "Saving…" : "Save"}</button></div>
+            <div className="setting-control">{options ? <select aria-label={variableHelp[item.name]} value={value} onChange={(event) => update(event.target.value)}>
+              {!options.some((option) => option === value) && <option value={value} disabled>Unsupported saved value</option>}
+              {options.map((option) => <option key={option} value={option}>{option}</option>)}
+            </select> : <input aria-label={variableHelp[item.name]} value={item.value} onChange={(event) => update(event.target.value)} placeholder="Not set" />}
+              <button className="button secondary compact" disabled={busy !== ""} onClick={() => void save(item.name, value, false)}>{busy === item.name ? "Saving…" : "Save"}</button></div>
           </div>;
         })}</div>
       </section>

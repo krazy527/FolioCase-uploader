@@ -18,6 +18,7 @@ from media_tools import ffmpeg
 from narration_delivery import (
     DELIVERY, ELEVEN_FLASH, ELEVEN_MODELS, ELEVEN_MULTILINGUAL, ELEVEN_V3, elevenlabs_performance,
     multilingual_settings,
+    configured_elevenlabs_model,
 )
 import production_review as review
 from short_story import short_call_to_action, validated_short_bridge
@@ -269,15 +270,21 @@ def cinematic_cast_voices(episode, narrator_id):
     return voices
 
 
+class ElevenLabsModelConfigurationError(ValueError):
+    """The configured model is outside the supported set."""
+
+
 def elevenlabs_model_config(episode, commercial):
     receipt = episode.get("youtube_upload") or {}
     if receipt.get("youtube_video_id") and receipt.get("voice_provider") == "elevenlabs":
         return receipt.get("elevenlabs_model") or ELEVEN_FLASH
-    model = os.environ.get("FOLIOCASE_ELEVENLABS_MODEL", "").strip()
-    if not model or model == "auto":
+    model = configured_elevenlabs_model()
+    if model == "auto":
         return ELEVEN_MULTILINGUAL if commercial else ELEVEN_FLASH
     if model not in ELEVEN_MODELS:
-        raise ValueError("Set FOLIOCASE_ELEVENLABS_MODEL to auto, eleven_multilingual_v2, eleven_v3 or eleven_flash_v2_5.")
+        raise ElevenLabsModelConfigurationError(
+            "Set FOLIOCASE_ELEVENLABS_MODEL to auto, eleven_multilingual_v2, eleven_v3 or eleven_flash_v2_5."
+        )
     return model
 
 

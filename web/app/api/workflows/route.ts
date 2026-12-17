@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireUser, apiError } from "@/lib/api-auth";
 import { dispatchWorkflow, githubFetch, repositoryPath } from "@/lib/github";
-import { workflows } from "@/lib/workflows";
+import { workflowInputIssue, workflows } from "@/lib/workflows";
 
 export const runtime = "nodejs";
 
@@ -58,6 +58,8 @@ export async function POST(request: NextRequest) {
         inputs[key] = value;
       }
     }
+    const issue = workflowInputIssue(workflow, inputs);
+    if (issue) return NextResponse.json({ error: issue }, { status: 400 });
     await dispatchWorkflow(workflow, inputs);
     return NextResponse.json({ ok: true }, { status: 202 });
   } catch (error) {

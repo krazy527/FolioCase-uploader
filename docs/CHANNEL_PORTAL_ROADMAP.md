@@ -23,3 +23,10 @@ The local release checks cover Python pipeline tests, portal route tests, TypeSc
 - GitHub owns workflow schedules, secrets, job logs and artifact retention. Drive owns release cadence and content policy.
 
 For a separate account, provision a separate portal/workflow installation with its own tokens and Drive root. A shared portal that switches between multiple accounts and their credentials follows the [channel workflow plan](CHANNEL_WORKFLOW_PLAN.md).
+
+## Episode-targeted Actions
+
+1. Resolve the requested buffered episode before any voice or image work. Pass the chosen ID through preflight, voice jobs and rendering. Keep queue selection for runs with an empty target.
+2. Run Production and Drive Preview through the same render stages. Drive Preview saves the full review package and stops before release. Approve from the episode's saved preview to reuse its exact media.
+3. Keep Trial isolated from production. Build both cuts with the shared renderers, reusing existing assets or using the trial image path, local cards and free narration paths.
+4. Show task-specific controls in the portal. Load episode IDs, saved scene numbers and approval choices from Drive. A blank scene choice runs the whole trial or refreshes the full artwork set.

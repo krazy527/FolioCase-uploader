@@ -8,6 +8,7 @@ import buffer_workflow
 from channel_profile import needs_preview, upload_profile, verify_youtube_channel
 import episode_release
 import production_review as review
+import render_queue
 from publish_metadata import episode_tags, long_upload_metadata
 
 
@@ -107,6 +108,53 @@ def test_preview_theme_does_not_stale_an_approval_and_private_mode_blocks_releas
     with patch.object(episode_release, "get_youtube_service") as connect, pytest.raises(ValueError, match="private"):
         episode_release.release_preview(None, inputs, {})
     connect.assert_not_called()
+
+
+def test_m2_target_skips_the_queue_and_never_falls_back(monkeypatch):
+    first = {"episode_id": "ep_book_013_p1", "book_id": "book_013", "book_title": "First"}
+    selected = {"episode_id": "ep_book_014_p1", "book_id": "book_014", "book_title": "Selected"}
+    book_files = {"first": first, "selected": selected}
+    folders = [{"id": key, "name": row["episode_id"]} for key, row in book_files.items()]
+    monkeypatch.setenv("FOLIOCASE_M2_EPISODE", selected["episode_id"])
+    monkeypatch.setenv("FOLIOCASE_M2_MODE", "prod")
+    with (
+        patch.object(render_queue, "channel_drive_root", return_value="root"),
+        patch.object(render_queue, "archive_records", return_value=[]),
+        patch.object(render_queue, "list_episode_folders", return_value=folders),
+        patch.object(render_queue, "read_json", side_effect=lambda _, name, folder: book_files[folder] if name == "episode.json" else {}),
+        patch.object(render_queue, "scheduled_slot_due", return_value=False) as cadence,
+        patch.object(render_queue.cost, "bind"),
+    ):
+        assert render_queue.m2_input("drive", lambda _, name, __: name)[-1] == ("selected", selected)
+        cadence.assert_not_called()
+        selected["status"] = "awaiting_visuals"
+        with pytest.raises(ValueError, match="ep_book_014_p1 is not eligible"):
+            render_queue.m2_input("drive", lambda _, name, __: name)
+        monkeypatch.setenv("FOLIOCASE_M2_EPISODE", "ep_book_missing_p1")
+        with pytest.raises(ValueError, match="ep_book_missing_p1 is not eligible"):
+            render_queue.m2_input("drive", lambda _, name, __: name)
+
+
+def test_m2_forced_preview_pins_the_episode_and_preserves_release_safety(monkeypatch, tmp_path):
+    monkeypatch.setenv("FOLIOCASE_M2_MODE", "preview")
+    output = tmp_path / "github-output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    episode = {"episode_id": "ep_book_014_p1", "script": {"scenes": []}}
+    inputs = ("state", "buffer", "archive", brand(publication_mode="scheduled"), ("episode", episode))
+    with (
+        patch.object(episode_release, "get_drive_service", return_value="drive"),
+        patch.object(episode_release, "m2_input", return_value=inputs),
+        patch.object(review, "existing_preview", return_value=(None, None)),
+        patch.object(review, "preview_source", return_value="source"),
+        patch.object(episode_release, "get_youtube_service") as youtube,
+    ):
+        episode_release.review_preflight("")
+        assert output.read_text() == "render=true\nepisode_id=ep_book_014_p1\n"
+        with pytest.raises(ValueError, match="without a saved release or approval"):
+            episode_release.review_preflight("a" * 64)
+        with pytest.raises(ValueError, match="only save a Drive preview"):
+            episode_release.release_preview("drive", inputs, {})
+        youtube.assert_not_called()
 
 
 def test_resume_detects_changed_youtube_account_before_writes():

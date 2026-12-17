@@ -276,13 +276,18 @@ class CinematicContractTests(unittest.TestCase):
     def test_long_and_short_voice_requests_are_stable_and_use_speaker_ids(self):
         episode = meera_episode()
         narrator_id = "A" * 20
-        with patch.dict(os.environ, {"ELEVENLABS_CAST_VOICE_IDS": json.dumps({"female": "F" * 20, "customer": "C" * 20})}):
+        firm_voice = "R" * 20
+        catalog = [{"voice_ref": firm_voice, "casting_enabled": True, "language": "hi-IN", "roles": ["male_firm"]}]
+        with (
+            patch.dict(m2.CATALOG["elevenlabs"], {"voices": catalog}),
+            patch.dict(os.environ, {"ELEVENLABS_CAST_VOICE_IDS": json.dumps({"female": "F" * 20, "customer": "C" * 20})}),
+        ):
             for model in (m2.ELEVEN_FLASH, m2.ELEVEN_MULTILINGUAL, m2.ELEVEN_V3):
                 with self.subTest(model=model):
                     tracks = m2.elevenlabs_audio_tracks(episode, narrator_id, model=model)
                     scene = next(iter(tracks.values()))
                     voices = [m2.elevenlabs_voice_request(payload, narrator_id)[1] for payload, _ in scene]
-                    self.assertEqual(voices, ["A" * 20, "F" * 20, "F" * 20, "C" * 20, "A" * 20])
+                    self.assertEqual(voices, [narrator_id, "F" * 20, "F" * 20, "C" * 20, firm_voice])
                     self.assertTrue(all(not key.startswith("_") for payload, _ in scene
                                         for key in m2.elevenlabs_voice_request(payload, narrator_id)[0]))
                     without_outro = m2.elevenlabs_audio_tracks(episode, narrator_id, model=model, include_outro=False)

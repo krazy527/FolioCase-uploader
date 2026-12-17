@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { apiError, requireUser } from "@/lib/api-auth";
+import { cleanElevenLabsModel, elevenLabsModels } from "@/lib/elevenlabs-model";
 import { githubFetch, repositoryPath } from "@/lib/github";
 
 // Use the CommonJS export: libsodium-wrappers 0.7.16's ESM entry imports a missing file.
@@ -40,7 +41,8 @@ export async function GET() {
     return NextResponse.json({
       variables: variableNames.map((name) => {
         const found = variables.variables?.find((item: { name: string }) => item.name === name);
-        return { name, value: found?.value ?? "" };
+        const value = found?.value ?? "";
+        return { name, value: name === "FOLIOCASE_ELEVENLABS_MODEL" ? cleanElevenLabsModel(value) : value };
       }),
       secrets: secretNames.map((name) => {
         const found = secrets.secrets?.find((item: { name: string; updated_at: string }) => item.name === name);
@@ -62,11 +64,15 @@ export async function PUT(request: NextRequest) {
       return NextResponse.json({ error: "Invalid setting payload" }, { status: 400 });
     }
     if ((variableNames as readonly string[]).includes(body.name)) {
+      const value = body.name === "FOLIOCASE_ELEVENLABS_MODEL" ? cleanElevenLabsModel(body.value) : body.value;
+      if (body.name === "FOLIOCASE_ELEVENLABS_MODEL" && !elevenLabsModels.some((model) => model === value)) {
+        return NextResponse.json({ error: "Choose a supported ElevenLabs model." }, { status: 400 });
+      }
       const current = await githubFetch(`/repos/${path}/actions/variables?per_page=100`);
       const exists = current.variables?.some((item: { name: string }) => item.name === body.name);
       await githubFetch(
         `/repos/${path}/actions/variables${exists ? `/${encodeURIComponent(body.name)}` : ""}`,
-        { method: exists ? "PATCH" : "POST", body: JSON.stringify(exists ? { value: body.value } : { name: body.name, value: body.value }) },
+        { method: exists ? "PATCH" : "POST", body: JSON.stringify(exists ? { value } : { name: body.name, value }) },
       );
       return NextResponse.json({ ok: true });
     }

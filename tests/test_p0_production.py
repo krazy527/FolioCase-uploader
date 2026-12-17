@@ -221,6 +221,39 @@ class ArtworkTests(unittest.TestCase):
         self.assertEqual(generate.call_args_list[-1].kwargs["references"], (("char_1", b"reference"),))
 
 
+    def test_refresh_saved_episode_with_a_missing_character_appearance(self):
+        scene = {"scene_id": 1, "chapter": "Opening", "visual_prompt": "Two detectives open a red door",
+                 "character_ids": ["char_1", "char_2"], "visual_basis": "fictional_scene"}
+        cast = [{"id": "char_1", "name": "Asha"}, {"id": "char_2", "appearance": "A tall detective"}]
+        script = {"opening_mode": "fiction", "characters": cast, "thumbnail_prompt": "A closed red door",
+                  "scenes": [scene]}
+        package = {"episode_id": "ep_original_test_p1", "status": "buffered", "category": "Fiction", "script": script}
+        with (
+            patch.object(artwork_assets, "list_episode_folders", return_value=[{"id": "ep", "name": package["episode_id"]}]),
+            patch.object(artwork_assets, "read_json", return_value=package),
+            patch.object(artwork_assets, "cloudflare_account", return_value=("url", {})),
+            patch.object(artwork_assets, "check_cloudflare_subscriptions"),
+            patch.object(artwork_assets, "list_files_in_folder", return_value={}),
+            patch.object(artwork_assets, "get_or_create_folder", return_value="portraits"),
+            patch.object(artwork_assets, "fetch_cloudflare_flux_image", return_value=b"picture") as generate,
+            patch.object(artwork_assets, "cloudflare_image_reference", return_value=b"reference"),
+            patch.object(artwork_assets, "upsert_bytes", return_value="new"),
+            patch.object(artwork_assets, "upsert_json") as save,
+        ):
+            artwork_assets.refresh_buffered_visuals(None, "buffer", package["episode_id"], {})
+
+        portraits = [call for call in generate.call_args_list if "character reference portrait" in call.args[0]]
+        self.assertEqual(len(portraits), 1)
+        self.assertIn("A tall detective", portraits[0].args[0])
+        refreshed_scene = next(call for call in generate.call_args_list if "Two detectives" in call.args[0])
+        self.assertEqual(refreshed_scene.kwargs["references"], (("char_2", b"reference"),))
+        self.assertEqual(cast[0], {"id": "char_1", "name": "Asha"})
+        self.assertIn("reference", cast[1])
+        self.assertTrue(scene["image_file"].startswith("refresh_"))
+        self.assertEqual(len(script["short_image_files"]), 3)
+        self.assertEqual(save.call_args.args, (None, "episode.json", package, "ep"))
+
+
 class DriveQueryTests(unittest.TestCase):
     def test_drive_literals_escape_apostrophes_and_backslashes(self):
         self.assertEqual(drive_utils.escape_drive_query_literal("The Emperor's Army"), "The Emperor\\'s Army")

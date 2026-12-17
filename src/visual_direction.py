@@ -179,6 +179,19 @@ def normalize_visual_bible(value):
     }
 
 
+def visual_character_entries(characters):
+    """Return saved character descriptions with their original portrait seed positions."""
+    if not isinstance(characters, (list, tuple)):
+        return []
+    return [
+        (position, character)
+        for position, character in enumerate(characters, start=1)
+        if isinstance(character, dict)
+        and isinstance(character.get("id"), str) and character["id"].strip()
+        and isinstance(character.get("appearance"), str) and character["appearance"].strip()
+    ]
+
+
 def category_cinematography(category):
     key = " ".join((category or "").casefold().split())
     return CATEGORY_CINEMATOGRAPHY.get(key, DEFAULT_CINEMATOGRAPHY)

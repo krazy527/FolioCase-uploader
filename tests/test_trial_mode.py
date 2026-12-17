@@ -137,6 +137,13 @@ class TrialTests(unittest.TestCase):
             Path(work_dir, trial.STORYBOARD_FILE).write_text("{}")
             return str(video), str(captions), ["00:00 THE CHOICE"], ""
 
+        def render_short(_, __, ___, scene_audio, ____, work_dir, *args, **kwargs):
+            self.assertEqual(scene_audio, ["a", "b", "c"])
+            video = Path(work_dir, "mock-short.mp4")
+            video.write_bytes(b"short")
+            Path(work_dir, trial.SHORT_STORYBOARD_FILE).write_text("{}")
+            return str(video)
+
         synthesize = AsyncMock(return_value=["a", "b", "c", "cta", "outro"])
         with patch.object(trial, "get_drive_service", return_value="drive"), \
                 patch.object(trial, "trial_state", return_value=("root", "state", {})), \
@@ -150,6 +157,7 @@ class TrialTests(unittest.TestCase):
                 patch.object(trial, "synthesize_batch", synthesize), \
                 patch.object(trial, "prepare_render_assets", return_value=(None, None, ())), \
                 patch.object(trial, "render_long_video", side_effect=render), \
+                patch.object(trial, "build_vertical_short", side_effect=render_short) as shorts, \
                 patch.object(trial, "build_noir_thumbnail", side_effect=lambda _, path, *args: Path(path).write_bytes(b"art")), \
                 patch.object(render_workflow, "get_youtube_service") as youtube, patch.object(render_workflow, "prepare_episode_voice") as production_voice, \
                 patch.object(trial, "upload_review_asset", side_effect=upload) as uploads, \
@@ -161,7 +169,8 @@ class TrialTests(unittest.TestCase):
         synthesize.assert_awaited_once()
         self.assertEqual(synthesize.call_args.args[-1], "edge")
         self.assertEqual(synthesize.call_args.kwargs["cache"][-1], "trial-episode")
-        self.assertEqual([call.args[4] for call in uploads.call_args_list], ["variant"] * 4)
+        shorts.assert_called_once()
+        self.assertEqual([call.args[4] for call in uploads.call_args_list], ["variant"] * 6)
         self.assertEqual(writes.call_args.args[-1], "variant")
 
     def test_production_selector_skips_a_trial_copied_into_its_buffer(self):

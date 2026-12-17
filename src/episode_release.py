@@ -20,7 +20,7 @@ from publish_metadata import (
     preview_packaging,
 )
 from publishing_schedule import next_long_slot, policy, short_slot, timestamp
-from render_queue import m2_input
+from render_queue import m2_input, preview_only
 from voice_catalog import CATALOG_PATH
 from youtube_captions import CAPTIONS_FILE, attach_hinglish
 
@@ -147,6 +147,8 @@ def finalize_episode(drive, state_id, episode, folder_id, buffer_id, archive_id)
 
 def release_preview(drive, inputs, preview, *, review_folder=None):
     state_id, buffer_id, archive_id, brand, (episode_folder, episode) = inputs
+    if preview_only():
+        raise ValueError("This run can only save a Drive preview.")
     if publication_mode(brand) == "private":
         raise ValueError("The channel is configured for private previews.")
     fields = upload_profile(episode)
@@ -226,13 +228,17 @@ def release_preview(drive, inputs, preview, *, review_folder=None):
 def pending_review(drive, inputs, approval_code=""):
     state_id, buffer_id, archive_id, brand, (episode_folder, episode) = inputs
     receipt = episode.get("youtube_upload", {})
+    forced_preview = preview_only()
+    if forced_preview and (approval_code or receipt.get("youtube_video_id") or receipt.get("approved_preview_sha256")
+                           or receipt.get("short_status") in {"uploaded", "failed"}):
+        raise ValueError("Drive Preview requires an episode without a saved release or approval.")
     if receipt.get("short_status") in {"uploaded", "failed"}:
         if approval_code:
             raise ValueError("This episode has already finished uploading.")
         finalize_episode(drive, state_id, episode, episode_folder, buffer_id, archive_id)
         return False, None
 
-    private = publication_mode(brand) == "private"
+    private = forced_preview or publication_mode(brand) == "private"
     if private and approval_code:
         raise ValueError("The channel is configured for private previews.")
     if private and receipt.get("youtube_video_id"):
@@ -241,7 +247,9 @@ def pending_review(drive, inputs, approval_code=""):
     folder, preview = review.existing_preview(drive, episode_folder)
     approved = None if private else receipt.get("approved_preview_sha256")
     voice_request = preview["metadata"].get("voice_request") if preview and (approval_code or approved) else None
-    source = review.preview_source(drive, episode_folder, state_id, episode, brand, voice_request=voice_request)
+    avatar_mode = preview["metadata"].get("requested_avatar") if preview and (approval_code or approved) else None
+    source = review.preview_source(drive, episode_folder, state_id, episode, brand, voice_request=voice_request,
+                                   **({"avatar_mode": avatar_mode} if avatar_mode else {}))
     current = preview and preview["source_sha256"] == source
     if current and not (approval_code or approved):
         catalog_checksum = preview["metadata"].get("voice_catalog_checksum")
@@ -294,12 +302,10 @@ def review_preflight(approval_code):
     if inputs:
         brand, (_, episode) = inputs[-2:]
         receipt = episode.get("youtube_upload") or {}
-        configured_review = needs_preview(brand, episode) or review.review_required() or review.review_voice_fallback()
-        if approval_code and not (configured_review or receipt.get("approved_preview_sha256")):
-            raise ValueError("Enable production review to approve a preview.")
+        configured_review = preview_only() or needs_preview(brand, episode) or review.review_required() or review.review_voice_fallback()
         continuing = receipt.get("youtube_video_id") and not receipt.get("approved_preview_sha256")
         if approval_code or receipt.get("approved_preview_sha256") or (
-            configured_review and (not continuing or publication_mode(brand) == "private")
+            configured_review and (not continuing or preview_only() or publication_mode(brand) == "private")
         ):
             render = pending_review(drive, inputs, approval_code)[0]
         else:
@@ -307,3 +313,5 @@ def review_preflight(approval_code):
     if os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
             print(f"render={'true' if render else 'false'}", file=output)
+            if render:
+                print(f"episode_id={inputs[-1][1]['episode_id']}", file=output)

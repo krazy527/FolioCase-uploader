@@ -104,5 +104,5 @@ export async function episodeDetail(section: FolderSection, id: string) {
     ? approvalOptions.titles.map(record).filter((option) => typeof option.title === "string" && approvalPattern.test(String(option.code))) : [];
   const defaultTitle = record(record(preview.metadata).long).title;
   const approvals = canApprove ? [{ title: defaultTitle || storedEpisode.book_title, code: preview.preview_sha256 }, ...options] : [];
-  return { folder, files, records, previewFolder, previewFiles, previewRecords, variants, approvals };
+  return { folder, files, records, previewFolder, previewFiles, previewRecords, variants, approvals, episodeId: storedEpisode.episode_id };
 }

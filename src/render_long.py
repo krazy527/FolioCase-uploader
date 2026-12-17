@@ -254,7 +254,7 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
                 str(pictures[0][1]), audio_path, clip_path, clip_duration,
                 zoom_in=idx % 2 == 1, chapter=chapter if chapter_window else None, pace=pace, opening=idx == 1,
                 chapter_fade_in=idx in page_turns, chapter_fade_out=idx + 1 in page_turns, avatar_track=avatar_track,
-                shot_type=pictures[0][2], trial=trial, pictures=pictures, labels=[*labels, *dialogue_labels],
+                shot_type=pictures[0][2], trial=trial and len(scenes) == 1, pictures=pictures, labels=[*labels, *dialogue_labels],
                 chapter_window=chapter_window, dialogue_avatar=dialogue, hook_seconds=hook_seconds,
                 **({"watermark": watermark} if idx == 1 and watermark else {}),
                 **({"watermark_label": episode["content_profile"]["channel_name"]}
@@ -461,7 +461,7 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
     Path(work_dir, STORYBOARD_FILE).write_text(json.dumps(storyboard, ensure_ascii=False, indent=2) + "\n",
                                              encoding="utf-8")
     print(f"Visual edit: {visual_changes} changes, {changes_per_minute:.2f} per story minute, "
-          f"{len(alternate_assets)} additional images.", flush=True)
+          f"{len(set(alternate_assets.values()) - set(base_assets.values()))} additional images.", flush=True)
     if trial:
         if duration_report is not None:
             duration_report.update(profile=(plan or {}).get("profile"), target_minutes=(plan or {}).get("target_minutes"),

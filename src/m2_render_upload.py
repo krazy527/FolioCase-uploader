@@ -14,7 +14,7 @@ from googleapiclient.errors import HttpError
 
 import cost_receipt as cost
 from elevenlabs_prefetch import build_elevenlabs_voice
-from elevenlabs_voice import elevenlabs_quota_exceeded
+from elevenlabs_voice import ElevenLabsModelConfigurationError, elevenlabs_quota_exceeded
 from episode_release import review_preflight
 from render_workflow import main
 from speech_pipeline import run_indic_worker
@@ -30,12 +30,20 @@ def cli():
     mode.add_argument("--hf-voice-shard", type=int, choices=range(1, HF_VOICE_SHARDS + 1))
     mode.add_argument("--review-preflight", action="store_true", help="Determine whether M2 needs to render a preview.")
     parser.add_argument("--approve-preview", default="", help="Schedule the exact preview matching this approval code.")
-    parser.add_argument("--mode", choices=("trial", "prod"), default="prod")
+    parser.add_argument("--mode", choices=("trial", "prod", "preview"), default=os.environ.get("FOLIOCASE_M2_MODE") or "prod")
+    parser.add_argument("--episode", default="", help="Target a saved buffered episode, or leave empty for the queue.")
     parser.add_argument("--trial-episode", default="", help="Render an episode from the private trial folder.")
     parser.add_argument("--trial-art", choices=("reuse", "klein", "schnell", "dev", "cards"), default="reuse")
     parser.add_argument("--trial-scene", type=int, help="Render one scene privately in Long and Short formats.")
     parser.add_argument("--hf-voice-episode", default="", help="Generate missing HF tracks for this episode ID.")
     args = parser.parse_args()
+    if args.mode == "preview" and (args.approve_preview or args.hf_voice_episode):
+        parser.error("Drive Preview cannot approve a release or run a standalone HF recovery.")
+    if args.episode and (args.mode == "trial" or args.indic_worker or args.hf_voice_episode):
+        parser.error("Use the episode input for production, Drive Preview or preview approval.")
+    if args.episode:
+        os.environ["FOLIOCASE_M2_EPISODE"] = args.episode.strip()
+    os.environ["FOLIOCASE_M2_MODE"] = args.mode
     if not args.indic_worker:
         cost.start("m2", args.mode)
     if args.mode == "trial":
@@ -64,6 +72,9 @@ def cli():
                     print("[Warn] ElevenLabs has insufficient credits. Trying HF.", flush=True)
                 else:
                     log_provider_failure("ElevenLabs", error)
+            ready = None
+        except ElevenLabsModelConfigurationError as error:
+            print(f"[Warn] {error} Trying HF.", flush=True)
             ready = None
         except (HttpError, http.client.HTTPException, OSError, subprocess.SubprocessError, ValueError) as error:
             log_provider_failure("ElevenLabs", error)

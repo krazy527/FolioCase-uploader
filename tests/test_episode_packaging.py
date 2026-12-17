@@ -3,7 +3,7 @@ import unittest
 from copy import deepcopy
 from datetime import date
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import DEFAULT, Mock, patch
 
 from PIL import Image
 
@@ -12,7 +12,10 @@ import episode_release
 import publish_metadata
 import m2_render_upload as m2
 import production_review as review
+import render_workflow
+from documentary_cards import SHORT_STORYBOARD_FILE
 from editorial_review import review_fingerprint
+from visual_pacing import STORYBOARD_FILE
 from youtube_analytics import record_packaging_reach
 
 
@@ -132,6 +135,53 @@ class EpisodePackagingTests(unittest.TestCase):
                 self.assertEqual(release.call_args.args[-1], approved)
                 with self.assertRaisesRegex(ValueError, "differs"):
                     m2.pending_review("drive", inputs, preview["preview_sha256"])
+
+    def test_forced_preview_runs_both_production_cuts_before_saving_to_drive(self):
+        episode = episode_fixture()
+        inputs = ("state", "buffer", "archive", {"channel_name": "FolioCase"}, ("folder", episode))
+        scene_audio = ["scene-1.wav", "scene-2.wav"]
+
+        def render_long(_, audio, directory, *args, **kwargs):
+            self.assertEqual(audio, scene_audio)
+            self.assertEqual(kwargs["outro_voice"], "outro.wav")
+            Path(directory, STORYBOARD_FILE).write_text("{}")
+            return "long.mp4", "captions.srt", [], ""
+
+        def render_short(_, __, ___, audio, cta, directory, *args, **kwargs):
+            self.assertEqual(audio, scene_audio)
+            self.assertEqual(cta, "cta.wav")
+            Path(directory, SHORT_STORYBOARD_FILE).write_text("{}")
+            return "short.mp4"
+
+        with (
+            patch.dict("os.environ", {"FOLIOCASE_M2_MODE": "preview"}),
+            patch.multiple(
+                render_workflow, get_drive_service=Mock(return_value="drive"), m2_input=Mock(return_value=inputs),
+                pending_review=Mock(return_value=(True, "fingerprint")),
+                list_files_in_folder=Mock(return_value={"thumbnail_base.jpg": "art"}),
+                prepare_render_assets=Mock(return_value=(None, None, ())),
+                prepare_episode_voice=Mock(return_value=([*scene_audio, "cta.wav", "outro.wav"], "edge", None)),
+                voice_run_details=Mock(return_value={}), select_narrator_avatar=Mock(return_value=None),
+                render_long_video=DEFAULT, build_vertical_short=DEFAULT, download_file=DEFAULT, upsert_bytes=DEFAULT,
+                build_noir_thumbnail=DEFAULT, measure_mix=DEFAULT, ffmpeg=DEFAULT,
+                long_upload_metadata=Mock(return_value=("Long title", "Long description")),
+                short_upload_description=Mock(return_value="Short description"), preview_packaging=Mock(return_value={}),
+                get_youtube_service=DEFAULT, finalize_episode=DEFAULT,
+            ) as renderer,
+            patch.multiple(review, check_media=DEFAULT, build_mobile_thumbnail=DEFAULT, build_storyboard=DEFAULT, save_preview=DEFAULT) as package,
+        ):
+            renderer["render_long_video"].side_effect = render_long
+            renderer["build_vertical_short"].side_effect = render_short
+            m2.main()
+        renderer["render_long_video"].assert_called_once()
+        renderer["build_vertical_short"].assert_called_once()
+        self.assertNotIn("trial", renderer["render_long_video"].call_args.kwargs)
+        self.assertEqual(package["check_media"].call_count, 2)
+        saved = package["save_preview"].call_args.args
+        self.assertEqual(saved[3], "fingerprint")
+        self.assertTrue({"episode.mp4", "short.mp4", "captions.srt", "thumbnail.jpg"} <= saved[4].keys())
+        renderer["get_youtube_service"].assert_not_called()
+        renderer["finalize_episode"].assert_not_called()
 
     def test_release_uploads_selected_title_and_full_thumbnail(self):
         episode = episode_fixture()
