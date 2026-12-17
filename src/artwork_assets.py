@@ -170,11 +170,11 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, category=""
         "character_ids": [script.get("thumbnail_character_id")],
         "anonymous_subject": script.get("thumbnail_anonymous_subject"),
     }
-    short_visuals = script.get("short_visuals")
-    if (include_short or asset in REFRESH_ASSETS[1:]) and not short_visuals:
+    short_visuals = script.get("short_visuals") or []
+    if (include_short or asset in REFRESH_ASSETS[1:]) and len(short_visuals) < 3:
         fallback = [{"visual_prompt": prompt} for prompt in script.get("short_visual_prompts") or []]
         fallback = fallback or script["scenes"][:3]
-        short_visuals = [fallback[index % len(fallback)] for index in range(3)]
+        short_visuals = [*short_visuals, *(fallback[index % len(fallback)] for index in range(len(short_visuals), 3))]
     selected_scene = next((scene for scene in script["scenes"] if scene["scene_id"] == scene_id), None)
     long_scenes = [scene for scene in script["scenes"] if scene["scene_id"] not in skip_scene_ids]
     if scene_id is not None and selected_scene is None:
@@ -308,7 +308,8 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, category=""
             script["thumbnail_image_file"] = filename
         else:
             filename = f"short_{selected_short + 1:03d}_{tag}.jpg"
-            names = list(script.get("short_image_files") or [f"short_{index:03d}.jpg" for index in range(1, 4)])
+            names = list(script.get("short_image_files") or [])
+            names.extend(f"short_{index:03d}.jpg" for index in range(len(names) + 1, 4))
             names[selected_short] = filename
             save_scene(selected_visual, filename, seed, 720, 1280)
             script["short_image_files"] = names
@@ -319,10 +320,12 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, category=""
         script["thumbnail_image_file"] = save_thumbnail(f"{prefix}thumbnail_base.jpg", seed_base + 900)
 
     previous_scene, previous_file = None, None
+    base_visuals = {}
     for scene in (() if defer_long else long_scenes):
         index = scene["scene_id"]
         pinned = scene.get("image_file")
         if long_only and pinned in existing_files:
+            base_visuals[index] = scene
             previous_scene, previous_file = scene, existing_files[pinned]
             reused += 1
             cost.cache_hit("art")
@@ -344,6 +347,7 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, category=""
             scene["art_fallback_reason"] = f"Scene artwork generation unavailable ({type(error).__name__})"
             previous_scene, previous_file = None, None
             continue
+        base_visuals[index] = visual
         if previous_frame and model == CLOUDFLARE_FLUX_MODEL:
             print(f"Scene {index}: reused the preceding frame for setting continuity.", flush=True)
         previous_scene = scene
@@ -361,6 +365,10 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, category=""
         for key, intent in candidates:
             # Inherit the setting, cast and redaction policy of the approved scene.
             visual = {**scene, "visual_prompt": intent["visual_prompt"], "shot_type": intent["shot_type"]}
+            base_visual = base_visuals.get(index)
+            if base_visual and all(base_visual.get(field) == visual.get(field) for field in ("visual_prompt", "shot_type")):
+                resolved_extra[key] = scene["image_file"]
+                continue
             if anonymous(visual):
                 visual.pop("anonymous_subject", None)
             try:

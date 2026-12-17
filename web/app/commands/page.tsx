@@ -16,7 +16,7 @@ const workflows = [
     { key: "refresh_asset", value: "all", options: ["all", "thumbnail", "short_1", "short_2", "short_3"] },
     { key: "cloudflare_check", value: "off", options: ["off", "access", "samples"] },
   ] },
-  { file: "m2_render_upload.yml", title: "M2 · Render & upload", description: "Render a trial to Drive or run the YouTube production flow.", fields: [
+  { file: "m2_render_upload.yml", title: "M2 · Render & upload", description: "Render a private Edge TTS trial, or select a voice provider for production.", fields: [
     { key: "mode", value: "prod", options: ["prod", "trial"] }, { key: "trial_episode", value: "" },
     { key: "trial_scene", value: "" },
     { key: "trial_art", value: "reuse", options: ["reuse", "klein", "schnell", "dev", "cards"] },

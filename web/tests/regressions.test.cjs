@@ -853,3 +853,39 @@ test('Actions model setting normalizes pasted invisible characters before updati
   assert.equal((await PUT(portalRequest('/api/settings', { name, value: '\u200beleven_v3' }, undefined, 'PUT'))).status, 200);
   assert.deepEqual(calls, [[`/repos/owner/repo/actions/variables/${name}`, 'PATCH', { value: 'eleven_v3' }]]);
 });
+
+test('M1 and M2 workflow modes dispatch separately and reject conflicting options', async () => {
+  const calls = [];
+  const { POST } = load('app/api/workflows/route.ts', {
+    '@/lib/api-auth': routeAuth,
+    '@/lib/github': { dispatchWorkflow: async (workflow, inputs) => calls.push([workflow, inputs]) },
+  });
+  const m1 = 'm1_write_buffer.yml', m2 = 'm2_render_upload.yml', id = 'ep_book_014_p1';
+  const send = (workflow, inputs) => POST(portalRequest('/api/workflows', { workflow, inputs }));
+  for (const [workflow, inputs] of [
+    [m1, {}], [m1, { selection_only: true }], [m1, { mode: 'trial', trial_episode: id }],
+    [m1, { review_episode: id, editorial_review: 'revise' }], [m1, { refresh_episode: id, refresh_scene: '2' }],
+    ...['all', 'thumbnail', 'short_1', 'short_2', 'short_3'].map(refresh_asset => [m1, { refresh_episode: id, refresh_asset }]),
+    [m1, { cloudflare_check: 'access' }], [m1, { cloudflare_check: 'samples' }],
+    ...['auto', 'edge-tts', 'hf-parallel', 'hf-indic-parler'].map(voice_provider => [m2, { voice_provider }]),
+    ...['auto', 'male', 'female', 'off'].map(narrator_avatar => [m2, { narrator_avatar }]),
+    ...['reuse', 'klein', 'schnell', 'dev', 'cards'].map(trial_art => [m2, { mode: 'trial', trial_episode: id, trial_scene: '3', trial_art }]),
+    [m2, { mode: 'trial', trial_episode: 'meera-grounded' }], [m2, { hf_voice_only_episode: id }],
+    [m2, { approve_preview: 'a'.repeat(64) }], [m2, { retry_captions_episode: id }],
+    ['m0_init.yml', {}], ['m3_autonomous_loop.yml', {}], ['editorial_pilots.yml', { action: 'draft' }],
+    ['narrator_preview.yml', { avatar: 'both', side: 'left' }],
+  ]) {
+    assert.equal((await send(workflow, inputs)).status, 202, JSON.stringify([workflow, inputs]));
+  }
+  const valid = calls.length;
+  for (const [workflow, inputs] of [
+    [m1, { mode: 'trial', refresh_episode: id }], [m1, { review_episode: id, cloudflare_check: 'access' }],
+    [m1, { refresh_episode: id, refresh_scene: '1', refresh_asset: 'thumbnail' }], [m1, { refresh_asset: 'short_1' }],
+    [m2, { trial_scene: '1' }], [m2, { mode: 'trial', approve_preview: 'a'.repeat(64) }],
+    [m2, { hf_voice_only_episode: id, retry_captions_episode: id }],
+    [m2, { mode: 'trial', trial_episode: 'meera-grounded', trial_art: 'cards' }],
+  ]) {
+    assert.equal((await send(workflow, inputs)).status, 400, JSON.stringify([workflow, inputs]));
+  }
+  assert.equal(calls.length, valid);
+});

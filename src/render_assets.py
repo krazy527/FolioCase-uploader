@@ -228,14 +228,20 @@ def resolve_long_art(drive, folder, episode, brand, work_dir, files, shot_plans=
     short_scenes.update(beat["scene_id"] for beat in validated_short_story(script))
     skipped = card_only_scenes(scenes, shot_plans) - short_scenes if shot_plans is not None else set()
     if audio_first and shot_plans is not None:
-        base_intents = {scene["scene_id"]: shots[0].intent for scene, shots in zip(scenes, shot_plans, strict=True)
-                        if shots and shots[0].intent and "asset_key" in shots[0].intent}
-        alternate = upload_visuals(
-            drive, folder, script, brand, episode["episode_id"], category=episode.get("category", ""),
-            resume=True, include_short=False, long_only=True, extra_art=additional_art(scenes, shot_plans),
-            skip_scene_ids=skipped, **({"base_intents": base_intents} if base_intents else {}),
-        )
-        files.update(list_files_in_folder(drive, folder))
+        remaining_scenes = [scene for scene in scenes if scene["scene_id"] not in skipped]
+        missing = [scene for scene in remaining_scenes if scene.get("image_file") not in files]
+        extras = additional_art(scenes, shot_plans)
+        print(f"Artwork plan for {episode['episode_id']}: {len(remaining_scenes) - len(missing)} saved scene images, "
+              f"{len(missing)} scene images to resolve, {len(extras)} timed detail requests.", flush=True)
+        if missing or extras:
+            base_intents = {scene["scene_id"]: shots[0].intent for scene, shots in zip(scenes, shot_plans, strict=True)
+                            if shots and shots[0].intent and "asset_key" in shots[0].intent}
+            alternate = upload_visuals(
+                drive, folder, script, brand, episode["episode_id"], category=episode.get("category", ""),
+                resume=True, include_short=False, long_only=True, extra_art=extras,
+                skip_scene_ids=skipped, **({"base_intents": base_intents} if base_intents else {}),
+            )
+            files.update(list_files_in_folder(drive, folder))
     if audio_first and shot_plans is None:
         # On a Short-only resume, recover the actual base frames from the successful long render.
         # The Short may use its vertical art first, so a missing audit file is tolerable here.

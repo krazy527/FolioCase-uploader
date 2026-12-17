@@ -22,7 +22,7 @@ on:
         options: [reuse, klein, schnell, dev, cards]
         default: reuse
       voice_provider:
-        description: 'Auto tries configured paid ElevenLabs, then parallel Indic Parler and the free API fallbacks.'
+        description: 'Production voice provider. Private trials use their own voice path.'
         type: choice
         options:
           - auto
@@ -102,6 +102,10 @@ jobs:
             exit 1
           fi
           if [ "$TRIAL_EPISODE" = meera ] || [ "$TRIAL_EPISODE" = meera-grounded ]; then
+            if [ -n "$TRIAL_SCENE" ] || [ "$TRIAL_ART" != reuse ]; then
+              echo 'Meera auditions use their own scenes and artwork. Clear the trial scene and leave artwork on reuse.'
+              exit 1
+            fi
             args=("$RUNNER_TEMP/meera-audition")
             if [ "$TRIAL_EPISODE" = meera-grounded ]; then
               args+=(--grounded)

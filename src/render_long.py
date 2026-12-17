@@ -461,7 +461,7 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
     Path(work_dir, STORYBOARD_FILE).write_text(json.dumps(storyboard, ensure_ascii=False, indent=2) + "\n",
                                              encoding="utf-8")
     print(f"Visual edit: {visual_changes} changes, {changes_per_minute:.2f} per story minute, "
-          f"{len(alternate_assets)} additional images.", flush=True)
+          f"{len(set(alternate_assets.values()) - set(base_assets.values()))} additional images.", flush=True)
     if trial:
         if duration_report is not None:
             duration_report.update(profile=(plan or {}).get("profile"), target_minutes=(plan or {}).get("target_minutes"),

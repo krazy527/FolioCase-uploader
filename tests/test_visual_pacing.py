@@ -163,6 +163,70 @@ class ArtworkHandoffTests(unittest.TestCase):
             self.assertEqual(fetch.call_count, 7)
             self.assertEqual(copy["thumbnail_image_file"], script["thumbnail_image_file"])
 
+    def test_m2_reuses_m1_refresh_bases_and_only_generates_distinct_timed_art(self):
+        scene = example_scene()
+        episode = {"episode_id": "ep_book_test_p1", "status": "buffered", "category": "Fiction",
+                   "audio_first_visuals": 1, "script": {"visual_asset_cache": 1, "scenes": [scene]}}
+        files = {}
+
+        def save(_, name, data, mime, folder):
+            files[name] = name
+            return name
+
+        matching = {"asset_key": "1_match", "visual_prompt": scene["visual_prompt"], "shot_type": scene["shot_type"]}
+        distinct = {**scene["shot_intent"], "asset_key": "1_detail"}
+        base = VisualShot(1, 0, 125, "wide", None)
+        plans = [
+            [base],
+            [base, VisualShot(2, 125, 200, "wide", 1, intent=matching),
+             VisualShot(3, 200, 300, "detail", 2, intent=distinct)],
+        ]
+        with (
+            TemporaryDirectory() as directory,
+            patch.object(artwork_assets, "list_episode_folders", return_value=[{"id": "ep", "name": episode["episode_id"]}]),
+            patch.object(artwork_assets, "read_json", return_value=episode),
+            patch.object(artwork_assets, "upsert_json"),
+            patch.object(artwork_assets, "cloudflare_account", return_value=("url", {})) as account,
+            patch.object(artwork_assets, "check_cloudflare_subscriptions"),
+            patch.object(artwork_assets, "cloudflare_image_reference", return_value=b"base-frame"),
+            patch.object(artwork_assets, "fetch_cloudflare_flux_image", return_value=b"art") as fetch,
+            patch.object(artwork_assets, "list_files_in_folder", side_effect=lambda *_: dict(files)),
+            patch.object(render_assets, "list_files_in_folder", side_effect=lambda *_: dict(files)),
+            patch.object(render_assets, "download_file"),
+            patch.object(artwork_assets, "upsert_bytes", side_effect=save),
+        ):
+            artwork_assets.refresh_buffered_visuals(None, "buffer", episode["episode_id"], {})
+            pinned = scene["image_file"]
+            self.assertTrue(pinned.startswith("refresh_"))
+            self.assertEqual(fetch.call_count, 5)
+            account.reset_mock()
+
+            m2.resolve_long_art(None, "ep", deepcopy(episode), {}, directory, dict(files), [plans[0]])
+            account.assert_not_called()
+            for _ in range(2):
+                result = m2.resolve_long_art(None, "ep", deepcopy(episode), {}, directory, dict(files), [plans[1]])
+                self.assertEqual(result["1_match"], pinned)
+                self.assertNotEqual(result["1_detail"], pinned)
+            self.assertEqual(fetch.call_count, 6)
+
+    def test_targeted_refresh_can_fill_any_short_slot_in_an_older_partial_episode(self):
+        for index in range(3):
+            with (
+                self.subTest(index=index),
+                patch.object(artwork_assets, "cloudflare_account", return_value=("url", {})),
+                patch.object(artwork_assets, "check_cloudflare_subscriptions"),
+                patch.object(artwork_assets, "fetch_cloudflare_flux_image", return_value=b"art") as fetch,
+                patch.object(artwork_assets, "upsert_bytes", return_value="asset"),
+            ):
+                script = {"scenes": [example_scene()], "short_visuals": [{"visual_prompt": "Saved prompt"}],
+                          "short_image_files": ["saved.jpg"], "thumbnail_image_file": "original.jpg"}
+                artwork_assets.upload_visuals(None, "ep", script, {}, "ep", asset=f"short_{index + 1}")
+                fetch.assert_called_once()
+                self.assertTrue(script["short_image_files"][index].startswith(f"short_{index + 1:03d}_"))
+                self.assertEqual(script["thumbnail_image_file"], "original.jpg")
+                if index:
+                    self.assertEqual(script["short_image_files"][0], "saved.jpg")
+
     def test_art_budget_and_legacy_art_download_do_not_call_providers(self):
         scenes = [example_scene(index) for index in range(1, 25)]
         scenes[20]["tension"] = 5

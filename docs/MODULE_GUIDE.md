@@ -30,6 +30,13 @@ Start at the narrowest entry point in this table. Code lives under `src/` and te
 
 Trial mode reads an eligible source or drafts privately. Its episode, render signatures and voice caches live under `FolioCase/trials`.
 
+
+## Artwork handoff
+
+M1 production buffers the thumbnail and Short artwork and can defer Long scene art until narration is timed. M1 refresh writes the selected scene, thumbnail, Short image or full artwork set under new names and saves those references in the buffered episode. M2 reuses saved Long scene images. It can generate missing base frames and distinct detail shots selected from the measured audio. Repeated detail requests matching a saved base use the base image.
+
+M1 refresh targets an explicit episode. A standard M2 run selects the eligible episode from the buffer, with an unfinished release taking priority. Private trials use their own Drive folder and artwork options. HF voice-only prepares audio without a render. Caption retry attaches the existing SRT to the saved Long video ID.
+
 ## Make a change
 
 - Use the stage module in new imports. The original M1 and M2 scripts still expose their existing functions and CLI flags. In tests, patch dependencies on the module that calls them. For example, patch `render_assets.upload_visuals` when testing `resolve_long_art`.

@@ -249,7 +249,7 @@ class LayoutAndCacheTests(unittest.TestCase):
         with TemporaryDirectory() as folder, patch.object(render_assets, "upload_visuals", return_value={}) as generate, \
                 patch.object(render_assets, "list_files_in_folder", return_value=files), patch.object(render_assets, "download_file") as download:
             m2.resolve_long_art(None, "buffer", episode, {}, folder, files, plans)
-            self.assertEqual(generate.call_args.kwargs["skip_scene_ids"], {3, 4})
+            generate.assert_not_called()
             self.assertEqual(download.call_count, 2)
 
 
