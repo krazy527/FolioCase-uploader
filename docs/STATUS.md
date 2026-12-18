@@ -11,7 +11,7 @@ What is implemented, how it was verified and what still needs live acceptance. U
 | Cinematic dialogue, cast and performance | Yes | Meera audition and regressions | Production cast audition pending |
 | Music, effects, expressive narration, mix measurement | Yes | Fixtures | Phone and headphone listening pending |
 | Adaptive foundation (formats, briefs, authored direction, presets, lessons, comparison) | 14 of 14 steps | Yes | Live Drive, Actions, providers and analytics pending |
-| Original fiction (genre profile, Story Bible, story review, fiction Short, fiction QA, M3 cohorts) | Roadmap phases B–H | Yes | Phase A private pilot and Phase I public pilot not started |
+| Original fiction (genre profile, Story Bible, story review, fiction Short, fiction QA, M3 cohorts) | First implementation of phases B–H | Fixtures and an encoded local Short | Phase A private pilot and Phase I public pilot pending |
 | Portal (settings, library, Actions console, formats, presets, story review) | Yes | 68 web tests, typecheck, lint, build | Deployed OAuth and permissions checklist per installation |
 
 ## Original fiction
@@ -23,12 +23,23 @@ What is implemented, how it was verified and what still needs live acceptance. U
 | C | Story Bible, structured scenes, dialogue turns with stable line IDs, shot plans, character states | Implemented and tested with the five-scene *Aakhri Chitthi* fixture (`tests/fixtures/story_pilot.json`, illustrative only). |
 | D | Mystery evaluator, plot-level similarity, editor story gate, M1 skips waiting stories | Implemented and tested. |
 | E | Character and visual handoff, shot purpose, unplaced and missing actions, frame similarity | Wired into the existing portrait, setting and shot pipeline. Not rendered with a production image provider. |
-| F | Independent fiction Short with hook, context, conflict, turn and payoff | Tested at draft and voice-track level. |
+| F | Independent fiction Short with hook, context, conflict, turn and payoff | Draft and voice-track fixtures plus a 34.88-second local encode. Production voice and artwork pending. |
 | G | Loudness and true peak (separate non-fatal pass), caption coverage, asset licences | Recorded in previews. Phone and headphone listening pending. |
 | H | Long and Short cohorts, genre scope, scene-mapped drops, first-30-second retention, optional subscriber change, genre-scoped lessons | Implemented and tested with simulated analytics. |
 | I | Public pilot and controlled scaling | Not started. Requires A and G. |
 
 Known limits: plot similarity compares wording of premise, conflict, reveal, ending and scene order plus shared cast names, so paraphrased plots are not detected; concept distinctness is the model's claim; frame similarity uses a 64-bit difference hash and does not judge faces or wardrobe; there is no separate portrait approval (story approval happens before portraits); character voices are cast from the Hindi catalog by role, age and style and adapted Short lines use the narrator; returning viewers are not available from the Analytics queries used. The first-week sync now makes up to two extra calls per public Short, after all Longs.
+
+See [storytelling progress](STORYTELLING_PROGRESS.md) for the resume point, creator decisions, QA warning from the local Short and rollback notes.
+
+## Local verification
+
+The documentation refresh checked the implementation at `c3fff08` on 18 December 2026.
+
+- **Full Python suite.** 284 tests and 68 subtests passed with Python 3.11, FFmpeg 7.0.2, Noto Sans Devanagari and `FOLIOCASE_ADAPTIVE_PREVIEW=1`.
+- **Fiction and release.** The fiction, analytics, production QA, packaging and P0 production suites passed 68 tests and 3 subtests. Both M1 and M2 compatibility launchers printed help successfully.
+- **Portal.** 68 tests passed on Node 20.20.2. TypeScript, ESLint and the production build passed.
+- **Offline samples.** The fiction fixture uses eSpeak NG Hindi and local artwork. Review the audio warning and sample receipt in [storytelling progress](STORYTELLING_PROGRESS.md#local-checks).
 
 ## Adaptive foundation
 

@@ -56,6 +56,8 @@ Python paths below are relative to `src/foliocase/`. Test names are relative to 
 2. M2 reads the eligible buffered episode. `audio/speech_pipeline.py` restores or generates voice tracks. The Long and Short renderers use measured audio to build the cuts, captions and timed storyboards. `pipeline/render_workflow.py` prepares the review assets and records any runtime hold.
 3. `publishing/episode_release.py` checks the preview approval and resumes from saved upload IDs when present. The Long establishes the release record before the Short. Archival completes the episode and updates `state/history.json`.
 
+For a fiction brief or an authored episode with a supplied Story Bible, M1 validates the Bible and saves `story_review` before production artwork. The portal saves a decision against that review's `review_sha256` in `story_decision.json`. M1 resumes when the approved draft is selected. M2 uses the packaged cast, shot intents and valid adapted Short. See [original fiction operations](OPERATIONS.md#original-fiction).
+
 Trial mode reads an eligible source or drafts privately. Its episode, render signatures and voice caches live under `FolioCase/trials`.
 
 

@@ -51,7 +51,7 @@ Set these in Vercel and in `web/.env.local` for local development. `web/.env.exa
 | `FOLIOCASE_DRIVE_ROOT_ID` | Optional existing Drive folder ID. Set the same Actions repository variable |
 | `ELEVENLABS_PAID_API_KEY` | Optional server-side subscription balance check |
 | `POLLINATIONS_API_KEY` | Optional server-side Quest balance check |
-| `GEMINI_IDEATION_API_KEY` | Optional server-side key from a Gemini Free Tier project for Queue ideas and Buffer scene repair |
+| `GEMINI_IDEATION_API_KEY` | Optional server-side key from a Gemini Free Tier project for Queue ideas, original-story concept suggestions and Buffer scene repair |
 | `GEMINI_API_KEY` | Optional server-side fallback for Buffer scene repair when the dedicated key is absent; quota and billing follow that key's project |
 
 Never prefix credentials with `NEXT_PUBLIC_`. Rotatable pipeline secrets are managed in GitHub repository Actions Secrets; GitHub secret values cannot be read back and are never included in the settings API response.

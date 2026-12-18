@@ -9,7 +9,7 @@ FolioCase produces Hindi YouTube Long videos and standalone Shorts. It writes or
 | Book narration | A book in the queue, optional notes and source excerpts | Ranks the queue, writes a Hindi/Hinglish story-led episode with a hook, book bridge and payoff, traces every material claim to supplied evidence, and holds unsupported claims. |
 | Authored episode | Final narration in a format (original story, poetry, children’s story, explainer, custom) | Keeps the words exactly, optionally locks them and adds directed sound cues, then produces both cuts. |
 | Writing brief | A brief in Hindi or English, optional creator preset | Writes an outline and script with an alternate opening, variation checks and optional standalone Short. Explainers need exact source excerpts. |
-| Original fiction | A brief or authored story with a genre profile (Mystery / Thriller / Suspense first) | Proposes concepts, builds a Story Bible (cast, locations, props, clues), writes dialogue for character voices, reviews clue logic and plot similarity, and waits for editor approval before paid artwork. |
+| Original fiction | A brief or authored story with a genre profile (Mystery / Thriller / Suspense first) | Writes a Story Bible and dialogue from a brief or uses supplied story metadata with authored text. Reviews clues and plot similarity before the editor approves artwork. |
 
 All paths share the same renderer, review package, approval and release rules.
 
@@ -30,7 +30,7 @@ M1 and M2 run daily and M3 weekly; only one runs at a time. A private **Trial** 
 2. **Initialize state.** Run **Actions → M0** once to create `state/` files with defaults.
 3. **Deploy the portal.** Follow the [portal guide](web/README.md) (Vercel root `web`, server-only credentials, GitHub OAuth allow-list).
 4. **Configure the channel.** In **Channel settings** set identity, narrator, release mode, language, audience, fiction defaults and the pronunciation dictionary.
-5. **Queue work.** Add books, authored episodes or briefs in **Content queue**. Try **M1 Trial** first, then production.
+5. **Queue work.** Add books, authored episodes or briefs in **Content queue**. Try **M1 Trial** first, then production. For a fiction brief, review the generated story in Buffer and approve it for artwork before resuming M1. See [original fiction operations](docs/OPERATIONS.md#original-fiction).
 6. **Review and approve.** Run **M2 → Drive Preview**, review the package and scorecard, and approve the exact preview to release it.
 
 Local development uses Python 3.11 and a current FFmpeg (6.x):
@@ -69,6 +69,7 @@ See [testing](docs/TESTING.md) for fonts, FFmpeg requirements and the full comma
 | [Testing](docs/TESTING.md) | Environment, commands, FFmpeg, test map, release gates and acceptance checklists. |
 | [Status](docs/STATUS.md) | What is implemented, the evidence, pending live acceptance and incident history. |
 | [Roadmap](docs/ROADMAP.md) | Future plans: the fiction pilot, audience learning, creator controls, multiple channels, portal and infrastructure. |
+| [Storytelling progress](docs/STORYTELLING_PROGRESS.md) | Fiction phase status, creator decisions, local render evidence and the private pilot resume point. |
 | [Portal guide](web/README.md) | Deploying and configuring the portal and its provider reports. |
 
 Current state: the book pipeline runs in production; the adaptive formats and the original fiction workflow are implemented and locally tested, with live provider, listening and pilot acceptance still open. See [status](docs/STATUS.md).

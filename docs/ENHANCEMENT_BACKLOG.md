@@ -1,6 +1,6 @@
 # Enhancement backlog
 
-This file holds the open and completed enhancement checklist split out of the top-level [README](../README.md). The [Current pipeline](../README.md#current-pipeline), [Enhancement roadmap](../README.md#enhancement-roadmap), and operating sections stay in the README. Links like `#p0-...` below resolve within this file.
+This file records the original enhancement checklist. For current coverage and open work, see the [pipeline overview](../README.md#pipeline), [status](STATUS.md) and [roadmap](ROADMAP.md). [Operations](OPERATIONS.md) has the runbooks.
 
 ---
 
@@ -94,7 +94,7 @@ Remove a task when its completion checks pass. Move durable settings and operati
 ### P1 Title and thumbnail packaging
 
 - [x] M1 proposes book-led, viewer-question and concrete-dilemma alternatives after editorial review. Each records its exact hook and payoff excerpts in `title_packaging.json`. For an existing reviewed buffered draft, use M1 `review_episode` to prepare alternatives. If valid alternatives are unavailable, the existing title remains available.
-- [x] M2 includes the available alternatives and `thumbnail_160px.jpg` in the existing production review flow. The regular `thumbnail.jpg` is the upload asset. The [review steps](../README.md#production-review-before-scheduling) cover choosing an approval code.
+- [x] M2 includes the available alternatives and `thumbnail_160px.jpg` in the existing production review flow. The regular `thumbnail.jpg` is the upload asset. The [review steps](OPERATIONS.md#review-and-release) cover choosing an approval code.
 - [x] M2 records the selected title and full-size thumbnail checksum in `approved_preview.json` and the upload receipt. M3 uses the existing reach reports to save impressions, impression-weighted CTR and report coverage for the first seven complete public days. Compare equally aged windows with sufficient impressions, and record the date of any title or thumbnail change made in Studio.
 - [ ] Review the three alternatives and the 160 px thumbnail on a phone for one live production preview. Check Devanagari readability and whether the title and thumbnail tell the same story. Verify that the selected pair reaches the scheduled upload.
 
@@ -188,7 +188,7 @@ If this draft gets a preview, inspect the Scene 8 deadline-to-price-drop sequenc
 
 ### P3 Compare two editorial pilots
 
-Use [Actions → FolioCase - Editorial Pilots](.github/workflows/editorial_pilots.yml) to run these one at a time.
+Use [Actions → FolioCase - Editorial Pilots](../.github/workflows/editorial_pilots.yml) to run these one at a time.
 
 1. **`book_idea` · किसने सच में टिफ़िन मँगाया?** An original tiffin-business example illustrates one customer-interview idea from *The Mom Test*.
 2. **`original_mystery` · नीली रसीद.** A missing cash envelope tests whether the audience follows the clues through to the reveal.

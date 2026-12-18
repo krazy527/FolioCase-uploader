@@ -316,6 +316,8 @@ An authored entry that locks its spoken text saves a versioned `production_plan`
 
 A queue entry with `content_submission.story_profile` follows the fiction path. Entries without it keep their previous prompts, checkpoints, drafts and preview fingerprints.
 
+The story review flow below applies when the draft carries a Story Bible. Fiction briefs generate one. An authored entry can supply one alongside the final narration or keep its genre metadata and use the ordinary authored path.
+
 ```mermaid
 flowchart LR
     Intake["Portal intake: story profile, concept or Story Bible JSON"] --> Writer["M1 outline and script passes"]

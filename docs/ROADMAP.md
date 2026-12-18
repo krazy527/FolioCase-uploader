@@ -185,7 +185,7 @@ Episode-targeted Actions resolve the requested episode before voice or image wor
 
 - **CI test workflow:** run the Python suite (with fonts and FFmpeg from apt on `ubuntu-latest`) and `npm --prefix web test`, typecheck, lint and build on every push and pull request, so the encoded media tests run with the production FFmpeg.
 - **FFmpeg version guard:** skip encoded media tests with a clear message on unsupported FFmpeg, and fail M2 early with a readable error.
-- After the live fiction pilot is accepted, update this README, the module guide and deployment notes to describe the supported book and fiction workflows. Do not claim production readiness before the gates pass.
+- Record the private fiction pilot results in [status](STATUS.md#original-fiction) and update the deployment checklist with the observed credentials and provider requirements.
 
 ## Deferred
 

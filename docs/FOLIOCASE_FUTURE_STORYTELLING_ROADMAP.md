@@ -11,6 +11,8 @@
 **Primary outputs:** Long-form episode + independently composed Short.  
 **Publishing policy:** Human approval required until live production quality and release reliability are demonstrated.
 
+The first implementation of phases B–H shipped in `016bf35`. Phase A, the private production pilot, is the next acceptance milestone. Phase I follows after the production and listening checks pass. Use [storytelling progress](STORYTELLING_PROGRESS.md) for implementation evidence, [operations](OPERATIONS.md#original-fiction) for the portal workflow and [testing](TESTING.md#private-fiction-pilot) for the runbook. The product requirements and examples below describe the intended experience, including capabilities still to be built.
+
 ---
 
 ## 0. Instruction for future implementation work
@@ -22,7 +24,7 @@ Treat this document as the product target for the original-fiction channel. Befo
 3. Preserve existing book-narration workflows, existing authored submissions, saved checkpoints, voice caches, episode IDs, trial receipts, approved previews, upload IDs and release recovery behavior.
 4. Reuse the completed adaptive production foundation. Do not rebuild versioned production plans, creator locks, cue editing, preview comparison, scoped editorial lessons, preset creation, or release recovery unless a current regression proves a defect.
 5. Implement one small vertical slice at a time. Each slice must include schema validation, migration/default handling, tests, private preview evidence and updated progress documentation.
-6. Do not enable automatic public publishing merely because local tests pass. Live provider, media, human-listening and YouTube acceptance are separate gates.
+6. Keep creator approval for publishing through the live provider, media, listening and YouTube acceptance checks.
 7. At the end of every implementation session, record changed files, tests, local/private media evidence, provider requests, spend, remaining acceptance work and rollback instructions.
 
 The repository's 18 December 2026 adaptive progress report records all 14 planned steps as locally implemented or tested. It also explicitly says that production providers, channel-specific media, live Drive/Actions, YouTube publishing, human listening and the analytics observation window remain unverified. This roadmap starts after that local foundation; it does not treat local completion as production approval.
@@ -115,7 +117,7 @@ Horror should not be hard-coded as the channel's permanent identity. Mixed ficti
 
 ## 3. Current repository baseline and known gaps
 
-This section is an implementation guide, not a substitute for inspecting the current code.
+This section records the starting point and the changes made in the first fiction implementation. See [storytelling progress](STORYTELLING_PROGRESS.md) for the latest checks.
 
 ### 3.1 Foundation already recorded as implemented or locally tested
 
@@ -154,15 +156,13 @@ The current `src/foliocase/channel/content_formats.py` defines broad non-book fo
 
 Explainers require supplied excerpts and exact support. That behavior must remain intact for factual content.
 
-### 3.3 High-priority fiction integration gap
+### 3.3 Fiction integration
 
-The current brief writer asks for narration, visual prompts and optional setting-continuity details. The packaging path in `authored_draft.py` currently builds scene records with empty `character_ids` and an empty top-level `characters` list. It also creates three Short visual entries by cycling through existing scene prompts.
-
-This means that a strong story outline does not automatically become a structured cast and continuity package. The next implementation must preserve and validate character/world/prop metadata from the writing result through packaging, artwork, narration, render and review. Do not solve this by writing character descriptions only inside free-form prompts.
+A queue entry with a `story_profile` now uses `story_writer.py`, `story_bible.py` and `story_package.py` to carry validated character, location, prop, dialogue and shot data into the existing artwork and narration stages. The base authored path still packages plain narration when a creator supplies no story profile. The fiction branch can generate an adapted Short with its own beats and visual directions. The rollout still needs a private render with the intended cast and image provider. See the [current schema and handoff](ARCHITECTURE.md#original-fiction-story-bible-and-story-review).
 
 ### 3.4 Current variation and analytics limitations
 
-The progress notes say the variation report currently compares normalized wording and first-frame prompts, with up to ten buffered and ten published scripts. It does not yet measure rendered image-pixel similarity or audio similarity. The preset wizard and scoped lessons are locally tested, but actual audience learning still needs real comparable analytics samples and human editorial review.
+The fiction review compares wording for premise, conflict, reveal, ending and scene order, plus shared cast names. The preview flags visually similar artwork using a 64-bit difference hash. Semantic plot similarity, wardrobe and face verification, and audio similarity remain follow-ups. M3 groups Long and Short observations by their own cohorts and can map a retention timestamp to a scene or beat when data is available. Audience learning still needs comparable live samples and human review.
 
 M3 must not infer that a retention dip proves one particular edit caused it. It should show a timestamped observation, likely factors to inspect, evidence coverage and a proposed experiment.
 
@@ -170,9 +170,9 @@ M3 must not infer that a retention dip proves one particular edit caused it. It 
 
 The adaptive test renders described in the progress report use local card artwork and synthetic speech, and the tests do not make model or publishing requests. The report explicitly leaves live Drive, paid voices, production image providers, approval, YouTube publishing and the analytics observation window unverified. The cassette-mix A/B test still needs phone and headphone listening with the intended channel voice.
 
-### 3.6 Documentation debt to resolve
+### 3.6 Where to find current documentation
 
-The top-level README still describes FolioCase primarily as a Hindi/Hinglish book-video pipeline. After the live fiction pilot is accepted, update README, module guide, deployment instructions and the adaptive plan's status table so that the public project description reflects the supported book and original-fiction workflows. Do not rewrite the README to claim live production readiness before the acceptance gates below pass.
+The [README](../README.md) introduces both production paths. The [module guide](MODULE_GUIDE.md) maps each fiction feature to code and tests, and the [operations guide](OPERATIONS.md#original-fiction) gives the creator steps. Record the live pilot outcome and deployment evidence in [status](STATUS.md#original-fiction).
 
 ---
 
@@ -281,7 +281,7 @@ Review audio-only, muted picture/captions and full playback. Inspect representat
 
 ## 5. Proposed data model
 
-Extend current schemas additively. Keep legacy fields optional and preserve old queue records. Confirm current versioning/migration utilities before implementation.
+The examples in this section describe the target contract. For accepted fields, storage paths and current constraints, use the [implemented data model](ARCHITECTURE.md#original-fiction-story-bible-and-story-review).
 
 ### 5.1 Episode content profile
 
@@ -456,7 +456,7 @@ These are review questions, not a rigid mandatory formula. A quiet psychological
 - Thumbnail and Short crops do not cut out the essential clue, face, caption or disclaimer.
 - Image failures produce a recorded reframe/fallback and do not leave an unrelated stale image on screen.
 
-Rendered-image similarity is still a future capability beyond the current text/first-frame-prompt variation checks. Add perceptual comparison as a reviewer signal, not as an automatic creative judge.
+The preview now uses artwork similarity as a reviewer signal. Human review still checks character appearance, actions, wardrobe and geography.
 
 ---
 
@@ -633,7 +633,7 @@ Policy and YPP requirements can change. Recheck current official YouTube policie
 
 ## 13. Engineering implementation order
 
-Do not rebuild the completed 14-step adaptive foundation. Implement the following fiction-specific work in order.
+This is the original phase breakdown. Use the [phase status and remaining work](ROADMAP.md#original-fiction-phases) to schedule the next slice.
 
 ### Phase A — Production acceptance using the current foundation
 
@@ -924,18 +924,10 @@ Do not set guaranteed view, subscriber or revenue promises. Use the first 10–1
 
 ## 18. Immediate next tasks
 
-Work in this exact order unless a new repository inspection reveals a blocker:
-
-1. **Run one real private original-story pilot** with the currently available brief writer, production narrator and artwork provider. Record exactly which stages are live and which use fixtures/fallbacks.
-2. **Add the genre profile** (`genre`, `subgenre`, `tone`, `mood`) to the original-story brief and preset flow. Start with Mystery/Thriller/Suspense.
-3. **Fix structured story metadata preservation** so character IDs, dialogue turns, setting/prop references and beat directions survive packaging.
-4. **Add the Story Bible and character continuity acceptance fixture.**
-5. **Add the Mystery/Thriller review evaluator** for central question, clues, reveal logic and payoff.
-6. **Validate the standalone Short** and ensure its own context and payoff.
-7. **Complete phone/headphone and real-provider QA** before publishing.
-8. **Then** use M3's scoped lesson capability with real comparable channel data.
-
-Do not spend the next development cycle primarily adding more generic SFX, more hook templates or more image count. The current adaptive foundation already contains substantial capabilities in those areas. The highest-value next change is to make the original story's characters, plot logic and genre direction survive all the way from brief to final rendered episode.
+1. **Run the private original-story pilot** with the production writer, narrator and artwork provider. Record each actual provider or fallback, costs, both cuts and the review version. Follow the [pilot runbook](TESTING.md#private-fiction-pilot).
+2. **Review both cuts on phone speakers and headphones.** Check whether a first-time Hindi listener can follow the stakes, clues, reveal and payoff. Review the standalone Short on its own and log any defect against a scene, beat or timestamp.
+3. **Fix the highest-impact issue from the preview** in a small slice. Verify that the change reaches the dependent media and the preview approval. Use the [remaining follow-ups](ROADMAP.md#phases-bh--remaining-follow-ups) to track feature work.
+4. **Start the public pilot after acceptance.** Review each release, then use M3's scoped lessons when comparable public data is available.
 
 ---
 

@@ -1,6 +1,6 @@
 # Original fiction progress
 
-Tracks the [storytelling roadmap](FOLIOCASE_FUTURE_STORYTELLING_ROADMAP.md). Builds on the [adaptive foundation](ADAPTIVE_PROGRESS.md) without replacing it. Queue entries without a story profile keep their previous prompts, checkpoints, drafts and preview fingerprints.
+Tracks the [storytelling roadmap](FOLIOCASE_FUTURE_STORYTELLING_ROADMAP.md). **Resume at Phase A**, the private pilot with the real writing, voice and image providers. Use the [operations guide](OPERATIONS.md#original-fiction) for creator steps, [architecture](ARCHITECTURE.md#original-fiction-story-bible-and-story-review) for the data fields and [module guide](MODULE_GUIDE.md) for code and tests.
 
 ## Status on 18 December 2026
 
@@ -11,21 +11,16 @@ Tracks the [storytelling roadmap](FOLIOCASE_FUTURE_STORYTELLING_ROADMAP.md). Bui
 | C | Story Bible, structured scenes, dialogue turns, shot plans | Implemented, tested locally with the 5-scene pilot fixture |
 | D | Mystery evaluator, plot similarity, editor story gate | Implemented, tested locally |
 | E | Character and visual handoff | Wired into the existing portrait, setting and shot pipeline. Frame similarity added. Not rendered with a production image provider |
-| F | Independent fiction Short | Implemented, tested at draft and voice-track level. Encoded render not run on this machine |
+| F | Independent fiction Short | Draft and voice-track tests passed. The adapted fixture also rendered as a 34.88-second local Short |
 | G | Audio and caption QA | Loudness, true peak, caption coverage and asset licences recorded. Phone and headphone listening pending |
-| H | M3 for fiction | Long and Short cohorts, genre scope, scene-mapped drops, first-30-second retention, optional subscriber change, genre lessons |
+| H | M3 for fiction | Cohorts, genre scope, scene-mapped drops, retention, optional subscriber change and genre lessons tested with simulated analytics |
 | I | Public pilot | Not started. Requires A and G |
 
-## How the workflow runs
+## Creator decisions
 
-1. **Channel settings → Content.** Pick a default fiction genre, tone and audience. Intake copies them into each episode. Changing them later does not alter queued episodes.
-2. **Channel settings → Creative presets.** *Start from the Mystery / Thriller / Suspense template* creates an ordinary versioned preset with `genre` pinned. Genre presets must build on Original story. An episode using it must choose the same genre.
-3. **Content queue → Add an authored episode or writing brief.** For Original story, tick *Use a genre story profile*. Fill genre, subgenre, tone, mood, audience, intensity, ending, length and optional boundaries, then confirm originality. Only Mystery / Thriller / Suspense is enabled. Other genres are listed in `story_catalog.json` with `enabled: false` until their writer instructions, review questions and acceptance fixture exist.
-4. **Story concepts (brief mode).** *Propose 2–3 story concepts* calls the ideation endpoint in fiction mode with `GEMINI_IDEATION_API_KEY`. The chosen concept is saved in the queue entry as `selected_concept`. It is part of the writing prompt, so retries keep its direction.
-5. **M1 writing.** The outline pass also returns the Story Bible and per-scene location, cast, intention, turn and next question. The script pass returns dialogue turns copied from the narration, shot plans with a stated purpose, character states, props and exact clue evidence. Invalid IDs, missing clue evidence or a reveal that uses clues the viewer has not received make the validator reject the response, so the writer revises it.
-6. **Story gate.** M1 saves the draft with `story_review` and stops before paid artwork. In **Buffer → Story review**, read the cast, clue chain, findings and genre questions, decide every similarity flag (*Distinct enough* or, for the same series ID, *Intentional series callback*) and approve. This writes `story_decision.json` bound to `review_sha256`. The next M1 run generates artwork. Blocked reviews cannot be approved. Resubmit the episode instead. While a story waits, M1 keeps its saved draft and moves on to the next eligible queue entry, the same way it treats an editorial hold.
-7. **M2 Drive Preview.** Characters reach portrait references and image prompts, locations become recurring settings, dialogue turns become speaker beats for Hindi episodes, and planned shots become timed shot intents. The preview adds genre questions, a continuity item with missing planned actions, frame similarity, caption coverage, loudness, true peak and asset licences. Loudness is measured in a separate audio-only FFmpeg pass for every preview. If that pass fails, the preview records `loudness_unmeasured` and continues.
-8. **Approval and release** are unchanged: exact preview approval, saved YouTube IDs, Long before Short.
+- Channel defaults and versioned presets fill the fiction profile. Picking a concept and requesting an adapted Short are optional.
+- M1 auto-generates the outline, Story Bible, narration and creative directions from a brief. The signed-in editor approves the production story in Buffer before artwork. Similarity flags need a decision and a blocked story needs a revised submission.
+- M1 and M2 handle artwork, performance, mixing and both cuts. The creator reviews the exact preview for release. The current portal has this workflow and episode controls. Separate Auto, Guided and Manual switches are still proposed.
 
 A dialogue line joined to narrator words without a space, for example by a dash, cannot become its own speaker beat. Brief mode sends it back to the writer. Authored text keeps it with the narrator, records `unvoiced_line_ids` and shows a story review suggestion.
 
@@ -45,30 +40,25 @@ Authored episodes may supply `story_bible` and per-scene metadata as JSON in the
 
 ## Local checks
 
-Run on this checkout with Python 3.11, FFmpeg 4.4 and Node 22:
+Run with Python 3.11, a current FFmpeg and the web dependencies described in [testing](TESTING.md#environment).
 
 ```sh
 PYTHONPATH=src python -m pytest -q tests/test_story_fiction.py tests/test_story_analytics.py tests/test_production_qa.py
 PYTHONPATH=src python -m pytest -q
-npm --prefix web test && npm --prefix web run typecheck && npm --prefix web run lint
+npm --prefix web test && npm --prefix web run typecheck && npm --prefix web run lint && npm --prefix web run build
 ```
 
-- New Python tests: 42 passed (29 story, 8 analytics, 5 QA).
-- Full default suite: 271 passed, 5 skipped, 8 failed. The 8 failures are the encoded-media tests. They fail on this machine before and after these changes because FFmpeg 4.4 lacks `alimiter latency`. CI installs a newer FFmpeg. Run them there before merging.
-- Both entry points accept `--help`.
-- Web: 68 tests passed. TypeScript, ESLint and the production build passed.
-- No model, Drive, YouTube or paid provider request was made. Spend: zero.
+- On Python 3.11 and FFmpeg 7.0.2, the full suite with `FOLIOCASE_ADAPTIVE_PREVIEW=1` passed 284 tests and 68 subtests. This includes all four opt-in adaptive media checks. The older FFmpeg 4.4 run had eight encoded-test failures due to missing render features. See the [FFmpeg compatibility notes](TESTING.md#ffmpeg).
+- The portal recheck on Node 20.20.2 passed 68 tests, TypeScript, ESLint and the production build.
+- The local *Aakhri Chitthi* fixture rendered both cuts with eSpeak NG Hindi and local placeholder artwork. The Long ran 128.60 s with 12 shots and 46 in-bounds captions. It measured −19.5 LUFS and −1.1 dBTP without an audio warning. The adapted four-beat Short ran 34.88 s with 10 shots. It measured −18.0 LUFS and −0.8 dBTP, above the −1.0 dBTP target, and recorded `true_peak_above_ceiling`. Both decoded with ordered shot times and no prolonged black frames or silence. The Long used synthesized ambience and placed zero SFX. Recheck the mix with real voices and music in the pilot.
+- This checkout's sample files are under `output/trials/adaptive/story-fiction-doc-check/`. The folder includes `final_video.mp4`, `final_short.mp4`, `captions.srt`, both timed storyboards and `receipt.json`.
+- Provider requests and paid spend for these checks were zero. See [status](STATUS.md#local-verification) for the full regression result.
 
 The pilot fixture `tests/fixtures/story_pilot.json` is a simulated writer response for an illustrative *Aakhri Chitthi* story. Rewrite and originality-check it before any production use.
 
 ## Phase A pilot runbook
 
-1. Choose and record the narrator voice and character casting (`ELEVENLABS_CAST_VOICE_IDS` or the Edge/Indic catalog) and the channel visual style.
-2. Add one original mystery brief with a story profile. Use M1 Trial first. Record which stages used live providers and which used fallbacks.
-3. Approve the story in Buffer. Run M1 production for artwork, then M2 Drive Preview.
-4. Check the preview: story questions, continuity, missing actions, similar frames, caption coverage, loudness, true peak and licences.
-5. Listen to audio only, then watch muted with captions, then full playback, on phone speakers and on headphones. Review the Long and the Short separately. Save timestamp, severity, scene or beat, and owner for every defect.
-6. Do not publish to complete this phase.
+Follow the [private fiction pilot runbook](TESTING.md#private-fiction-pilot). Save the production episode ID, preview fingerprint, actual providers, fallbacks and receipts in the [pilot review record](TESTING.md#pilot-review-record). The exit is one creator-reviewed private Long and Short with the intended voice, artwork and intelligible sound.
 
 ## Remaining acceptance work
 
@@ -79,8 +69,7 @@ The pilot fixture `tests/fixtures/story_pilot.json` is a simulated writer respon
 - Character reference portraits are generated by the existing pipeline. There is no separate portrait approval step yet. The story approval happens before them.
 - The first-week sync now also fetches Short watch time and retention, up to two extra Analytics calls per public Short. All Longs are fetched before any Short so the shared time budget does not reduce Long coverage.
 - Returning viewers are not available from the Analytics API queries used here. Subscriber change is collected by a separate optional query; a rejection is logged and does not affect other analytics.
-- Update README and the deployment notes only after the live pilot is accepted.
 
 ## Rollback
 
-All changes are additive and opt-in by `story_profile`. To stop new fiction drafts, remove the story profile option from intake or set every genre to `enabled: false` in both catalogs. Existing story episodes can be removed from the queue. Book and non-story episodes need no action. Observation files tolerate the extra fields, and lessons without `genre` keep their fingerprints.
+New fiction episodes opt in through `content_submission.story_profile`. To pause the rollout, stop adding profiled entries and leave pending fiction drafts held before artwork. Retain their Drive files and versioned preset snapshots so they can be resumed later. Disabling a genre changes validation for saved entries that still reference it. A code rollback should account for pending profiled entries before resuming scheduled M1 runs.

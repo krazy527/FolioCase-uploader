@@ -42,7 +42,7 @@ Eight encoded render tests fail on FFmpeg 4.4 (Ubuntu 22.04's default) because t
 | `sidechaincompress` in the ducking graphs | Music ducking | Formats cannot be negotiated |
 | FFprobe frame `pts_time` | Timeline test | Reported as `pkt_pts_time` |
 
-Production runs on `ubuntu-latest`, whose apt FFmpeg supports all of these. On 18 December 2026 the full suite passed (279 tests) with a bundled FFmpeg 9.0 build. Do not patch the renderer for 4.4; that would change the production audio graph. Instead install a current FFmpeg, 6.x or newer (both `ffmpeg` and `ffprobe`):
+The production workflows install FFmpeg on `ubuntu-latest`. The 18 December documentation recheck passed 284 tests with a bundled FFmpeg 7.0.2 build and adaptive media checks enabled. Install FFmpeg 6.x or newer, including `ffprobe`. See [local verification](STATUS.md#local-verification).
 
 - a static build placed in `~/.local/bin` ahead of `/usr/bin` on `PATH` (no root, system FFmpeg untouched);
 - a PPA such as `ppa:ubuntuhandbook1/ffmpeg7` (replaces the system FFmpeg);
@@ -157,10 +157,10 @@ The automated preview adds format, creator-preset and genre questions, story con
 ## Private fiction pilot
 
 1. Choose and record the narrator and character casting (`ELEVENLABS_CAST_VOICE_IDS` or the Edge or Indic catalog) and the channel visual style.
-2. Add one original mystery brief with a story profile. Run M1 Trial first and record which stages used live providers and which fell back.
-3. Approve the story in Buffer, run M1 production for artwork, then M2 Drive Preview.
-4. Check story questions, continuity, missing actions, similar frames, caption coverage, loudness, true peak and licences.
-5. Follow release gate 3. Do not publish to finish the pilot.
+2. Add one original mystery brief with a story profile and enable the standalone Short option. For a free-resource rehearsal, choose the queued episode in **M1 → Prepare private trial** and render in **M2 → Private Trial**. These snapshots and their caches live under `trials/`.
+3. Run **M1 → Draft next episode** in production to save a production draft in Buffer. Confirm M1 selected the pilot episode. Review the production draft in **Buffer → Story review**, resolve similarity findings and choose **Approve story for artwork**. When M1 selects the episode again, it resumes the saved draft and prepares the artwork. Confirm the episode reached `buffered` before selecting it in **M2 → Drive Preview**.
+4. Record the provider and any fallback for writing, artwork and voice, along with the episode ID, both cuts, storyboards, captions, cost receipt and `preview_sha256`. Check continuity, missing actions, similar frames, caption coverage, loudness, true peak and licences. Confirm the Short used the intended adapted plan.
+5. Follow [Gate 3](#release-gates) and save the creator's decision in the pilot review record below. Phase A ends with that decision and the private Drive Preview.
 
 Deliverables: originality-reviewed concept and outline, final Hindi script, Story Bible and scene metadata, approved voice plan, character and setting references, Long and Short storyboards, narration, dialogue, caption, ambience, foley, BGM and SFX receipts, title and thumbnail options, the full private preview with a timestamped scorecard and a creator decision, cost, runtime and cache receipt, and a written post-pilot review naming the next single improvement to test.
 
