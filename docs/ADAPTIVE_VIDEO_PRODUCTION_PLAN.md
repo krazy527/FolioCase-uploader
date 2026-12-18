@@ -1,6 +1,6 @@
 # FolioCase · Adaptive video production plan
 
-**Status** — Proposed roadmap · 17 December 2026 · Repository baseline `41c2aa1`
+**Status** — Proposed roadmap · Updated 18 December 2026 · Repository baseline `2422c60`
 
 **Goal** — Creator ek topic, source ya apni script de. System pehle samjhe ki kis audience ko kya dikhana, samjhana ya mehsoos karana hai. Usi decision se writing, performance, shots, music, sound effects, edit aur YouTube packaging niklein. Creator kisi bhi important choice ko lock kar sake aur final cut dekh kar decide kar sake ki kya badalna hai.
 
@@ -9,6 +9,7 @@ Yeh implementation plan hai. Section 1 mein current code ka baseline hai. Aage k
 | Agar aap dekhna chahte hain | Yahan se shuru karein |
 | --- | --- |
 | Abhi kya hai aur pehle kya badlega | [Current workflow](#1-current-workflow) · [Delivery order](#11-delivery-order) |
+| Kitna budget aur kitne sessions lagenge | [Episode budget](#episode-budget-and-headroom) · [Effort estimate](#implementation-effort) |
 | Ek hi idea har channel par kaise alag banega | [Format selection](#2-format-selection) · [Worked example](#4-worked-example) |
 | Writer se final YouTube cut tak ka process | [Creative workflow](#3-creative-workflow) · [Picture and sound](#5-picture-and-sound) |
 | Kya repeat ho raha hai aur mere haath mein kya hoga | [Variation](#6-variation) · [Creator controls](#7-creator-controls) |
@@ -22,6 +23,7 @@ Yeh implementation plan hai. Section 1 mein current code ka baseline hai. Aage k
 | M1 · generated | Book selection, Hindi/Hinglish outline, hook aur book bridge, script checkpoints, evidence review aur artwork. Recent category, theme aur invented names ki checks hain. | Format ke hisaab se outline aur review select karein. Har topic ke liye book ya fictional example ki zarurat hataayein. |
 | M1 · authored | `original_story`, `poetry`, `kids_story` aur `custom` mein supplied words preserve hote hain. Intake chapter, narration aur visual prompt leta hai. Abhi sabhi ko `opening_mode=fiction` aur `visual_basis=illustrative` milta hai. | Authored lecture, poem aur fiction ki treatment alag ho. Words badle bina speaker, pauses, visuals aur sound cues add kar sakein. |
 | M2 | Measured narration par Long aur Short, timed storyboard, captions, music override, cinematic effects, preview scorecard aur upload receipts milte hain. | Planned aur actual result ek saath dikhein. Weak line, shot ya mix ko independently fix kar sakein. |
+| M1 → M2 artwork | Shared image budget, per-scene visual pools aur dialogue par saved image reuse available hain. | Review mein planned, reused, skipped aur extra frames ka breakdown dikhayein. |
 | M3 | Comparable Longs ke observations aur editor-approved lessons alag hain. Refill prompt abhi Hinglish book channel assume karta hai. | Har format ke liye relevant suggestions aur review questions hon. Authored-only channel mein automatic book refill band ho. |
 | Channel isolation | Ek installation apne selected Drive root aur credentials ko use karti hai. | Pehle ek installation mein multiple formats. Shared installation se multiple accounts chalana [separate rollout](CHANNEL_WORKFLOW_PLAN.md) hai. |
 
@@ -352,7 +354,46 @@ Har phase ka result private preview ya inspectable report ke through verify ho. 
 
 **Rollout** — Per-preset opt-in se start karein. New planner ko pehle read-only comparison mein chalaayein. Phir private Trial, full Drive Preview, creator sign-off aur limited production use. Old buffered drafts apne original plan par resume hon. Rollback mein new planning disable karein aur receipts, checkpoints aur already approved assets preserve karein. Planned changes ko existing [enhancement backlog](ENHANCEMENT_BACKLOG.md) ke live acceptance items ke saath track karein.
 
-**Budget** — Run se pehle estimated new text calls, voice minutes, images aur render time ko cache hits se alag dikhayein. Limit hit hone par existing valid take, available fallback ya defer option de. Paid regeneration aur automatic retries ki limit configurable ho. Final receipt estimate aur actual usage compare kare.
+### Episode budget and headroom
+
+**Long images · implemented** — [Visual pool rules](multi-visual-scenes.md) ke hisaab se Auto mein poore episode ka base budget `scene count × 5` hai. Har scene ko pehle ek base frame milega. Baaki slots demand ke hisaab se share honge. Ek quiet scene ko 1 frame aur doosre ko 11 mil sakte hain. Ek hi frame par baar-baar cut karne se extra generation nahi hoti.
+
+| Scenes | Shared base | 10% ke saath total | 15% ke saath total | 20% ke saath total (default) |
+| --- | ---: | ---: | ---: | ---: |
+| 10 | 50 | 55 | 57 | 60 |
+| 12 | 60 | 66 | 69 | 72 |
+| 14 | 70 | 77 | 80 | 84 |
+
+**Channel settings → Long image budget** mein Auto ya Custom base choose karein. Drive ke `state/brand.json` mein `content.max_long_images` ka value `"auto"` ya 1–120 integer hai. `content.image_headroom_percent` ke options 0, 10, 15 aur 20 hain. Extra slots ka formula `floor(base × percent / 100)` hai. Custom base aur reserve mila kar har scene ke base frame ki jagah honi chahiye.
+
+12 scenes ke liye 48 frames maange toh 48 hi generate honge. 65 maange toh reserve se 5 use honge. 73 maange toh 72 tak allocate honge aur bache hue shot ke liye available speaker ya base artwork reuse hoga. Thumbnail, portraits aur vertical art separately count hote hain. Trial ki free-provider limits apply rahengi.
+
+**Baaki resources · proposed** — Writing revisions, narration retakes, SFX aur render time ka estimate alag units mein rakhein. Jahan creator allow kare, us resource ke liye 10–20% optional reserve rakhein. Ek line ki pronunciation fix karne par sirf affected voice unit ka retake count ho. Quiet scene mein unused SFX allowance ko fill na karein. Existing SFX caps unchanged hain.
+
+- Run se pehle base, available reserve, estimated fresh requests aur cache hits dikhayein. Cost estimate mein paid requests separately dikhein.
+- M1, M2 aur retries same episode ke used allowance ko carry forward karein. Retry par reserve dobara add na ho. Creator ki paid spend limit, provider quota aur Trial policy ko headroom increase nahi karega.
+- Reserve khatam hone par saved valid take, suitable fallback ya defer option dein. Final receipt mein actual usage, extra use ka reason aur skipped work dikhayein.
+
+### Implementation effort
+
+**Planning estimate** — Existing visual pools, BGM controls, renderers aur preview approval reuse karke 7 phases ko 14 independently testable steps mein baantein. Har range mein development aur local verification included hai. Yeh estimate current repository ke liye hai. Pehle do steps ke actual time se baaki estimate update karein.
+
+| Phase | Steps | Kaam | Active hours |
+| --- | --- | --- | ---: |
+| 0 | 1 | Book, authored Hindi scene aur poem ke baseline fixtures, replay aur receipts | 3–4 |
+| 1 | 2–3 | Versioned production plan aur locks, phir cue editor aur cassette A/B test | 7–11 |
+| 2 | 4–5 | Format routing aur writing, phir review rules aur M3 refill | 8–14 |
+| 3 | 6–7 | History comparison, phir alternate selection aur stable retries | 5–9 |
+| 4 | 8–10 | Voice retakes, visual continuity, phir sound edit aur timeline repair | 12–20 |
+| 5 | 11–12 | Portal comparison aur usage report, phir Actions parity aur release recovery | 9–15 |
+| 6 | 13–14 | Scoped lessons, phir preset wizard aur isolation tests | 6–11 |
+| **Total** | **14** | **Implementation + local checks** | **50–84** |
+
+**5-hour session plan** — Har session mein lagbhag 4 hours focused work aur 1 hour review, unexpected fixes aur handoff ke liye rakhein. Is hisaab se 13–21 sessions plan karein. Ek bada step multiple sessions le sakta hai. Agar 5 hours account ki usage window hai, available work model aur task usage par depend karega.
+
+**First session** — 30 min existing fixtures aur locks inspect karein, 2 hours baseline samples prepare karein, 1 hour unchanged rerun aur approval checks karein, 30 min results record karein. Remaining hour failure recovery ya next step ki schema draft ke liye rakhein. Step 3 tak target ek editable authored Hindi scene aur do comparable private mixes hain.
+
+Har session ke end par completed step, changed files, test result aur next pending check record karein. Live provider access, phone/headphone listening, actual publishing aur analytics observation windows ka elapsed time estimate se alag hai. Shared multi-account deployment [separate plan](CHANNEL_WORKFLOW_PLAN.md) mein hai.
 
 ## 12. Acceptance tests
 
@@ -364,6 +405,7 @@ Har phase ka result private preview ya inspectable report ke through verify ho. 
 - [ ] Locked poem ka text, order, line breaks aur intentional refrain preserve ho. Hindi names aur English terms captions mein correctly render hon.
 - [ ] Recent repeated angle aur same opening with renamed characters flag hon. Same episode retry aur intentional series callback false duplicate na banein.
 - [ ] M1 image refresh ke baad M2 unchanged base reuse kare. Additional shot ka distinct purpose aur asset ID record ho.
+- [ ] Shared image budget ke 48, 65 aur 73 request cases ko 12 scenes par verify karein. Mixed-resource receipt mein retry par reserve double count na ho aur paid ceiling intact rahe.
 - [ ] Regular aur cinematic SFX paths separately test hon. 8, 12 aur 13-minute fixtures mein cap, missing anchor, overlapping cue, silent scene aur all-skipped warning verify ho.
 - [ ] Custom MP3, horror preset, reset, locked music, missing track aur speech ducking Long/Short mein verify hon. Trial selection production choice mutate na kare.
 - [ ] Final files decode hon, frame times ordered hon, captions in bounds hon, opening/ending seek aur duration checks pass hon.
