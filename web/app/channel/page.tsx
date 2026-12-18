@@ -86,6 +86,27 @@ export default function ChannelPage() {
           <label className="field-label">Expected YouTube channel ID<input value={profile.content.expected_youtube_channel_id} placeholder="UC…" onChange={(e) => update("content", { ...profile.content, expected_youtube_channel_id: e.target.value.trim() })} /></label>
           <label className="check-field"><input type="checkbox" checked={profile.content.made_for_kids} onChange={(e) => update("content", { ...profile.content, made_for_kids: e.target.checked })} /> Declare new episodes Made for Kids</label>
           <label className="field-label">Minimum authored Long duration in seconds<input type="number" min={10} max={480} required value={profile.content.authored_min_seconds} onChange={(e) => update("content", { ...profile.content, authored_min_seconds: e.target.valueAsNumber })} /></label>
+          <label className="field-label">Long image budget
+            <select value={profile.content.max_long_images === "auto" ? "auto" : "custom"}
+              onChange={(e) => update("content", { ...profile.content, max_long_images: e.target.value === "auto" ? "auto" : 60 })}>
+              <option value="auto">Automatic · scene count × 5</option>
+              <option value="custom">Custom episode budget</option>
+            </select>
+            <small>All scenes share one budget. Busy scenes can use spare images from quieter scenes.</small>
+          </label>
+          {profile.content.max_long_images !== "auto" && <label className="field-label">Base images per episode
+            <input type="number" min={1} max={120} required value={profile.content.max_long_images}
+              onChange={(e) => update("content", { ...profile.content, max_long_images: e.target.valueAsNumber })} />
+          </label>}
+          <label className="field-label">Extra images when needed
+            <select value={profile.content.image_headroom_percent}
+              onChange={(e) => update("content", { ...profile.content, image_headroom_percent: Number(e.target.value) })}>
+              {[0, 10, 15, 20].map(percent => <option key={percent} value={percent}>{percent}%</option>)}
+            </select>
+            <small>{profile.content.max_long_images === "auto" ? "For 12 scenes" : "Per episode"} · up to {Math.floor(
+              (profile.content.max_long_images === "auto" ? 60 : profile.content.max_long_images) *
+              (100 + profile.content.image_headroom_percent) / 100)} unique images including headroom. Repeat cuts are free.</small>
+          </label>
         </section>
         <section className="panel form-panel">
           <h2>Publishing cadence</h2>

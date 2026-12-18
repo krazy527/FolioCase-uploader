@@ -82,6 +82,8 @@ def preview_source(drive, episode_folder, state_id, episode, brand, *, voice_req
     avatar_mode = avatar_mode or os.environ.get("FOLIOCASE_NARRATOR_AVATAR") or "auto"
     cinematic = script.get("presentation_profile") == "cinematic"
     names = [
+        *(item["image_file"] for scene in script["scenes"] for item in scene.get("visual_pool", [])
+          if item.get("image_file")),
         *(scene.get("image_file", f"scene_{index:03d}.jpg") for index, scene in enumerate(script["scenes"], 1)),
         *(script.get("short_image_files") or ["short_001.jpg", "short_002.jpg", "short_003.jpg"]),
         script.get("thumbnail_image_file") or "thumbnail_base.jpg",

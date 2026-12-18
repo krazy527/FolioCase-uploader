@@ -29,7 +29,7 @@ from foliocase.artwork.visual_direction import (
     thumbnail_composition, uses_anonymous_art,
     visual_character_entries,
 )
-from foliocase.video.visual_pacing import MAX_EPISODE_PICTURES
+from foliocase.artwork.visual_pool import allocated_frames, image_limit, ordered_pool, pool_visual, validate_pools
 
 
 def upload_visuals(service, folder_id, script, brand, episode_id, *, category="", prefix="", resume=False,
@@ -39,6 +39,13 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, category=""
         raise ValueError(f"Unknown image refresh target {asset!r}.")
     if scene_id is not None and asset is not None:
         raise ValueError("Choose a scene or a thumbnail/Short image for the refresh.")
+    validate_pools(script["scenes"])
+    limit = image_limit(brand, len(script["scenes"]))
+    allocated = allocated_frames(script["scenes"], limit) if not asset else set()
+    if not asset:
+        requested = sum(max(1, len(scene.get("visual_pool", []))) for scene in script["scenes"])
+        print(f"Long artwork: {requested} planned frames across {len(script['scenes'])} scenes, "
+              f"shared budget including headroom {limit}.")
     cloudflare_reason = ""
     try:
         account_url, headers = cloudflare_account()
@@ -62,7 +69,7 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, category=""
     elif content_cache or not resume or script.get("visual_prompt_version") == VISUAL_PROMPT_VERSION or bible:
         scene_style = f"{style}. Cinematography: {category_cinematography(category)}"
     seed_base = int.from_bytes(hashlib.sha256(episode_id.encode()).digest()[:3], "big")
-    # Up to 31 assets, each with its own request timeout, plus Drive uploads.
+    # Bound provider requests and Drive uploads together.
     deadline = time.monotonic() + 18 * 60
     cast = visual_character_entries(script.get("characters"))
     characters = {character["id"]: character["appearance"] for _, character in cast}
@@ -192,8 +199,12 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, category=""
     targets = [selected_visual] if selected_visual is not None else []
     if selected_visual is None and not long_only:
         targets.append(thumbnail)
-    if selected_visual is None and not defer_long:
-        targets.extend(long_scenes)
+    if selected_visual is None:
+        targets.extend(scene for scene in long_scenes if not defer_long and not scene.get("visual_pool"))
+    pool_scenes = [selected_scene] if selected_scene else long_scenes
+    for scene in pool_scenes:
+        targets.extend(pool_visual(scene, item) for item in scene.get("visual_pool", [])
+                       if item["visual_id"] in allocated)
     if selected_visual is None and include_short and not long_only:
         targets.extend(short_visuals)
     if any(anonymous(visual) for visual in targets):
@@ -235,7 +246,13 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, category=""
             model = None
             file_id = files.get(image_name)
             if not file_id:
-                model, file_id = save_picture(image_name, prompt, seed, 640, 640, target_folder=ref_folder)
+                try:
+                    model, file_id = save_picture(image_name, prompt, seed, 640, 640, target_folder=ref_folder)
+                except (RuntimeError, HttpError, *VISUAL_PROVIDER_ERRORS) as error:
+                    if not allocated:
+                        raise
+                    print(f"[Warn] Portrait unavailable for {char_id} ({type(error).__name__}). Using text.")
+                    continue
                 generated_portraits += 1
             if cloudflare_available and file_id:
                 try:
@@ -265,9 +282,36 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, category=""
             references = (*references[:3], (CLOUDFLARE_PREVIOUS_FRAME_REF, previous_frame))
         filename = cached_image_name(filename, prompt, seed, width, height, scene_style, references)
         model, file_id = save_picture(filename, prompt, seed, width, height, references=references)
-        if long_only and model:
-            cost.new_long_art(MAX_EPISODE_PICTURES)
+        if model and width == 1280:
+            cost.new_long_art(limit)
         return filename, model, file_id
+
+    def save_pool(scene, tag):
+        nonlocal reused
+        pool = ordered_pool(scene)
+        old_base = scene.get("image_file")
+        for position, item in enumerate(pool, 1):
+            key = item["visual_id"]
+            pinned = item.get("image_file") or (old_base if position == 1 else None)
+            if resume and pinned in existing_files:
+                item["image_file"] = pinned
+                reused += 1
+                cost.cache_hit("art")
+                continue
+            if key not in allocated:
+                item.setdefault("image_file", "")
+                print(f"[Warn] {key} exceeds the visual budget. Using fallback.")
+                continue
+            filename = f"{tag}scene_{scene['scene_id']:03d}_v{position:02d}.jpg"
+            salt = int(hashlib.sha256((tag + key).encode()).hexdigest()[:6], 16)
+            try:
+                item["image_file"], _, _ = save_scene(pool_visual(scene, item), filename,
+                                                       seed_base + salt, 1280, 720)
+            except (RuntimeError, HttpError, *VISUAL_PROVIDER_ERRORS) as error:
+                item["image_file"] = item.get("image_file") or ""
+                print(f"[Warn] {key} unavailable ({type(error).__name__}). Using fallback.")
+        scene["image_file"] = (pool[0].get("image_file") or old_base or
+                               f"scene_{scene['scene_id']:03d}.jpg")
 
     def previous_reference(previous, scene, file_id):
         if (not anonymous(scene) and not (previous and anonymous(previous)) and cloudflare_available
@@ -292,7 +336,9 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, category=""
     if selected_visual is not None:
         tag = uuid4().hex[:12]
         seed = int(tag[:6], 16)
-        if selected_scene is not None:
+        if selected_scene and selected_scene.get("visual_pool"):
+            save_pool(selected_scene, f"refresh_{tag}_")
+        elif selected_scene is not None:
             filename = f"scene_{scene_id:03d}_{tag}.jpg"
             previous = next((scene for scene in script["scenes"] if scene["scene_id"] == scene_id - 1), None)
             reference = None
@@ -321,8 +367,14 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, category=""
 
     previous_scene, previous_file = None, None
     base_visuals = {}
-    for scene in (() if defer_long else long_scenes):
+    for scene in long_scenes:
         index = scene["scene_id"]
+        if scene.get("visual_pool"):
+            save_pool(scene, prefix)
+            previous_scene, previous_file = scene, existing_files.get(scene["image_file"])
+            continue
+        if defer_long:
+            continue
         pinned = scene.get("image_file")
         if long_only and pinned in existing_files:
             base_visuals[index] = scene

@@ -772,6 +772,14 @@ test('channel settings preserve unfamiliar Drive fields and refuse stale or cros
   const saved = JSON.parse(writes[0][2]);
   assert.equal(saved.old_field, true);
   assert.equal(saved.voice.unknown, 'keep');
+  assert.equal(saved.content.max_long_images, 'auto');
+  assert.equal(saved.content.image_headroom_percent, 20);
+  const { mergeProfile, viewProfile } = load('lib/channel-profile.ts');
+  const budget = value => mergeProfile(saved, { ...profile, content: { ...profile.content, max_long_images: value } });
+  assert.equal(budget(48).content.max_long_images, 48);
+  assert.equal(viewProfile(budget(48)).content.max_long_images, 48);
+  assert.throws(() => mergeProfile(saved, { ...profile, content: { ...profile.content, image_headroom_percent: 90 } }), /headroom/);
+  assert.throws(() => budget(0), /image budget/);
   assert.deepEqual(saved.content.default_tags, ['Hindi']);
   assert.equal(writes[0][4], 'brand');
 });

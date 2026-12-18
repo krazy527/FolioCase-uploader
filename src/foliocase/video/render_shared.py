@@ -107,6 +107,23 @@ def voice_pauses(path, duration, *, scale=1.0):
         return []
 
 
+def pool_artwork(scene, intent, work_dir):
+    """Read only usable local files, falling back to the current speaker."""
+    items = {item["visual_id"]: item for item in scene["visual_pool"]}
+    for key in dict.fromkeys((intent["visual_id"], intent.get("speaker_visual_id"))):
+        item = items.get(key)
+        if not item or not item.get("image_file"):
+            continue
+        path = Path(work_dir, item["image_file"])
+        try:
+            with Image.open(path) as image:
+                image.load()
+        except (OSError, ValueError, SyntaxError):
+            continue
+        return path, item
+    return None, None
+
+
 def scene_artwork(scene, path, *, allow_card):
     if not allow_card:
         return path, None

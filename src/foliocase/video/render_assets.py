@@ -11,6 +11,7 @@ import subprocess
 from googleapiclient.errors import HttpError
 
 from foliocase.artwork.artwork_assets import upload_visuals
+from foliocase.artwork.visual_pool import allocated_frames, image_limit, ordered_pool, validate_pools
 from foliocase.audio.background_music import (
     catalog_matches, episode_music_profiles, files_with_suffix, match_filename, music_rank,
 )
@@ -257,22 +258,34 @@ def resolve_long_art(drive, folder, episode, brand, work_dir, files, shot_plans=
     short_scenes = {scene["scene_id"] for scene in scenes[:2]}
     short_scenes.update(beat["scene_id"] for beat in validated_short_story(script))
     skipped = card_only_scenes(scenes, shot_plans) - short_scenes if shot_plans is not None else set()
-    if audio_first and shot_plans is not None:
+    validate_pools(scenes)
+    limit = image_limit(brand, len(scenes))
+    pooled = [scene for scene in scenes if scene.get("visual_pool") and scene["scene_id"] not in skipped]
+    allocated = allocated_frames(scenes, limit) if pooled and shot_plans is not None else set()
+    for scene in pooled:
+        first = ordered_pool(scene)[0]
+        if first.get("image_file") in files:
+            scene["image_file"] = first["image_file"]
+        elif scene.get("image_file") in files:
+            first["image_file"] = scene["image_file"]
+    if (audio_first or pooled) and shot_plans is not None:
         remaining_scenes = [scene for scene in scenes if scene["scene_id"] not in skipped]
         missing = [scene for scene in remaining_scenes if scene.get("image_file") not in files]
-        extras = additional_art(scenes, shot_plans)
+        extras = additional_art(scenes, shot_plans, limit=limit) if audio_first else {}
+        missing_pool = any(item["visual_id"] in allocated and item.get("image_file") not in files
+                           for scene in pooled for item in scene["visual_pool"])
         print(f"Artwork plan for {episode['episode_id']}: {len(remaining_scenes) - len(missing)} saved scene images, "
               f"{len(missing)} scene images to resolve, {len(extras)} timed detail requests.", flush=True)
-        if missing or extras:
+        if missing or extras or missing_pool:
             base_intents = {scene["scene_id"]: shots[0].intent for scene, shots in zip(scenes, shot_plans, strict=True)
-                            if shots and shots[0].intent and "asset_key" in shots[0].intent}
+                            if not scene.get("visual_pool") and shots and shots[0].intent and "asset_key" in shots[0].intent}
             alternate = upload_visuals(
                 drive, folder, script, brand, episode["episode_id"], category=episode.get("category", ""),
                 resume=True, include_short=False, long_only=True, extra_art=extras,
                 skip_scene_ids=skipped, **({"base_intents": base_intents} if base_intents else {}),
             )
             files.update(list_files_in_folder(drive, folder))
-    if audio_first and shot_plans is None:
+    if (audio_first or pooled) and shot_plans is None:
         # On a Short-only resume, recover the actual base frames from the successful long render.
         # The Short may use its vertical art first, so a missing audit file is tolerable here.
         if STORYBOARD_FILE in files:
@@ -288,17 +301,20 @@ def resolve_long_art(drive, folder, episode, brand, work_dir, files, shot_plans=
                     name = saved.get("base_assets", {}).get(str(scene["scene_id"]))
                     if name in files:
                         scene["image_file"] = name
-    names = {scene.get("image_file", f"scene_{index:03d}.jpg") for index, scene in enumerate(scenes, 1)
+    alternate.update({item["visual_id"]: item["image_file"] for scene in pooled
+                      for item in scene["visual_pool"] if item.get("image_file") in files})
+    optional = {scene.get("image_file") for scene in pooled} | set(alternate.values())
+    names = {scene.get("image_file") or f"scene_{index:03d}.jpg" for index, scene in enumerate(scenes, 1)
              if scene["scene_id"] not in skipped}
     for name in sorted(names | set(alternate.values())):
         if name not in files:
-            if script.get("story_first") or audio_first and shot_plans is None:
+            if name in optional or script.get("story_first") or audio_first and shot_plans is None:
                 continue
             raise FileNotFoundError(f"Visual asset {name} is missing for {episode['episode_id']}.")
         try:
             download_file(drive, files[name], str(Path(work_dir, name)))
         except (HttpError, OSError, ValueError):
-            if not script.get("story_first"):
+            if name not in optional and not script.get("story_first"):
                 raise
             Path(work_dir, name).unlink(missing_ok=True)
     return alternate

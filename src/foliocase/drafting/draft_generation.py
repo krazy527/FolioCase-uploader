@@ -337,7 +337,8 @@ and English names and terms in Roman letters. Keep the exact book title where it
             SCENE_BEAT_GUIDANCE, PREVIOUS_FRAME_GUIDANCE, EDITORIAL_PACING_GUIDANCE,
             TITLE_REFINEMENT, CHARACTER_PORTRAIT_GUIDANCE, source_guidance, *catalog_guidance, *manual_guidance,
             SHOT_INTENT_GUIDANCE, *card_guidance, CONTEXT_LABEL_GUIDANCE, *badge_guidance, *performance_guidance,
-            *((cinematic.VOICE_BRIEF_GUIDANCE, cinematic.GROUNDED_DELIVERY_GUIDANCE) if performance_guidance else ())))
+            *((cinematic.VOICE_BRIEF_GUIDANCE, cinematic.GROUNDED_DELIVERY_GUIDANCE, cinematic.POOL_GUIDANCE)
+              if performance_guidance else ())))
     if plan and outline:
         for scene, beat in zip(first["scenes"], outline["scenes"][:split], strict=True):
             scene["chapter"] = beat["chapter"].strip()
@@ -442,7 +443,7 @@ First-half script for continuity: {json.dumps(context, ensure_ascii=False)}
                           short_guidance, *manual_guidance, SHOT_INTENT_GUIDANCE, *card_guidance,
                           CONTEXT_LABEL_GUIDANCE, *badge_guidance, *performance_guidance, *cast_continuity,
                           BRIDGE_GUIDANCE, *((ENDING_INVITATION_GUIDANCE,) if story_first else ()),
-                          *((cinematic.VOICE_BRIEF_GUIDANCE, cinematic.GROUNDED_DELIVERY_GUIDANCE)
+                          *((cinematic.VOICE_BRIEF_GUIDANCE, cinematic.GROUNDED_DELIVERY_GUIDANCE, cinematic.POOL_GUIDANCE)
                             if performance_guidance else ())))
     second = normalized_scene_batch(second, split + 1, scene_count, character_ids)
     scenes = first["scenes"] + second["scenes"]

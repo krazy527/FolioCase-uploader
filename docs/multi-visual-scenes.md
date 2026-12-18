@@ -3,7 +3,7 @@
 ## Multi-Visual Scenes & Dialogue Cut System (Visual Pool Architecture)
 
 ### Overview
-Currently, each scene generates a single base image (`scene.image_file`), and intra-scene `shots[]` rely on zoom/pan reframing of that same artwork.
+Scenes without a pool keep their existing base image, timed details and reframing. New cinematic drafts can request a pool where dialogue or action calls for one. The example below shows the visual fields of a scene. Keep its normal narration, script cast and visual basis alongside them.
 
 This upgrade introduces a **per-scene `visual_pool`** so a single scene can contain multiple distinct images—such as establishing shots, character dialogue close-ups, object inserts, and new character entries—and dynamically switch or repeat them in sync with narration, speaker turns, and word-level anchors.
 
@@ -62,17 +62,17 @@ Add a `visual_pool` array inside each scene, and reference those visuals via `vi
     }
   ],
   "beats": [
-    { "beat_id": "s1_b1", "speaker": "narrator", "text": "..." },
-    { "beat_id": "s1_b2", "speaker": "kabir", "text": "..." },
-    { "beat_id": "s1_b3", "speaker": "narrator", "text": "..." },
-    { "beat_id": "s1_b4", "speaker": "aanya", "text": "..." },
-    { "beat_id": "s1_b5", "speaker": "kabir", "text": "..." }
+    { "beat_id": "s1_b1", "speaker": "narrator", "text": "आन्या बारिश से बचने किताबघर कैफ़े में आई। कबीर ने उसकी तरफ़ अदरक वाली चाय आगे सरकाई।" },
+    { "beat_id": "s1_b2", "speaker": "kabir", "text": "गरम चाय पहले से मँगवा रखी थी।" },
+    { "beat_id": "s1_b3", "speaker": "narrator", "text": "आन्या मुस्कुराई।" },
+    { "beat_id": "s1_b4", "speaker": "aanya", "text": "शुक्रिया। तुम्हें कैसे पता था कि मैं आऊँगी?" },
+    { "beat_id": "s1_b5", "speaker": "kabir", "text": "तुम्हारी किताब यहाँ रह गई थी।" }
   ],
   "shots": [
     {
       "shot_id": "s1_sh1",
       "beat_id": "s1_b1",
-      "anchor": "किताबघर कैफ़े में आई",
+      "anchor": "आन्या बारिश से बचने",
       "visual_id": "s1_v_wide",
       "transition": "cut"
     },
@@ -100,7 +100,7 @@ Add a `visual_pool` array inside each scene, and reference those visuals via `vi
     {
       "shot_id": "s1_sh5",
       "beat_id": "s1_b5",
-      "anchor": "...",
+      "anchor": "तुम्हारी किताब",
       "visual_id": "s1_v_kabir",
       "transition": "cut"
     }
@@ -120,7 +120,7 @@ Add a `visual_pool` array inside each scene, and reference those visuals via `vi
 
 #### Stage A: Script Validator (`episode.json` validation)
 - Validate that every `shots[].visual_id` exists in `scene.visual_pool`.
-- Enforce a per-scene soft limit (recommended: **2–4 unique visuals per scene**) and an episode-level budget cap (configurable `max_long_images`, e.g., `36` or `48`).
+- Share the Long image budget across all scenes. A quiet scene can use one image while an extended conversation uses many.
 - Ensure every `shots[].anchor` matches text inside its referenced `beat_id`.
 
 #### Stage B: Image Generation (`build-buffer`)
@@ -131,7 +131,7 @@ Add a `visual_pool` array inside each scene, and reference those visuals via `vi
     - Save generated filename (e.g., `refresh_{hash}_scene_001_v01.jpg`) into `item.image_file`.
     - Set `scene.image_file` to the first (`establishing`) pool item's `image_file` for backward compatibility and preview thumbnails.
   - Else: keep existing single-image-per-scene generation.
-- Update the media limit cap (`new long images vs cap`) from `24` to a configurable setting (recommended default: `40`).
+- The cost receipt compares new Long images against the shared ceiling including headroom.
 
 #### Stage C: Timed Storyboard Builder (`timed_storyboard.json`)
 - Resolve each shot's `asset` using this priority order:
@@ -156,19 +156,27 @@ Add a `visual_pool` array inside each scene, and reference those visuals via `vi
 
 | Setting | Recommended Value | Why |
 | :--- | :--- | :--- |
-| Unique visuals per scene | `2–4` (average `2.5–3`) | Keeps visual pacing cinematic without inflating generation time. |
-| Episode long-image cap | `36–44` images (12 scenes) | Prevents runaway API costs on dialogue-heavy episodes. |
+| Unique visuals per scene | As needed | Repeat shots share a frame. |
+| Episode Long image budget | Scene count × 5 plus optional headroom | Unused slots remain available to other scenes. |
 | Minimum shot hold | `1.8s–2.0s` | Prevents jarring visual flicker on very short 1–2 word beats. |
 | Reference conditioning | Per-visual `character_ids` | Stops unrelated characters from leaking into solo close-ups. |
 | Failure fallback | `scene.image_file` + reframe | Ensures a single failed image never breaks the render pipeline. |
 
 ---
 
-### 4. Implementation Checklist
-- [ ] Add optional `visual_pool[]` and `shots[].visual_id` to `episode.json` schema & validator.
-- [ ] Update `build-buffer` to iterate `scene.visual_pool` and populate each item's `image_file`.
-- [ ] Raise configurable `max_long_images` budget cap in `render-and-upload` / `build-buffer`.
-- [ ] Update storyboard builder to resolve `visual_id` and speaker-matched visuals into `timed_storyboard.json -> shots[].asset`.
-- [ ] Add minimum shot-duration guard (`>= 1.8s`) and graceful fallback to `scene.image_file`.
-- [ ] Test with 1 dialogue-heavy scene (e.g., `EK MULAKAT` Scene 1: wide → chai insert → Kabir → Aanya → Kabir reuse) before rolling out across all 12 scenes.
-``
+### 4. Configuration and verification
+
+- [x] Validate episode-wide visual IDs, scene-local references and unique anchors within a beat. A returning speaker can omit the shot when a speaker mapping exists.
+- [x] M1 creates pooled frames even when ordinary Long artwork is deferred. A scene refresh replaces its pool under fresh filenames. Saved base and pool assets participate in preview validation.
+- [x] Set **Channel settings → Long image budget** or `state/brand.json` → `content.max_long_images` (`"auto"` or a custom base from 1 to 120). Choose `content.image_headroom_percent` from 0, 10, 15 or 20 (default 20). Extra slots round down to whole images. Reserve enough for one base per scene. Distribute further slots in rounds, then use spare slots for timed details. Keep priority inserts early in the array. Portraits, thumbnail and vertical artwork are separate. Trial retains its free-provider limit.
+- [x] Long and Short use the measured speaker start when available. Inserts prefer word timing, then measured sentences or turn estimates. Inspect `timing`, requested `visual_id`, actual `asset` and any `fallback_reason` in each storyboard. Nearby cuts merge to protect a 1.8-second hold.
+- [x] [Local regression tests](../tests/test_visual_pool.py) cover the encoded EK MULAKAT dialogue sequence, reuse after refresh, missing artwork, preview identity, Trial reuse and a simulated 12-scene allocation. The encoded test uses colored images and synthetic audio to verify cut order.
+- [ ] For live acceptance, inspect a private Drive Preview with real character references and narration. Check the chai gesture, face continuity, each dialogue handoff and the returning Kabir shot before approving release.
+
+| Scenes | Automatic base | Extra if needed (20%) | Maximum unique Long images |
+| --- | --- | --- | --- |
+| 10 | 50 | 10 | 60 |
+| 12 | 60 | 12 | 72 |
+| 14 | 70 | 14 | 84 |
+
+For example, a 12-scene plan requesting 48 unique frames uses 48 slots. A request for 65 uses five extra slots. Beyond 72 the renderer reuses available artwork.

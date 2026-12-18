@@ -27,7 +27,7 @@ from foliocase.video.render_clips import fixed_card_filter, scene_motion
 from foliocase.video.render_settings import SHORT_FRAME_RATE
 from foliocase.video.render_shared import (
     ass_text, dialogue_edit, episode_card_sources, is_character_turn, opening_voice_lift,
-    render_with_narrator, scene_artwork, voice_pauses,
+    pool_artwork, render_with_narrator, scene_artwork, voice_pauses,
 )
 from foliocase.artwork.scene_direction import SHOT_FRAMING, cue_value
 from foliocase.drafting.short_story import short_call_to_action, validated_short_bridge
@@ -139,7 +139,7 @@ def build_vertical_short(episode, files_map, drive, audio_paths, cta_path, work_
     def long_art(index):
         scene = scenes[index]
         path = work_dir / scene.get("image_file", f"scene_{index + 1:03d}.jpg")
-        path, reason = scene_artwork(scene, path, allow_card=script.get("story_first"))
+        path, reason = scene_artwork(scene, path, allow_card=script.get("story_first") or scene.get("visual_pool"))
         if reason:
             short_fallbacks[path.name] = reason
         return path, cue_value(scene, "shot_type", SHOT_FRAMING), scene.get("visual_basis")
@@ -213,18 +213,22 @@ def build_vertical_short(episode, files_map, drive, audio_paths, cta_path, work_
             beats = cinematic.scene_beats(script, scene, segment["text"])
             speech = measure_speech(segment["text"], duration, segment["pauses"], performance=performance,
                                     aligned_words=(voice_timing or {}).get(segment["audio"], ()), tempo=1 / scale)
+            pooled = bool(scene.get("visual_pool"))
+            hold = (1.8 if pooled else 1.65) * SHORT_FRAME_RATE
+            if pooled:
+                boundaries = [0, frames]
             for at, alignment, intent in cinematic.shot_cues(scene, speech, beats, performance):
                 frame = round(at * SHORT_FRAME_RATE)
-                if alignment == "estimated_turn" or frames - frame < 1.65 * SHORT_FRAME_RATE:
+                if (alignment == "estimated_turn" and not pooled) or frames - frame < hold:
                     continue
                 if frame <= .65 * SHORT_FRAME_RATE:
                     authored.setdefault(0, (alignment, intent))
-                elif frame >= 1.65 * SHORT_FRAME_RATE and all(
-                    abs(point - frame) >= 1.65 * SHORT_FRAME_RATE for point in authored
+                elif frame >= hold and all(
+                    abs(point - frame) >= hold for point in authored
                 ):
                     authored.setdefault(frame, (alignment, intent))
                     boundaries = sorted({frame, *(point for point in boundaries if point in (0, frames)
-                                                   or abs(point - frame) >= 1.65 * SHORT_FRAME_RATE)})
+                                                   or abs(point - frame) >= hold)})
             story_holds = [(left, right) for left, right in zip(sorted(authored), sorted(authored)[1:])
                            if right - left <= 12 * SHORT_FRAME_RATE]
             boundaries = [point for point in boundaries if not any(left < point < right for left, right in story_holds)]
@@ -262,7 +266,14 @@ def build_vertical_short(episode, files_map, drive, audio_paths, cta_path, work_
             source, shot_type, basis = art[shot % len(art)]
             detail = (shot // len(art)) % 2 == 1
             alignment, intent = authored.get(left, (None, None))
-            if intent:
+            if intent and "visual_id" in intent:
+                path, item = pool_artwork(scene, intent, work_dir)
+                source, _, basis = long_art(scene_index)
+                source = path or source
+                candidate = path.name if path else None
+                shot_type = item["framing"] if item else intent["shot_type"]
+                detail = not path and shot_type in ("close_up", "detail")
+            elif intent:
                 candidate = authored_assets.get(intent["asset_key"])
                 if candidate and (work_dir / candidate).is_file():
                     source = work_dir / candidate
@@ -285,6 +296,10 @@ def build_vertical_short(episode, files_map, drive, audio_paths, cta_path, work_
                 elif intent and not (candidate and (work_dir / candidate).is_file()):
                     data["fallback_reason"] = "Planned detail artwork unavailable; reframed the available image"
                 if intent:
+                    if "visual_id" in intent:
+                        data["visual_id"] = intent["visual_id"]
+                        if item and item["visual_id"] != intent["visual_id"]:
+                            data["fallback_reason"] = "Used speaker artwork"
                     data.update(intent_id=intent["asset_key"], beat_id=intent["beat_id"],
                                 anchor=intent["anchor"], timing=alignment, framing=shot_type)
             artwork.append((left / SHORT_FRAME_RATE, right / SHORT_FRAME_RATE, basis))

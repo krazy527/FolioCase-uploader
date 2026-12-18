@@ -28,6 +28,7 @@ export const defaults = {
   content: {
     preset: "book_narration", publication_mode: "scheduled", youtube_language: "hi", youtube_category_id: "27",
     default_tags: [] as string[], expected_youtube_channel_id: "", made_for_kids: false, authored_min_seconds: 15,
+    max_long_images: "auto" as "auto" | number, image_headroom_percent: 20,
   },
 };
 
@@ -53,7 +54,9 @@ export function viewProfile(raw: unknown): ChannelProfile {
     const stored = record(source[group]);
     const fields = profile[group] as JsonObject;
     for (const [key, fallback] of Object.entries(fields)) {
-      if (Array.isArray(fallback) && Array.isArray(stored[key])) {
+      if (key === "max_long_images" && typeof stored[key] === "number") {
+        fields[key] = stored[key];
+      } else if (Array.isArray(fallback) && Array.isArray(stored[key])) {
         fields[key] = stored[key].filter((item): item is string => typeof item === "string");
       } else if (!Array.isArray(fallback) && typeof stored[key] === typeof fallback) fields[key] = stored[key];
     }
@@ -110,6 +113,13 @@ export function mergeProfile(previous: unknown, input: unknown): JsonObject {
       typeof content.authored_min_seconds !== "number" || !Number.isInteger(content.authored_min_seconds) ||
       content.authored_min_seconds < 10 || content.authored_min_seconds > 480) {
     throw new InvalidProfile("Check format, release mode, YouTube channel ID, language, category and minimum duration.");
+  }
+  if (content.max_long_images !== "auto" && (typeof content.max_long_images !== "number" ||
+      !Number.isInteger(content.max_long_images) || content.max_long_images < 1 || content.max_long_images > 120)) {
+    throw new InvalidProfile("Choose automatic budgeting or a Long image budget from 1 to 120.");
+  }
+  if (typeof content.image_headroom_percent !== "number" || ![0, 10, 15, 20].includes(content.image_headroom_percent)) {
+    throw new InvalidProfile("Choose a valid image headroom percentage.");
   }
   if (content.preset === "kids_story" && !content.made_for_kids) {
     throw new InvalidProfile("Children’s stories require an explicit Made for Kids setting.");

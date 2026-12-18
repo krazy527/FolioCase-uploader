@@ -231,8 +231,9 @@ class ArtworkHandoffTests(unittest.TestCase):
         scenes = [example_scene(index) for index in range(1, 25)]
         scenes[20]["tension"] = 5
         plan = [[VisualShot(2, 126, 300, "detail", 1, intent=scene["shot_intent"])] for scene in scenes]
-        self.assertEqual(additional_art(scenes, plan), {})
-        self.assertEqual(set(additional_art(scenes[:21], plan[:21])), {1, 2, 21})
+        self.assertEqual(len(additional_art(scenes, plan)), 24)
+        self.assertEqual(additional_art(scenes, plan, limit=24), {})
+        self.assertEqual(set(additional_art(scenes[:21], plan[:21], limit=24)), {1, 2, 21})
         distributed_scenes = [example_scene(index) for index in range(1, 5)]
         distributed_plans = [
             [

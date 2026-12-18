@@ -23,6 +23,7 @@ from foliocase.services.drive_utils import (
 )
 from foliocase.services.model_endpoints import NVIDIA_IMAGE_MODELS, ModelUnavailable, nvidia_art
 from foliocase.artwork.scene_direction import scene_anchor
+from foliocase.artwork.visual_pool import allocated_frames, image_limit, ordered_pool, pool_visual, validate_pools
 from foliocase.artwork.visual_direction import (
     STORY_CINEMATOGRAPHY, anonymous_art_prompt, normalize_visual_bible, scene_image_prompt, uses_anonymous_art,
     visual_character_entries,
@@ -168,7 +169,8 @@ def documentary_card(chapter, anchor):
     return jpeg_bytes(image)
 
 
-def trial_artwork(drive, folder, episode, brand, work_dir, choice, *, originals=None, skip_scene_ids=(), shots=None):
+def trial_artwork(drive, folder, episode, brand, work_dir, choice, *, originals=None, skip_scene_ids=(), shots=None,
+                  allocated=None):
     script = episode["script"]
     scenes = script["scenes"]
     bible = normalize_visual_bible(script.get("visual_bible"))
@@ -232,7 +234,7 @@ def trial_artwork(drive, folder, episode, brand, work_dir, choice, *, originals=
                     download_file(drive, existing["id"], str(path))
                     picture = fitted_jpeg(path.read_bytes(), 1280, 720)
                 except (HttpError, OSError, ValueError):
-                    return asset(visual, None, slot, False)
+                    return asset(visual, None, slot, False, allow_card=allow_card)
                 cost.cache_hit("art")
             else:
                 picture = documentary_card(chapter, anchor)
@@ -242,6 +244,9 @@ def trial_artwork(drive, folder, episode, brand, work_dir, choice, *, originals=
             cost.cache_hit("art")
         return filename, kind
 
+    validate_pools(scenes)
+    if allocated is None:
+        allocated = allocated_frames(scenes, image_limit(brand, len(scenes)))
     sources = {}
     cover = {"visual_prompt": script.get("thumbnail_prompt") or "A closed book on a desk",
              "visual_basis": script.get("thumbnail_visual_basis"), "setting_id": script.get("thumbnail_setting_id"),
@@ -254,12 +259,27 @@ def trial_artwork(drive, folder, episode, brand, work_dir, choice, *, originals=
         if scene["scene_id"] in skip_scene_ids:
             sources[slot] = "evidence_card"
             continue
-        scene["image_file"], sources[slot] = asset(scene, scene.get("image_file") or f"{slot}.jpg", slot,
-                                                  index in preview_indices)
+        pool = ordered_pool(scene)
+        base = pool_visual(scene, pool[0]) if pool else scene
+        name = (pool and pool[0].get("image_file")) or scene.get("image_file") or f"{slot}.jpg"
+        scene["image_file"], sources[slot] = asset(base, name, slot, index in preview_indices)
+        if pool:
+            pool[0]["image_file"] = scene["image_file"]
+            for item in pool[1:]:
+                key = item["visual_id"]
+                if key not in allocated:
+                    item["image_file"] = ""
+                    continue
+                filename, origin = asset(pool_visual(scene, item), item.get("image_file"), f"pool_{key}",
+                                         True, allow_card=False)
+                item["image_file"] = filename or ""
+                sources[f"pool_{key}"] = origin
+                if filename and not Path(work_dir, filename).is_file():
+                    download_file(drive, files[filename], str(Path(work_dir, filename)))
     if shots is not None:
         for scene, plan in zip(scenes, shots, strict=True):
             for shot in plan:
-                if not shot.intent or "asset_key" not in shot.intent:
+                if not shot.intent or "asset_key" not in shot.intent or "visual_id" in shot.intent:
                     continue
                 slot = shot.intent["asset_key"]
                 visual = {**scene, "visual_prompt": shot.intent["visual_prompt"], "shot_type": shot.intent["shot_type"],
@@ -298,6 +318,11 @@ def render_trial(episode_id="", art="reuse", scene_id=None):
 
     with tempfile.TemporaryDirectory(prefix="foliocase_trial_") as work_dir:
         script = episode["script"]
+        # A single-scene audition inherits its share of the full episode.
+        allocated = None
+        if any(scene.get("visual_pool") for scene in script["scenes"]):
+            validate_pools(script["scenes"])
+            allocated = allocated_frames(script["scenes"], image_limit(brand, len(script["scenes"])))
         if scene_id is not None:
             selected = [scene for scene in script["scenes"] if scene["scene_id"] == scene_id]
             if not selected:
@@ -316,6 +341,7 @@ def render_trial(episode_id="", art="reuse", scene_id=None):
                         scene["image_file"] = name
         short_names = (script.get("short_image_files") or [f"short_{index:03d}.jpg" for index in range(1, 4)]) if scene_id is None else []
         base_names = {script.get("thumbnail_image_file") or "thumbnail_base.jpg", *short_names,
+                      *(item.get("image_file") for scene in scenes for item in scene.get("visual_pool", [])),
                       *(scene.get("image_file") or f"scene_{scene['scene_id']:03d}.jpg" for scene in scenes)}
         art_versions = {
             name: [file["id"], file.get("md5Checksum") or file.get("version")]
@@ -324,6 +350,7 @@ def render_trial(episode_id="", art="reuse", scene_id=None):
         signature = review.digest([TRIAL_RENDER_VERSION, AUDIO_FIRST_VERSION, TEMPLATE_VERSION, CONTEXT_LABEL_VERSION,
                                    art, bool(os.environ.get("NVIDIA_API_KEY")),
                                    art_versions, review.file_digest(CATALOG_PATH),
+                                   *([sorted(allocated)] if allocated else []),
                                    *(["continuous_sting"] if script.get("story_first") else []),
                                    *([CINEMATIC_SFX_VERSION] if cinematic_enabled(script) else []),
                                    *((PERFORMANCE_VERSION, scene_id) if cinematic_enabled(script)
@@ -371,6 +398,7 @@ def render_trial(episode_id="", art="reuse", scene_id=None):
                 skipped -= {scene["scene_id"] for scene in scenes[:2]}
                 skipped -= {beat["scene_id"] for beat in story}
                 sources.update(trial_artwork(drive, folder, episode, brand, work_dir, art,
+                                             **({"allocated": allocated} if allocated else {}),
                                              originals=originals, skip_scene_ids=skipped,
                                              **({"shots": plans} if cinematic
                                                 and (scene_id is not None or script.get("story_first")) else {})))

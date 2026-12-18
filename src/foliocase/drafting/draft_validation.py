@@ -5,6 +5,7 @@ import json
 import re
 import unicodedata
 
+from foliocase.artwork.visual_pool import validate_pools
 from foliocase.channel.brand_copy import strip_outro_tagline
 from foliocase.video.caption_timing import speech_sentences
 from foliocase.editorial.editorial_review import source_excerpts
@@ -63,6 +64,7 @@ def scene_list(result, start, end, character_ids, *, require_devanagari=True):
         ids = scene["character_ids"]
         if not isinstance(ids, list) or not set(ids).issubset(character_ids):
             raise ValueError(f"Scene {scene['scene_id']} uses undefined characters")
+    validate_pools(scenes, character_ids)
     return scenes
 
 

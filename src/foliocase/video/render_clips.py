@@ -39,10 +39,16 @@ def scene_motion(frames, *, shot_type="", zoom_in=True, opening=False, vertical=
     return zoom, x, y
 
 
-def scene_picture_filter(frames, *, shot_type="", zoom_in=True, opening=False, input_index=0, reframe=False):
+def scene_picture_filter(frames, *, shot_type="", zoom_in=True, opening=False, input_index=0, reframe=False,
+                         pooled=False):
     zoom, x, y = scene_motion(
         frames, shot_type=shot_type, zoom_in=zoom_in, opening=opening,
     )
+    if pooled and frames > 4 * FRAME_RATE:
+        progress = f"min(1,on/{frames - 1})"
+        zoom = f"1+.04*{progress}" if zoom_in else f"1.04-.04*{progress}"
+    elif pooled and shot_type in ("close_up", "detail"):
+        x = f"(iw-iw/zoom)*{.25 if zoom_in else .75}"
     if reframe and shot_type != "wide":
         zoom += f"+{.20 if shot_type == 'detail' else .13 if shot_type == 'close_up' else .065}"
     return (
@@ -64,6 +70,7 @@ def render_scene_clip(img_path, audio_path, clip_path, duration, zoom_in=True, c
         parts = []
         base_asset = next((asset for shot, asset, _ in pictures if not shot.card), pictures[0][1])
         first_extra = 2 + chapter_fade_out
+        seen_pool_assets = set()
         for index, (shot, asset, framing) in enumerate(pictures):
             input_index = first_extra + index - 1 if index else 0
             if index:
@@ -71,9 +78,15 @@ def render_scene_clip(img_path, audio_path, clip_path, duration, zoom_in=True, c
             if shot.card:
                 frame_filter = f"[{input_index}:v]" + fixed_card_filter(shot.frames, 1280, 720, FRAME_RATE)
             else:
+                direction = bool(zoom_in) if not index else not zoom_in
+                pooled = bool(shot.intent and "visual_id" in shot.intent)
+                if pooled:
+                    direction = bool(zoom_in) ^ (asset in seen_pool_assets)
+                    seen_pool_assets.add(asset)
                 frame_filter = scene_picture_filter(
-                    shot.frames, shot_type=framing, zoom_in=bool(zoom_in) if not index else not zoom_in,
-                    opening=opening and not index, input_index=input_index, reframe=index > 0 and asset == base_asset,
+                    shot.frames, shot_type=framing, zoom_in=direction,
+                    opening=opening and not index, input_index=input_index, pooled=pooled,
+                    reframe=shot.reframe_base or (index > 0 and asset == base_asset and not pooled),
                 )
             parts.append(frame_filter + f",format=yuv420p,setpts=PTS-STARTPTS[p{index}]")
         chain = "".join(f"[p{index}]" for index in range(len(parts)))

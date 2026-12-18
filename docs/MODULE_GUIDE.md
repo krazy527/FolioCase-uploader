@@ -51,6 +51,8 @@ Trial mode reads an eligible source or drafts privately. Its episode, render sig
 
 ## Artwork handoff
 
+For [multi-visual scenes](multi-visual-scenes.md), start with `artwork/visual_pool.py` for validation and allocation, `artwork/artwork_assets.py` for M1 generation and refresh, `drafting/cinematic.py` for speaker and anchor timing, and `video/render_shared.py` for playable frame selection. Run `tests/test_visual_pool.py` for the encoded café scene, Trial, preview identity and the 12-scene budget.
+
 M1 production buffers the thumbnail and Short artwork and can defer Long scene art until narration is timed. M1 refresh writes the selected scene, thumbnail, Short image or full artwork set under new names and saves those references in the buffered episode. M2 reuses saved Long scene images. It can generate missing base frames and distinct detail shots selected from the measured audio. Repeated detail requests matching a saved base use the base image.
 
 M1 refresh targets an explicit episode. M2 Production and Drive Preview accept a buffered episode ID. Leaving it blank lets the queue select the next eligible episode, with an unfinished release taking priority in Production. Both modes use the full Long and Short renderer. Drive Preview saves the review package in Drive. Approval uses the saved package and its exact code. The portal offers scene selection for M1 artwork refresh and private M2 Trial, which writes to the existing trial folder and uses free-resource providers. HF voice-only prepares audio without a render. Caption retry attaches the existing SRT to the saved Long video ID.

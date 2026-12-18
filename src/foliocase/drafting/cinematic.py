@@ -7,11 +7,24 @@ from foliocase.drafting.episode_opening import EXPLICIT_EXAMPLE_CUE, story_discl
 from foliocase.audio.scene_sfx import ACCENTS as SOUND_ACCENTS, ACTION_EFFECTS, AMBIENCE
 from foliocase.audio.narration_delivery import COLD_OPEN_TONE
 from foliocase.artwork.scene_direction import EMOTION_PHASES, SHOT_FRAMING
+from foliocase.artwork.visual_pool import validate_pools
 from foliocase.drafting.short_story import validated_short_story
 from foliocase.video.visual_pacing import spoken_tokens
 
 
 VERSION = 1
+POOL_GUIDANCE = """
+For dialogue exchanges or distinct inserts, use a scene visual_pool instead of per-shot prompts.
+The six-shot guideline only applies to ordinary scenes. Share the episode budget by need.
+A quiet scene may use one frame. A busy scene can use more than six shots when the action
+and timing justify them. Never fill a quota. First use an
+establishing frame. Each item has visual_id (s{scene_id}_v_slug,
+unique across the episode), role (establishing, speaker, action_insert or reaction), framing
+(wide, interaction, close_up or detail), character_ids (only visible characters), visual_prompt
+and optional speaker matching the cast ID. Never supply image filenames. For pooled scenes each
+shot has shot_id, beat_id, anchor (exact unique phrase within that beat), visual_id and transition=cut.
+Reuse the same visual_id when a speaker returns. Allow at least 1.8 seconds per shot.
+""".strip()
 ID = re.compile(r"[a-z][a-z0-9_]{0,31}")
 LABEL = re.compile(rf"{EXPLICIT_EXAMPLE_CUE}|काल्पनिक|कल्पना कीजिए|कल्पना करें|मान लीजिए|सोचिए अगर|\b(?:fictional example|imagine|suppose)\b", re.I)
 TAG = re.compile(r"\[[^\[\]\n]+\]")
@@ -308,6 +321,7 @@ def shot_intents(scene, beats):
 
 
 def finalize(script, cast):
+    validate_pools(script["scenes"])
     script.update(presentation_profile="cinematic", performance_schema_version=VERSION, cast=safe_cast(cast))
     character_ids = {item["id"] for item in script.get("characters", [])}
     for actor in script["cast"].values():
@@ -351,11 +365,16 @@ def reconcile_scene(script, scene, ids):
         scene.pop("emotion_phase", None)
     elif phase == "relief" and not any(beat.get("mood") for beat in beats):
         beats[0]["mood"] = "reflective"
-    scene["shots"] = [
-        {"shot_id": shot["shot_id"], "beat_id": shot["beat_id"], "anchor": shot["anchor"],
-         "framing": shot["shot_type"], "visual_prompt": shot["visual_prompt"]}
-        for shot in shot_intents(scene, beats)
-    ]
+    if scene.get("visual_pool"):
+        current = {beat["beat_id"]: beat["text"] for beat in beats}
+        scene["shots"] = [shot for shot in scene.get("shots", [])
+                          if phrase_span(current.get(shot["beat_id"], ""), shot["anchor"])]
+    else:
+        scene["shots"] = [
+            {"shot_id": shot["shot_id"], "beat_id": shot["beat_id"], "anchor": shot["anchor"],
+             "framing": shot["shot_type"], "visual_prompt": shot["visual_prompt"]}
+            for shot in shot_intents(scene, beats)
+        ]
     hook = scene.get("micro_hook")
     latter_beats = {beat["beat_id"] for beat in beats[len(beats) // 2:]}
     if (not isinstance(hook, dict) or not choice(hook.get("beat_id"), latter_beats)
@@ -417,7 +436,38 @@ def anchor_time(speech, performance, beat, anchor):
     return sentence_hit
 
 
+def pool_cues(scene, speech, beats, performance):
+    # A saved single-voice episode can also carry visual-only beats.
+    if not beats and text(" ".join(speech.sentences)) == text(" ".join(b["text"] for b in scene.get("beats", []))):
+        beats = scene.get("beats", [])
+    pool = {item["visual_id"]: item for item in scene["visual_pool"]}
+    speakers = {item["speaker"]: item for item in pool.values() if item.get("speaker")}
+    cuts = []
+    for beat in beats:
+        key = beat["beat_id"]
+        turns = [turn for turn in performance if turn["beat_id"] == key]
+        matched = speakers.get(beat.get("speaker")) if beat.get("speaker") != "narrator" else None
+        shots = [shot for shot in scene.get("shots", []) if shot["beat_id"] == key
+                 and phrase_span(beat["text"], shot["anchor"])]
+        if not shots and matched:
+            shots = [{"visual_id": matched["visual_id"], "anchor": beat["text"]}]
+        for index, shot in enumerate(shots):
+            item = pool[shot["visual_id"]]
+            speaker_cut = item.get("role") == "speaker" or item is matched
+            anchor = beat["text"] if speaker_cut else shot["anchor"]
+            when = ((turns[0]["start_seconds"], "measured_turn") if speaker_cut and turns else
+                    anchor_time(speech, performance, beat, anchor))
+            if when:
+                cuts.append((*when, {"shot_id": shot.get("shot_id", f"{key}_{index}"), "beat_id": key,
+                                     "anchor": shot["anchor"], "visual_id": item["visual_id"],
+                                     "speaker_visual_id": matched["visual_id"] if matched else None,
+                                     "shot_type": item["framing"], "asset_key": item["visual_id"]}))
+    return sorted(cuts, key=lambda cut: cut[0])
+
+
 def shot_cues(scene, speech, beats, performance):
+    if scene.get("visual_pool"):
+        return pool_cues(scene, speech, beats, performance)
     indexed = {beat["beat_id"]: beat for beat in beats}
     cuts = []
     for intent in shot_intents(scene, beats):

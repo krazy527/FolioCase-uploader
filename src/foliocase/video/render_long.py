@@ -1,6 +1,7 @@
 """Plan and render the Long episode with measured speech and scene timing."""
 
 from contextlib import nullcontext
+from dataclasses import replace
 import json
 import math
 import os
@@ -27,7 +28,7 @@ from foliocase.video.render_clips import render_brand_clip, render_scene_clip
 from foliocase.video.render_opening import planned_hook, split_hook_clip, voice_brand_outro
 from foliocase.video.render_settings import FRAME_RATE, OPENING_STING_SECONDS, OUTRO_VOICE_DELAY, PAGE_TURN_SECONDS, SCENE_PAD
 from foliocase.video.render_shared import (
-    avatar_shots, dialogue_edit, episode_card_sources, is_character_turn, scene_artwork, voice_pauses,
+    avatar_shots, dialogue_edit, episode_card_sources, is_character_turn, pool_artwork, scene_artwork, voice_pauses,
 )
 from foliocase.artwork.scene_direction import EMOTIONS, MUSIC_MOODS, cue_value, scene_anchor, scene_tension
 from foliocase.audio.scene_sfx import CACHE_ERRORS, plan_scene_sound, select_scene_sounds
@@ -137,7 +138,7 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
     shot_plans = []
     for index, (scene, timing, count) in enumerate(zip(scenes, timings, frames, strict=True)):
         options = {"opening": index == 0, "bumper_cut": bumper[0] if index == 0 and bumper else None}
-        if beats_by_scene[index]:
+        if beats_by_scene[index] or scene.get("visual_pool"):
             options["cinematic_cuts"] = cinematic.shot_cues(scene, timing, beats_by_scene[index], performances[index])
         card = qualify_card(scene, sources) if len(card_assets) < MAX_LONG_CARDS or stat_pill_requested(scene) else None
         if card and stat_pill_requested(scene) and key_stat_badge(card, timing.sentences):
@@ -199,10 +200,18 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
         picture_fallbacks = {}
         base_path = Path(work_dir, image_name)
         if any(not shot.card for shot in visual_shots):
-            base_path, reason = scene_artwork(scene, base_path, allow_card=story_first)
+            base_path, reason = scene_artwork(scene, base_path, allow_card=story_first or scene.get("visual_pool"))
             if reason:
                 picture_fallbacks[base_path.name] = reason
         for shot in visual_shots:
+            if shot.intent and "visual_id" in shot.intent:
+                path, item = pool_artwork(scene, shot.intent, work_dir)
+                if not item or item["visual_id"] != shot.intent["visual_id"]:
+                    picture_fallbacks[shot.number] = ("Used speaker artwork" if item else "Reframed scene base")
+                if not item:
+                    shot = replace(shot, reframe_base=True)
+                pictures.append((shot, path or base_path, item["framing"] if item else shot.framing))
+                continue
             alternate = alternate_assets.get(shot.intent.get("asset_key", scene_id)) if shot.intent else None
             if alternate and story_first:
                 try:

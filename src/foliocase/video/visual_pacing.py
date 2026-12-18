@@ -7,6 +7,7 @@ from collections import Counter
 from dataclasses import dataclass
 from itertools import combinations
 
+from foliocase.artwork.visual_pool import image_limit
 from foliocase.video.caption_timing import Caption, caption_phrases, measured_sentence_start, speech_sentences, timed_captions
 from foliocase.video.documentary_cards import card_window
 from foliocase.artwork.scene_direction import SHOT_FRAMING, cue_value, scene_anchor, scene_shot_intent, scene_tension, sentence_anchor_index
@@ -14,8 +15,6 @@ from foliocase.artwork.scene_direction import SHOT_FRAMING, cue_value, scene_anc
 
 STORYBOARD_FILE = "timed_storyboard.json"
 AUDIO_FIRST_VERSION = 1
-MAX_EPISODE_PICTURES = 24
-MAX_ADDITIONAL_PICTURES = 8
 MIN_SHOT_SECONDS = 4
 MAX_SHOT_SECONDS = 15
 VOICE_TAG = re.compile(r"\[[a-z][a-z -]{0,35}\]", re.IGNORECASE)
@@ -156,6 +155,7 @@ class VisualShot:
     intent: dict | None = None
     alignment: str = "scene_start"
     card: dict | None = None
+    reframe_base: bool = False
 
     @property
     def frames(self):
@@ -180,7 +180,8 @@ def shot_target(scene, opening):
 def plan_visual_shots(scene, speech, frames, frame_rate, *, opening=False, bumper_cut=None, card=None,
                       cinematic_cuts=()):
     """Select up to five measured sentence cuts. Prefer a hold to a guessed alignment."""
-    minimum_seconds = 2.5 if cinematic_cuts and card is None else MIN_SHOT_SECONDS
+    pooled = bool(scene.get("visual_pool"))
+    minimum_seconds = 1.8 if pooled else 2.5 if cinematic_cuts and card is None else MIN_SHOT_SECONDS
     minimum = minimum_seconds * frame_rate
     total = frames / frame_rate
     base_framing = cue_value(scene, "shot_type", SHOT_FRAMING) or "wide"
@@ -198,7 +199,7 @@ def plan_visual_shots(scene, speech, frames, frame_rate, *, opening=False, bumpe
         if card is not None else None
     )
     candidates = []
-    for index, seconds in speech.starts.items():
+    for index, seconds in (() if pooled else speech.starts.items()):
         if not index:
             continue
         frame = math.floor(seconds * frame_rate + 1e-7)
@@ -221,7 +222,7 @@ def plan_visual_shots(scene, speech, frames, frame_rate, *, opening=False, bumpe
             by_frame[candidate[0]] = candidate
     authored = {}
     for seconds, alignment, detail in cinematic_cuts:
-        if alignment == "estimated_turn":
+        if alignment == "estimated_turn" and not pooled:
             continue
         frame = math.floor(seconds * frame_rate + 1e-7)
         if frame < minimum:
@@ -246,7 +247,22 @@ def plan_visual_shots(scene, speech, frames, frame_rate, *, opening=False, bumpe
                 by_frame.setdefault(frame, (frame, sentence, 0))
     candidates = sorted(by_frame.values())
     best, best_score = (), (math.inf, math.inf)
-    for count in range(min(5, len(candidates)) + 1):
+    if pooled:
+        # Pool cuts are already anchored. Keep all spaced cuts in linear time,
+        # reserving both edges of a documentary card before nearby inserts.
+        best = []
+        previous = 0
+        for candidate in candidates:
+            frame = candidate[0]
+            if frame - previous < minimum or frames - frame < minimum:
+                continue
+            if frame not in required and any(abs(edge - frame) < minimum for edge in required):
+                continue
+            best.append(candidate)
+            previous = frame
+        if required.issubset(row[0] for row in best):
+            best_score = (0, 0)
+    for count in range(0 if pooled else min(5, len(candidates)) + 1):
         for selected in combinations(candidates, count):
             stops = [0, *(item[0] for item in selected), frames]
             if not required.issubset(stops):
@@ -296,14 +312,15 @@ def plan_visual_shots(scene, speech, frames, frame_rate, *, opening=False, bumpe
     return shots
 
 
-def additional_art(scenes, shot_plans):
-    """Use up to eight detail assets within the 24-picture episode cap, spread across scenes first."""
-    spare = max(0, min(MAX_ADDITIONAL_PICTURES, MAX_EPISODE_PICTURES - len(scenes)))
+def additional_art(scenes, shot_plans, *, limit=None):
+    """Reserve shared frames before allocating ordinary timed details."""
+    reserved = sum(max(1, len(scene.get("visual_pool", []))) for scene in scenes)
+    spare = max(0, (image_limit({}, len(scenes)) if limit is None else limit) - reserved)
     by_scene = {}
     for scene, shots in zip(scenes, shot_plans, strict=True):
         candidates = [
             shot for shot in shots
-            if shot.intent and not (shot.number == 1 and "asset_key" in shot.intent)
+            if shot.intent and not scene.get("visual_pool") and not (shot.number == 1 and "asset_key" in shot.intent)
         ]
         if candidates:
             by_scene[scene["scene_id"]] = (scene, sorted(candidates, key=lambda shot: shot.number))
@@ -346,6 +363,7 @@ def storyboard_shots(scene_id, pictures, frame_rate, *, source_start, source_end
             "start_seconds": round(playback_start, 6), "end_seconds": round(end, 6),
             "scene_start_seconds": round(left, 6), "frames": round((right - left) * frame_rate),
             "asset": path.name, "framing": framing,
+            **({"visual_id": shot.intent["visual_id"]} if shot.intent and "visual_id" in shot.intent else {}),
             "visual_type": shot.card["type"] if shot.card else "artwork",
             **({"evidence": [row["evidence"] for row in shot.card["rows"]]} if shot.card else {}),
             "timing": shot.alignment,
