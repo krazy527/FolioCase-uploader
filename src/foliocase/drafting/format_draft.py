@@ -183,5 +183,9 @@ def format_draft(entry, brand, service, folder_id, *, trial=False, recent=(), st
         if rules:
             script["editorial_rules"] = rules
     profile["input_kind"] = kind
+    if (kind == "authored" and hindi and "directions" not in submission
+            and (script.get("story_bible") or {}).get("story_id") == "teesri_thaap"):
+        from foliocase.drafting.teesri_thaap import direct_episode
+        direct_episode(script)
     pin_pronunciations(script["scenes"], dictionary)
     return script, profile, sources

@@ -244,7 +244,11 @@ def scene_beats(script, scene, excerpt=None):
             for cue in effects[:3]:
                 if not isinstance(cue, dict):
                     continue
-                kind, anchor = choice(cue.get("kind"), FOLEY | ACCENTS), text(cue.get("anchor"))
+                allowed = FOLEY | ACCENTS
+                if (script.get("story_bible") or {}).get("story_id") == "teesri_thaap":
+                    from foliocase.audio.scene_sfx_synth import THAAP_RECIPES
+                    allowed = allowed | THAAP_RECIPES.keys()
+                kind, anchor = choice(cue.get("kind"), allowed), text(cue.get("anchor"))
                 duration = cue.get("duration_seconds")
                 if not kind or not phrase_span(words, anchor):
                     row["skipped_sfx"].append({"kind": cue.get("kind"), "anchor": anchor,

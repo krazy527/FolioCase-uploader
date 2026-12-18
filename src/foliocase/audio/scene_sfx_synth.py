@@ -172,8 +172,50 @@ RECIPES.update({
 })
 
 
+# Teesri Thaap. Local, deterministic layers. No media downloads.
+def _thaap_hands(at, pitch, gain, room):
+    return tuple(
+        Layer(at + echo + dt, length, freq*pitch, vol*gain*level, noise=noise,
+              cutoff=cut, attack=.001, end_frequency=freq*pitch*.83, decay=decay)
+        for echo,level in ((0,1),(.034,room),(.087,room*.47),(.149,room*.19))
+        for dt,length,freq,vol,noise,cut,decay in (
+            (0,.055,1300,.86,.98,6800,5),(.006,.071,870,.69,.93,4710,5),
+            (.011,.091,640,.31,.65,2250,6),(.004,.095,392,.26,.52,1850,5),
+            (.011,.256,940,.21,.997,3240,5.4),(.003,.082,1130,.18,.57,3900,6),
+        )
+    )
+
+
+THAAP_RECIPES = {
+    "thaap_call": _thaap_hands(.01,1,.94,.12) + _thaap_hands(.345,.93,1,.12),
+    "thaap_reply": _thaap_hands(.01,.83,.82,.22),
+    "thaap_home": _thaap_hands(.01,1.04,1,.17),
+    "thaap_bell": (
+        Layer(0,.44,105,.52,noise=.53,cutoff=1220,attack=.002,end_frequency=59,decay=6),
+        Layer(0,.15,2040,.24,noise=.94,cutoff=4610,attack=.001,decay=6),
+    ) + tuple(Layer(.012,3.95,freq,vol,noise=.002,attack=.011,decay=d)
+              for freq,vol,d in ((73.42,.39,2.5),(146.83,.75,2.1),(147.54,.32,2.8),
+                                 (175.24,.56,3.8),(221.73,.27,3.1),(293.7,.5,3.6),
+                                 (295.1,.3,4),(389.43,.23,5),(453.3,.24,6.2),(632.2,.17,8),
+                                 (958.31,.19,12),(1432,.09,15),(2115,.06,18))),
+    "thaap_surf": (Layer(0,3.9,68,.82,noise=.996,cutoff=270,attack=.89,decay=.72),
+                   Layer(.23,3.45,285,.48,noise=.998,cutoff=1340,attack=.85,decay=1.8),
+                   Layer(.76,2.82,963,.18,noise=.999,cutoff=5360,attack=.49,decay=2.2)),
+    "thaap_rungs": tuple(Layer(t,.19,310-i*19,.68+i*.08,noise=.52,cutoff=1120,
+                                attack=.003,end_frequency=145-i*9,decay=4)
+                         for i,t in enumerate((0,.184,.335,.47,.596,.71,.815))),
+    "thaap_run": tuple(Layer(.272*i+j*.069,.29,116+(i*13+j*19)%59,1/(j+1)**.56,
+                              noise=.67,cutoff=684,attack=.006,end_frequency=74,decay=4)
+                        for i in range(11) for j in range(4)),
+    "thaap_bowls": tuple(Layer(t,.78,f*part,1/(i+2)**.32/part**.8,noise=.058,attack=.002,decay=4.6)
+                          for i,(t,f) in enumerate(((0,491),(.13,580),(.32,440),(.39,594),(.46,702),
+                                                   (.53,509),(.60,664),(.71,424),(.81,493),(.98,611)))
+                          for part in (1,2.38,3.86)),
+}
+
+
 def synthesize_effect(kind, path):
-    layers = RECIPES[kind]
+    layers = THAAP_RECIPES[kind] if kind in THAAP_RECIPES else RECIPES[kind]
     frames = [0.0] * math.ceil(SAMPLE_RATE * (max(layer.start + layer.length for layer in layers) + .025))
     rng = random.Random(kind)
     for layer in layers:
