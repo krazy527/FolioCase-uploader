@@ -132,7 +132,7 @@ export function visualPoolProblem(bible: unknown, scenes: unknown[], language: s
       if (typeof role !== "string" || !["establishing", "speaker", "action_insert", "reaction"].includes(role) ||
           typeof framing !== "string" || !["wide", "interaction", "close_up", "detail"].includes(framing) ||
           typeof prompt !== "string" || !prompt.trim() || prompt.length > 420 || (image_file !== undefined && image_file !== ""))
-        return prefix + `${key} needs a role, framing and visual_prompt (1–420 characters). Omit image filenames.`;
+        return prefix + `${key} needs a role, framing and visual_prompt (1-420 characters). Omit image filenames.`;
       if (!Array.isArray(ids) || ids.some(id => typeof id !== "string" || !present.has(id)) ||
           ((role === "speaker" || speaker !== undefined) && (!speakers.has(speaker) || !ids.includes(speaker))))
         return prefix + `Check ${key} character_ids. A speaker must be visible and have a voice.`;

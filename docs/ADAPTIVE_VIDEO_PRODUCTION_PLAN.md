@@ -68,7 +68,7 @@ Har role ek specific decision leta hai. Ek hi model call multiple decisions de s
 | --- | --- | --- | --- |
 | 1 · Producer | Brief, audience, format, source boundaries, locks aur budget check kare. | One-line promise, must-keep list, prohibited changes, output plan. | Sirf missing essential input flag kare. |
 | 2 · Research editor | Fact, quote, interpretation, reconstruction aur fiction alag kare. Source ka supported scope record kare. | Claim-to-source links aur unresolved points. | Unsupported claim remove, qualify ya review ke liye hold kare. |
-| 3 · Writer | Open brief par 2–3 genuinely different angles propose kare. Har option ka first line, central change aur possible ending dikhaye. | Selected angle aur selection reason. Locked script par direct reading plan. | Same idea ke paraphrases ko eliminate kare. |
+| 3 · Writer | Open brief par 2-3 genuinely different angles propose kare. Har option ka first line, central change aur possible ending dikhaye. | Selected angle aur selection reason. Locked script par direct reading plan. | Same idea ke paraphrases ko eliminate kare. |
 | 4 · Outline editor | Har scene ke liye likhe ki pehle kya pata tha, ab kya badla aur next scene kyun chahiye. | Ordered scenes, payoff, rough timing aur Short ka independent idea. | Repeated explanation merge kare. Zaroori context pehle introduce kare. |
 | 5 · Dialogue and language editor | Script bol kar clauses, attribution, name pronunciation, point of view aur transitions check kare. | Clean spoken text aur separate performance instructions. | Exact line ka before/after dikhaye. Locked text par suggestion only. |
 | 6 · Director | Har key moment mein decide kare ki audience pehle kya dekhegi, kya sunegi aur kis waqt uska meaning badlega. | Speaker, intent, action, framing, continuity, music aur silence cues. | Generic pan ya reaction ko specific action, evidence ya intentional hold se replace kare. |
@@ -114,11 +114,11 @@ Creator ne wording aur narrator lock kiye hain. Direction editable hai. Yeh illu
 
 | Sample time | Director aur picture edit | Narration aur sound |
 | --- | --- | --- |
-| 00–05 s | Play button par ungli, maa frame ke bahar. “आगे कर” par haath rukta hai. | Narrator conversational. Maa ki request matter-of-fact. Soft button click. |
-| 05–11 s | Pehli baar maa ka face. Reaction ko ek beat hold karein. | Sawal mein mild surprise. Maa ka response chhota aur precise. |
-| 11–17 s | Reel fast-forward, stop, phir normal speed. | Brief transport sound, room tone, music gradually drops. Agli line ka first word clear rahe. |
-| 17–21 s | “रानी” par maa ko dekhein. Flashback optional hai. | बर्तन ki ek halki khanak. Tape voice ka texture distinct ho. Naam par koi impact nahi. |
-| 21–28 s | Smile par hold. Final reaction ke baad cut. | Smile voice mein sunai de. Final line dry rahe, uske baad thodi room tone. |
+| 00-05 s | Play button par ungli, maa frame ke bahar. “आगे कर” par haath rukta hai. | Narrator conversational. Maa ki request matter-of-fact. Soft button click. |
+| 05-11 s | Pehli baar maa ka face. Reaction ko ek beat hold karein. | Sawal mein mild surprise. Maa ka response chhota aur precise. |
+| 11-17 s | Reel fast-forward, stop, phir normal speed. | Brief transport sound, room tone, music gradually drops. Agli line ka first word clear rahe. |
+| 17-21 s | “रानी” par maa ko dekhein. Flashback optional hai. | बर्तन ki ek halki khanak. Tape voice ka texture distinct ho. Naam par koi impact nahi. |
+| 21-28 s | Smile par hold. Final reaction ke baad cut. | Smile voice mein sunai de. Final line dry rahe, uske baad thodi room tone. |
 
 **Review** — Audio-only playback mein “रानी” clear sunai diya? Muted playback mein cassette aur maa ka relation samajh aaya? Agar bartan ke sound ne naam mask kiya, sirf us cue ko earlier ya softer karke same volume par A/B play karein. Approved voice, text aur shot reuse hon.
 
@@ -366,11 +366,11 @@ Har phase ka result private preview ya inspectable report ke through verify ho. 
 | 12 | 60 | 66 | 69 | 72 |
 | 14 | 70 | 77 | 80 | 84 |
 
-**Channel settings → Long image budget** mein Auto ya Custom base choose karein. Drive ke `state/brand.json` mein `content.max_long_images` ka value `"auto"` ya 1–120 integer hai. `content.image_headroom_percent` ke options 0, 10, 15 aur 20 hain. Extra slots ka formula `floor(base × percent / 100)` hai. Custom base aur reserve mila kar har scene ke base frame ki jagah honi chahiye.
+**Channel settings → Long image budget** mein Auto ya Custom base choose karein. Drive ke `state/brand.json` mein `content.max_long_images` ka value `"auto"` ya 1-120 integer hai. `content.image_headroom_percent` ke options 0, 10, 15 aur 20 hain. Extra slots ka formula `floor(base × percent / 100)` hai. Custom base aur reserve mila kar har scene ke base frame ki jagah honi chahiye.
 
 12 scenes ke liye 48 frames maange toh 48 hi generate honge. 65 maange toh reserve se 5 use honge. 73 maange toh 72 tak allocate honge aur bache hue shot ke liye available speaker ya base artwork reuse hoga. Thumbnail, portraits aur vertical art separately count hote hain. Trial ki free-provider limits apply rahengi.
 
-**Baaki resources · proposed** — Writing revisions, narration retakes, SFX aur render time ka estimate alag units mein rakhein. Jahan creator allow kare, us resource ke liye 10–20% optional reserve rakhein. Ek line ki pronunciation fix karne par sirf affected voice unit ka retake count ho. Quiet scene mein unused SFX allowance ko fill na karein. Existing SFX caps unchanged hain.
+**Baaki resources · proposed** — Writing revisions, narration retakes, SFX aur render time ka estimate alag units mein rakhein. Jahan creator allow kare, us resource ke liye 10-20% optional reserve rakhein. Ek line ki pronunciation fix karne par sirf affected voice unit ka retake count ho. Quiet scene mein unused SFX allowance ko fill na karein. Existing SFX caps unchanged hain.
 
 - Run se pehle base, available reserve, estimated fresh requests aur cache hits dikhayein. Cost estimate mein paid requests separately dikhein.
 - M1, M2 aur retries same episode ke used allowance ko carry forward karein. Retry par reserve dobara add na ho. Creator ki paid spend limit, provider quota aur Trial policy ko headroom increase nahi karega.
@@ -382,16 +382,16 @@ Har phase ka result private preview ya inspectable report ke through verify ho. 
 
 | Phase | Steps | Kaam | Active hours |
 | --- | --- | --- | ---: |
-| 0 | 1 | Book, authored Hindi scene aur poem ke baseline fixtures, replay aur receipts | 3–4 |
-| 1 | 2–3 | Versioned production plan aur locks, phir cue editor aur cassette A/B test | 7–11 |
-| 2 | 4–5 | Format routing aur writing, phir review rules aur M3 refill | 8–14 |
-| 3 | 6–7 | History comparison, phir alternate selection aur stable retries | 5–9 |
-| 4 | 8–10 | Voice retakes, visual continuity, phir sound edit aur timeline repair | 12–20 |
-| 5 | 11–12 | Portal comparison aur usage report, phir Actions parity aur release recovery | 9–15 |
-| 6 | 13–14 | Scoped lessons, phir preset wizard aur isolation tests | 6–11 |
-| **Total** | **14** | **Implementation + local checks** | **50–84** |
+| 0 | 1 | Book, authored Hindi scene aur poem ke baseline fixtures, replay aur receipts | 3-4 |
+| 1 | 2-3 | Versioned production plan aur locks, phir cue editor aur cassette A/B test | 7-11 |
+| 2 | 4-5 | Format routing aur writing, phir review rules aur M3 refill | 8-14 |
+| 3 | 6-7 | History comparison, phir alternate selection aur stable retries | 5-9 |
+| 4 | 8-10 | Voice retakes, visual continuity, phir sound edit aur timeline repair | 12-20 |
+| 5 | 11-12 | Portal comparison aur usage report, phir Actions parity aur release recovery | 9-15 |
+| 6 | 13-14 | Scoped lessons, phir preset wizard aur isolation tests | 6-11 |
+| **Total** | **14** | **Implementation + local checks** | **50-84** |
 
-**5-hour session plan** — Har session mein lagbhag 4 hours focused work aur 1 hour review, unexpected fixes aur handoff ke liye rakhein. Is hisaab se 13–21 sessions plan karein. Ek bada step multiple sessions le sakta hai. Agar 5 hours account ki usage window hai, available work model aur task usage par depend karega.
+**5-hour session plan** — Har session mein lagbhag 4 hours focused work aur 1 hour review, unexpected fixes aur handoff ke liye rakhein. Is hisaab se 13-21 sessions plan karein. Ek bada step multiple sessions le sakta hai. Agar 5 hours account ki usage window hai, available work model aur task usage par depend karega.
 
 **First session** — 30 min existing fixtures aur locks inspect karein, 2 hours baseline samples prepare karein, 1 hour unchanged rerun aur approval checks karein, 30 min results record karein. Remaining hour failure recovery ya next step ki schema draft ke liye rakhein. Step 3 tak target ek editable authored Hindi scene aur do comparable private mixes hain.
 

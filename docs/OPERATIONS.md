@@ -76,7 +76,7 @@ Enter a recurring setting once and reuse it from the scene dropdown (up to six p
 
 1. **Channel settings → Content.** Pick a default fiction genre, tone and audience. Intake copies them into each episode; later changes do not alter queued episodes.
 2. **Content queue.** For Original story, tick *Use a genre story profile*. Select the treatment and optional boundaries, then confirm originality. The channel supplies the initial genre, tone and audience. Mystery / Thriller / Suspense is the enabled genre. The output includes a Long and a Short. The opening is the default source for the Short.
-3. **Optional brief controls.** *Propose 2–3 story concepts* uses `GEMINI_IDEATION_API_KEY`. Pick a concept to pin it in the writing prompt, or submit the brief directly. For an adapted Short, enable *Compose a standalone Short from exact script excerpts*. That is the current shared form label. A brief with a story profile uses it to request four or five adapted beats with their own hook, context, conflict and payoff. Invalid adapted plans fall back to the opening.
+3. **Optional brief controls.** *Propose 2-3 story concepts* uses `GEMINI_IDEATION_API_KEY`. Pick a concept to pin it in the writing prompt, or submit the brief directly. For an adapted Short, enable *Compose a standalone Short from exact script excerpts*. That is the current shared form label. A brief with a story profile uses it to request four or five adapted beats with their own hook, context, conflict and payoff. Invalid adapted plans fall back to the opening.
 4. **M1 writing.** The outline also returns the Story Bible and per-scene location, cast, intention, obstacle, turn and next question. The script returns one-paragraph narration, dialogue turns copied from it, shot plans with a stated purpose, character states, props and exact clue evidence. Invalid IDs, missing evidence, overlapping or glued dialogue, or a reveal using clues the viewer has not received make the validator reject the response so the writer revises it. Approved lessons apply when their format, language and genre scope match.
 5. **Story gate.** When a draft carries a Story Bible, M1 saves it as `awaiting_visuals` for story review. In **Buffer → Story review**, read the cast, clues and findings, decide each similarity flag and choose **Approve story for artwork**. A matching `story_decision.json` makes the draft eligible to resume when M1 selects it. For a blocked review, resolve the findings and resubmit. M1 keeps drafts awaiting approval in Drive and can select other eligible entries.
 6. **M2 Drive Preview.** Characters reach portrait references and image prompts, locations become recurring settings, dialogue turns become speaker beats for Hindi episodes, planned shots become timed shot intents. The preview adds genre questions, a continuity item with unplaced and missing planned actions, similar-looking frames, caption coverage, loudness, true peak and asset licences.
@@ -170,7 +170,7 @@ With `reuse_previous_frame: true` in the same setting and chapter, Klein can use
 
 In M1, `cloudflare_check=access` checks the Workers Free subscription; `samples` also generates a portrait, two linked scenes, a vertical Short image and a thumbnail in the `cloudflare-art-check` artifact. A subscription HTTP 403 means checking account-scoped **Billing Read** and that the token matches `CLOUDFLARE_ACCOUNT_ID`; an inference 403 points to Workers AI model access. [Subscription permissions](https://developers.cloudflare.com/api/accounts/subscriptions/methods/get/) · [Workers AI setup](https://developers.cloudflare.com/workers-ai/get-started/rest-api/)
 
-For a buffered episode awaiting upload, set `refresh_episode` and either `refresh_scene` or `refresh_asset` (`thumbnail`, `short_1`–`short_3`, or `all`). A single scene refresh can read the saved preceding image when continuity cues match. M1 saves replacement files before switching references.
+For a buffered episode awaiting upload, set `refresh_episode` and either `refresh_scene` or `refresh_asset` (`thumbnail`, `short_1`-`short_3`, or `all`). A single scene refresh can read the saved preceding image when continuity cues match. M1 saves replacement files before switching references.
 
 ## Voice, captions and Shorts
 
@@ -178,7 +178,7 @@ New scripts mark the opening sentences and carry the question into a brief conte
 
 M2 splits the Long SRT into readable phrases aligned to measured pauses, accounting for playback speed, the intro and the spoken outro, and attempts to attach it when uploading the Long. Moving shots use their full duration and planned close-ups can hold still.
 
-Book drafts can pick three passages for a standalone Short with a hook, turn and payoff. Briefs can opt in to **Compose a standalone Short** (two or three exact full sentences from distinct scenes, 36–78 words; off by default because it adds voice takes). Fiction story profiles use an adapted Short plan instead. If excerpts fail validation the Short reuses the opening. Shorts use Noto Sans Devanagari captions and cut or reframe at spoken beats. The Shorts bridge can add one Hindi follow-up question answered by an exact sentence in the Long; M2 uses it in the CTA, captions and description while it still matches the script.
+Book drafts can pick three passages for a standalone Short with a hook, turn and payoff. Briefs can opt in to **Compose a standalone Short** (two or three exact full sentences from distinct scenes, 36-78 words; off by default because it adds voice takes). Fiction story profiles use an adapted Short plan instead. If excerpts fail validation the Short reuses the opening. Shorts use Noto Sans Devanagari captions and cut or reframe at spoken beats. The Shorts bridge can add one Hindi follow-up question answered by an exact sentence in the Long; M2 uses it in the CTA, captions and description while it still matches the script.
 
 ### Voice settings
 
@@ -236,7 +236,7 @@ For a custom episode, upload an MP3 under **Asset library → Background music**
 
 ### Effects
 
-M1 can mark an action, hook, reveal, tension or chapter change with an `sfx` cue anchored to the first 4–8 words of the sentence. M2 can infer a subtle accent from a reveal or high-tension line; `"sfx": false` keeps a scene quiet.
+M1 can mark an action, hook, reveal, tension or chapter change with an `sfx` cue anchored to the first 4-8 words of the sentence. M2 can infer a subtle accent from a reveal or high-tension line; `"sfx": false` keeps a scene quiet.
 
 ```json
 {"sfx": {"kind": "boom_impact", "beat": "reveal", "anchor": "लेकिन आख़िरी रसीद पर किसी और"}}
@@ -273,7 +273,7 @@ Before changing a mix, open **Episodes → In production → Preview → Keep th
 
 ### Episode length
 
-Outlines save a story-based estimate and rationale in `script.episode_length`. The writer plans 2–24 scenes with Compact, Standard and Deep Dive as planning profiles and can split the two passes at a nearby chapter boundary. M2 measures speech, padding, voice and branding and keeps the natural tempo. A runtime outside the profile is flagged; an encoded Long outside 8–15 minutes goes to `duration_review`, and scheduled production defers an unchanged hold. Authored formats use `authored_min_seconds` (10–480). Trial can render the natural cut privately. Saved drafts and checkpoints keep their original rules.
+Outlines save a story-based estimate and rationale in `script.episode_length`. The writer plans 2-24 scenes with Compact, Standard and Deep Dive as planning profiles and can split the two passes at a nearby chapter boundary. M2 measures speech, padding, voice and branding and keeps the natural tempo. A runtime outside the profile is flagged; an encoded Long outside 8-15 minutes goes to `duration_review`, and scheduled production defers an unchanged hold. Authored formats use `authored_min_seconds` (10-480). Trial can render the natural cut privately. Saved drafts and checkpoints keep their original rules.
 
 ### Story quality previews
 
@@ -297,7 +297,7 @@ Run **Actions → FolioCase - Editorial Pilots** one at a time: first `book_idea
 | `preview` | Download MP4, captions, thumbnail and metadata from the artifact. Review opening, handoffs, disclosure and payoff before uploading the approved Long in Studio. |
 | `compare` | Enter the public pilot video ID and a published book Long within 25% of its runtime. Saves `pilot_comparison.json`. Rerun with an observation and `repeat`, `revise` or `retire`; the second pilot opens after that decision. |
 
-Drafts use the configured Gemini API; previews use free artwork routes and Edge TTS with gTTS fallback. The comparison uses the first seven complete Pacific-time days after publication plus two processing days, and records retention near 5% of runtime, average percentage viewed, average view duration, watch minutes, impressions and impression-weighted CTR. Watch deltas need 100 views per video; CTR deltas need seven days of reach reports and 100 impressions each. Also record retention for 0:00–0:30 and at the first chapter switch.
+Drafts use the configured Gemini API; previews use free artwork routes and Edge TTS with gTTS fallback. The comparison uses the first seven complete Pacific-time days after publication plus two processing days, and records retention near 5% of runtime, average percentage viewed, average view duration, watch minutes, impressions and impression-weighted CTR. Watch deltas need 100 views per video; CTR deltas need seven days of reach reports and 100 impressions each. Also record retention for 0:00-0:30 and at the first chapter switch.
 
 ## Analytics and lessons
 

@@ -6,12 +6,12 @@ What is implemented, how it was verified and what still needs live acceptance. U
 
 | Area | Implemented | Verified locally | Live acceptance |
 | --- | --- | --- | --- |
-| Book pipeline M0–M3, selection, source packs, editorial review and holds | Yes | Yes | Production runs since December 2026; first credentialed M3 observation pending |
+| Book pipeline M0-M3, selection, source packs, editorial review and holds | Yes | Yes | Production runs since December 2026; first credentialed M3 observation pending |
 | Audio-first pacing, visual pools, cards, badges, length profiles | Yes | Encoded fixtures | Live Hindi preview pending |
 | Cinematic dialogue, cast and performance | Yes | Meera audition and regressions | Production cast audition pending |
 | Music, effects, expressive narration, mix measurement | Yes | Fixtures | Phone and headphone listening pending |
 | Adaptive foundation (formats, briefs, authored direction, presets, lessons, comparison) | 14 of 14 steps | Yes | Live Drive, Actions, providers and analytics pending |
-| Original fiction (genre profile, Story Bible, story review, fiction Short, fiction QA, M3 cohorts) | First implementation of phases B–H | Fixtures and an encoded local Short | Phase A private pilot and Phase I public pilot pending |
+| Original fiction (genre profile, Story Bible, story review, fiction Short, fiction QA, M3 cohorts) | First implementation of phases B-H | Fixtures and an encoded local Short | Phase A private pilot and Phase I public pilot pending |
 | Portal (settings, library, Actions console, formats, presets, story review) | Yes | 68 web tests, typecheck, lint, build | Deployed OAuth and permissions checklist per installation |
 
 ## Original fiction
@@ -96,7 +96,7 @@ Completed items keep their evidence; unchecked items are live acceptance.
 
 - **Trial and production modes.** Separate folders, free providers, 720p previews and checksum caching; a local 8:40, 12-scene fixture rendered in about 70 seconds and repeats skipped synthesis and rendering. ☐ Measure the first live NVIDIA run and a cached trial (target about two minutes).
 - **Flexible length.** Compact, Standard and Deep Dive with dynamic budgets; fixtures rendered at 8:02 (12 scenes) and 13:35 (22 scenes) with chapters and captions. ☐ Verify live Compact and Deep Dive previews and that the repeated explanation in *Bad Blood* scenes 4, 11, 16 and 19 is cut or advanced.
-- **Audio-first pacing.** Long art deferred until narration is measured; ElevenLabs timing mapped across joins; a 12-scene fixture rendered 8:16 with 48 shots and 5.87 visual changes per story minute. ☐ Watch a live Hindi preview for 5–8 changes per minute, hook contrast, continuity and runner time.
+- **Audio-first pacing.** Long art deferred until narration is measured; ElevenLabs timing mapped across joins; a 12-scene fixture rendered 8:16 with 48 shots and 5.87 visual changes per story minute. ☐ Watch a live Hindi preview for 5-8 changes per minute, hook contrast, continuity and runner time.
 - **Documentary cards.** Stat, quote, timeline and comparison cards bound to excerpts in both orientations; *Bad Blood* fixtures accept sourced chronology and reject an unsupported valuation. ☐ Watch a live book preview with cards, including the vertical edit with captions and avatar.
 - **Provider reliability.** Shared bounded Gemini retries honoring `Retry-After`, Drive retries and pre-generated IDs for creates. ☐ Verify on a live run that a saved pass resumes, a throttle recovers and a file exists once.
 - **Cost and runtime receipt.** Text tokens (reported or estimated), media characters and inference attempts, cache counters and runner minutes per job, with budget flags. ☐ Compare a fresh preview with a cache-only rerun.
@@ -121,7 +121,7 @@ The 48-hour audit covered 36 runs on `main` from 14 December 11:43 IST, before t
 - Scheduled M1 recovered from provider and validation errors; *Shoe Dog* stayed held with nine blockers. [Run](https://github.com/krazy527/FolioCase-uploader/actions/runs/49656915389)
 - ☐ Production acceptance for the current checkout: repeat encoded Long and Short and seek checks on a private M2 preview, listen on phone and headphones, confirm the `Hinglish` track in Studio, a Deep Dive render and fresh versus cached receipts.
 
-The regenerated `बारह टिफ़िन` Long measured 1:47.72 with the sting at 15.36–16.26 s and 2,692 strictly increasing frame timestamps; the Short measured 24.07 s. Both passed decode and caption checks.
+The regenerated `बारह टिफ़िन` Long measured 1:47.72 with the sting at 15.36-16.26 s and 2,692 strictly increasing frame timestamps; the Short measured 24.07 s. Both passed decode and caption checks.
 
 ### Story-quality delivery
 
@@ -139,7 +139,7 @@ The regenerated `बारह टिफ़िन` Long measured 1:47.72 with the
 | Audition | Baseline narration audition, matched-loudness variants and a representative Long and Short. |
 | Review | Timestamped scorecards in local and production previews. |
 
-Listening feedback on the sixth episode estimated the result at about 10–15% of the intended experience (20–30% for some elements). ☐ Evaluate a credentialed production preview on phone speakers and headphones against the scorecard.
+Listening feedback on the sixth episode estimated the result at about 10-15% of the intended experience (20-30% for some elements). ☐ Evaluate a credentialed production preview on phone speakers and headphones against the scorecard.
 
 ## Open editorial notes
 
@@ -148,8 +148,8 @@ Listening feedback on the sixth episode estimated the result at about 10–15% o
 | Where | Recommended edit |
 | --- | --- |
 | Upload descriptions | Identify Meera as an original fictional example on line one of each `youtube_description*` field, for example “इस मौलिक काल्पनिक कहानी में दर्ज़ी मीरा को कल दुकान का किराया देना है।” |
-| Scenes 5–6 | Scene 5 shows the rent depends on the unpaid order; Scene 6 keeps the ledger's new information and moves to whether it arrives in time, setting up the delay in Scene 7. |
-| Scenes 9–10 | Scene 9 tests whether the order would cover rent if on time; Scene 10 keeps the seam check, shifts from the transfer she cannot control to the decision she can change, and trims repeated payment history. |
+| Scenes 5-6 | Scene 5 shows the rent depends on the unpaid order; Scene 6 keeps the ledger's new information and moves to whether it arrives in time, setting up the delay in Scene 7. |
+| Scenes 9-10 | Scene 9 tests whether the order would cover rent if on time; Scene 10 keeps the seam check, shifts from the transfer she cannot control to the decision she can change, and trims repeated payment history. |
 | Scene 11 | Keep the rewind and late payment; show the alternate choice through action: “वो किराये का पैसा अलग खाते में रखती है, ताकि कल वहीं से दे सके।” |
 | Scene 14 | Keep the receipt and key callback and close on the answer: “किराये का पैसा पहले अलग रखती तो मीरा को आज शेयर नहीं बेचने पड़ते।” |
 

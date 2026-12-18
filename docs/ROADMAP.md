@@ -51,7 +51,7 @@ Choose and lock the narrator and character voice strategy and one approved visua
 
 The pilot concept is illustrative and must be rewritten and originality-checked: *Aakhri Chitthi* — a person receives letters predicting the next day; one arrives in their own handwriting and predicts that someone close will disappear. The writer defines the protagonist's goal and stake, why the letters matter, a clear rule or uncertainty about how they arrive, at least two clues before the reveal, a plausible explanation or coherent supernatural rule, a payoff that answers the opening, character and location references, and a standalone Short with its own hook and mini-payoff.
 
-### Phases B–H · remaining follow-ups
+### Phases B-H · remaining follow-ups
 
 - **B.** Enable the next genre only after its writer instructions, review questions, sample stories, scene-direction guidance and acceptance fixture exist ([genre rollout](CREATIVE_GUIDE.md#genre-rollout)).
 - **C.** A friendlier portal editor for authored Story Bibles (today a JSON field) and portal-side reference checks before M1.
@@ -99,7 +99,7 @@ M3 is an editorial assistant, not a viral-topic selector.
 
 - **Engineering:** share of episodes reaching private preview without manual code repair; failed provider calls and successful retries; unnecessary paid requests on unchanged reruns; continuity defects per episode; voice and caption mismatches; cue delivery and skip rates with reasons; time and cost per approved Long and Short; stale-preview and duplicate-release incidents.
 - **Creative:** a first-time listener can summarize premise and conflict; the opening promise is resolved; viewers follow the clue chain; voices are distinct and clear; shots add information or emotion; the Short works without the Long.
-- **Channel:** CTR, first-30-second retention, average view duration and percentage, scene-level exits, returning viewers, subscribers per video and traffic source, Long-to-Short traffic, monetization eligibility and policy status. Use the first 10–15 public Longs as a learning cohort; never promise views, subscribers or revenue.
+- **Channel:** CTR, first-30-second retention, average view duration and percentage, scene-level exits, returning viewers, subscribers per video and traffic source, Long-to-Short traffic, monetization eligibility and policy status. Use the first 10-15 public Longs as a learning cohort; never promise views, subscribers or revenue.
 
 ## Creator controls
 
@@ -127,11 +127,11 @@ Creative mode and publishing permission stay separate; Auto never skips required
 - **Repair example:** select a mispronounced word in Scene 6, hear the correction, **Apply to this line**; the system shows the changed unit and timestamps. **Save to dictionary** is separate; other episodes and approved packages stay untouched.
 - Proposed `state/creative_history.json`: channel-scoped compact summaries by episode ID, rebuildable from the archive, with active drafts read separately.
 - Proposed plan fields beyond today's authored plan: `promise`, per-beat `intent`, `shot`, `music` and `protect_words`, plus `narrator` locks. Staged writes verify revision, source hash and asset checksums before switching the active reference; a second editor saving the same revision gets a diff and reload.
-- **Resource reserves:** writing revisions, narration retakes, SFX and render time get separate estimates with an optional 10–20% reserve where the creator allows. Show base, reserve, estimated fresh requests and cache hits before a run, with paid requests separate. Retries carry allowance forward without re-adding reserve; headroom never exceeds the creator's spend limit, provider quota or Trial policy. When a reserve runs out, offer a saved take, a fallback or deferral, and record actual use and skipped work.
+- **Resource reserves:** writing revisions, narration retakes, SFX and render time get separate estimates with an optional 10-20% reserve where the creator allows. Show base, reserve, estimated fresh requests and cache hits before a run, with paid requests separate. Retries carry allowance forward without re-adding reserve; headroom never exceeds the creator's spend limit, provider quota or Trial policy. When a reserve runs out, offer a saved take, a fallback or deferral, and record actual use and skipped work.
 - **Variation follow-ups:** rendered audio similarity; full manual shot locking; restoring previous drafts; **New variation** for one unlocked part; a single targeted auto-repair pass before showing the best take and a remaining note.
 - **Rollout:** per-preset opt-in; run new planners read-only first; then Trial, Drive Preview, creator sign-off and limited production. Old drafts resume on their original plan. Rollback disables new planning while preserving receipts, checkpoints and approved assets.
 
-The adaptive delivery estimated 50–84 active hours over 14 steps in seven phases (baseline 3–4, plan and cue editor 7–11, format writing 8–14, variation 5–9, performance and cut 12–20, portal and release 9–15, lessons and isolation 6–11), or 13–21 five-hour sessions. Use it as a reference for future estimates; live provider access, listening, publishing and analytics windows are extra elapsed time.
+The adaptive delivery estimated 50-84 active hours over 14 steps in seven phases (baseline 3-4, plan and cue editor 7-11, format writing 8-14, variation 5-9, performance and cut 12-20, portal and release 9-15, lessons and isolation 6-11), or 13-21 five-hour sessions. Use it as a reference for future estimates; live provider access, listening, publishing and analytics windows are extra elapsed time.
 
 ## Multiple channels
 

@@ -15,7 +15,7 @@ A first-time Hindi-speaking viewer should understand the situation without prior
 - The episode keeps the detail it needs; it is never cut or padded to hit a word count.
 - Light and tone follow the story. Dark is one option, not the default.
 
-“90–110%” is an ambition for emotional involvement and craft, not a loudness target. Contrast, restraint, silence, warmth and relief make the high points land. The goal is never more effects, louder audio, darker images or faster cuts for their own sake.
+“90-110%” is an ambition for emotional involvement and craft, not a loudness target. Contrast, restraint, silence, warmth and relief make the high points land. The goal is never more effects, louder audio, darker images or faster cuts for their own sake.
 
 ## Production defaults
 
@@ -63,7 +63,7 @@ Each role makes a specific decision. One model call may cover several; determini
 | --- | --- | --- | --- |
 | Producer | Brief, audience, format, source boundaries, locks and budget. | One-line promise, must-keep list, prohibited changes, output plan. | Flag only missing essentials. |
 | Research editor | Separates fact, quote, interpretation, reconstruction and fiction; records source scope. | Claim-to-source links and unresolved points. | Remove, qualify or hold unsupported claims. |
-| Writer | Proposes 2–3 genuinely different angles with first line, central change and ending. | The selected angle and why. | Drop paraphrases of the same idea. |
+| Writer | Proposes 2-3 genuinely different angles with first line, central change and ending. | The selected angle and why. | Drop paraphrases of the same idea. |
 | Outline editor | For each scene: what the viewer knew, what changes, why the next scene is needed. | Ordered scenes, payoff, rough timing and an independent Short idea. | Merge repeated explanation; introduce context earlier. |
 | Dialogue and language editor | Reads the script aloud for clauses, attribution, pronunciation, point of view and transitions. | Clean spoken text with separate performance notes. | Show the exact before/after; suggestions only on locked text. |
 | Continuity editor | Character, wardrobe, prop, location and timeline consistency. | Story Bible and scene state. | Flag conflicts for revision. |
@@ -118,7 +118,7 @@ Rules:
 - Never announce fiction in the spoken hook (“कल्पना करो”, “सोचिए”, “एक काल्पनिक…”). Put the required disclosure in a short on-screen card at the right moment, and never imply invented events are historical or sourced.
 - Factual, consequential or attributed claims keep their evidence and source checks. Creative freedom changes presentation, not what can be asserted.
 - The hook's question links to the outline and the final payoff.
-- Do not reject an effective hook for exceeding an arbitrary 20–25 words; cut only repetition or setup that adds no curiosity.
+- Do not reject an effective hook for exceeding an arbitrary 20-25 words; cut only repetition or setup that adds no curiosity.
 
 ## Book bridge
 
@@ -133,7 +133,7 @@ Choose one of five transitions after the hook rather than one fixed formula: **s
 - Replace book-reading pauses with purposeful breath; keep a pause when suspense, grief or comprehension needs it.
 - Captions follow the actual words and final edit. A wording change regenerates captions and timing.
 - Keep provider, voice, model, fallback, timing and mix in preview metadata so a result can be reproduced.
-- Before changing global processing, audition an expressive-but-grounded, a restrained and a high-energy take of the same 20–40 second passage at matched loudness, then choose per beat.
+- Before changing global processing, audition an expressive-but-grounded, a restrained and a high-energy take of the same 20-40 second passage at matched loudness, then choose per beat.
 - Cinematic narration is a सूत्रधार who sets the mood, brings the listener into the predicament and talks directly to the viewer in a grounded documentary or podcast register. Openings project above the bed without clipping.
 - Pronunciation: keep a channel dictionary and episode exceptions for names, dates, acronyms, regional words and numbers. Phonetic hints never appear on screen; captions keep the approved wording.
 
@@ -155,7 +155,7 @@ Choose one of five transitions after the hook rather than one fixed formula: **s
 - When narration moves to a new action, place, reaction or object, do not leave an unrelated image on screen; use a new image, a meaningful reframe or a motivated transition. A crop is not a new action.
 - Use inserts and details (hands, tools, letters, money, doors, phones, food, documents) when they add information. Props are blank unless text is sourced and reviewed.
 - Preserve identity, wardrobe, setting geometry, period and continuity. Reuse a previous frame only for intended continuous action in the same place and time.
-- Review holds approaching 10–15 seconds in active beats; 15–20 seconds of unchanged still in an active scene needs a reframe or new image. A cut follows the beat, never a timer. Slower holds are right for cards, reveals and performance.
+- Review holds approaching 10-15 seconds in active beats; 15-20 seconds of unchanged still in an active scene needs a reframe or new image. A cut follows the beat, never a timer. Slower holds are right for cards, reveals and performance.
 - Keep crops, captions, cards and avatar areas inside the Long and Short safe zones; check the rendered frame.
 - Vary light and palette: daylight, warm interiors, neutral documentary, colorful public spaces and justified night scenes.
 - When an image cannot be generated or verified, use an intentional crop, a local card or scene artwork and record the reason. Never leave a stale frame silently.
@@ -173,7 +173,7 @@ Time the performance first, then match saved artwork, and order a fresh detail o
 
 ## Sound
 
-- Plan from the scene's actions and objects: phone, footsteps, chair, latch, paper, coins, machine, traffic, room tone, weather. Build a curated, licensed or original library of roughly 50–100 useful effects over time with category, source, duration, license and intended use; it is a library target, not a quota.
+- Plan from the scene's actions and objects: phone, footsteps, chair, latch, paper, coins, machine, traffic, room tone, weather. Build a curated, licensed or original library of roughly 50-100 useful effects over time with category, source, duration, license and intended use; it is a library target, not a quota.
 - Use a small number of motivated layers per beat: ambience, one foreground action and a restrained accent when earned. Record each selected, skipped or unavailable cue with its anchor and reason.
 - Sync effects to the resolved beat and cut. If timing is uncertain, omit or place conservatively rather than over dialogue.
 - Keep dialogue intelligible: duck effects and music, protect important words and check on phone speakers and headphones.
@@ -332,10 +332,10 @@ A locked 28-second Hindi scene with a locked narrator and editable direction (il
 
 | Time | Picture | Narration and sound |
 | --- | --- | --- |
-| 00–05 s | Finger on the play button, mother out of frame; the hand stops at “आगे कर”. | Conversational narrator, matter-of-fact request, soft button click. |
-| 05–11 s | First sight of her face; hold the reaction a beat. | Mild surprise in the question, a short precise answer. |
-| 11–17 s | Reel fast-forward, stop, normal speed. | Brief transport sound, room tone; music drops so the next word is clear. |
-| 17–21 s | On “रानी”, look at the mother; flashback optional. | One light utensil clink; distinct tape texture; no impact on the name. |
-| 21–28 s | Hold on the smile; cut after the final reaction. | The smile is heard; the last line stays dry, then a little room tone. |
+| 00-05 s | Finger on the play button, mother out of frame; the hand stops at “आगे कर”. | Conversational narrator, matter-of-fact request, soft button click. |
+| 05-11 s | First sight of her face; hold the reaction a beat. | Mild surprise in the question, a short precise answer. |
+| 11-17 s | Reel fast-forward, stop, normal speed. | Brief transport sound, room tone; music drops so the next word is clear. |
+| 17-21 s | On “रानी”, look at the mother; flashback optional. | One light utensil clink; distinct tape texture; no impact on the name. |
+| 21-28 s | Hold on the smile; cut after the final reaction. | The smile is heard; the last line stays dry, then a little room tone. |
 
 Review: is “रानी” clear in audio-only playback, and is the cassette-mother relationship clear muted? If the clink masks the name, move only that cue earlier or softer and A/B at the same level; approved voice, text and shots are reused. A possible title is “माँ ने अपना पसंदीदा गाना क्यों छोड़ दिया?” with a thumbnail of the cassette and a finger paused on fast-forward. The Short gets its own resolution, and the moment is not stretched to fill time.

@@ -25,7 +25,7 @@ export function StoryConcepts({ title, brief, profile, selected, onSelect }: Pro
   return <section aria-label="Story concepts">
     <div className="toolbar-actions">
       <button type="button" className="button secondary compact" disabled={busy || !brief.trim()} onClick={() => void propose()}>
-        {busy ? "Developing concepts…" : "Propose 2–3 story concepts"}</button>
+        {busy ? "Developing concepts…" : "Propose 2-3 story concepts"}</button>
       {selected && <button type="button" className="button secondary compact" onClick={() => onSelect(undefined)}>
         Use my brief without a concept</button>}
     </div>

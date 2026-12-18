@@ -23,7 +23,7 @@ The 48-hour audit covered 36 runs from 14 December 11:43 IST to 16 December 11:4
 - [x] **Live editorial hold and retry.** Scheduled M1 recovered from provider and response-validation errors and completed independent verification. *Shoe Dog* remained on hold with nine blockers. A green workflow here confirms the hold operated. [Scheduled M1 review](https://github.com/krazy527/FolioCase-uploader/actions/runs/49656915389)
 - [ ] **Production acceptance for this checkout.** Repeat the encoded Long/Short and seek checks on a private M2 preview built from the enhanced revision, review the mix on a phone and headphones, and confirm the saved YouTube `Hinglish` track on the same video in Studio. The three production Actions logs report the schedule and mix measurements. They did not attach preview media or log a successful caption recovery. Confirm a Deep Dive render and compare fresh and cached receipts when those artifacts are available.
 
-## Sections 1–11 implementation cross-check
+## Sections 1-11 implementation cross-check
 
 | Section | Delivered change |
 | --- | --- |
@@ -39,7 +39,7 @@ The 48-hour audit covered 36 runs from 14 December 11:43 IST to 16 December 11:4
 | 10 | Baseline narration audition, matched-loudness variants and a representative Long and Short. |
 | 11 | Timestamped review scorecards in local and production previews. Live physical device listening remains open. |
 
-The README’s M0.5 step now includes five reference packs and validates exact evidence links in the outline. New Long drafts play a 0.9-second brand sting and a corner watermark at the measured hook transition. The regenerated `बारह टिफ़िन` Long measured 1:47.72 with the sting at 15.36–16.26 seconds. The Short measured 24.07 seconds. Both passed decode and caption checks. The Long had 2,692 strictly increasing frame timestamps and passed a seek into the transition.
+The README’s M0.5 step now includes five reference packs and validates exact evidence links in the outline. New Long drafts play a 0.9-second brand sting and a corner watermark at the measured hook transition. The regenerated `बारह टिफ़िन` Long measured 1:47.72 with the sting at 15.36-16.26 seconds. The Short measured 24.07 seconds. Both passed decode and caption checks. The Long had 2,692 strictly increasing frame timestamps and passed a seek into the transition.
 
 ## North-star experience
 

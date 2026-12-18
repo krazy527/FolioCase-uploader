@@ -85,7 +85,7 @@ def _write(entry, brand, preset, sources, service, folder_id, trial, recent, sta
         if story:
             story_writer.check_outline(result, story)
 
-    outline = progress.run("format_outline", prompt + "\nReturn JSON with promise and 2–24 scenes. "
+    outline = progress.run("format_outline", prompt + "\nReturn JSON with promise and 2-24 scenes. "
                            "Each scene needs sequential scene_id starting at 1, chapter and beat. "
                            "Use the shortest sequence that delivers the promise."
                            + (story_writer.outline_prompt(story) if story else ""), validate_outline,
@@ -117,8 +117,8 @@ def _write(entry, brand, preset, sources, service, folder_id, trial, recent, sta
     elif submission.get("standalone_short"):
         prompt += ("\nAdd a top-level short_story array for a self-contained vertical cut. Choose a setup, turn "
                    "and payoff in 2 or 3 distinct scenes in ascending order. Each object has scene_id and narration "
-                   "copied exactly from 1 or 2 contiguous full sentences of that scene, 6–34 words per beat, "
-                   "36–78 total. Preserve qualifications. Omit if no suitable sequence exists.")
+                   "copied exactly from 1 or 2 contiguous full sentences of that scene, 6-34 words per beat, "
+                   "36-78 total. Preserve qualifications. Omit if no suitable sequence exists.")
     result = progress.run("format_script", prompt + "\nFollow this outline in order. Return only JSON with scenes "
                           "containing scene_id, narration and a concrete English visual_prompt. Keep directions, "
                           "sound cues, source IDs and channel promotion out of the spoken text. Where useful include "

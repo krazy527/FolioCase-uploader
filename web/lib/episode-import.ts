@@ -47,11 +47,11 @@ export function parseEpisode(text: string, kids: boolean, language = "hi") {
   if (JSON.stringify(value).length > 130_000) throw new Error("Episode exceeds 130,000 characters.");
   const scenes = draft.scenes;
   if (draft.input_kind === "brief" || !Array.isArray(scenes) || scenes.length < 2 || scenes.length > 24)
-    throw new Error("Provide one complete episode with 2–24 scenes.");
+    throw new Error("Provide one complete episode with 2-24 scenes.");
   function check(row: Record<string, unknown>, key: string, max: number, prefix = "") {
     const field = row[key];
     if (typeof field !== "string" || !field.trim() || field.trim().length > max)
-      throw new Error(`${prefix}${key} needs 1–${max} characters.`);
+      throw new Error(`${prefix}${key} needs 1-${max} characters.`);
   }
   check(draft, "title", 160);
   check(draft, "author", 120);

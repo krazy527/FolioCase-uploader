@@ -80,7 +80,7 @@ Enter a recurring setting once and reuse it from the scene dropdown. Fictional c
 
 ## Short and review workflow
 
-- For a brief, **Compose a standalone Short** asks the writer to select two or three distinct scenes in order. The cut uses exact full sentences from the selected script, 36–78 words in total. If the opening changes or the excerpts fail validation, the Short reuses the opening. The option defaults to off because a separate cut can require two or three additional voice takes.
+- For a brief, **Compose a standalone Short** asks the writer to select two or three distinct scenes in order. The cut uses exact full sentences from the selected script, 36-78 words in total. If the opening changes or the excerpts fail validation, the Short reuses the opening. The option defaults to off because a separate cut can require two or three additional voice takes.
 - In **Buffer**, adjust each directed sound's level, mute it or allow a shorter tail before a protected word. Saving a change makes the old preview ineligible for approval. Run **M2 → Drive Preview** for the same episode. The saved approval still goes through the production fingerprint and media checks.
 - In **Episodes → Preview**, inspect requested effects, skip reasons and review questions. Use the timestamp button to listen from one second before a mixed effect. Private trials can compare two existing renders belonging to the same episode. Reports show up to 12 recent job receipts with media attempts, cache hits and runner time. Billing amounts require provider records.
 

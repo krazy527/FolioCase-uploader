@@ -508,7 +508,7 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
         measurements = {"natural_seconds": round(sum(durations) + outro_duration, 2),
                         "duration_seconds": round(final_duration, 2), "pace": round(pace, 4)}
         if not minimum <= final_duration <= 1200:
-            raise DurationNeedsReview(f"Encoded video is outside the {minimum}–1200 second delivery window.",
+            raise DurationNeedsReview(f"Encoded video is outside the {minimum}-1200 second delivery window.",
                                       stage="encoded", **measurements)
         if duration_report is not None:
             duration_report.update(status="ready", profile=episode["content_profile"]["preset"],

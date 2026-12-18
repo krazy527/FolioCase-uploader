@@ -152,7 +152,7 @@ Add a `visual_pool` array inside each scene, and reference those visuals via `vi
 - **Timing alignment:**
   - Dialogue cuts (`role: "speaker"`) align cleanly to `measured_turns` beat start/end timestamps.
   - Mid-narration action inserts (`role: "action_insert"`) align to word-level `anchor` timestamps.
-- **Anti-flicker guardrail:** Enforce a minimum shot duration (recommended: `>= 1.8s–2.0s`). If two cuts fall closer than the threshold, delay or merge the secondary cut so visuals don't flash rapidly.
+- **Anti-flicker guardrail:** Enforce a minimum shot duration (recommended: `>= 1.8s-2.0s`). If two cuts fall closer than the threshold, delay or merge the secondary cut so visuals don't flash rapidly.
 
 #### Stage D: Video Renderer (`render-and-upload`)
 - **Minimal / Zero core changes required:** The renderer already reads `timed_storyboard.json -> shots[].asset` per segment.
@@ -169,7 +169,7 @@ Add a `visual_pool` array inside each scene, and reference those visuals via `vi
 | :--- | :--- | :--- |
 | Unique visuals per scene | As needed | Repeat shots share a frame. |
 | Episode Long image budget | Scene count × 5 plus optional headroom | Unused slots remain available to other scenes. |
-| Minimum shot hold | `1.8s–2.0s` | Prevents jarring visual flicker on very short 1–2 word beats. |
+| Minimum shot hold | `1.8s-2.0s` | Prevents jarring visual flicker on very short 1-2 word beats. |
 | Reference conditioning | Per-visual `character_ids` | Stops unrelated characters from leaking into solo close-ups. |
 | Failure fallback | `scene.image_file` + reframe | Ensures a single failed image never breaks the render pipeline. |
 

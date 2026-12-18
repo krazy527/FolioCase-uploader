@@ -4,7 +4,7 @@ Python modules live under `src/foliocase/`. Use the package links to find the co
 
 | Package | What belongs here |
 | --- | --- |
-| [pipeline](../src/foliocase/pipeline) | M0–M3 commands, buffer and render orchestration, and M2 target selection |
+| [pipeline](../src/foliocase/pipeline) | M0-M3 commands, buffer and render orchestration, and M2 target selection |
 | [channel](../src/foliocase/channel) | Channel profiles, brand copy, book catalog, categories and episode queue |
 | [drafting](../src/foliocase/drafting) | Outlines, scripts, narration structure, runtime planning and draft checkpoints |
 | [editorial](../src/foliocase/editorial) | Evidence, review, title options, lessons and the bundled source packs |

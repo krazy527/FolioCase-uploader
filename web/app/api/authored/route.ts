@@ -32,7 +32,7 @@ export async function POST(request: Request) {
     }
     const language = record(record(saved.data).content).youtube_language || "hi";
     const item = authoredQueueEntry(draft, `authored_${randomUUID().replaceAll("-", "")}`, kids, String(language));
-    if (!item) return NextResponse.json({ error: "Check the format, credit, rights and brief or 2–24 scenes. Explainers need source material. Children’s stories require Made for Kids." }, { status: 400 });
+    if (!item) return NextResponse.json({ error: "Check the format, credit, rights and brief or 2-24 scenes. Explainers need source material. Children’s stories require Made for Kids." }, { status: 400 });
     if (snapshot?.genre && record(record(item.content_submission).story_profile).genre !== snapshot.genre) {
       return NextResponse.json({ error: "This preset uses a genre profile. Choose the same genre for the episode." }, { status: 400 });
     }

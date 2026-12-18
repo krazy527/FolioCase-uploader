@@ -11,7 +11,7 @@
 **Primary outputs:** Long-form episode + independently composed Short.  
 **Publishing policy:** Human approval required until live production quality and release reliability are demonstrated.
 
-The first implementation of phases B–H shipped in `016bf35`. Phase A, the private production pilot, is the next acceptance milestone. Phase I follows after the production and listening checks pass. Use [storytelling progress](STORYTELLING_PROGRESS.md) for implementation evidence, [operations](OPERATIONS.md#original-fiction) for the portal workflow and [testing](TESTING.md#private-fiction-pilot) for the runbook. The product requirements and examples below describe the intended experience, including capabilities still to be built.
+The first implementation of phases B-H shipped in `016bf35`. Phase A, the private production pilot, is the next acceptance milestone. Phase I follows after the production and listening checks pass. Use [storytelling progress](STORYTELLING_PROGRESS.md) for implementation evidence, [operations](OPERATIONS.md#original-fiction) for the portal workflow and [testing](TESTING.md#private-fiction-pilot) for the runbook. The product requirements and examples below describe the intended experience, including capabilities still to be built.
 
 ---
 
@@ -148,7 +148,7 @@ The current `src/foliocase/channel/content_formats.py` defines broad non-book fo
 
 1. Requires a brief.
 2. Resolves Hindi or English from the channel profile.
-3. Runs a checkpointed `format_outline` pass with 2–24 scenes.
+3. Runs a checkpointed `format_outline` pass with 2-24 scenes.
 4. Runs a checkpointed `format_script` pass.
 5. Validates scene IDs, narration, visual prompt and limited recurring-setting continuity.
 6. Supports a different alternate opening for the same first beat.
@@ -211,7 +211,7 @@ The system should use saved channel defaults for non-essential fields and ask on
 
 ### Step 2 — Propose genuinely different story angles
 
-For a new brief, generate 2–3 distinct concepts. They must differ in central conflict, character choice, point of view or reveal—not merely substitute synonyms.
+For a new brief, generate 2-3 distinct concepts. They must differ in central conflict, character choice, point of view or reveal—not merely substitute synonyms.
 
 Each concept should show:
 
@@ -508,7 +508,7 @@ Every cue should have anchor, occurrence, offset, duration, gain, provenance/lic
 
 ### Standalone Short
 
-Keep the current optional Short composition capability and improve it through measured pilots. The existing progress note describes a standalone Short option that selects 2–3 distinct scenes and uses exact full sentences totalling 36–78 words; it is opt-in because it may require extra voice takes.
+Keep the current optional Short composition capability and improve it through measured pilots. The existing progress note describes a standalone Short option that selects 2-3 distinct scenes and uses exact full sentences totalling 36-78 words; it is opt-in because it may require extra voice takes.
 
 For original fiction, the target Short should have:
 
@@ -537,7 +537,7 @@ Do not simply crop a Long excerpt vertically. Do not make the Short so incomplet
 Each episode should create a release package that matches the actual cut:
 
 - 3 title candidates with distinct, truthful viewer promises.
-- 2–3 thumbnail concepts with a clear main subject and mobile-readable composition.
+- 2-3 thumbnail concepts with a clear main subject and mobile-readable composition.
 - Thumbnail text only when it adds information not already obvious in the title/image.
 - Description in natural Hindi/Hinglish as appropriate, with credits and disclosures where required.
 - Chapters only where they improve navigation and do not spoil the mystery.
@@ -918,7 +918,7 @@ Engineering success and channel success must remain separate.
 - Long-to-Short and Short-to-Long traffic where measurable.
 - Monetization eligibility and policy status.
 
-Do not set guaranteed view, subscriber or revenue promises. Use the first 10–15 public Long episodes as an initial learning cohort, then continue measuring as the repository's existing analytics thresholds require. The goal is to identify repeatable audience signals, not to force a specific viral outcome.
+Do not set guaranteed view, subscriber or revenue promises. Use the first 10-15 public Long episodes as an initial learning cohort, then continue measuring as the repository's existing analytics thresholds require. The goal is to identify repeatable audience signals, not to force a specific viral outcome.
 
 ---
 

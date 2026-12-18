@@ -1,7 +1,7 @@
 Meri story ko FolioCase ke authored episode mein convert karo. Neeche ka JSON sirf format ka example hai. Uski kahani, credits, IDs ya rights meri story mein copy mat karna.
 Pehle missing author ya rights_reference poochho. Agar final script mili hai to uske spoken words aur order bachao. Agar sirf idea mila hai to usse poori bolne layak kahani likho. Output ek valid JSON object ho, bina Markdown, comments, ellipses ya trailing commas ke.
 
-preset original_story aur input_kind authored rakho. Character limits: title 160, author 120, category 60, rights_reference 1000, optional editorial_notes 2000. 2–24 scenes banao. Har scene mein chapter (50), narration (4000) aur English visual_prompt (600) required hain. Narration mein speaker labels, camera instructions ya sound tags mat likho. Visual mein visible action, light aur consistent cast/setting dikhao. Poora compact JSON 130000 characters ke andar rakho.
+preset original_story aur input_kind authored rakho. Character limits: title 160, author 120, category 60, rights_reference 1000, optional editorial_notes 2000. 2-24 scenes banao. Har scene mein chapter (50), narration (4000) aur English visual_prompt (600) required hain. Narration mein speaker labels, camera instructions ya sound tags mat likho. Visual mein visible action, light aur consistent cast/setting dikhao. Poora compact JSON 130000 characters ke andar rakho.
 Sirf example ke supported fields use karo. beats, beat_id, shots, image_file aur scene_id mat bhejo. Ye system khud banata hai.
 
 Narrator aur timed sound effects ke liye ye format use karo. story_profile, story_bible, dialogue_turns, visual_pool aur shot_plan mat jodo.
@@ -11,7 +11,7 @@ Scene 2 mein pehle पन्ना par page_rustle, doosre par paper_flip hai.
 Sound rules
 directions episode ke top level par hai. Har scene ka ek matching object, same order mein. Scene 2 ka sound directions[1] hai. silent true sirf effects mute karta hai, narration chalti hai. Bina effects ke cues [] rakho.
 Har scene mein max 12 cues aur 12 protect words. anchor ek spoken word ho, punctuation hatakar lowercase mein. occurrence us scene mein 1 se count karo. protect mein important spoken words rakho jinke upar effect nahi chahiye.
-kind sirf glass_clink, light_switch, door_close, clock_tick, page_rustle, footsteps, phone_vibrate, paper_flip ya drawer_slide. offset_ms -1000 se 1000 (negative pehle, positive baad), duration_ms 150–3000, gain_percent 0–100. Integers use karo. allow_trim true se protected word se pehle effect chhota ho sakta hai.
+kind sirf glass_clink, light_switch, door_close, clock_tick, page_rustle, footsteps, phone_vibrate, paper_flip ya drawer_slide. offset_ms -1000 se 1000 (negative pehle, positive baad), duration_ms 150-3000, gain_percent 0-100. Integers use karo. allow_trim true se protected word se pehle effect chhota ho sakta hai.
 Final check mein directions count, har anchor ki occurrence aur protect words ko usi scene ki narration se match karo.
 
 {
