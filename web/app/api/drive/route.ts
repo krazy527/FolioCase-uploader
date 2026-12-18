@@ -7,6 +7,7 @@ import { dispatchWorkflow } from "@/lib/github";
 import { savedSceneBeats, type Scene } from "@/lib/scene-repair";
 import { validDirections, validPronunciations } from "@/lib/production-plan";
 import { approveLesson } from "@/lib/lesson-approval";
+import { readPresets } from "@/lib/creative-presets";
 import { sameOrigin } from "@/lib/request-origin";
 
 export const runtime = "nodejs";
@@ -68,12 +69,14 @@ export async function GET(request: NextRequest) {
       });
     }
     if (action === "queue") {
-      const [books, lessons] = await Promise.all([
+      const [books, lessons, observations] = await Promise.all([
         getNamedJson(state, "books.json"),
         getNamedJson(state, "editorial_lessons.json"),
+        getNamedJson(state, "editorial_observations.json").catch(() => null),
       ]);
       return NextResponse.json({ books: books?.data ?? null, queueRevision: books ? queueRevision(books.data) : null,
-        lessons: lessons?.data ?? null, lessonsRevision: queueRevision(lessons?.data ?? null) });
+        lessons: lessons?.data ?? null, lessonsRevision: queueRevision(lessons?.data ?? null),
+        promotionReview: observations?.data?.promotion_review ?? null });
     }
     if (action === "assets") {
       const bgm = await findFolder("bgm_library", state);
@@ -254,7 +257,9 @@ export async function POST(request: NextRequest) {
       }
       const rules = [...lessons.rules];
       if (action === "approveLesson") {
-        const rule = approveLesson(body.rule, auth.session.user.name);
+        const ids = String(body.rule?.format).startsWith("preset_")
+          ? (await readPresets(state)).presets.map((row) => row.id) : [];
+        const rule = approveLesson(body.rule, auth.session.user.name, ids);
         if (!rule || rules.some((item) => item?.id === rule.id)) {
           return NextResponse.json({ error: "Check the lesson, scope and evidence episode IDs." }, { status: 400 });
         }

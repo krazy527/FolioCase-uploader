@@ -162,6 +162,11 @@ def description_opening(episode):
 
 def short_upload_title(episode, title_credit="", *, standalone=False):
     script = episode["script"]
+    if authored_episode(episode):
+        title = script.get("short_title") or script.get("youtube_title") or episode["book_title"]
+        base = " ".join(re.sub(r"(?i)(?:^|\s)#shorts\b", "", title).split()) or episode["book_title"]
+        suffix = f" #Shorts{title_credit}"
+        return base[:UPLOAD_TITLE_LIMIT - len(suffix)].rstrip() + suffix
     base = english_metadata(script.get("short_story_title_en")) if standalone else ""
     base = base or english_metadata(script.get("short_title_en"))
     base = " ".join(re.sub(r"(?i)(?:^|\s)#shorts\b", "", base).split())
@@ -192,7 +197,7 @@ def episode_tags(episode, *, short=False):
 
 def content_credit(episode):
     profile = episode.get("content_profile") or {}
-    label = AUTHORED_PRESETS.get(profile.get("preset"), "Book")
+    label = profile.get("creative_preset_name") or AUTHORED_PRESETS.get(profile.get("preset"), "Book")
     return f"{label}: {episode['book_title']} by {episode['author']}"
 
 
@@ -219,6 +224,8 @@ def long_upload_metadata(episode, brand, chapter_lines, *, title_credit=""):
     hook = " ".join(raw_hook.split()) if isinstance(raw_hook, str) else ""
     if not DEVANAGARI_LETTER.search(hook) or len(hook) > 30 or any(char in hook for char in "|()"):
         hook = "" if DEVANAGARI_LETTER.search(base_title[:title_room]) else "हिंदी में"
+    if authored_episode(episode) and episode["content_profile"].get("youtube_language", "hi").split("-")[0].lower() != "hi":
+        hook = ""
     hindi_suffix = f" ({hook})" if hook else ""
     if hindi_suffix and base_title.endswith(hindi_suffix):
         base_title = base_title[:-len(hindi_suffix)].rstrip()

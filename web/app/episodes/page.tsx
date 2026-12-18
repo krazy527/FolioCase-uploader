@@ -42,6 +42,7 @@ function EpisodeDetail({ data, section, initialTab }: { data: Detail; section: E
   const [notice, setNotice] = useState<{ text: string; failed: boolean }>();
   const episode = record(data.records["episode.json"]);
   const script = record(episode.script);
+  const profile = record(episode.content_profile);
   const scenes = Array.isArray(script.scenes) ? script.scenes.map(record) : [];
   const progress = script.format_outline || record(record(record(data.records["script_progress.json"]).passes).outline).result;
   const receipt = record(episode.youtube_upload);
@@ -70,10 +71,11 @@ function EpisodeDetail({ data, section, initialTab }: { data: Detail; section: E
       {["script", "preview", "reports", "files"].map((item) => <button type="button" className="button compact secondary" key={item} aria-pressed={tab === item} onClick={() => setTab(item)}>{item}</button>)}
     </div>
     {tab === "script" && <div className="episode-script">
+      {typeof profile.creative_preset_name === "string" && <p>Preset · {profile.creative_preset_name} · v{String(profile.creative_preset_version)}</p>}
       {Boolean(progress || data.previewRecords["outline.json"]) && <details><summary>Saved outline</summary><pre>{JSON.stringify(progress || data.previewRecords["outline.json"], null, 2)}</pre></details>}
       {scenes.length ? scenes.map((scene, index) => <section className="episode-scene" key={String(scene.scene_id ?? index)}>
         <h3>{String(scene.scene_id ?? index + 1)}. {asText(scene.chapter) || "Scene"}</h3>
-        <p lang="hi">{asText(scene.narration)}</p>
+        <p lang={asText(profile.youtube_language) || "hi"} style={{ whiteSpace: "pre-line" }}>{asText(scene.narration)}</p>
         {asText(scene.visual_prompt) && <details><summary>Artwork prompt</summary><p>{asText(scene.visual_prompt)}</p></details>}
       </section>) : <Notice>There is no saved script in this folder yet.</Notice>}
     </div>}

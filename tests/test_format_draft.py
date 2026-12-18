@@ -7,6 +7,7 @@ from foliocase.artwork.visual_direction import continues_previous_frame, scene_i
 
 from foliocase.channel.content_formats import resolve_format
 from foliocase.drafting import draft_progress, format_draft
+from foliocase.drafting.short_story import validated_short_story
 from foliocase.pipeline import m3_autonomous_loop as m3
 from foliocase.publishing.production_review import story_scorecard
 from test_channel_portal import brand, submission
@@ -85,6 +86,39 @@ def test_source_check_precedes_generation_and_rejects_invented_quotes():
         script, _, sources = format_draft.format_draft(item, brand(), None, None)
         assert sources == item["editorial_sources"]
         assert "claim" in story_scorecard(script, {}, {})["story_clarity"]["question"]
+
+
+@pytest.mark.parametrize("language", ["hi", "en"])
+def test_brief_short_uses_only_verified_sentences_from_selected_opening(language):
+    entry = brief("original_story")
+    entry["content_submission"]["standalone_short"] = True
+    lines = [
+        "सुबह दरवाज़ा खोला तो पायदान पर वही पीला लिफ़ाफ़ा था जिसे मैंने कल शाम डाकघर में छोड़ा था।",
+        "लिफ़ाफ़े पर नाम मेरा ही था लेकिन नीचे लिखी छोटी सी पंक्ति में माँ ने घर का पुराना पता फिर से लिख दिया था।",
+    ] if language == "hi" else [
+        "When I opened the front door the yellow envelope I had posted the evening before was sitting on the mat.",
+        "The envelope was addressed to me but a line below my name gave the address of our childhood home.",
+    ]
+
+    def generate(stage, prompt, validator, **kwargs):
+        result = response(stage)
+        if stage == "format_script":
+            assert "short_story" in prompt
+            for row, line in zip(result["scenes"], lines, strict=True):
+                row["narration"] = line
+            result["short_story"] = [{"scene_id": index, "narration": line} for index, line in enumerate(lines, 1)]
+            result["alternate_opening"] = "वह लिफ़ाफ़ा लौटा।" if language == "hi" else "The envelope came back."
+        validator(result)
+        return result
+
+    with patch.object(draft_progress.ScriptProgress, "run", side_effect=generate):
+        script, *_ = format_draft.format_draft(entry, brand(youtube_language=language), None, None)
+        assert [row["narration"] for row in validated_short_story(script)] == lines
+        assert [row["visual_prompt"] for row in script["short_visuals"]] == ["Raindrop", "Wet soil", "Wet soil"]
+        entry["content_submission"]["opening_choice"] = "alternate"
+        changed, *_ = format_draft.format_draft(entry, brand(youtube_language=language), None, None)
+        assert not validated_short_story(changed)
+        assert "Reusing" in changed["short_edit_note"]
 
 
 def test_format_fallback_and_authored_preservation():

@@ -8,7 +8,8 @@ import { Loading, Notice, PageHeader, postJson, useApi } from "@/components/ui";
 import type { EpisodeAngle } from "@/app/api/ideation/route";
 
 type Book = { id: string; title: string; author: string; category: string; status: string; editorial_notes?: string; requires_disclaimer?: boolean; parts_done?: number; [key: string]: unknown };
-type QueueResponse = { books: { queue?: Book[]; [key: string]: unknown } | null; lessons: unknown; queueRevision?: string; lessonsRevision?: string };
+type QueueResponse = { books: { queue?: Book[]; [key: string]: unknown } | null; lessons: unknown;
+  queueRevision?: string; lessonsRevision?: string; promotionReview?: unknown };
 
 export default function QueuePage() {
   const { data, error, loading, refresh } = useApi<QueueResponse>("/api/drive?action=queue");
@@ -119,8 +120,9 @@ export default function QueuePage() {
         </form>
         <div className="panel form-panel">
           <div className="eyebrow">PERSISTENT LEARNING</div><h2>Editorial lessons</h2>
-          {data?.lessonsRevision && lessonsText === null && <LessonEditor lessons={data.lessons} revision={data.lessonsRevision} refresh={refresh} />}
-          <p className="muted small">Edit the JSON rules injected into future scripts. This file may be created on first save.</p>
+          {data?.lessonsRevision && lessonsText === null && <LessonEditor lessons={data.lessons} revision={data.lessonsRevision}
+            review={data.promotionReview} refresh={refresh} />}
+          <p className="muted small">Only approved lessons matching the format and language guide new drafts. Editing approved text requires fresh approval.</p>
           <textarea className="json-editor" spellCheck={false} rows={17} value={lessonsText ?? JSON.stringify(data?.lessons ?? [], null, 2)} onChange={(event) => setLessonsText(event.target.value)} />
           <button className="button secondary" disabled={busy} onClick={() => void saveLessons()}>Save lessons</button>
         </div>

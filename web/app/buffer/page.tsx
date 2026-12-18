@@ -16,7 +16,7 @@ type EpisodeFolder = { id: string; name: string; modifiedTime?: string };
 type FileRef = { id: string; name: string; mimeType?: string };
 type EpisodePayload = DraftReviewData & {
   production_plan?: ProductionPlan;
-  content_profile?: { youtube_language?: string };
+  content_profile?: { youtube_language?: string; preset?: string };
   script?: { scenes?: Scene[]; opening_mode?: string; story_spine?: Record<string, unknown>;
     episode_length?: { profile: string; target_minutes: number } };
   duration_review?: { status: string; reason?: string; natural_seconds?: number; duration_seconds?: number };
@@ -156,7 +156,8 @@ export default function BufferPage() {
                 {!dirty && <Link className="button secondary" href={`/episodes?episode=${encodeURIComponent(data.folder.id)}&tab=preview`}>Review render preview</Link>}
                 {dirty && <button className="button secondary" disabled={saving} onClick={() => { setDirty(false); setApplied([]); void selected.refresh(); }}>Discard edits</button>}
                 <button className="button secondary" disabled={saving} onClick={() => void save()}>Save edits</button>
-                <button className="button secondary" disabled={saving || dirty} onClick={() => void action({ action: "requestAdvisoryReview" }, "Advisory review dispatched. Reopen this episode after M1 finishes.")}>Request second review</button>
+                {(!data.episode.content_profile?.preset || data.episode.content_profile.preset === "book_narration") &&
+                  <button className="button secondary" disabled={saving || dirty} onClick={() => void action({ action: "requestAdvisoryReview" }, "Advisory review dispatched. Reopen this episode after M1 finishes.")}>Request second review</button>}
                 {checkpoint?.status === "held" && checkpoint.claim_hold !== true &&
                   <button className="button primary" disabled={saving || dirty || !data.review || !checkpoint.script_sha256} onClick={() => void action({ action: "approveEpisode" }, "Editorial approval written for the current review fingerprint.")}>✓ Approve hold</button>}
               </div>

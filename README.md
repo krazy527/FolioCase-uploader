@@ -1,6 +1,8 @@
 # FolioCase
 
-FolioCase makes Hindi and Hinglish videos about books. The next goal is to help someone who has never heard of the book understand the story, get the answer promised by the hook, and remember one useful takeaway.
+FolioCase produces Long videos and Shorts from books, final narration or a writing brief. The portal supports original stories, poetry, children’s stories, factual explainers and custom narration. See the [adaptive production guide and verification log](docs/ADAPTIVE_PROGRESS.md) for the current rollout.
+
+In **Channel settings → Creative presets**, choose a base format, writing direction and review question. Use **Content queue** to select it for an episode. Choose **Keep my final narration** for exact text and optional sound direction. Choose **Write from a brief** for a generated outline and script. A private M1 Trial uses free providers. M2 Drive Preview uses the production render path and saves both cuts for review.
 
 ## Current pipeline
 

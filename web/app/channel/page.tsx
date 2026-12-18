@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState, type FormEvent } from "react";
 import { AppShell } from "@/components/app-shell";
+import { PresetEditor } from "@/components/preset-editor";
 import { Loading, Notice, PageHeader, useApi } from "@/components/ui";
 import { presets, releaseModes, type ChannelProfile } from "@/lib/channel-profile";
 
@@ -136,5 +137,6 @@ export default function ChannelPage() {
       <div className="portal-save"><button type="button" className="button secondary" disabled={saving} onClick={() => { setEdit(null); setTags(null); void refresh(); }}>Reload from Drive</button>
         <button className="button primary" disabled={saving || (!edit && tags === null)}>{saving ? "Saving…" : "Save channel settings"}</button></div>
     </form>}
+    {profile && <PresetEditor />}
   </AppShell>;
 }

@@ -3,7 +3,9 @@
 import hashlib
 import json
 import os
+from array import array
 from pathlib import Path
+import re
 import shutil
 import subprocess
 
@@ -35,6 +37,35 @@ def fixture(name):
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def check_timeline(board, duration):
+    shots = board["shots"]
+    assert shots and all(0 <= shot["start_seconds"] < shot["end_seconds"] <= duration + .08 for shot in shots)
+    assert all(left["end_seconds"] <= right["start_seconds"] + .001 for left, right in zip(shots, shots[1:]))
+
+
+def check_captions(path, duration):
+    def seconds(time):
+        h, m, s, ms = map(int, re.split("[:,]", time))
+        return h * 3600 + m * 60 + s + ms / 1000
+
+    pairs = re.findall(r"(\d\d:\d\d:\d\d,\d+) --> (\d\d:\d\d:\d\d,\d+)", path.read_text())
+    assert pairs and all(0 <= seconds(a) < seconds(b) <= duration for a, b in pairs)
+
+
+def check_audio_edit(before, after, cue):
+    def stream(path, *args):
+        return subprocess.check_output(["ffmpeg", "-v", "error", "-i", str(path), *args, "-"], timeout=60)
+
+    pictures = [stream(path, "-map", "0:v", "-c", "copy", "-f", "hash") for path in (before, after)]
+    assert pictures[0] == pictures[1]
+    start = int(cue["start_seconds"] * 16000)
+    end = int(cue["end_seconds"] * 16000)
+    audio = [array("h", stream(path, "-ac", "1", "-ar", "16000", "-f", "s16le"))[start:end]
+             for path in (before, after)]
+    assert all(len(track) == end - start for track in audio)
+    assert sum((a - b) ** 2 for a, b in zip(*audio)) > 25 * (end - start)
 
 
 def render(episode, root, cache, effects=None):
@@ -80,6 +111,9 @@ def render(episode, root, cache, effects=None):
                "paid_requests": 0, "cost_usd": 0, "voice": "espeak-ng hi 145",
                "long": check_media(long, min_long_seconds=5), "short": check_media(short, short=True),
                "scorecard": story_scorecard(script, *boards)}
+    for board, cut in zip(boards, ("long", "short"), strict=True):
+        check_timeline(board, receipt[cut]["duration_seconds"])
+    check_captions(root / "captions.srt", receipt["long"]["duration_seconds"])
     (root / "receipt.json").write_text(json.dumps(receipt, ensure_ascii=False, indent=2) + "\n")
     return receipt
 
@@ -124,6 +158,7 @@ def test_cassette_mix(preview_root):
     result = render(episode, mix, root / "cache", SceneSoundCache(None, None, mix))
     assert not result["fresh"]
     assert (baseline["assets"], baseline["script"]) == (result["assets"], result["script"])
-    for name in (STORYBOARD_FILE, SHORT_STORYBOARD_FILE):
+    for name, movie in ((STORYBOARD_FILE, "final_video.mp4"), (SHORT_STORYBOARD_FILE, "final_short.mp4")):
         cues = json.loads((mix / name).read_text())["sound_effects"]
         assert len(cues) == 1 and cues[0]["status"] == "used", cues
+        check_audio_edit(original / movie, mix / movie, cues[0])

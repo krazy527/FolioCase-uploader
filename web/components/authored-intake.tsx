@@ -6,6 +6,7 @@ import { type AuthoredDraft, type AuthoredScene } from "@/lib/authored-queue";
 import { presets, type ChannelProfile } from "@/lib/channel-profile";
 import { Notice, postJson, useApi } from "@/components/ui";
 import { CueEditor } from "@/components/cue-editor";
+import type { PresetList } from "@/lib/creative-presets";
 import { emptyDirection, validDirections } from "@/lib/production-plan";
 
 const newScene = (): AuthoredScene => ({ chapter: "", narration: "", visual_prompt: "" });
@@ -14,12 +15,14 @@ const newDraft = (preset: string): AuthoredDraft => ({ preset, title: "", author
 
 export function AuthoredIntake({ onSave }: { onSave: () => Promise<void> }) {
   const channel = useApi<{ profile: ChannelProfile }>("/api/channel");
+  const library = useApi<PresetList>("/api/creative-presets");
   const fallback = channel.data?.profile?.content.preset;
   const [edit, setEdit] = useState<AuthoredDraft | null>(null);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ id?: string; error?: string }>();
   const draft = edit ?? newDraft(fallback && fallback !== "book_narration" ? fallback : "original_story");
   const fromBrief = draft.input_kind === "brief";
+  const custom = library.data?.presets.find((item) => item.id === draft.creative_preset_id);
   const field = (name: keyof Omit<AuthoredDraft, "scenes" | "directions">, value: string) => setEdit({ ...draft, [name]: value });
   function updateScene(index: number, key: keyof AuthoredScene, value: string | boolean) {
     setEdit({ ...draft, scenes: draft.scenes.map((scene, i) => i === index ? { ...scene, [key]: value } : scene) });
@@ -55,9 +58,16 @@ export function AuthoredIntake({ onSave }: { onSave: () => Promise<void> }) {
       {result?.error && <Notice tone="error">{result.error}</Notice>}
       {result?.id && <Notice tone="success">{result.id} was queued. <Link href="/commands">Open Actions</Link></Notice>}
       <div className="portal-fields">
-        <label className="field-label" htmlFor="authored-format">Format<select id="authored-format" aria-label="Format" value={draft.preset} onChange={(e) => field("preset", e.target.value)}>
+        <label className="field-label" htmlFor="authored-format">Format<select id="authored-format" aria-label="Format"
+          value={draft.creative_preset_id || draft.preset} onChange={(e) => {
+            const chosen = library.data?.presets.find((row) => row.id === e.target.value);
+            setEdit({ ...draft, preset: chosen?.base || e.target.value, creative_preset_id: chosen?.id, creative_preset_version: chosen?.version });
+          }}>
           {Object.entries(presets).filter(([key]) => key !== "book_narration").map(([key, title]) => <option key={key} value={key}>{title}</option>)}
+          {library.data?.presets.map((item) => <option key={item.id} value={item.id}>{item.name} · v{item.version}</option>)}
         </select></label>
+        {custom && <p className="muted">{custom.writing} · Review question — {custom.review}</p>}
+        {library.error && <Notice tone="error">{library.error}</Notice>}
         <label className="field-label">Episode title<input value={draft.title} required maxLength={160} onChange={(e) => field("title", e.target.value)} /></label>
         <label className="field-label">Creator credit<input value={draft.author} required maxLength={120} onChange={(e) => field("author", e.target.value)} /></label>
         <label className="field-label">Category<input value={draft.category} required maxLength={60} onChange={(e) => field("category", e.target.value)} /></label>
@@ -74,6 +84,9 @@ export function AuthoredIntake({ onSave }: { onSave: () => Promise<void> }) {
         <option value="primary">Keep the writer’s first opening</option>
         <option value="alternate">Use the alternate if available</option>
       </select></label>}
+      {fromBrief && <label><input type="checkbox" checked={!!draft.standalone_short}
+        onChange={(e) => setEdit({ ...draft, standalone_short: e.target.checked })} />
+        Compose a standalone Short from exact script excerpts. This can add two or three voice takes. If no excerpts fit, reuse the opening.</label>}
       {draft.preset === "explainer" && <>
         <label className="field-label">Source reference<input required maxLength={300} value={draft.reference || ""} onChange={(e) => field("reference", e.target.value)} /></label>
         <label className="field-label">Source excerpt<textarea required maxLength={1000} rows={4} value={draft.excerpt || ""} onChange={(e) => field("excerpt", e.target.value)} /></label>

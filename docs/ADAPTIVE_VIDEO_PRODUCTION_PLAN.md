@@ -1,10 +1,10 @@
 # FolioCase · Adaptive video production plan
 
-**Status** — Proposed roadmap · Updated 18 December 2026 · Repository baseline `2422c60`
+**Status** — Local implementation and verification in progress · Updated 18 December 2026 · Original baseline `2422c60`
 
 **Goal** — Creator ek topic, source ya apni script de. System pehle samjhe ki kis audience ko kya dikhana, samjhana ya mehsoos karana hai. Usi decision se writing, performance, shots, music, sound effects, edit aur YouTube packaging niklein. Creator kisi bhi important choice ko lock kar sake aur final cut dekh kar decide kar sake ki kya badalna hai.
 
-Yeh implementation plan hai. Section 1 mein current code ka baseline hai. Aage ke controls, files, examples aur acceptance tests proposed hain. Current limits ko jahan relevant hai wahan label kiya hai. Baaki suggested numbers pilot mein adjust kar sakte hain.
+Section 1 original baseline dikhata hai. [Implementation progress](ADAPTIVE_PROGRESS.md) mein available controls, checks, current limitations aur pending sign-off dekhein. Is plan ke baaki examples aur acceptance goals proposed hain.
 
 | Agar aap dekhna chahte hain | Yahan se shuru karein |
 | --- | --- |

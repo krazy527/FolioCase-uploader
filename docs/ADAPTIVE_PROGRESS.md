@@ -4,7 +4,7 @@ Follow the [delivery order](ADAPTIVE_VIDEO_PRODUCTION_PLAN.md#11-delivery-order)
 
 ## Resume
 
-Check the working tree before editing. Continue with scoped lessons and preset creation. The two cassette mixes still need human listening.
+Check the working tree before editing. The first local implementation covers the 14 delivery steps to the extent listed below. Next acceptance work is a real private pilot with the selected narrator and channel artwork. Keep existing approved releases and old Trial snapshots untouched. Listen to both cassette mixes on a phone and headphones before editorial sign-off.
 
 | Step | Work | State |
 | --- | --- | --- |
@@ -17,11 +17,11 @@ Check the working tree before editing. Continue with scoped lessons and preset c
 | 7 | Alternate selection and pinned retries | Tested with brief writer fixtures |
 | 8 | Voice retakes | One-word pronunciation corrections and scene cache tests passed |
 | 9 | Visual continuity | Recurring setting and same-action references added |
-| 10 | Sound edits and timeline repair | Adjustable gain, mute and optional tail trim tested |
-| 11 | Portal comparison and usage | Trial comparison, timed playback and job receipts added |
-| 12 | Actions parity and release recovery | Edit invalidation added, complete suite to rerun |
-| 13 | Scoped lessons | Pending |
-| 14 | Preset wizard and isolation | Pending |
+| 10 | Sound edits and timeline repair | Adjustable gain, mute, optional tail trim and opt-in Short composition tested |
+| 11 | Portal comparison and usage | Trial comparison, timed playback, scorecard and job receipts added |
+| 12 | Actions parity and release recovery | Local dispatch checks, stale preview rejection and saved-ID recovery passed |
+| 13 | Scoped lessons | M3 suggestions, signed-in approval, fingerprint parity, scope and revocation tested |
+| 14 | Preset wizard and isolation | Preset creation, selection, new versions, removal and two simulated roots tested |
 
 ## Baseline
 
@@ -65,3 +65,22 @@ For new non-book episodes, Buffer → Writing decisions shows the initial outlin
 For a locked authored episode, choose a word occurrence in Buffer → Pronunciation. A local browser voice can audition the spelling when available. The production voice still needs Drive Preview. Saving changes one scene's synthesis input and preserves caption spelling. The current dictionary is per scene. The original speech cache remains available when a correction is removed.
 
 Enter a recurring setting once and reuse it from the scene dropdown. Fictional continuous action can request the previous frame in the same chapter when the provider supports it. Other formats keep the text description. Existing visual reference, portrait and shared image limits apply.
+
+## Short and review workflow
+
+- For a brief, **Compose a standalone Short** asks the writer to select two or three distinct scenes in order. The cut uses exact full sentences from the selected script, 36–78 words in total. If the opening changes or the excerpts fail validation, the Short reuses the opening. The option defaults to off because a separate cut can require two or three additional voice takes.
+- In **Buffer**, adjust each directed sound's level, mute it or allow a shorter tail before a protected word. Saving a change makes the old preview ineligible for approval. Run **M2 → Drive Preview** for the same episode. The saved approval still goes through the production fingerprint and media checks.
+- In **Episodes → Preview**, inspect requested effects, skip reasons and review questions. Use the timestamp button to listen from one second before a mixed effect. Private trials can compare two existing renders belonging to the same episode. Reports show up to 12 recent job receipts with media attempts, cache hits and runner time. Billing amounts require provider records.
+
+## Presets and feedback
+
+1. Open **Channel settings → Creative presets**. Choose a base, name, structure and review question. For example, create *Letters from home* with Custom narration and a greeting, memory and sign-off. The portal creates `state/creative_presets.json` on first save. A preset can reuse the existing media tools. It cannot add a new renderer or remove audience, rights or source requirements.
+2. Select the preset in **Content queue**. The server looks up the saved version under the active Drive root. It copies the snapshot into the queue entry. Revisions and removal affect future selections. Older entries retain the version they used. Authored text bypasses writing instructions. The extra review question appears in the preview scorecard.
+3. M3 groups comparable observations by format, language, category and duration. In **Content queue → Editorial lessons**, select a repeated finding or supply supporting episode IDs. Add an instruction and rationale. Only an explicit editor approval activates the rule. A custom preset uses its own lesson scope. Editing the signed content breaks the approval fingerprint. Revoking a lesson affects future drafts. Retries retain the rules saved at the original writing checkpoint.
+4. Two test roots use the same episode ID and independent state, preset lookups, lesson files and writing checkpoints. These tests use simulated Drive and provider boundaries. Each deployment still uses its own configured Drive root and credentials.
+
+## Remaining acceptance work
+
+The samples verify media timing and reuse. They do not measure artistic quality or guarantee that a human listener understands the final mix. Live Drive and Actions runs, production voice and image providers, channel-specific rendering, YouTube uploads and the analytics observation window remain unverified. Review generated factual narration against the supplied evidence. The automated check verifies an excerpt match at outline time.
+
+The current variation report covers text and frame prompts. Rendered image and sound similarity, channel-wide pronunciation dictionaries, full manual shot locking, saved production version comparison and resource reserves beyond the existing image pool are still follow-up work. Use the detailed [acceptance checklist](ADAPTIVE_VIDEO_PRODUCTION_PLAN.md#12-acceptance-tests) to track broader rollout goals.

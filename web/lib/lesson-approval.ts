@@ -1,12 +1,12 @@
 import { createHash } from "node:crypto";
 import { presets, record } from "@/lib/channel-profile";
 
-export function approveLesson(input: unknown, editor: string) {
+export function approveLesson(input: unknown, editor: string, customIds: string[] = []) {
   const row = record(input);
   const { id, stage, instruction, rationale, episode_ids, format, language } = row;
   if (!editor.trim() || typeof id !== "string" || !/^[\w-]{1,90}$/.test(id) ||
       typeof stage !== "string" || !["outline", "opening", "performance", "ending"].includes(stage) ||
-      typeof format !== "string" || !Object.hasOwn(presets, format) ||
+      typeof format !== "string" || !(Object.hasOwn(presets, format) || customIds.includes(format)) ||
       typeof language !== "string" || !/^[a-z]{2,3}(?:-[a-z0-9]{2,8}){0,3}$/i.test(language) ||
       typeof instruction !== "string" || !instruction.trim() || instruction.length > 600 ||
       typeof rationale !== "string" || !rationale.trim() || rationale.length > 600 ||

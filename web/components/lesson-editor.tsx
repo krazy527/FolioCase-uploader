@@ -2,12 +2,21 @@
 
 import { useState, type FormEvent } from "react";
 import { presets, record } from "@/lib/channel-profile";
-import { postJson } from "@/components/ui";
+import { postJson, useApi } from "@/components/ui";
+import type { PresetList } from "@/lib/creative-presets";
 
-export function LessonEditor({ lessons, revision, refresh }: { lessons: unknown; revision: string; refresh: () => Promise<void> }) {
+export function LessonEditor({ lessons, revision, review, refresh }: {
+  lessons: unknown; revision: string; review: unknown; refresh: () => Promise<void>;
+}) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const rows = record(lessons).rules;
+  const library = useApi<PresetList>("/api/creative-presets");
+  const formats = { ...presets, ...Object.fromEntries((library.data?.presets ?? []).map((row) => [row.id, row.name])) };
+  const candidates = record(review).candidates;
+  const proposals = Array.isArray(candidates) ? candidates.map(record).filter((row) => Object.hasOwn(formats, String(row.format))) : [];
+  const [selection, setSelection] = useState("");
+  const chosen = selection ? proposals[Number(selection)] : undefined;
   const active = Array.isArray(rows) ? rows.map(record).filter((row) => row.format && row.approval) : [];
   async function write(change: Record<string, unknown>, form?: HTMLFormElement) {
     setBusy(true);
@@ -15,6 +24,7 @@ export function LessonEditor({ lessons, revision, refresh }: { lessons: unknown;
       await postJson("/api/drive", { ...change, revision });
       await refresh();
       form?.reset();
+      setSelection("");
       setMessage("Saved for future writing. Existing drafts retain their choices.");
     } catch (error) { setMessage(error instanceof Error ? error.message : "Save failed"); }
     finally { setBusy(false); }
@@ -28,15 +38,24 @@ export function LessonEditor({ lessons, revision, refresh }: { lessons: unknown;
   }
   return <details>
     <summary>Approve a lesson for future writing</summary>
-    <form className="form-panel" onSubmit={submit}>
-      <label className="field-label">Format<select name="format">{Object.entries(presets).map(([key, label]) =>
+    {proposals.length > 0 && <label className="field-label">Observed patterns from M3
+      <select value={selection} onChange={(e) => setSelection(e.target.value)}>
+        <option value="">Use my own examples</option>
+        {proposals.map((row, i) => <option key={i} value={i}>
+          {String(row.format)} · {String(row.language)} · {String(row.category)} · {String(row.finding)}
+        </option>)}
+      </select>
+    </label>}
+    <form key={selection} className="form-panel" onSubmit={submit}>
+      <label className="field-label">Format<select required name="format" defaultValue={String(chosen?.format || "book_narration")}>{Object.entries(formats).map(([key, label]) =>
         <option key={key} value={key}>{label}</option>)}</select></label>
-      <label className="field-label">Language code<input name="language" required defaultValue="hi" /></label>
+      <label className="field-label">Language code<input name="language" required defaultValue={String(chosen?.language || "hi")} /></label>
       <label className="field-label">Stage<select name="stage">{["outline", "opening", "performance", "ending"].map((key) =>
         <option key={key}>{key}</option>)}</select></label>
       <label className="field-label">What to do<textarea required name="instruction" maxLength={600} /></label>
       <label className="field-label">What worked and why<textarea required name="rationale" maxLength={600} /></label>
-      <label className="field-label">Supporting episode IDs<input required name="evidence" placeholder="ep_example_p1" /></label>
+      <label className="field-label">Supporting episode IDs<input required name="evidence" placeholder="ep_example_p1"
+        defaultValue={Array.isArray(chosen?.episode_ids) ? chosen.episode_ids.slice(0, 10).join(", ") : ""} /></label>
       <button className="button primary" disabled={busy}>Approve as signed-in editor</button>
     </form>
     {message && <p role="status">{message}</p>}

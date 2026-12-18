@@ -1,6 +1,7 @@
 """Shared structure and review questions for non-book queue entries."""
 
 from dataclasses import dataclass
+import re
 
 
 @dataclass(frozen=True)
@@ -41,6 +42,15 @@ FORMATS = {
 }
 
 
+def validate_snapshot(snapshot, preset):
+    if (not isinstance(snapshot, dict) or snapshot.get("base") != preset
+            or not isinstance(snapshot.get("id"), str) or not re.fullmatch(r"preset_[a-f0-9]{32}", snapshot["id"])
+            or type(snapshot.get("version")) is not int or snapshot["version"] < 1
+            or any(not isinstance(snapshot.get(key), str) or not snapshot[key].strip() or len(snapshot[key]) > limit
+                   for key, limit in (("name", 60), ("writing", 1200), ("review", 300)))):
+        raise ValueError("Invalid creative preset snapshot. Check the queue entry and its base format.")
+
+
 def resolve_format(entry, brand):
     submission = entry.get("content_submission")
     if submission is None:
@@ -53,4 +63,6 @@ def resolve_format(entry, brand):
         raise ValueError("Choose a supported format and input type")
     if kind == "brief" and ("scenes" in submission or "directions" in submission):
         raise ValueError("Use authored mode to preserve supplied scenes and sound direction")
+    if "creative_preset" in submission:
+        validate_snapshot(submission["creative_preset"], preset)
     return preset, kind

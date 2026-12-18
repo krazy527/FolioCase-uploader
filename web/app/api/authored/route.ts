@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { apiError, requireUser } from "@/lib/api-auth";
 import { authoredQueueEntry } from "@/lib/authored-queue";
 import { record } from "@/lib/channel-profile";
+import { readPresets } from "@/lib/creative-presets";
 import { readChannel } from "@/lib/channel-store";
 import { getNamedJson, putFile } from "@/lib/drive";
 import { sameOrigin } from "@/lib/request-origin";
@@ -19,8 +20,19 @@ export async function POST(request: Request) {
     const draft = JSON.parse(raw);
     const { state, saved } = await readChannel();
     const kids = record(record(saved.data).content).made_for_kids === true;
+    let snapshot;
+    if (draft?.creative_preset_id) {
+      const library = await readPresets(state);
+      const selected = library.presets.find((row) => row.id === draft.creative_preset_id);
+      if (!selected || selected.version !== draft.creative_preset_version || selected.base !== draft.preset) {
+        return NextResponse.json({ error: "The chosen preset changed. Reload and select it again." }, { status: 409 });
+      }
+      // Pin the server's exact copy so later edits cannot change an existing queue entry.
+      snapshot = selected;
+    }
     const item = authoredQueueEntry(draft, `authored_${randomUUID().replaceAll("-", "")}`, kids);
     if (!item) return NextResponse.json({ error: "Check the format, credit, rights and brief or 2–24 scenes. Explainers need source material. Children’s stories require Made for Kids." }, { status: 400 });
+    if (snapshot) Object.assign(item.content_submission, { creative_preset: snapshot });
     const language = record(record(saved.data).content).youtube_language || "hi";
     if (record(item.content_submission).input_kind === "brief" && !/^(hi|en)(-|$)/i.test(String(language))) {
       return NextResponse.json({ error: "Brief writing currently supports Hindi and English." }, { status: 400 });

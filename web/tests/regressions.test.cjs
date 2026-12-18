@@ -78,6 +78,15 @@ test('audio catalog looks up the packaged file and supports repositories before 
   assert.deepEqual(paths, [packaged, packaged, previous]);
 });
 
+test('scoped lesson approval matches the Python writer fingerprint', () => {
+  const { approveLesson } = load('lib/lesson-approval.ts');
+  const lesson = { id: 'poem-1', stage: 'opening', instruction: 'पहली पंक्ति से शुरू करें।',
+    rationale: 'Clear opening', episode_ids: ['ep_rain_p1'], format: 'poetry', language: 'hi' };
+  assert.equal(approveLesson(lesson, 'Editor').approval.sha256, '27e75105e8b6df5aed5e6fb6c56733d0695af53c0d6dffd68e3f360bcd0e0c6d');
+  assert.equal(approveLesson(lesson, ''), null);
+  assert.equal(approveLesson({ ...lesson, episode_ids: [] }, 'Editor'), null);
+});
+
 test('saving untouched editorial lessons preserves the loaded rules', async () => {
   const lessons = [{ rule: 'Do not invent citations' }];
   const h = harness('app/queue/page.tsx', { books: { queue: [] }, lessons });
@@ -324,6 +333,9 @@ test('writing briefs keep sources and cannot silently replace a supplied script'
   const valid = { ...draft, reference: 'Notes', excerpt: 'Water evaporates.' };
   assert.equal(authoredQueueEntry({ ...valid, scenes: [{}] }, 'a', false), null);
   const item = authoredQueueEntry(valid, 'a', false);
+  assert.equal(item.content_submission.standalone_short, undefined);
+  assert.equal(authoredQueueEntry({ ...valid, standalone_short: true }, 'a', false).content_submission.standalone_short, true);
+  assert.equal(authoredQueueEntry({ ...valid, standalone_short: 'yes' }, 'a', false), null);
   assert.equal(item.content_submission.brief, draft.brief);
   assert.equal(item.editorial_sources[0].excerpt, 'Water evaporates.');
 });
@@ -829,6 +841,86 @@ const routeAuth = { requireUser: async () => ({ response: null, session: { user:
 function portalRequest(path, body, origin = 'http://localhost', method = 'POST') {
   return new Request(`http://localhost${path}`, { method, headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify(body) });
 }
+
+test('observations never auto-approve lessons and the signed-in editor can revoke an approval', async () => {
+  let saved = { version: 1, rules: [] };
+  const proposals = { candidates: [{ format: 'poetry', language: 'hi', episode_ids: ['ep_verse_p1'] }] };
+  const { GET, POST } = load('app/api/drive/route.ts', {
+    '@/lib/api-auth': routeAuth, '@/lib/github': {},
+    '@/lib/drive': {
+      folioCaseRoot: async () => 'channel', findFolder: async (name) => ({ id: name }),
+      getNamedJson: async (state, name) => {
+        assert.equal(state, 'state');
+        if (name === 'editorial_lessons.json') return { id: 'lessons', data: saved };
+        if (name === 'editorial_observations.json') return { data: { promotion_review: proposals } };
+        return null;
+      },
+      putFile: async (state, name, data) => {
+        assert.equal(name, 'editorial_lessons.json');
+        saved = JSON.parse(data);
+      },
+    },
+  });
+  const { NextRequest } = require('next/server');
+  const queue = async () => (await GET(new NextRequest('http://localhost/api/drive?action=queue'))).json();
+  const initial = await queue();
+  assert.deepEqual(initial.promotionReview, proposals);
+  assert.deepEqual(initial.lessons.rules, []);
+  const rule = { ...proposals.candidates[0], id: 'rain', stage: 'opening', instruction: 'Start quietly',
+    rationale: 'Listener feedback', approval: { editor: 'untrusted' } };
+  const apply = { action: 'approveLesson', rule, revision: initial.lessonsRevision };
+  assert.equal((await POST(portalRequest('/api/drive', apply, 'https://other.test'))).status, 403);
+  assert.equal((await POST(portalRequest('/api/drive', apply))).status, 200);
+  assert.equal(saved.rules[0].approval.editor, 'editor');
+  assert.equal((await POST(portalRequest('/api/drive', apply))).status, 409);
+  const revoke = { action: 'revokeLesson', id: rule.id, revision: (await queue()).lessonsRevision };
+  assert.equal((await POST(portalRequest('/api/drive', revoke))).status, 200);
+  assert.equal(saved.rules[0].approval, null);
+});
+
+test('preset library is root scoped, checks revisions and pins trusted settings at intake', async () => {
+  let root = 'A';
+  const files = new Map();
+  const mocks = {
+    '@/lib/api-auth': routeAuth,
+    '@/lib/drive': {
+      folioCaseRoot: async () => root, findFolder: async (name, parent) => ({ id: parent + '/' + name }),
+      getNamedJson: async (folder, name) => files.get(folder + '/' + name),
+      putFile: async (folder, name, value) => files.set(folder + '/' + name, { id: name, data: JSON.parse(value) }),
+    },
+  };
+  for (const id of ['A', 'B']) {
+    files.set(id + '/state/brand.json', { data: { content: { youtube_language: 'hi' } } });
+    files.set(id + '/state/books.json', { data: { queue: [] } });
+  }
+  const api = load('app/api/creative-presets/route.ts', mocks);
+  const intake = load('app/api/authored/route.ts', mocks);
+  const get = async () => (await api.GET()).json();
+  const save = (data) => api.POST(portalRequest('/api/creative-presets', data));
+  const draft = { action: 'save', base: 'custom', name: 'Letters', writing: 'Start with a date.',
+    review: 'Is the letter clear?', revision: (await get()).revision };
+  assert.equal((await save(draft)).status, 200);
+  assert.equal((await save(draft)).status, 409);
+  const library = await get();
+  const selected = library.presets[0];
+  const add = () => intake.POST(portalRequest('/api/authored', { preset: 'custom', input_kind: 'brief',
+    brief: 'A letter home', title: 'Letter', author: 'Editor', category: 'Family', rights_reference: 'Original',
+    creative_preset_id: selected.id, creative_preset_version: 1, creative_preset: { writing: 'untrusted' } }));
+  assert.equal((await add()).status, 201);
+  const edit = { ...draft, id: selected.id, revision: library.revision, writing: 'Start with the address.' };
+  assert.equal((await save({ ...edit, base: 'kids_story' })).status, 400);
+  assert.equal((await save(edit)).status, 200);
+  assert.equal((await add()).status, 409);
+  assert.deepEqual(files.get('A/state/books.json').data.queue[0].content_submission.creative_preset, selected);
+  root = 'B';
+  assert.deepEqual((await get()).presets, []);
+  assert.equal((await add()).status, 409);
+  assert.deepEqual(files.get('B/state/books.json').data.queue, []);
+  root = 'A';
+  assert.equal((await save({ action: 'remove', id: selected.id, revision: (await get()).revision })).status, 200);
+  assert.deepEqual((await get()).presets, []);
+  assert.equal(files.get('A/state/books.json').data.queue[0].content_submission.creative_preset.version, 1);
+});
 
 test('channel settings preserve unfamiliar Drive fields and refuse stale or cross-origin writes', async () => {
   const { defaults } = load('lib/channel-profile.ts');

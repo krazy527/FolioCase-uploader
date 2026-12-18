@@ -375,6 +375,8 @@ def story_scorecard(script, long_board, short_board):
                      promise=outline.get("promise") or script.get("story_spine", {}).get("question")),
         "story_clarity": item(treatment.review if treatment else
                               "Can a first-time listener explain the problem, decision and payoff?", opening),
+        **({"creator_review": item(script["format_review_question"], opening)}
+           if script.get("format_review_question") else {}),
         "narrator": item("Do emphasis, pace, weight and pauses fit the moment?", opening),
         "character_voices": item("Can a listener follow the distinct voices on phone speakers?", dialogue,
                                  fallbacks=[row for scene in long_board.get("performance", ())

@@ -4,7 +4,8 @@ type Outline = { promise: string; scenes: { scene_id: number; beat: string; sour
 type Choice = { reason: string; candidates: string[]; selected: number };
 export type DraftReviewData = {
   variation_review?: Match[];
-  script?: { format_outline?: Outline; opening_selection?: Choice };
+  script?: { format_outline?: Outline; opening_selection?: Choice; short_edit_note?: string;
+    short_story?: { scene_id: number; narration: string }[] };
 };
 
 export function DraftReview({ episode }: { episode: DraftReviewData }) {
@@ -14,6 +15,11 @@ export function DraftReview({ episode }: { episode: DraftReviewData }) {
   if (!outline && !choice && !matches.length) return null;
   return <details className="panel form-panel">
     <summary>Writing decisions · {matches.length} similar passages or frames</summary>
+    {episode.script?.short_edit_note && <p>{episode.script.short_edit_note}</p>}
+    {outline && Array.isArray(episode.script?.short_story) && <>
+      <h3>Standalone Short</h3>
+      {episode.script.short_story.map((beat) => <p key={beat.scene_id}>Scene {beat.scene_id} · {beat.narration}</p>)}
+    </>}
     {outline && <>
       <p>{outline.promise}</p>
       <ol>{outline.scenes.map((scene) => <li key={scene.scene_id}>{scene.beat}

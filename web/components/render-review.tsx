@@ -43,10 +43,20 @@ function Pair({ render }: { render: Render }) {
 
 export function RenderReview({ data }: { data: Render & { variants: DriveFile[]; folder: DriveFile } }) {
   const [variant, setVariant] = useState("");
+  const preview = record(data.previewRecords["preview.json"]);
+  const questions = Object.values(record(record(preview.metadata).story_scorecard || preview.story_scorecard))
+    .map(record).filter((row) => typeof row.question === "string");
   const comparison = useApi<Render>(variant ?
     `/api/episodes?section=trials&id=${encodeURIComponent(data.folder.id)}&variant=${encodeURIComponent(variant)}` : "");
   return <>
     <Pair render={data} />
+    {!!questions.length && <details>
+      <summary>Review questions · {questions.length}</summary>
+      <ul>{questions.map((row, i) => <li key={i}>
+        {typeof row.timestamp_seconds === "number" && <b>{row.timestamp_seconds.toFixed(1)} s · </b>}
+        {String(row.question)}
+      </li>)}</ul>
+    </details>}
     {data.variants.length > 1 && <label className="field-label">Compare another private render
       <select value={variant} onChange={(e) => setVariant(e.target.value)}>
         <option value="">Current render only</option>

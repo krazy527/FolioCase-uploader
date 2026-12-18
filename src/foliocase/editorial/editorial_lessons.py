@@ -68,7 +68,9 @@ def valid_rule(rule):
         return False
     episodes, categories = rule.get("episode_ids"), rule.get("categories")
     if "format" in rule or "language" in rule:
-        if (not isinstance(rule.get("format"), str) or rule["format"] not in (*FORMATS, "book_narration")
+        if (not isinstance(rule.get("format"), str)
+                or (rule["format"] not in (*FORMATS, "book_narration")
+                    and not re.fullmatch(r"preset_[a-f0-9]{32}", rule["format"]))
                 or not isinstance(rule.get("language"), str)
                 or not re.fullmatch(r"[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8}){0,3}", rule["language"])):
             return False
@@ -166,15 +168,17 @@ def promotion_review(rows, public_ids):
     # Match launch age, category and two-minute length bands.
     for row in rows.values():
         if row["qualifies"] and row["video_id"] in public_ids:
-            comparable[(row["category"], math.floor(row["duration_seconds"] / 120))][row["video_id"]] = row
+            key = (row.get("format", "book_narration"), row.get("language", "hi"),
+                   row["category"], math.floor(row["duration_seconds"] / 120))
+            comparable[key][row["video_id"]] = row
     candidates = []
-    for (category, band), group in sorted(comparable.items()):
+    for (preset, language, category, band), group in sorted(comparable.items()):
         for finding in sorted({name for row in group.values() for name in row["findings"]}):
             matching = [row for row in group.values() if finding in row["findings"]]
             if (len(matching) >= MIN_CATEGORY_LONG_VIDEOS
                     and sum(number(row["watch_time"]["views"]) or 0 for row in matching) >= MIN_CATEGORY_VIEWS):
                 candidates.append({"category": category, "duration_band_seconds": [band * 120, (band + 1) * 120],
-                                   "finding": finding,
+                                   "finding": finding, "format": preset, "language": language,
                                    "episode_ids": sorted(row["episode_id"] or row["video_id"] for row in matching)})
     return {"status": "editor_review" if candidates else "insufficient_repeated_evidence",
             "public_longs": len(public_ids), "candidates": candidates, "next_review_at": 20 if len(public_ids) < 20 else None}
@@ -199,11 +203,17 @@ def update_observations(history, previous, timeline_for, *, today=None):
         if today < available:
             continue
         key = f"{video_id}:{start.isoformat()}"
+        profile = entry.get("content_profile") or {}
+        scope = {"format": profile.get("creative_preset_id") or profile.get("preset") or "book_narration",
+                 "language": profile.get("youtube_language") or "hi"}
         prior = rows.get(key)
+        if prior:
+            prior.update(scope)
         if prior and not prior["pending"]:
             continue
         launch = ((analytics.get("videos") or {}).get(video_id) or {}).get("launch") or {}
         row = observation(entry, launch, analytics.get("reach_daily") or {}, timeline_for(entry))
+        row.update(scope)
         if prior:
             # Daily reach expires from the rolling cache. Preserve the strongest coverage for this exact window.
             if prior["reach"]["report_days"] > row["reach"]["report_days"]:

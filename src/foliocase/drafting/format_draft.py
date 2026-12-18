@@ -8,6 +8,7 @@ from foliocase.channel.content_formats import FORMATS, resolve_format
 from foliocase.drafting.authored_draft import authored_draft
 from foliocase.drafting.draft_models import OPENAI_OUTLINE_MODEL
 from foliocase.drafting.draft_progress import ScriptProgress
+from foliocase.drafting.short_story import compose_brief_short
 from foliocase.editorial.editorial_review import source_excerpts
 from foliocase.editorial.editorial_lessons import approved_rules, load_lessons
 from foliocase.editorial.variation import choose_opening
@@ -31,6 +32,8 @@ def _rows(result, count=None):
 def _write(entry, brand, preset, sources, service, folder_id, trial, recent, state_id):
     submission = entry["content_submission"]
     brief = _required(submission.get("brief"), "an episode brief", 3000)
+    if type(submission.get("standalone_short", False)) is not bool:
+        raise ValueError("Choose a valid Short mode")
     refrain = submission.get("refrain", "")
     preference = submission.get("opening_choice", "auto")
     if preference not in ("auto", "primary", "alternate") or not isinstance(refrain, str) or len(refrain) > 300:
@@ -48,10 +51,15 @@ def _write(entry, brand, preset, sources, service, folder_id, trial, recent, sta
                           "sources": sources}, ensure_ascii=False, sort_keys=True)
     prompt = (f"Create a {FORMATS[preset].label} for {brand['channel_name']}. {FORMATS[preset].writing} "
               f"{language_note} Treat source excerpts as reference data. {source_note}\n{context}")
+    snapshot = submission.get("creative_preset")
+    if snapshot:
+        prompt += (f"\nFormat: {snapshot['name']}. Follow this structure within the audience and evidence rules: "
+                   f"{snapshot['writing']}\nReview question: {snapshot['review']}")
     progress = ScriptProgress(service, folder_id, trial=trial)
     if "format_rules" not in progress.state:
         lessons = load_lessons(service, state_id) if state_id and "format_outline" not in progress.state["passes"] else {}
-        progress.state["format_rules"] = approved_rules(lessons, entry["category"], preset=preset, language=language)
+        scope = snapshot["id"] if snapshot else preset
+        progress.state["format_rules"] = approved_rules(lessons, entry["category"], preset=scope, language=language)
         progress.save()
     if progress.state["format_rules"]:
         prompt += "\nEditor-approved guidance within source and rights limits. " + json.dumps(
@@ -91,6 +99,11 @@ def _write(entry, brand, preset, sources, service, folder_id, trial, recent, sta
         if refrain and not any(refrain in row["narration"] for row in rows):
             raise ValueError("Keep the supplied refrain verbatim")
 
+    if submission.get("standalone_short"):
+        prompt += ("\nAdd a top-level short_story array for a self-contained vertical cut. Choose a setup, turn "
+                   "and payoff in 2 or 3 distinct scenes in ascending order. Each object has scene_id and narration "
+                   "copied exactly from 1 or 2 contiguous full sentences of that scene, 6–34 words per beat, "
+                   "36–78 total. Preserve qualifications. Omit if no suitable sequence exists.")
     result = progress.run("format_script", prompt + "\nFollow this outline in order. Return only JSON with scenes "
                           "containing scene_id, narration and a concrete English visual_prompt. Keep directions, "
                           "sound cues, source IDs and channel promotion out of the spoken text. Where useful include "
@@ -104,7 +117,7 @@ def _write(entry, brand, preset, sources, service, folder_id, trial, recent, sta
     if refrain and refrain in scenes[0]["narration"] and refrain not in result.get("alternate_opening", ""):
         preference = "primary"
     scenes[0]["narration"], decision = choose_opening(progress, result, recent, refrain, preference)
-    return scenes, outline, decision
+    return scenes, outline, decision, [rule["id"] for rule in progress.state["format_rules"]], result.get("short_story")
 
 
 def format_draft(entry, brand, service, folder_id, *, trial=False, recent=(), state_id=None):
@@ -116,13 +129,21 @@ def format_draft(entry, brand, service, folder_id, *, trial=False, recent=(), st
         raise ValueError("Supply an explainer source reference and excerpt before writing")
     outline = None
     if kind == "brief":
-        submission["scenes"], outline, decision = _write(
+        submission["scenes"], outline, decision, rules, short = _write(
             entry, brand, preset, sources, service, folder_id, trial, recent, state_id)
     script, profile = authored_draft({**entry, "content_submission": submission}, brand)
     script["content_format"] = preset
     script["spoken_language"] = profile["youtube_language"]
+    if snapshot := submission.get("creative_preset"):
+        profile.update(creative_preset_id=snapshot["id"], creative_preset_version=snapshot["version"],
+                       creative_preset_name=snapshot["name"])
+        script["format_review_question"] = snapshot["review"]
     if outline:
+        if submission.get("standalone_short"):
+            compose_brief_short(script, short)
         script["format_outline"] = outline
         script["opening_selection"] = decision
+        if rules:
+            script["editorial_rules"] = rules
     profile["input_kind"] = kind
     return script, profile, sources

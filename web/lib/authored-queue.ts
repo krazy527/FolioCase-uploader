@@ -6,6 +6,8 @@ export type AuthoredScene = { chapter: string; narration: string; visual_prompt:
 export type AuthoredDraft = { preset: string; title: string; author: string; category: string;
   input_kind?: "authored" | "brief"; brief?: string; reference?: string; excerpt?: string;
   refrain?: string; opening_choice?: string;
+  creative_preset_id?: string; creative_preset_version?: number;
+  standalone_short?: boolean;
   rights_reference: string; editorial_notes: string; scenes: AuthoredScene[]; directions?: Direction[] };
 
 export function authoredQueueEntry(input: unknown, id: string, madeForKids: boolean) {
@@ -31,11 +33,12 @@ export function authoredQueueEntry(input: unknown, id: string, madeForKids: bool
     ...(preset === "explainer" ? { editorial_sources: [{ id: "source_1", reference, excerpt }] } : {}) };
   if (draft.input_kind === "brief") {
     const brief = field(draft.brief, 3000);
-    if (!brief || scenes !== undefined || draft.directions !== undefined) return null;
+    if (!brief || scenes !== undefined || draft.directions !== undefined ||
+        (draft.standalone_short !== undefined && typeof draft.standalone_short !== "boolean")) return null;
     const choice = draft.opening_choice ?? "auto";
     if (typeof choice !== "string" || !["auto", "primary", "alternate"].includes(choice)) return null;
     return { ...base, content_submission: { preset, rights_reference: rights, input_kind: "brief", brief,
-      opening_choice: choice, ...(refrain ? { refrain } : {}) } };
+      opening_choice: choice, ...(draft.standalone_short ? { standalone_short: true } : {}), ...(refrain ? { refrain } : {}) } };
   }
   if ((draft.input_kind !== undefined && draft.input_kind !== "authored") ||
       !Array.isArray(scenes) || scenes.length < 2 || scenes.length > 24) return null;

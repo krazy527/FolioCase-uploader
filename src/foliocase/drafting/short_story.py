@@ -40,12 +40,29 @@ def validated_short_story(script):
             selected == sentence_spans[start:start + len(selected)] for start in range(len(sentence_spans))
         )):
             return []
-        if not 6 <= len(clean.split()) <= 34 or not any("\u0904" <= char <= "\u0939" for char in clean):
+        english = script.get("content_format") and str(script.get("spoken_language", "")).split("-")[0].lower() == "en"
+        if not 6 <= len(clean.split()) <= 34 or not re.search(r"[A-Za-z]" if english else r"[ऄ-ह]", clean):
             return []
         result.append({"scene_id": scene_id, "narration": clean})
         previous_id = scene_id
     words = sum(len(beat["narration"].split()) for beat in result)
     return result if 36 <= words <= 78 else []
+
+
+def compose_brief_short(script, proposed):
+    """Accept only excerpts from the final selected narration and use matching artwork."""
+    story = validated_short_story({**script, "short_story": proposed})
+    if not story:
+        script["short_edit_note"] = "No valid standalone excerpts matched the final draft. Reusing the opening."
+        return
+    scenes = {scene["scene_id"]: scene for scene in script["scenes"]}
+    script["short_story"] = story
+    script["short_visuals"] = [
+        {key: scenes[beat["scene_id"]][key] for key in (
+            "visual_prompt", "visual_basis", "setting_id", "creator_setting", "character_ids"
+        ) if key in scenes[beat["scene_id"]]}
+        for beat in [*story, *([story[-1]] if len(story) == 2 else [])]
+    ]
 
 
 def validated_short_bridge(script, story):

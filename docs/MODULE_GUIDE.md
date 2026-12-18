@@ -37,6 +37,9 @@ Python paths below are relative to `src/foliocase/`. Test names are relative to 
 | Run a private trial, pilot or local audition | `trials/trial_pipeline.py`, `trials/editorial_pilots.py`, `trials/cinematic_audition.py`, `trials/narrator_preview.py` | `test_trial_mode.py`, `test_cinematic.py` |
 | Direct authored scenes and compare private mixes | `drafting/production_plan.py`, `audio/authored_cues.py`, `web/lib/production-plan.ts`, `web/components/cue-editor.tsx` | `test_production_plan.py`, `test_adaptive_preview.py`, [replay instructions](ADAPTIVE_PROGRESS.md) |
 | Change non-book treatments, briefs or source requirements | `channel/content_formats.py`, `drafting/format_draft.py`, `drafting/authored_draft.py`, `web/lib/authored-queue.ts` | `test_format_draft.py`, `test_channel_portal.py` |
+| Define a channel preset and save its version in the queue | `web/components/preset-editor.tsx`, `web/lib/creative-presets.ts`, `web/app/api/creative-presets`, `web/app/api/authored`, `channel/content_formats.py` | `test_adaptive_isolation.py`, `web/tests/regressions.test.cjs` |
+| Inspect repeated passages, approved lessons or the selected opening | `editorial/variation.py`, `editorial/editorial_lessons.py`, `web/components/lesson-editor.tsx`, `web/lib/lesson-approval.ts` | `test_variation.py`, `test_p3_workflows.py`, `test_adaptive_isolation.py` |
+| Check one-word corrections, timed playback and usage | `audio/pronunciation.py`, `web/components/pronunciation-editor.tsx`, `web/components/render-review.tsx`, `web/lib/episode-library.ts` | `test_production_plan.py`, `test_adaptive_preview.py`, `web/tests/regressions.test.cjs` |
 | Change Drive-backed channel profiles or authored formats | `channel/channel_profile.py`, `drafting/authored_draft.py`, `web/lib/channel-profile.ts` and `/api/channel` | `test_channel_portal.py`, `web/tests/regressions.test.cjs` |
 | Debug episode history, preview approval or Actions administration | `web/lib/episode-library.ts`, `/api/episodes`, `/api/actions`, `publishing/episode_release.py` | `test_episode_packaging.py`, `web/tests/regressions.test.cjs` |
 | Change portal run options or the dependent Drive selectors | `web/components/pipeline-run-form.tsx`, `/api/workflow-options`, `web/lib/workflows.ts` | `web/tests/regressions.test.cjs` |
@@ -44,7 +47,7 @@ Python paths below are relative to `src/foliocase/`. Test names are relative to 
 
 ## Follow a production episode
 
-1. M1 selects a book from `state/books.json` using queue, history and cadence records. `drafting/draft_progress.py` saves completed writing passes in `script_progress.json`. The draft, review status and artwork references are saved under the episode's buffer folder.
+1. M1 selects an entry from `state/books.json` using queue, history and cadence records. Books use `drafting/draft_generation.py`. Non-book entries go through `drafting/format_draft.py`. Final narration bypasses the writer. Briefs use the `format_outline` and `format_script` passes. `drafting/draft_progress.py` stores checkpoints in `script_progress.json`. The draft, review status and artwork references are saved under the episode's buffer folder.
 2. M2 reads the eligible buffered episode. `audio/speech_pipeline.py` restores or generates voice tracks. The Long and Short renderers use measured audio to build the cuts, captions and timed storyboards. `pipeline/render_workflow.py` prepares the review assets and records any runtime hold.
 3. `publishing/episode_release.py` checks the preview approval and resumes from saved upload IDs when present. The Long establishes the release record before the Short. Archival completes the episode and updates `state/history.json`.
 

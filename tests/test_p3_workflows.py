@@ -92,3 +92,24 @@ def test_observation_rerun_is_idempotent_and_repeated_drop_only_requests_editor_
     assert report["promotion_review"]["candidates"][0]["episode_ids"] == ["ep-0", "ep-1"]
     assert "thumbnail_reach" in report["observations"]["long-0:2026-01-02"]["pending"]
     assert seed_lessons() == before
+    episodes[0]["content_profile"] = {"preset": "poetry", "youtube_language": "hi"}
+    scoped = update_observations(history, report, timeline, today=date(2026, 1, 12))
+    assert scoped["promotion_review"]["candidates"] == []
+    episodes[1]["content_profile"] = {"preset": "poetry", "youtube_language": "en"}
+    assert not update_observations(history, scoped, timeline, today=date(2026, 1, 12))["promotion_review"]["candidates"]
+
+
+def test_web_lesson_digest_scope_and_revocation():
+    rule = {"id": "poem-1", "stage": "opening", "instruction": "पहली पंक्ति से शुरू करें।",
+            "rationale": "Clear opening", "episode_ids": ["ep_rain_p1"], "categories": [],
+            "format": "poetry", "language": "hi"}
+    signed = approve_rule(rule, "Editor")
+    assert signed["approval"]["sha256"] == "27e75105e8b6df5aed5e6fb6c56733d0695af53c0d6dffd68e3f360bcd0e0c6d"
+    lessons = {"rules": [signed]}
+    assert approved_rules(lessons, "Poetry", preset="poetry")[0]["id"] == "poem-1"
+    assert not approved_rules(lessons, "Poetry", preset="poetry", language="en")
+    assert not approved_rules(lessons, "Poetry")
+    signed["format"] = "original_story"
+    assert not approved_rules(lessons, "Poetry", preset="original_story")
+    signed.update(format="poetry", approval=None)
+    assert not approved_rules(lessons, "Poetry", preset="poetry")
