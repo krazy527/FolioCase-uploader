@@ -1,0 +1,150 @@
+# Status
+
+What is implemented, how it was verified and what still needs live acceptance. Updated 18 December 2026. Implementation and live verification are tracked separately: a local fixture or private audition covers only the evidence it names. Future work is in the [roadmap](ROADMAP.md) and test procedures in [testing](TESTING.md).
+
+## Summary
+
+| Area | Implemented | Verified locally | Live acceptance |
+| --- | --- | --- | --- |
+| Book pipeline M0–M3, selection, source packs, editorial review and holds | Yes | Yes | Production runs since December 2026; first credentialed M3 observation pending |
+| Audio-first pacing, visual pools, cards, badges, length profiles | Yes | Encoded fixtures | Live Hindi preview pending |
+| Cinematic dialogue, cast and performance | Yes | Meera audition and regressions | Production cast audition pending |
+| Music, effects, expressive narration, mix measurement | Yes | Fixtures | Phone and headphone listening pending |
+| Adaptive foundation (formats, briefs, authored direction, presets, lessons, comparison) | 14 of 14 steps | Yes | Live Drive, Actions, providers and analytics pending |
+| Original fiction (genre profile, Story Bible, story review, fiction Short, fiction QA, M3 cohorts) | Roadmap phases B–H | Yes | Phase A private pilot and Phase I public pilot not started |
+| Portal (settings, library, Actions console, formats, presets, story review) | Yes | 68 web tests, typecheck, lint, build | Deployed OAuth and permissions checklist per installation |
+
+## Original fiction
+
+| Phase | Work | State |
+| --- | --- | --- |
+| A | Real private pilot with the production narrator and artwork | Not run. Needs live Drive, paid providers and human listening ([runbook](TESTING.md#private-fiction-pilot)). |
+| B | Genre profile, Mystery / Thriller / Suspense preset and template, channel defaults, preset genre pinning | Implemented and tested in Python and the portal. |
+| C | Story Bible, structured scenes, dialogue turns with stable line IDs, shot plans, character states | Implemented and tested with the five-scene *Aakhri Chitthi* fixture (`tests/fixtures/story_pilot.json`, illustrative only). |
+| D | Mystery evaluator, plot-level similarity, editor story gate, M1 skips waiting stories | Implemented and tested. |
+| E | Character and visual handoff, shot purpose, unplaced and missing actions, frame similarity | Wired into the existing portrait, setting and shot pipeline. Not rendered with a production image provider. |
+| F | Independent fiction Short with hook, context, conflict, turn and payoff | Tested at draft and voice-track level. |
+| G | Loudness and true peak (separate non-fatal pass), caption coverage, asset licences | Recorded in previews. Phone and headphone listening pending. |
+| H | Long and Short cohorts, genre scope, scene-mapped drops, first-30-second retention, optional subscriber change, genre-scoped lessons | Implemented and tested with simulated analytics. |
+| I | Public pilot and controlled scaling | Not started. Requires A and G. |
+
+Known limits: plot similarity compares wording of premise, conflict, reveal, ending and scene order plus shared cast names, so paraphrased plots are not detected; concept distinctness is the model's claim; frame similarity uses a 64-bit difference hash and does not judge faces or wardrobe; there is no separate portrait approval (story approval happens before portraits); character voices are cast from the Hindi catalog by role, age and style and adapted Short lines use the narrator; returning viewers are not available from the Analytics queries used. The first-week sync now makes up to two extra calls per public Short, after all Longs.
+
+## Adaptive foundation
+
+| Step | Work | State |
+| --- | --- | --- |
+| 1 | Three baseline fixtures, private Long and Short, replay and release checks | Passed locally |
+| 2 | Versioned plan, profile selection, locks and anchors | Passed locally for opt-in authored scripts |
+| 3 | Authored cue editor and two Hindi mixes | Local render passed, listening pending |
+| 4 | Format routing and writing | Passed with simulated providers |
+| 5 | Format review and M3 refill | Passed |
+| 6 | History and near duplicates | Opening, ending, first frame prompt, title and repeated scene checks |
+| 7 | Alternate selection and pinned retries | Tested with brief writer fixtures |
+| 8 | Voice retakes | Channel dictionary, per-occurrence corrections, caption timing and selective voice cache tested |
+| 9 | Visual continuity | Recurring setting and same-action references |
+| 10 | Sound edits and timeline repair | Gain, mute, optional tail trim and opt-in Short composition tested |
+| 11 | Portal comparison and usage | Trial comparison, saved production copies, timed playback, scorecard and job receipts |
+| 12 | Actions parity and release recovery | Local dispatch checks, stale preview rejection and saved-ID recovery |
+| 13 | Scoped lessons | M3 suggestions, signed-in approval, fingerprint parity, scope and revocation |
+| 14 | Preset wizard and isolation | Preset creation, selection, versions, removal and two simulated roots |
+
+Evidence from 18 December 2026: the adaptive preview suite passed with the opt-in media tests; packaging, P0 production, Trial and portal suites covered exact preview selection, release retries, saved video IDs and release order; the comparison tests used a simulated Drive including a mid-copy checksum change, partial retry, foreign folder, changed video and playback switching. A manual eSpeak NG check put `AI` in the original line and `एआई` in the spoken version (5.706 s and 5.690 s, different decoded hashes, other tracks unchanged).
+
+| Replay sample | Long seconds | Short seconds | Replay hits | Fresh on replay |
+| --- | ---: | ---: | ---: | ---: |
+| book | 14.39 | 15.95 | 5 | 0 |
+| cassette | 26.72 | 27.78 | 5 | 0 |
+| poem | 12.08 | 13.17 | 5 | 0 |
+
+All three matched on script, source hashes, media checks and scorecard, with no prolonged black or silence and zero paid spend. The cassette A/B places a glass clink at 15.90 s (Long) and 15.73 s (Short), 0.325 s long, used in both cuts with matching text, voice and artwork hashes and zero fresh requests. An early attempt skipped it because a comma pause competed with a sentence boundary; the protection check now accepts an extra measured boundary only when longer pauses resolve every sentence and agree with prior matches.
+
+## Book pipeline work
+
+Completed items keep their evidence; unchecked items are live acceptance.
+
+### Stability (P0)
+
+- **Background music.** Inventory against the 42-track catalog, cross-category ranking (a local preview verified three chapter cues, credits and crossfades), actual sources in metadata, receipts kept on Short resume. Three Actions renders selected library tracks by filename. ☐ Verify the live Drive inventory and listen to one production preview including the music credit.
+- **Captions.** SRT saved before upload and recoverable with `retry_captions_episode`; local tests cover attachment and recovery on the same ID. ☐ Reauthorize with `youtube.force-ssl` and replace `GOOGLE_YT_REFRESH_TOKEN`. ☐ Verify the Hindi `Hinglish` track in Studio, including timing around the intro and chapter changes.
+- **Drive queries and dependencies.** Apostrophes and backslashes escaped with pagination and exact matches (tests cover *The Emperor's Army*, *In The Bushes Creepin'* and a backslash); lightweight jobs install without Torch or Parler with a pinned Parler revision; a live lightweight M1 job passed. ☐ A credentialed Drive edge-case fixture. ☐ A credentialed local Indic Parler synthesis.
+- **Evidence and real-person artwork.** Serious unverified claims are blockers in every mode with bounded repair and holds; documentary artwork stays anonymous across scenes, Shorts, thumbnails and refreshes. ☐ Check a documented preview for a resolved claim, a supported claim that remains, matching artwork and the next draft proceeding when one stays held.
+- **Cloudflare.** Diagnostics separated, Klein 4B and 9B routes with fallbacks, blank props and simple hands, single-asset refresh. The `samples` run on 14 December ([49363612416](https://github.com/krazy527/FolioCase-uploader/actions/runs/49363612416)) cleared the gate in about a second and produced all five images on the first attempt (reference counts 0, 1, 1, 1, 1); the [artifact](https://github.com/krazy527/FolioCase-uploader/actions/runs/49363612416/artifacts/16793884390) preserved face, coat and archive layout with blank surfaces. ☐ The second linked scene repeats the first pose and does not clearly show the folder slide; confirm action changes on the next buffered episode (`ep_book_006_p1` is already archived).
+- **Opening transition.** New drafts use a 0.9-second sting and corner watermark at the measured hook boundary; encoded regression covers captions, picture continuity and chapter start. ☐ Render a private production preview with the production voice and check joins, BGM balance and attribution, SFX timing and caption sync on a phone, against `timed_storyboard.json`.
+
+### Story and packaging (P1)
+
+- **Cold open and spoken Hindi.** Crisis or choice openings with one stake and question, Scene 1 repair, conversational Hindi identical in captions. ☐ Listen to the first 30 seconds of a documented and an idea-led preview (cold open aiming for 15 seconds); verify any *Bad Blood* figures before use.
+- **Expressive narration and mix.** Shared delivery cues, Multilingual v2 beat settings with context, v3 tags, Flash baseline; gentler compression, measured mixes, voice metadata and optional approval after fallback. ☐ Audition the same passage on Flash, Multilingual v2 and v3 at matched loudness (question, reveal, confrontation, return to calm).
+- **Effects.** 18 then 55 catalog entries (53 reproducible local effects), anchored sparse placement with use or skip reasons, stale cue removal. ☐ Listen to a documentary preview with a mid-scene reveal, a silent scene and a chapter change, and check effects, music and cuts agree with the beat times.
+- **Claim tracing.** Scene-by-scene sources and anchors, gap detection, original-example checks, rechecks of edited scenes. ☐ Inspect the first live documented and concept-led reports.
+- **Titles and thumbnails.** Three alternatives with hook and payoff excerpts, mobile thumbnail in the preview, chosen pair recorded, first-week CTR saved by M3. ☐ Review the alternatives and the 160 px thumbnail on a phone and verify the chosen pair reaches the upload.
+- **Shorts bridge.** Follow-up question answered in the Long, long-first schedule with both IDs and Studio links. ☐ Set **Related Video** on a live release and confirm the Short's own payoff and the answer in the Long.
+
+### Production tooling (P2)
+
+- **Trial and production modes.** Separate folders, free providers, 720p previews and checksum caching; a local 8:40, 12-scene fixture rendered in about 70 seconds and repeats skipped synthesis and rendering. ☐ Measure the first live NVIDIA run and a cached trial (target about two minutes).
+- **Flexible length.** Compact, Standard and Deep Dive with dynamic budgets; fixtures rendered at 8:02 (12 scenes) and 13:35 (22 scenes) with chapters and captions. ☐ Verify live Compact and Deep Dive previews and that the repeated explanation in *Bad Blood* scenes 4, 11, 16 and 19 is cut or advanced.
+- **Audio-first pacing.** Long art deferred until narration is measured; ElevenLabs timing mapped across joins; a 12-scene fixture rendered 8:16 with 48 shots and 5.87 visual changes per story minute. ☐ Watch a live Hindi preview for 5–8 changes per minute, hook contrast, continuity and runner time.
+- **Documentary cards.** Stat, quote, timeline and comparison cards bound to excerpts in both orientations; *Bad Blood* fixtures accept sourced chronology and reject an unsupported valuation. ☐ Watch a live book preview with cards, including the vertical edit with captions and avatar.
+- **Provider reliability.** Shared bounded Gemini retries honoring `Retry-After`, Drive retries and pre-generated IDs for creates. ☐ Verify on a live run that a saved pass resumes, a throttle recovers and a file exists once.
+- **Cost and runtime receipt.** Text tokens (reported or estimated), media characters and inference attempts, cache counters and runner minutes per job, with budget flags. ☐ Compare a fresh preview with a cache-only rerun.
+- **Visual pools.** Validation, pooled generation, refresh, shared budget and measured cuts; regression covers the encoded café dialogue and a 12-scene allocation. ☐ Inspect a private preview with real references: the chai gesture, face continuity, each dialogue handoff and the returning Kabir shot.
+
+### Growth (P3)
+
+- **Cinematic storytelling.** 90/10 treatment, सूत्रधार narrator, grounded delivery, viewer hooks, micro-hooks, performance cues, multi-voice cast, foley and accents, mood changes, multi-shot beats and the episode contract; the live Meera audition plays `"[breathless] अब कैसे मैनेज करूँ इतने पैसे? [hold] कहाँ से लाऊँ?!"` with a measured 380 ms hold and a verified three-shot sequence. ☐ Listen to the grounded reading. ☐ Audition the production cast. ☐ Measure production cost and failure recovery (missing actor, unsupported tag, ambiguous timing, missing effect, partial retry). ☐ Ask a fresh listener to retell the problem and outcome and identify speaker changes.
+- **Editorial feedback loop.** Seeded rules, observations per launch window, promotion review at 15 public Longs. ☐ Confirm the first credentialed M3 observation and M1's use of approved rules.
+- **Categories and cadence.** Seven canonical categories with legacy aliases; daily polling with elapsed spacing and optional local slots; month-boundary tests. ☐ Check the next credentialed month-boundary schedule and playlist.
+- **Editorial pilots.** Workflow ready. ☐ Run `book_idea`, then `original_mystery`, each with a comparison report and a repeat, revise or retire decision. Folklore, “what if?”, documentary and viewer-choice episodes stay deferred until then.
+
+## Live evidence
+
+### Actions audit, 16 December 2026
+
+The 48-hour audit covered 36 runs on `main` from 14 December 11:43 IST, before the story-quality changes. 32 succeeded; three failures were asset refreshes on an ineligible episode and one older M1 run failed sorting a whole-episode blocker with scene IDs (now handled). [Run history](https://github.com/krazy527/FolioCase-uploader/actions)
+
+- Three M2 runs assembled ElevenLabs tracks and scheduled a Long and a Short each: 8.3, 8.4 and 8.9 minutes, Compact and Standard profiles, 1.000× tempo. [Bad Blood](https://github.com/krazy527/FolioCase-uploader/actions/runs/49294981072) · [Monte Cristo](https://github.com/krazy527/FolioCase-uploader/actions/runs/49491419394) · [Ep. 010](https://github.com/krazy527/FolioCase-uploader/actions/runs/49679601322)
+- All three selected library BGM by filename. Episodes 006 and 009 measured bumper cuts at 8.04 s and 11.64 s; episode 010 fell back to placing the bumper after Scene 1. The encoded mix and credit receipt still need inspection.
+- The grounded Meera Trial returned both cuts, 17 Long caption cues and two storyboards at −16.54 and −16.67 LUFS, phone at 0.04 s and impact near 9.37 s. The older Long had 13 out-of-order frame pairs near the 34 s bumper; the local story-quality Long has 2,772 ordered timestamps and passed a seek. [Artifact](https://github.com/krazy527/FolioCase-uploader/actions/runs/49261280621)
+- Scheduled M1 recovered from provider and validation errors; *Shoe Dog* stayed held with nine blockers. [Run](https://github.com/krazy527/FolioCase-uploader/actions/runs/49656915389)
+- ☐ Production acceptance for the current checkout: repeat encoded Long and Short and seek checks on a private M2 preview, listen on phone and headphones, confirm the `Hinglish` track in Studio, a Deep Dive render and fresh versus cached receipts.
+
+The regenerated `बारह टिफ़िन` Long measured 1:47.72 with the sting at 15.36–16.26 s and 2,692 strictly increasing frame timestamps; the Short measured 24.07 s. Both passed decode and caption checks.
+
+### Story-quality delivery
+
+| Area | Delivered |
+| --- | --- |
+| Hook | 15 approaches, a variable spoken hook, an outline-to-payoff link and on-screen disclosure. |
+| Bridge | Five book bridge approaches with distinct source, idea and fiction guidance. |
+| Narrator | Beat-level direction, controlled joins and pauses, synchronized captions and voice metadata. |
+| Characters | Stable cast roles, speaker turns tied to the transcript and visible fallback notes. |
+| Picture | Audio-timed artwork, continuity references, scene-based light, recorded reframe or local card. |
+| Sound | 55 cues with provenance, measured anchors, sparse placement and ducking. |
+| Language | Conversational Devanagari Hindi, local stakes, evidence tracked separately from illustrations. |
+| Length | Story-led estimates, natural pace and an explicit runtime review state. |
+| Ending | Seven closing invitations after the payoff with matching captions. |
+| Audition | Baseline narration audition, matched-loudness variants and a representative Long and Short. |
+| Review | Timestamped scorecards in local and production previews. |
+
+Listening feedback on the sixth episode estimated the result at about 10–15% of the intended experience (20–30% for some elements). ☐ Evaluate a credentialed production preview on phone speakers and headphones against the scorecard.
+
+## Open editorial notes
+
+`ep_book_008_p1`, *The Psychology of Money* (Meera draft, 14 scenes, four chapters, 8-minute target). Saved repairs in Scenes 1 and 10 removed unsupported attribution to Morgan Housel; five minor findings remained in report mode.
+
+| Where | Recommended edit |
+| --- | --- |
+| Upload descriptions | Identify Meera as an original fictional example on line one of each `youtube_description*` field, for example “इस मौलिक काल्पनिक कहानी में दर्ज़ी मीरा को कल दुकान का किराया देना है।” |
+| Scenes 5–6 | Scene 5 shows the rent depends on the unpaid order; Scene 6 keeps the ledger's new information and moves to whether it arrives in time, setting up the delay in Scene 7. |
+| Scenes 9–10 | Scene 9 tests whether the order would cover rent if on time; Scene 10 keeps the seam check, shifts from the transfer she cannot control to the decision she can change, and trims repeated payment history. |
+| Scene 11 | Keep the rewind and late payment; show the alternate choice through action: “वो किराये का पैसा अलग खाते में रखती है, ताकि कल वहीं से दे सके।” |
+| Scene 14 | Keep the receipt and key callback and close on the answer: “किराये का पैसा पहले अलग रखती तो मीरा को आज शेयर नहीं बेचने पड़ते।” |
+
+Scene 8 is the strongest beat. The handoffs at 3→4, 6→7 and 10→11 were clear. Keep the link to Housel's theme at the level of analysis. If previewed, inspect the Scene 8 deadline-to-price-drop sequence and the 10→11 rewind for cut timing, the tension-to-reflection turn and caption and Short excerpt matches.
+
+## Incident history
+
+- **M1 script failure, `ep_book_009_p1` (*Never Split the Difference*), run 49269085729.** The run generated a new 20-scene script in `report` mode and failed validating the second half: a provider returned a bare JSON array where `{"scenes": [...]}` was expected (`TypeError: list indices must be integers or slices, not str`). Earlier 503s and an outline validation failure had recovered; the OpenAI outline output hit its 2,400-token cap. Fix: the validator accepts either shape with unchanged scene checks, logs bounded exception detail and the provider's incomplete reason, with regression tests. A later live run (49331097002) succeeded. Rerunning M1 production reuses the saved outline and first half.
+- **Encoded media tests on FFmpeg 4.4 (18 December 2026).** Eight render tests fail on FFmpeg 4.4 because the renderer uses options that 4.4 lacks. The full suite passed (279 tests) with FFmpeg 9.0; see [testing](TESTING.md#ffmpeg).
