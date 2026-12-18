@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireUser } from "@/lib/api-auth";
+import { cleanConcepts, conceptInstructions, conceptRequest, conceptSchema } from "@/lib/story-concepts";
 
 export const runtime = "nodejs";
 export const maxDuration = 30;
@@ -53,6 +54,17 @@ export async function POST(request: NextRequest) {
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     return NextResponse.json({ error: "Enter a book title or a short episode brief." }, { status: 400 });
   }
+  if (body.mode === "fiction") {
+    const payload = conceptRequest(body);
+    if (!payload) return NextResponse.json({ error: "Enter a brief and a valid story profile." }, { status: 400 });
+    const key = process.env.GEMINI_IDEATION_API_KEY?.trim();
+    if (!key) {
+      return NextResponse.json({ error: "Set GEMINI_IDEATION_API_KEY to a Gemini Free Tier project key to generate ideas." },
+        { status: 503 });
+    }
+    return generate(key, conceptInstructions, conceptSchema, payload,
+      (result) => ({ concepts: cleanConcepts(result) }));
+  }
   const limits = { title: 200, author: 160, category: 100, brief: 1500 };
   const fields = Object.entries(limits);
   if (fields.some(([name, limit]) => body[name] !== undefined &&
@@ -75,6 +87,11 @@ three concise beats showing how the story progresses, and one to three research 
 base the premise on the brief or a broad idea, and keep specific events, numbers, quotes and motives out of the hook
 unless verified material is supplied. Label invented examples. Research questions are checks to do, not findings.
 Keep each string concise, with a title under 100 characters and each beat or question under 200 characters.`;
+  return generate(key, instructions, schema, draft, (result) => ({ angles: cleanAngles(result) }));
+}
+
+async function generate(key: string, instructions: string, responseSchema: object, payload: object,
+  clean: (result: unknown) => object) {
   // Both models have a standard free tier. This endpoint uses a separate project key from production.
   const deadline = AbortSignal.timeout(24_000);
   try {
@@ -82,8 +99,8 @@ Keep each string concise, with a title under 100 characters and each beat or que
       const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
         method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": key },
         body: JSON.stringify({ systemInstruction: { parts: [{ text: instructions }] },
-          contents: [{ parts: [{ text: JSON.stringify(draft) }] }],
-          generationConfig: { responseMimeType: "application/json", responseJsonSchema: schema,
+          contents: [{ parts: [{ text: JSON.stringify(payload) }] }],
+          generationConfig: { responseMimeType: "application/json", responseJsonSchema: responseSchema,
             maxOutputTokens: 4096, thinkingConfig: { thinkingLevel: "LOW" } } }),
         signal: deadline, redirect: "error",
       });
@@ -97,7 +114,7 @@ Keep each string concise, with a title under 100 characters and each beat or que
         if (candidate?.finishReason !== "STOP") continue;
         const answer = candidate.content.parts.filter((part: { thought?: boolean }) => !part.thought)
           .map((part: { text?: string }) => part.text ?? "").join("");
-        return NextResponse.json({ model, angles: cleanAngles(JSON.parse(answer)) });
+        return NextResponse.json({ model, ...clean(JSON.parse(answer)) });
       } catch {
         continue;
       }

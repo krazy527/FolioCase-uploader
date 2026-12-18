@@ -1,5 +1,6 @@
 import { presets, record } from "@/lib/channel-profile";
 import { validDirections, type Direction } from "@/lib/production-plan";
+import { authoredStory, storyConcept, storyProfile, type StoryConcept, type StoryProfile } from "@/lib/story-profile";
 
 export type AuthoredScene = { chapter: string; narration: string; visual_prompt: string;
   continuity?: string; continue_frame?: boolean };
@@ -8,6 +9,7 @@ export type AuthoredDraft = { preset: string; title: string; author: string; cat
   refrain?: string; opening_choice?: string;
   creative_preset_id?: string; creative_preset_version?: number;
   standalone_short?: boolean;
+  story_profile?: StoryProfile; selected_concept?: StoryConcept; story_bible?: Record<string, unknown>;
   rights_reference: string; editorial_notes: string; scenes: AuthoredScene[]; directions?: Direction[] };
 
 export function authoredQueueEntry(input: unknown, id: string, madeForKids: boolean) {
@@ -28,6 +30,9 @@ export function authoredQueueEntry(input: unknown, id: string, madeForKids: bool
   const refrain = field(draft.refrain, 300);
   if (draft.refrain && !refrain) return null;
   if (preset === "explainer" && (!reference || !excerpt)) return null;
+  const story = draft.story_profile === undefined ? undefined : storyProfile(draft.story_profile, preset, madeForKids);
+  if (story === null || ((draft.selected_concept !== undefined || draft.story_bible !== undefined) && !story)) return null;
+  const storyFields = story ? { story_profile: story } : {};
   const base = { id, title, author, category, status: "pending", parts_total: 1, parts_done: 0,
     editorial_notes: field(draft.editorial_notes, 2000),
     ...(preset === "explainer" ? { editorial_sources: [{ id: "source_1", reference, excerpt }] } : {}) };
@@ -37,7 +42,10 @@ export function authoredQueueEntry(input: unknown, id: string, madeForKids: bool
         (draft.standalone_short !== undefined && typeof draft.standalone_short !== "boolean")) return null;
     const choice = draft.opening_choice ?? "auto";
     if (typeof choice !== "string" || !["auto", "primary", "alternate"].includes(choice)) return null;
-    return { ...base, content_submission: { preset, rights_reference: rights, input_kind: "brief", brief,
+    const concept = draft.selected_concept === undefined ? undefined : storyConcept(draft.selected_concept);
+    if (concept === null || draft.story_bible !== undefined) return null;
+    return { ...base, content_submission: { preset, rights_reference: rights, input_kind: "brief", brief, ...storyFields,
+      ...(concept ? { selected_concept: concept } : {}),
       opening_choice: choice, ...(draft.standalone_short ? { standalone_short: true } : {}), ...(refrain ? { refrain } : {}) } };
   }
   if ((draft.input_kind !== undefined && draft.input_kind !== "authored") ||
@@ -52,8 +60,12 @@ export function authoredQueueEntry(input: unknown, id: string, madeForKids: bool
   if (scenes.some((row, i) => record(row).continuity && !checkedScenes[i].continuity) ||
       new Set(checkedScenes.map((row) => row.continuity).filter(Boolean)).size > 6) return null;
   if (draft.directions !== undefined && !validDirections(draft.directions, checkedScenes)) return null;
+  const authored = draft.story_bible === undefined ? undefined : authoredStory(draft.story_bible, scenes);
+  if (authored === null || (authored && checkedScenes.some((row) => row.continuity))) return null;
+  const storyScenes = authored ? checkedScenes.map((row, i) => ({ ...row, ...authored.metadata[i] })) : checkedScenes;
   return { ...base,
-    content_submission: { preset, rights_reference: rights, scenes: checkedScenes,
+    content_submission: { preset, rights_reference: rights, scenes: storyScenes, ...storyFields,
+      ...(authored ? { story_bible: authored.bible } : {}),
       ...(refrain ? { refrain } : {}),
       ...(draft.directions ? { directions: draft.directions } : {}) } };
 }

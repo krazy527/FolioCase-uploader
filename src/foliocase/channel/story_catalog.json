@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "channel_identity": "mixed_hindi_fiction",
+  "genres": {
+    "mystery_thriller_suspense": {
+      "label": "Mystery / Thriller / Suspense", "enabled": true, "checks": "mystery",
+      "subgenres": ["detective_mystery", "psychological_thriller", "supernatural_mystery", "crime_thriller",
+                    "domestic_suspense", "survival_suspense"]
+    },
+    "horror_supernatural": {
+      "label": "Horror / Supernatural", "enabled": false, "checks": "",
+      "subgenres": ["ghost_story", "folk_horror", "psychological_horror"]
+    },
+    "emotional_drama": {
+      "label": "Emotional / Family / Relationship drama", "enabled": false, "checks": "",
+      "subgenres": ["family_drama", "relationship_drama", "coming_of_age"]
+    },
+    "scifi_fantasy_adventure": {
+      "label": "Sci-fi / Fantasy / Adventure", "enabled": false, "checks": "",
+      "subgenres": ["near_future", "mythic_fantasy", "quest_adventure"]
+    },
+    "comedy_slice_of_life": {
+      "label": "Comedy / Slice of life / Romance / Historical", "enabled": false, "checks": "",
+      "subgenres": ["comedy", "slice_of_life", "romance", "historical_fiction"]
+    }
+  },
+  "tones": ["grounded_cinematic", "intimate", "darkly_comic", "hopeful", "lyrical", "urgent"],
+  "moods": ["suspenseful", "eerie", "tense", "melancholic", "warm", "hopeful", "reflective", "relieved"],
+  "audience_profiles": ["general_hindi_adult", "general_hindi_teen_plus", "family_all_ages"],
+  "visual_styles": ["cinematic_illustrated"],
+  "ending_types": ["resolved", "bittersweet", "ambiguous", "fair_twist", "series_cliffhanger"],
+  "intensities": ["low", "moderate", "high"],
+  "duration_modes": ["story_decides", "target"],
+  "age_bands": ["child", "teen", "young_adult", "adult", "middle_aged", "older_adult"],
+  "character_roles": ["protagonist", "antagonist", "ally", "suspect", "witness", "mentor", "supporting"],
+  "shot_purposes": ["new_information", "action", "reaction", "intentional_hold"],
+  "shot_framings": ["wide", "interaction", "close_up", "detail"]
+}

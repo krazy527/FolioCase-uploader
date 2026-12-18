@@ -2,6 +2,7 @@
 
 import { useState, type FormEvent } from "react";
 import { presets, record } from "@/lib/channel-profile";
+import { storyCatalog } from "@/lib/story-profile";
 import { postJson, useApi } from "@/components/ui";
 import type { PresetList } from "@/lib/creative-presets";
 
@@ -42,7 +43,7 @@ export function LessonEditor({ lessons, revision, review, refresh }: {
       <select value={selection} onChange={(e) => setSelection(e.target.value)}>
         <option value="">Use my own examples</option>
         {proposals.map((row, i) => <option key={i} value={i}>
-          {String(row.format)} · {String(row.language)} · {String(row.category)} · {String(row.finding)}
+          {String(row.cut || "long")} · {String(row.format)}{row.genre ? ` · ${String(row.genre)}` : ""} · {String(row.language)} · {String(row.category)} · {String(row.finding)}
         </option>)}
       </select>
     </label>}
@@ -50,6 +51,10 @@ export function LessonEditor({ lessons, revision, review, refresh }: {
       <label className="field-label">Format<select required name="format" defaultValue={String(chosen?.format || "book_narration")}>{Object.entries(formats).map(([key, label]) =>
         <option key={key} value={key}>{label}</option>)}</select></label>
       <label className="field-label">Language code<input name="language" required defaultValue={String(chosen?.language || "hi")} /></label>
+      <label className="field-label">Genre scope · optional<select name="genre" defaultValue={String(chosen?.genre || "")}>
+        <option value="">Every episode of this format</option>
+        {Object.entries(storyCatalog.genres).map(([key, genre]) => <option key={key} value={key}>{genre.label}</option>)}
+      </select></label>
       <label className="field-label">Stage<select name="stage">{["outline", "opening", "performance", "ending"].map((key) =>
         <option key={key}>{key}</option>)}</select></label>
       <label className="field-label">What to do<textarea required name="instruction" maxLength={600} /></label>
@@ -60,7 +65,7 @@ export function LessonEditor({ lessons, revision, review, refresh }: {
     </form>
     {message && <p role="status">{message}</p>}
     {active.map((row) => <div className="finding" key={String(row.id)}>
-      <b>{String(row.format)} · {String(row.language)} · {String(row.stage)}</b>
+      <b>{String(row.format)}{row.genre ? ` · ${String(row.genre)}` : ""} · {String(row.language)} · {String(row.stage)}</b>
       <p>{String(row.instruction)}</p>
       <button className="button compact secondary" disabled={busy}
         onClick={() => void write({ action: "revokeLesson", id: row.id })}>Revoke for future drafts</button>

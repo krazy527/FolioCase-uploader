@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import tempfile
 
+from foliocase.artwork.image_similarity import frame_similarity
 from foliocase.drafting import cinematic
 from foliocase.channel.channel_profile import authored_episode, needs_preview, publication_mode, upload_profile, verify_youtube_channel
 from foliocase.video.documentary_cards import SHORT_STORYBOARD_FILE
@@ -213,6 +214,11 @@ def main():
                     final_mp4, brand_ranges=brand_ranges,
                     **({"min_long_seconds": profile["min_long_seconds"]} if authored else {}),
                 )
+                if script.get("story_bible"):
+                    # Story previews also report caption coverage and every heard asset's licence for review.
+                    qa["captions.srt"] = review.caption_alignment(srt_path, script["scenes"],
+                                                                  qa["episode.mp4"]["duration_seconds"])
+                    preview_metadata["asset_rights"] = review.asset_rights(primary_music, sound_effects)
                 preview_media.update({"episode.mp4": final_mp4, CAPTIONS_FILE: srt_path, "thumbnail.jpg": thumbnail,
                                       review.MOBILE_THUMBNAIL: review.build_mobile_thumbnail(thumbnail, work_dir),
                                       STORYBOARD_FILE: str(storyboard_path)})
@@ -299,6 +305,9 @@ def main():
                     long_board = json.loads(Path(work_dir, STORYBOARD_FILE).read_text(encoding="utf-8"))
                     short_board = json.loads(Path(work_dir, SHORT_STORYBOARD_FILE).read_text(encoding="utf-8"))
                     preview_metadata["story_scorecard"] = review.story_scorecard(script, long_board, short_board)
+                    if script.get("story_bible"):
+                        # Reviewer signal for repeated-looking frames; never blocks the preview.
+                        preview_metadata["visual_similarity"] = frame_similarity(work_dir, long_board.get("shots", []))
                 if episode.get("audio_first_visuals") == AUDIO_FIRST_VERSION:
                     # The render may have added referenced base artwork to Drive.
                     source = review.preview_source(drive, ep_folder_id, state_id, episode, brand)

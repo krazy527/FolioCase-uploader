@@ -100,6 +100,8 @@ export function RenderReview({ data, section, onComparisonChange }: {
   }
   const questions = Object.values(record(record(preview.metadata).story_scorecard || preview.story_scorecard))
     .map(record).filter((row) => typeof row.question === "string");
+  const similarFrames = record(record(preview.metadata).visual_similarity).near_duplicates;
+  const missingRights = record(record(preview.metadata).asset_rights).missing;
   const comparison = useApi<Render>(variant ? url + "&variant=" + encodeURIComponent(variant) : "");
   return <>
     {!trials && code && <h3>Current preview · {code.slice(0, 12)}</h3>}
@@ -111,6 +113,14 @@ export function RenderReview({ data, section, onComparisonChange }: {
         {String(row.question)}
       </li>)}</ul>
     </details>}
+    {Array.isArray(similarFrames) && similarFrames.length > 0 && <details>
+      <summary>Similar-looking frames · {similarFrames.length}</summary>
+      <ul>{similarFrames.map(record).map((pair, i) => <li key={i}>Scenes {Array.isArray(pair.scene_ids) ? pair.scene_ids.join(", ") : "?"}
+        · {Array.isArray(pair.assets) ? pair.assets.join(" / ") : ""} · {String(pair.distance_bits)} of 64 bits differ</li>)}</ul>
+      <p className="muted">A perceptual hash flags frames that look alike. Check whether the repeat is intended.</p>
+    </details>}
+    {Array.isArray(missingRights) && missingRights.length > 0 &&
+      <p role="alert">Check licence or source before release: {missingRights.map(String).join(", ")}</p>}
     {section === "buffer" && code && <details>
       <summary>Keep this version before rerendering</summary>
       <p>Save a private copy of both cuts, thumbnail and available timing boards in this episode’s Drive folder.

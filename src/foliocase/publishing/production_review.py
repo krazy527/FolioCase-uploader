@@ -9,6 +9,7 @@ import re
 import subprocess
 import tempfile
 from contextlib import suppress
+from difflib import SequenceMatcher
 from pathlib import Path
 
 from googleapiclient.errors import HttpError
@@ -26,12 +27,13 @@ from foliocase.services.drive_utils import (
     upsert_json,
 )
 from foliocase.editorial.editorial_review import REVIEW_FILE
+from foliocase.channel.story_profile import review_questions
 from foliocase.editorial.episode_packaging import TITLE_STYLES
 from foliocase.video.documentary_cards import SHORT_STORYBOARD_FILE
 from foliocase.audio.narration_delivery import configured_elevenlabs_model
 from foliocase.audio.soundtrack import requested_music
 from foliocase.video.narrator_avatar import AVATAR_EDIT_VERSION
-from foliocase.video.visual_pacing import STORYBOARD_FILE
+from foliocase.video.visual_pacing import STORYBOARD_FILE, spoken_tokens
 from foliocase.channel.content_formats import FORMATS
 
 
@@ -147,6 +149,10 @@ def existing_preview(drive, episode_folder):
     return folder, preview
 
 
+TRUE_PEAK_CEILING = -1.0
+LOUDNESS_RANGE = (-20.0, -10.0)
+
+
 def check_media(path, *, short=False, brand_ranges=(), min_long_seconds=480):
     report = json.loads(subprocess.check_output([
         "ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type", "-of", "json", str(path),
@@ -177,7 +183,78 @@ def check_media(path, *, short=False, brand_ranges=(), min_long_seconds=480):
         ]
 
     return {"duration_seconds": round(duration, 2), "black_intervals_seconds": unexpected(black),
-            "silence_intervals_seconds": unexpected(silence)}
+            "silence_intervals_seconds": unexpected(silence), **measure_loudness(path)}
+
+
+def measure_loudness(path):
+    """A separate audio-only pass, so a loudness measurement failure can never fail the preview itself."""
+    try:
+        result = subprocess.run([
+            "ffmpeg", "-nostdin", "-hide_banner", "-i", str(path), "-vn",
+            "-af", "ebur128=peak=true:framelog=verbose", "-f", "null", "-",
+        ], capture_output=True, text=True, check=True, timeout=300)
+    except (subprocess.SubprocessError, OSError) as error:
+        print(f"[Warn] Loudness was not measured for {Path(path).name} ({type(error).__name__}).", flush=True)
+        return {"integrated_lufs": None, "true_peak_dbtp": None, "audio_warnings": ["loudness_unmeasured"]}
+    return loudness_report(result.stderr)
+
+
+def _summary_value(summary, label, unit):
+    match = re.search(rf"{label}:\s+(-?[\d.]+|-inf)\s+{unit}", summary)
+    return None if not match or match[1] == "-inf" else float(match[1])
+
+
+def loudness_report(stderr):
+    """Encoded loudness and true peak from FFmpeg's EBU R128 summary. Reported for review, never auto-corrected."""
+    summary = stderr.rsplit("Summary:", 1)[-1] if "Summary:" in stderr else ""
+    integrated = _summary_value(summary, "I", "LUFS")
+    peak = _summary_value(summary, "Peak", "dBFS")
+    warnings = [] if integrated is not None or peak is not None else ["loudness_unmeasured"]
+    if peak is not None and peak > TRUE_PEAK_CEILING:
+        warnings.append("clipping_risk" if peak >= -0.1 else "true_peak_above_ceiling")
+    if integrated is not None and not LOUDNESS_RANGE[0] <= integrated <= LOUDNESS_RANGE[1]:
+        warnings.append("loudness_outside_range")
+    return {"integrated_lufs": integrated, "true_peak_dbtp": peak, "audio_warnings": warnings}
+
+
+def _srt_cues(path):
+    cues = []
+    for block in re.split(r"\n\s*\n", Path(path).read_text(encoding="utf-8").strip()):
+        lines = block.strip().splitlines()
+        timing = next((line for line in lines if "-->" in line), "")
+        stamps = re.findall(r"(\d+):(\d+):(\d+)[,.](\d+)", timing)
+        if len(stamps) == 2:
+            start, end = (int(h) * 3600 + int(m) * 60 + int(sec) + int(ms) / 1000 for h, m, sec, ms in stamps)
+            cues.append((start, end, " ".join(lines[lines.index(timing) + 1:])))
+    return cues
+
+
+def caption_alignment(path, scenes, duration):
+    """How much of the final narration the captions carry, and whether their timing fits the cut."""
+    cues = _srt_cues(path)
+    spoken = tuple(word for scene in scenes for word, *_ in spoken_tokens(scene["narration"]))
+    shown = tuple(word for *_, text in cues for word, *_ in spoken_tokens(text))
+    matched = sum(block.size for block in SequenceMatcher(None, spoken, shown, autojunk=False).get_matching_blocks())
+    return {"cues": len(cues), "narration_coverage": round(matched / len(spoken), 4) if spoken else None,
+            "monotonic": all(left[0] <= right[0] and left[0] < left[1] for left, right in zip(cues, cues[1:])),
+            "last_end_seconds": round(cues[-1][1], 3) if cues else None,
+            "within_cut": not cues or cues[-1][1] <= duration + .5}
+
+
+def asset_rights(music, effects):
+    """Provenance and licence of every music and effect asset heard in the cut. Missing entries need review."""
+    rows = {}
+    for row in effects or ():
+        if isinstance(row, dict) and row.get("status") == "used":
+            origin = row.get("provenance") or {}
+            entry = {"kind": row.get("kind"), **{key: origin.get(key) for key in ("source", "license", "credit")}}
+            rows.setdefault((entry["kind"], entry["source"]), entry)
+    music = music or {}
+    missing = [row["kind"] for row in rows.values() if not row["license"] or not row["source"]]
+    if not music.get("source"):
+        missing.append("background_music")
+    return {"music": {key: music.get(key) for key in ("source", "filename", "credit")},
+            "effects": list(rows.values()), "missing": missing}
 
 
 def build_storyboard(scenes, directory):
@@ -394,4 +471,31 @@ def story_scorecard(script, long_board, short_board):
                        invitation=script.get("ending_invitation")),
         "integrity": item("Are original examples disclosed and material factual claims supported?",
                           long_disclosure, short_disclosure_seconds=short_disclosure.get("start_seconds")),
+        **story_items(script, item, opening, pictures),
     }
+
+
+def story_items(script, item, opening, pictures):
+    """Genre questions and Story Bible continuity checks. Absent for drafts without a story profile."""
+    if not script.get("story_bible"):
+        return {}
+    fallbacks = [row for row in pictures if row.get("fallback_reason")]
+    unplaced = {scene["scene_id"]: scene["unplaced_shot_ids"] for scene in script["scenes"]
+                if scene.get("unplaced_shot_ids")}
+    rendered = {(row.get("scene_id"), row.get("intent_id")) for row in pictures if row.get("intent_id")}
+    # A planned action that never reached the cut is reported, not silently replaced by a crop.
+    missing = [{"scene_id": scene["scene_id"], "shot_id": shot["shot_id"], "action": shot["action"]}
+               for scene in script["scenes"] for shot in scene.get("shot_plan", [])
+               if pictures and (scene["scene_id"], shot["shot_id"]) not in rendered]
+    items = {"story_continuity": item(
+        "Do faces, wardrobe, props, locations and time of day stay consistent unless the story changes them?",
+        (fallbacks or list(pictures) or [{}])[0], fallbacks=fallbacks, unplaced_shots=unplaced,
+        missing_actions=missing, cast=[row["id"] for row in script["story_bible"]["characters"]])}
+    if script.get("dialogue_voice_note"):
+        items["dialogue_voices"] = item(script["dialogue_voice_note"], opening)
+    if script.get("short_plan"):
+        items["standalone_short"] = item("Would a viewer who has not seen the Long understand and enjoy this Short?",
+                                         roles=[beat["role"] for beat in script["short_plan"]["beats"]])
+    for index, question in enumerate(review_questions(script.get("story_profile")), 1):
+        items[f"genre_{index:02d}"] = item(question, opening)
+    return items

@@ -6,6 +6,7 @@ from foliocase.artwork.artwork_assets import refresh_buffered_visuals, upload_vi
 from foliocase.drafting.format_draft import format_draft
 from foliocase.drafting.production_plan import PLAN_FILE, attach_plan, verify_plan
 from foliocase.editorial.buffer_editorial import apply_editorial_review, prepare_title_packaging
+from foliocase.editorial.story_review import review_story, story_gate
 from foliocase.editorial.variation import compare_script, recent_episodes
 from foliocase.channel.channel_profile import authored_episode, branded_copy, episode_content
 from foliocase.services import cost_receipt as cost
@@ -105,11 +106,15 @@ def main(refresh_episode=None, *, review_mode="report", selection_only=False, re
             package["variation_review"] = compare_script(
                 script, recent, refrain=book["content_submission"].get("refrain", ""),
             )
+        if script.get("story_bible"):
+            package["story_review"] = review_story(script, recent, profile=script.get("story_profile"))
         upsert_json(service, "episode.json", package, ep_folder_id)
     if package.get("status") == "awaiting_visuals":
         verify_plan(package)
         if "production_plan" in package:
             upsert_json(service, PLAN_FILE, package["production_plan"], ep_folder_id)
+        if not story_gate(service, ep_folder_id, package):
+            return
         if not authored_episode(package):
             if not apply_editorial_review(
                 service, ep_folder_id, package, book, review_mode, brand=brand,

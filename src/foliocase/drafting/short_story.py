@@ -19,8 +19,37 @@ If there is no earned follow-up, omit short_bridge.
 """.strip()
 
 
+def validated_adapted_short(script, beats):
+    """A fiction Short plan may adapt lines. It must still match its reviewed plan beat for beat."""
+    plan = script["short_plan"].get("beats")
+    scenes = {scene["scene_id"]: scene for scene in script["scenes"]}
+    if (not isinstance(beats, list) or not isinstance(plan, list) or not 4 <= len(beats) <= 5
+            or len(plan) != len(beats)):
+        return []
+    english = str(script.get("spoken_language", "")).split("-")[0].lower() == "en"
+    result, previous = [], 0
+    for beat, planned in zip(beats, plan):
+        if not isinstance(beat, dict) or not isinstance(planned, dict):
+            return []
+        scene_id, narration = beat.get("scene_id"), beat.get("narration")
+        if (type(scene_id) is not int or scene_id < previous or scene_id not in scenes or not isinstance(narration, str)
+                or beat.get("adapted") is not True or narration != planned.get("narration")
+                or scene_id != planned.get("scene_id")):
+            return []
+        clean = " ".join(narration.split())
+        if not 4 <= len(clean.split()) <= 40 or not re.search(r"[A-Za-z]" if english else r"[ऄ-ह]", clean):
+            return []
+        result.append({"scene_id": scene_id, "narration": clean, "adapted": True})
+        if dictionary := scenes[scene_id].get("voice_dictionary"):
+            result[-1]["voice_dictionary"] = dictionary
+        previous = scene_id
+    return result if 30 <= sum(len(beat["narration"].split()) for beat in result) <= 110 else []
+
+
 def validated_short_story(script):
     beats = script.get("short_story")
+    if isinstance(script.get("short_plan"), dict) and script["short_plan"].get("mode") == "adapted":
+        return validated_adapted_short(script, beats)
     valid_counts = (2, 3) if script.get("story_first") else (3,)
     if not isinstance(beats, list) or len(beats) not in valid_counts:
         return []

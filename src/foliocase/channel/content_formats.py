@@ -3,6 +3,8 @@
 from dataclasses import dataclass
 import re
 
+from foliocase.channel.story_profile import check_preset_genre, validate_preset_genre, validate_story_profile
+
 
 @dataclass(frozen=True)
 class Treatment:
@@ -49,6 +51,7 @@ def validate_snapshot(snapshot, preset):
             or any(not isinstance(snapshot.get(key), str) or not snapshot[key].strip() or len(snapshot[key]) > limit
                    for key, limit in (("name", 60), ("writing", 1200), ("review", 300)))):
         raise ValueError("Invalid creative preset snapshot. Check the queue entry and its base format.")
+    validate_preset_genre(snapshot, preset)
 
 
 def resolve_format(entry, brand):
@@ -66,3 +69,14 @@ def resolve_format(entry, brand):
     if "creative_preset" in submission:
         validate_snapshot(submission["creative_preset"], preset)
     return preset, kind
+
+
+def story_profile(entry, brand, preset):
+    """Validate the episode's saved genre profile. Entries without one keep the general original-story path."""
+    submission = entry.get("content_submission") or {}
+    profile = submission.get("story_profile")
+    if profile is not None:
+        made_for_kids = (brand.get("content") or {}).get("made_for_kids") is True
+        profile = validate_story_profile(profile, preset=preset, made_for_kids=made_for_kids)
+    check_preset_genre(submission.get("creative_preset"), profile)
+    return profile

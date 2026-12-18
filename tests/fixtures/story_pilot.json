@@ -1,0 +1,127 @@
+{
+  "note": "Simulated writer output for local acceptance tests. Illustrative only; rewrite and originality-check before production.",
+  "profile": {
+    "schema_version": 1, "genre": "mystery_thriller_suspense", "subgenre": "domestic_suspense",
+    "tone": "grounded_cinematic", "mood": "suspenseful", "audience_profile": "general_hindi_adult",
+    "visual_style": "cinematic_illustrated", "intensity": "moderate", "ending_type": "resolved",
+    "delivery": {"long": true, "short": true, "duration_mode": "story_decides"},
+    "setting": "A small rented house in a Lucknow lane", "originality_declared": true
+  },
+  "outline": {
+    "promise": "मीरा को अगले दिन की घटनाएँ बताने वाली चिट्ठियाँ कौन भेज रहा है?",
+    "story_bible": {
+      "story_id": "aakhri_chitthi",
+      "premise": "एक औरत को ऐसी चिट्ठियाँ मिलती हैं जो अगले दिन की घटनाएँ बताती हैं, और आख़िरी चिट्ठी उसकी अपनी लिखावट में है।",
+      "world": {
+        "summary": "Present-day Lucknow lane with a rented two-room house and a small neighbourhood post office.",
+        "period": "present_day",
+        "locations": [
+          {"id": "home", "name": "Meera's house", "visual_anchor": "Two-room rented house, green door, brass lamp, wooden table near the window", "rules": ["Only Meera and Kabir live here"]},
+          {"id": "post_office", "name": "Lane post office", "visual_anchor": "Narrow post office counter, red letter box, ceiling fan, sorting shelves"}
+        ]
+      },
+      "characters": [
+        {"id": "meera", "name": "मीरा", "role": "protagonist", "age_band": "adult",
+         "appearance_lock": "Indian woman in her early thirties, oval face, shoulder-length black hair tied back, slim build, small silver nose stud",
+         "wardrobe_rules": ["Plain maroon cotton kurta at home"], "personality": ["observant", "guarded"],
+         "goal": "Find out who sends the letters before someone disappears", "fear_or_flaw": "Fears being left alone",
+         "arc": "Learns to let her brother go", "voice": {"voice_role": "female", "perceived_age": "adult", "style": "calm"}},
+        {"id": "kabir", "name": "कबीर", "role": "ally", "age_band": "young_adult",
+         "appearance_lock": "Indian man in his early twenties, lean build, short curly hair, thin moustache",
+         "wardrobe_rules": ["Grey hoodie over a white t-shirt"], "knowledge_boundaries": ["Knows he is leaving for the city"],
+         "voice": {"voice_role": "male", "perceived_age": "young_adult", "style": "conversational"}},
+        {"id": "raghu", "name": "रघु", "role": "supporting", "age_band": "older_adult",
+         "appearance_lock": "Elderly Indian postman with a white moustache, round glasses and a khaki uniform",
+         "voice": {"voice_role": "male_firm", "perceived_age": "older_adult"}}
+      ],
+      "relationships": [{"from": "meera", "to": "kabir", "kind": "older sister"}],
+      "props": [
+        {"id": "letter", "name": "पीला लिफ़ाफ़ा", "description": "Yellow envelope with blue-ink handwriting and no postmark"},
+        {"id": "pen", "name": "पुराना पेन", "description": "Kabir's old blue-ink fountain pen"}
+      ],
+      "timeline": [
+        {"id": "night_01", "label": "First night"}, {"id": "morning_02", "label": "Second morning"},
+        {"id": "evening_02", "label": "Second evening"}, {"id": "night_02", "label": "Second night"},
+        {"id": "morning_03", "label": "Third morning"}
+      ],
+      "setups": [{"id": "milk_cancelled", "description": "The milkman does not come", "setup_scene_id": 1, "payoff_scene_id": 2}],
+      "continuity_rules": ["The letters are always yellow envelopes without a postmark"],
+      "mystery": {
+        "central_question": "मीरा को अगले दिन की घटनाएँ बताने वाली चिट्ठियाँ कौन भेज रहा है?",
+        "stakes": "अगर मीरा नहीं समझी तो उसका सबसे क़रीबी इंसान बिना बताए चला जाएगा।",
+        "known_facts": ["Letters predict the next day"], "unknown_facts": ["Who writes them"],
+        "clues": [
+          {"id": "clue_ink", "kind": "clue", "description": "Blue ink matches Kabir's old pen", "planted_scene_id": 2, "payoff_scene_id": 5},
+          {"id": "clue_stamp", "kind": "clue", "description": "Letters have no postmark, so someone delivers them by hand", "planted_scene_id": 3, "payoff_scene_id": 5},
+          {"id": "herring_raghu", "kind": "red_herring", "description": "Raghu seems to know someone will leave", "planted_scene_id": 3, "resolution_scene_id": 4},
+          {"id": "clue_diary", "kind": "clue", "description": "Torn pages from Meera's diary let someone copy her handwriting", "planted_scene_id": 4, "payoff_scene_id": 5}
+        ],
+        "reveal": {"scene_id": 5, "explanation": "Kabir wrote the letters to prepare Meera for his move to the city.",
+                   "clue_ids": ["clue_ink", "clue_stamp", "clue_diary"]},
+        "payoff": "मीरा कबीर को रोकने के बजाय उसे दरवाज़े तक छोड़ने जाती है।",
+        "spoiler_terms": ["कबीर की चिट्ठी"]
+      }
+    },
+    "scenes": [
+      {"scene_id": 1, "chapter": "पहली चिट्ठी", "beat": "A yellow letter predicts that the milkman will not come.", "location_id": "home", "time_id": "night_01", "character_ids": ["meera"], "next_question": "क्या भविष्यवाणी सच होगी?"},
+      {"scene_id": 2, "chapter": "सच होती बातें", "beat": "The prediction comes true and Meera notices the blue ink.", "location_id": "home", "time_id": "morning_02", "character_ids": ["meera", "kabir"], "next_question": "चिट्ठी कौन ला रहा है?"},
+      {"scene_id": 3, "chapter": "डाकघर", "beat": "The postman finds no postmark and warns that someone will leave.", "location_id": "post_office", "time_id": "evening_02", "character_ids": ["meera", "raghu"], "next_question": "क्या रघु काका कुछ जानते हैं?"},
+      {"scene_id": 4, "chapter": "तीसरी चिट्ठी", "beat": "A letter in Meera's own handwriting predicts a disappearance.", "location_id": "home", "time_id": "night_02", "character_ids": ["meera"], "next_question": "उसकी लिखावट किसने बनाई?"},
+      {"scene_id": 5, "chapter": "जवाब", "beat": "Meera confronts Kabir, who is leaving for the city.", "location_id": "home", "time_id": "morning_03", "character_ids": ["meera", "kabir"]}
+    ]
+  },
+  "script": {
+    "scenes": [
+      {"scene_id": 1, "location_id": "home", "time_id": "night_01", "character_ids": ["meera"], "prop_ids": ["letter"],
+       "narration": "रात के ग्यारह बजे दरवाज़े के नीचे से एक पीला लिफ़ाफ़ा सरका। मीरा ने उसे खोला तो उसमें सिर्फ़ एक पंक्ति थी, कल सुबह दूधवाला नहीं आएगा। मीरा ने लिफ़ाफ़ा पलटा और धीरे से कहा, “यह मज़ाक किसका है?” बाहर गली में कोई नहीं था।",
+       "visual_prompt": "Meera kneels by the green door at night holding a yellow envelope under a brass lamp",
+       "dialogue_turns": [{"character_id": "meera", "text": "यह मज़ाक किसका है?", "intent": "uneasy disbelief", "performance_tag": "whisper"}],
+       "setup_ids": ["milk_cancelled"], "mood": "eerie"},
+      {"scene_id": 2, "location_id": "home", "time_id": "morning_02", "character_ids": ["meera", "kabir"], "prop_ids": ["letter", "pen"],
+       "narration": "अगली सुबह सचमुच दूधवाला नहीं आया। कबीर ने चाय बनाते हुए हँसकर कहा, “दीदी, इत्तफ़ाक़ होगा।” मीरा ने चिट्ठी मेज़ पर रखी तो उसकी नज़र अक्षरों की नीली स्याही पर अटक गई, बिल्कुल वैसी ही स्याही जो कबीर के पुराने पेन में थी। उसने कुछ नहीं कहा।",
+       "visual_prompt": "Morning light over the wooden table as Kabir pours tea and Meera stares at the letter",
+       "dialogue_turns": [{"character_id": "kabir", "text": "दीदी, इत्तफ़ाक़ होगा।", "intent": "brushing it off"}],
+       "shot_plan": [{"shot_id": "ink_detail", "purpose": "new_information", "framing": "detail", "anchor": "अक्षरों की नीली स्याही",
+                      "action": "Meera notices the blue ink", "visual_prompt": "Close detail of blue ink handwriting on a yellow letter beside a cup of tea",
+                      "character_ids": ["meera"], "prop_ids": ["letter"]}],
+       "payoff_ids": ["milk_cancelled"], "mood": "tense"},
+      {"scene_id": 3, "location_id": "post_office", "time_id": "evening_02", "character_ids": ["meera", "raghu"], "prop_ids": ["letter"],
+       "narration": "शाम को मीरा डाकघर पहुँची। रघु काका ने लिफ़ाफ़ा देखा और बोले, “इस पर कोई मुहर नहीं है, बिटिया।” मीरा को याद आया कि दूसरी चिट्ठी भी बिना डाक टिकट के आई थी, यानी कोई उसे हाथ से पहुँचा रहा था। जाते समय रघु काका ने धीमे से कहा, “कल तुम्हारे घर से कोई चला जाएगा।”",
+       "visual_prompt": "Raghu examines a yellow envelope at the narrow post office counter while Meera waits",
+       "dialogue_turns": [{"character_id": "raghu", "text": "इस पर कोई मुहर नहीं है, बिटिया।", "intent": "puzzled"},
+                          {"character_id": "raghu", "text": "कल तुम्हारे घर से कोई चला जाएगा।", "intent": "casual remark", "performance_tag": "whisper"}],
+       "shot_plan": [{"shot_id": "stamp_check", "purpose": "new_information", "framing": "detail", "anchor": "इस पर कोई मुहर नहीं है",
+                      "action": "Raghu shows the envelope has no postmark", "visual_prompt": "Raghu's hand holds a yellow envelope with a blank stamp corner under the counter light",
+                      "character_ids": ["raghu"], "prop_ids": ["letter"]}],
+       "mood": "suspenseful"},
+      {"scene_id": 4, "location_id": "home", "time_id": "night_02", "character_ids": ["meera"], "prop_ids": ["letter", "pen"],
+       "character_states": [{"character_id": "meera", "emotion": "frightened", "wardrobe": "Shawl over the maroon kurta"}],
+       "narration": "उस रात तीसरी चिट्ठी आई, और इस बार लिखावट मीरा की अपनी थी। उसमें लिखा था, कल तुम्हारा सबसे क़रीबी इंसान ग़ायब हो जाएगा। मीरा ने काँपते हाथों से कबीर का पुराना पेन ढूँढा, पर वह दराज़ में नहीं था, और उसकी पुरानी डायरी के कुछ पन्ने फटे हुए थे। तभी उसे याद आया कि रघु काका तो हर घर से जाने वाले किरायेदारों की बात करते हैं, उनका इन चिट्ठियों से कोई लेना देना नहीं।",
+       "visual_prompt": "Meera at night searches an open drawer beside a torn diary under the brass lamp",
+       "mood": "tense"},
+      {"scene_id": 5, "location_id": "home", "time_id": "morning_03", "character_ids": ["meera", "kabir"], "prop_ids": ["letter"],
+       "narration": "सुबह मीरा ने कबीर का बैग दरवाज़े के पास तैयार देखा। उसने चिट्ठियाँ मेज़ पर रखीं और पूछा, “नीली स्याही, बिना टिकट के लिफ़ाफ़े और मेरी डायरी के फटे पन्ने, सब तुम ही थे न?” कबीर ने सिर झुका लिया और कहा, “मैं शहर जा रहा हूँ, दीदी। सीधे कहने की हिम्मत नहीं थी, इसलिए चिट्ठियों से तुम्हें तैयार कर रहा था।” मीरा ने बैग उठाया और उसे दरवाज़े तक छोड़ने चल पड़ी।",
+       "visual_prompt": "Morning by the green door, a packed bag on the floor as Meera faces Kabir across the table of letters",
+       "dialogue_turns": [{"character_id": "meera", "text": "नीली स्याही, बिना टिकट के लिफ़ाफ़े और मेरी डायरी के फटे पन्ने, सब तुम ही थे न?", "intent": "quiet certainty"},
+                          {"character_id": "kabir", "text": "मैं शहर जा रहा हूँ, दीदी। सीधे कहने की हिम्मत नहीं थी, इसलिए चिट्ठियों से तुम्हें तैयार कर रहा था।", "intent": "ashamed relief"}],
+       "mood": "relieved"}
+    ],
+    "alternate_opening": "दरवाज़े के नीचे से सरका पीला लिफ़ाफ़ा कह रहा था कि कल सुबह दूधवाला नहीं आएगा। मीरा ने काग़ज़ पलटा और पूछा, “यह मज़ाक किसका है?” गली ख़ाली थी।",
+    "clue_evidence": [
+      {"clue_id": "clue_ink", "text": "अक्षरों की नीली स्याही"},
+      {"clue_id": "clue_stamp", "text": "बिना डाक टिकट के आई थी"},
+      {"clue_id": "herring_raghu", "text": "कल तुम्हारे घर से कोई चला जाएगा"},
+      {"clue_id": "clue_diary", "text": "पुरानी डायरी के कुछ पन्ने फटे हुए थे"}
+    ],
+    "short_plan": {
+      "title": "चिट्ठी जो कल की ख़बर देती थी",
+      "connection": "पूरी कहानी में जानिए आख़िरी चिट्ठी किसने लिखी।",
+      "beats": [
+        {"role": "hook", "scene_id": 1, "narration": "रात के ग्यारह बजे एक पीला लिफ़ाफ़ा आया, जिसमें लिखा था कि कल सुबह दूधवाला नहीं आएगा।", "visual_prompt": "Vertical frame of a yellow envelope sliding under a green door at night", "character_ids": []},
+        {"role": "context", "scene_id": 2, "narration": "अगली सुबह सचमुच दूधवाला नहीं आया, और मीरा का भाई कबीर इसे इत्तफ़ाक़ कहकर हँस दिया।", "visual_prompt": "Vertical frame of Meera holding the letter while Kabir laughs over tea", "character_ids": ["meera", "kabir"]},
+        {"role": "conflict", "scene_id": 4, "narration": "फिर तीसरी चिट्ठी आई, मीरा की अपनी लिखावट में, कि कल उसका सबसे क़रीबी इंसान ग़ायब हो जाएगा।", "visual_prompt": "Vertical close frame of Meera's frightened face lit by a brass lamp", "character_ids": ["meera"]},
+        {"role": "payoff", "scene_id": 5, "narration": "सुबह दरवाज़े पर कबीर का बैग तैयार था, और मीरा ने उसे रोकने के बजाय दरवाज़े तक छोड़ने का फ़ैसला किया।", "visual_prompt": "Vertical frame of Meera carrying a bag to the green door beside Kabir at dawn", "character_ids": ["meera", "kabir"]}
+      ]
+    }
+  }
+}

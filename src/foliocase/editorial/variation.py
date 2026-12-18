@@ -80,6 +80,53 @@ def compare_script(script, recent, *, refrain=""):
     return matches
 
 
+PLOT_THRESHOLD = .55
+
+
+def _story_signals(script):
+    """Premise, conflict, protagonist, reveal, ending and scene order: the plot, not the wording."""
+    bible = script.get("story_bible") or {}
+    mystery = bible.get("mystery") or {}
+    lead = next((row for row in bible.get("characters", []) if row.get("role") == "protagonist"), {})
+    outline = script.get("format_outline") or {}
+    signals = {
+        "premise": bible.get("premise") or outline.get("promise") or "",
+        "conflict": mystery.get("central_question") or mystery.get("stakes") or "",
+        "protagonist_goal": lead.get("goal") or "",
+        "reveal": (mystery.get("reveal") or {}).get("explanation") or "",
+        "ending": mystery.get("payoff") or _passage((script.get("scenes") or [{}])[-1].get("narration"), last=True),
+        "scene_order": " ".join(row.get("beat", "") for row in outline.get("scenes", [])),
+    }
+    return {key: value[:600] for key, value in signals.items() if isinstance(value, str) and value.strip()}
+
+
+def compare_story(script, recent, *, series_id=""):
+    """Flag plot-level resemblance for an editor decision. A score is a prompt to look, never a verdict."""
+    current = _story_signals(script)
+    if not current:
+        return []
+    names = {row.get("name") for row in (script.get("story_bible") or {}).get("characters", [])}
+    flags = []
+    for prior in recent:
+        old_script = prior.get("script") or {}
+        old = _story_signals(old_script)
+        same_series = bool(series_id) and (old_script.get("story_bible") or {}).get("series_id") == series_id
+        shared_cast = sorted(names & {row.get("name") for row in (old_script.get("story_bible") or {}).get("characters", [])}
+                             - {None})
+        for field, value in current.items():
+            score = _similarity(value, old.get(field, ""))
+            if score >= PLOT_THRESHOLD:
+                flags.append({"key": f"{field}:{prior['episode_id']}", "field": field,
+                              "previous_episode": prior["episode_id"], "current": value[:300],
+                              "previous": old[field][:300], "similarity": score,
+                              "series_exception_available": same_series, "decision": None})
+        if shared_cast and not same_series:
+            flags.append({"key": f"cast:{prior['episode_id']}", "field": "cast", "previous_episode": prior["episode_id"],
+                          "current": ", ".join(shared_cast), "previous": ", ".join(shared_cast), "similarity": 1,
+                          "series_exception_available": False, "decision": None})
+    return flags
+
+
 def choose_opening(progress, result, recent, refrain="", preference="auto"):
     """Pick only writer-supplied versions. Never patch an existing authored script."""
     primary = result["scenes"][0]["narration"]

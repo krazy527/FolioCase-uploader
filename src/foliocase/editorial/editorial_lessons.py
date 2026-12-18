@@ -11,6 +11,8 @@ from datetime import datetime
 
 from foliocase.channel.categories import CATEGORY_LABELS, category_key
 from foliocase.channel.content_formats import FORMATS
+from foliocase.channel.story_profile import GENRES
+from foliocase.video.documentary_cards import SHORT_STORYBOARD_FILE
 from foliocase.services.drive_utils import channel_drive_root, find_folder, get_drive_service, list_subfolders, read_json, upsert_json
 from foliocase.channel.episode_selection import MIN_CATEGORY_LONG_VIDEOS, MIN_CATEGORY_VIEWS, MIN_VIDEO_VIEWS, number
 from foliocase.publishing.youtube_analytics import REPORT_TIMEZONE, launch_window_dates, thumbnail_metrics
@@ -41,6 +43,9 @@ def rule_digest(rule):
     if "format" in rule or "language" in rule:
         fields = [rule.get(key) for key in ("id", "stage", "instruction", "rationale", "episode_ids",
                                            "categories", "format", "language")]
+        if "genre" in rule:
+            # Genre scope is signed only when present, so earlier approvals keep their fingerprints.
+            fields.append(rule["genre"])
         return hashlib.sha256(json.dumps(fields, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
     approved_content = {key: rule.get(key) for key in
                         ("id", "stage", "instruction", "rationale", "episode_ids", "categories")}
@@ -74,6 +79,8 @@ def valid_rule(rule):
                 or not isinstance(rule.get("language"), str)
                 or not re.fullmatch(r"[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8}){0,3}", rule["language"])):
             return False
+    if "genre" in rule and ("format" not in rule or not isinstance(rule["genre"], str) or rule["genre"] not in GENRES):
+        return False
     return (rule["stage"] in {"outline", "opening", "performance", "ending"}
             and isinstance(episodes, list) and bool(episodes)
             and all(isinstance(item, str) and item.strip() for item in episodes)
@@ -81,7 +88,7 @@ def valid_rule(rule):
             and all(isinstance(item, str) and item in CATEGORY_LABELS for item in categories))
 
 
-def approved_rules(lessons, category, *, preset="book_narration", language="hi"):
+def approved_rules(lessons, category, *, preset="book_narration", language="hi", genre=""):
     group = category_key(category)
     selected = {}
     rules = lessons.get("rules") if isinstance(lessons, dict) else None
@@ -89,6 +96,8 @@ def approved_rules(lessons, category, *, preset="book_narration", language="hi")
         if not valid_rule(rule):
             continue
         if rule.get("format", "book_narration") != preset or rule.get("language", language).lower() != language.lower():
+            continue
+        if rule.get("genre") and rule["genre"] != genre:
             continue
         approval = rule.get("approval")
         if (not isinstance(approval, dict) or not isinstance(approval.get("editor"), str)
@@ -121,6 +130,33 @@ def nearby_drop(points, seconds, duration):
     return None
 
 
+def timeline_position(timeline, seconds):
+    """Scene and beat on screen at an analytics landmark, when the saved storyboard can say."""
+    for shot in timeline.get("shots", []) or ():
+        start, end = number(shot.get("start_seconds")), number(shot.get("end_seconds"))
+        if start is not None and end is not None and start <= seconds < end:
+            return {key: shot[key] for key in ("scene_id", "beat_id") if shot.get(key) is not None}
+    return {}
+
+
+def retention_at(points, seconds, duration):
+    """Interpolated audience watch ratio at an elapsed time. None when the curve does not cover it."""
+    if not points or not duration or seconds > duration:
+        return None
+    target = seconds / duration
+    valid = sorted((number(point.get("elapsedVideoTimeRatio")), number(point.get("audienceWatchRatio")))
+                   for point in points)
+    valid = [(at, watch) for at, watch in valid if at is not None and watch is not None]
+    before = max((point for point in valid if point[0] <= target), default=None)
+    after = min((point for point in valid if point[0] >= target), default=None)
+    if not before or not after:
+        return None
+    if after[0] == before[0]:
+        return round(before[1], 4)
+    share = (target - before[0]) / (after[0] - before[0])
+    return round(before[1] + share * (after[1] - before[1]), 4)
+
+
 def observation(entry, launch, daily, timeline):
     start, end, _ = launch_window_dates(entry["published_at"])
     window = {"start_date": start.isoformat(), "end_date": end.isoformat()}
@@ -143,6 +179,8 @@ def observation(entry, launch, daily, timeline):
             if (at := number(seconds)) and 0 < at < duration:
                 if change := nearby_drop(points, at, duration):
                     landmarks.append({"kind": kind, **change})
+    for row in landmarks:
+        row.update(timeline_position(timeline, row["seconds"]))
     views = number(watch.get("views")) or 0
     findings = sorted({row["kind"] + "_drop" for row in landmarks if row["change"] <= -DROP_THRESHOLD})
     pending = [name for name, present in (("watch_time", watch), ("retention", points),
@@ -152,6 +190,9 @@ def observation(entry, launch, daily, timeline):
         "episode_id": entry.get("episode_id"), "video_id": entry["youtube_video_id"],
         "category": category_key(entry.get("category")), **window, "watch_time": watch, "reach": reach,
         "retention_points": len(points), "duration_seconds": duration, "landmarks": landmarks,
+        "first_30s_retention": retention_at(points, 30, duration),
+        "subscribers": {key: launch.get("subscribers", {}).get(key) for key in ("subscribersGained", "subscribersLost")
+                        if all(launch.get("subscribers", {}).get(field) == value for field, value in window.items())},
         "editorial_review": timeline.get("editorial_review"),
         "applied_rule_ids": timeline.get("editorial_rules", []),
         "findings": findings, "pending": pending,
@@ -161,58 +202,80 @@ def observation(entry, launch, daily, timeline):
     }
 
 
-def promotion_review(rows, public_ids):
+def promotion_review(rows, public_ids, public_shorts=()):
+    # The review threshold counts public Longs only. Shorts are compared with Shorts once it is met.
     if len(public_ids) < MIN_PROMOTION_PUBLIC_LONGS:
         return {"status": "waiting_for_public_longs", "public_longs": len(public_ids), "next_review_at": 15}
     comparable = defaultdict(dict)
     # Match launch age, category and two-minute length bands.
     for row in rows.values():
-        if row["qualifies"] and row["video_id"] in public_ids:
-            key = (row.get("format", "book_narration"), row.get("language", "hi"),
-                   row["category"], math.floor(row["duration_seconds"] / 120))
+        if row["qualifies"] and (row["video_id"] in public_ids or row["video_id"] in public_shorts):
+            # Longs and Shorts never share a cohort, and genre fiction compares only within its genre.
+            key = (row.get("cut", "long"), row.get("format", "book_narration"), row.get("genre", ""),
+                   row.get("language", "hi"), row["category"], math.floor(row["duration_seconds"] / 120))
             comparable[key][row["video_id"]] = row
     candidates = []
-    for (preset, language, category, band), group in sorted(comparable.items()):
+    for (cut, preset, genre, language, category, band), group in sorted(comparable.items()):
         for finding in sorted({name for row in group.values() for name in row["findings"]}):
             matching = [row for row in group.values() if finding in row["findings"]]
             if (len(matching) >= MIN_CATEGORY_LONG_VIDEOS
                     and sum(number(row["watch_time"]["views"]) or 0 for row in matching) >= MIN_CATEGORY_VIEWS):
                 candidates.append({"category": category, "duration_band_seconds": [band * 120, (band + 1) * 120],
-                                   "finding": finding, "format": preset, "language": language,
+                                   "finding": finding, "format": preset, "language": language, "cut": cut,
+                                   **({"genre": genre} if genre else {}),
                                    "episode_ids": sorted(row["episode_id"] or row["video_id"] for row in matching)})
     return {"status": "editor_review" if candidates else "insufficient_repeated_evidence",
             "public_longs": len(public_ids), "candidates": candidates, "next_review_at": 20 if len(public_ids) < 20 else None}
+
+
+CUTS = (("long", "youtube_video_id", "published_at", "stats"),
+        ("short", "short_video_id", "short_published_at", "short_stats"))
+
+
+def observation_scope(entry, cut):
+    profile = entry.get("content_profile") or {}
+    scope = {"format": profile.get("creative_preset_id") or profile.get("preset") or "book_narration",
+             "language": profile.get("youtube_language") or "hi"}
+    if cut == "short":
+        scope["cut"] = "short"
+    for key in ("genre", "subgenre"):
+        if profile.get(key):
+            scope[key] = profile[key]
+    return scope
 
 
 def update_observations(history, previous, timeline_for, *, today=None):
     today = today or datetime.now(REPORT_TIMEZONE).date()
     rows = deepcopy(previous.get("observations", {}))
     analytics = history.get("youtube_analytics") or {}
-    public_ids = set()
-    for entry in history.get("uploaded", []):
-        video_id = entry.get("youtube_video_id")
-        if not video_id or (entry.get("stats") or {}).get("privacy_status") != "public":
+    public = {"long": set(), "short": set()}
+    for entry, (cut, id_field, date_field, stats_field) in ((entry, cut) for entry in history.get("uploaded", [])
+                                                           for cut in CUTS):
+        video_id = entry.get(id_field)
+        if not video_id or (entry.get(stats_field) or {}).get("privacy_status") != "public":
             continue
-        public_ids.add(video_id)
-        if not entry.get("published_at"):
+        public[cut].add(video_id)
+        if not entry.get(date_field):
             continue
         try:
-            start, _, available = launch_window_dates(entry["published_at"])
+            start, _, available = launch_window_dates(entry[date_field])
         except (ValueError, TypeError):
             continue
         if today < available:
             continue
-        key = f"{video_id}:{start.isoformat()}"
-        profile = entry.get("content_profile") or {}
-        scope = {"format": profile.get("creative_preset_id") or profile.get("preset") or "book_narration",
-                 "language": profile.get("youtube_language") or "hi"}
+        # Long keys keep their original form so existing observation files stay continuous.
+        key = f"{video_id}:{start.isoformat()}" if cut == "long" else f"short:{video_id}:{start.isoformat()}"
+        scope = observation_scope(entry, cut)
         prior = rows.get(key)
         if prior:
             prior.update(scope)
         if prior and not prior["pending"]:
             continue
         launch = ((analytics.get("videos") or {}).get(video_id) or {}).get("launch") or {}
-        row = observation(entry, launch, analytics.get("reach_daily") or {}, timeline_for(entry))
+        projected = {**entry, "youtube_video_id": video_id, "published_at": entry[date_field]}
+        if cut == "short":
+            projected["cut"] = "short"
+        row = observation(projected, launch, analytics.get("reach_daily") or {}, timeline_for(projected))
         row.update(scope)
         if prior:
             # Daily reach expires from the rolling cache. Preserve the strongest coverage for this exact window.
@@ -223,7 +286,8 @@ def update_observations(history, previous, timeline_for, *, today=None):
             if len(prior["pending"]) < len(row["pending"]):
                 continue
         rows[key] = row
-    return {"version": 1, "observations": rows, "promotion_review": promotion_review(rows, public_ids)}
+    return {"version": 1, "observations": rows,
+            "promotion_review": promotion_review(rows, public["long"], public["short"])}
 
 
 def save_observations(drive, state_id, archive_id, history):
@@ -238,8 +302,9 @@ def save_observations(drive, state_id, archive_id, history):
         if not folder:
             return {}
         data = {}
+        board = SHORT_STORYBOARD_FILE if entry.get("cut") == "short" else "timed_storyboard.json"
         try:
-            data.update(read_json(drive, "timed_storyboard.json", folder))
+            data.update(read_json(drive, board, folder))
         except FileNotFoundError:
             pass
         try:

@@ -13,6 +13,7 @@ from foliocase.editorial.editorial_review import (
     source_excerpts,
 )
 from foliocase.channel import episode_selection as selection
+from foliocase.editorial.story_review import DECISION_FILE as STORY_DECISION_FILE, story_waiting
 
 
 EPISODE_PATTERN = re.compile(r"ep_(.+)_p([1-9]\d*)")
@@ -316,6 +317,18 @@ def editorial_hold_is_waiting(service, folder_id, book):
     return not isinstance(retry_after, (int, float)) or time.time() < retry_after
 
 
+def story_hold_is_waiting(service, folder_id):
+    """A story draft waiting for its editor decision keeps its folder but not its place at the front of the queue."""
+    package = optional_drive_json(service, "episode.json", folder_id)
+    if not package.get("story_review"):
+        return None
+    if not story_waiting(package, optional_drive_json(service, STORY_DECISION_FILE, folder_id)):
+        return None
+    if package["story_review"].get("status") == "blocked":
+        return "The story review has blocking findings. Resubmit the episode."
+    return "Waiting for story approval in Buffer. The saved draft is retained."
+
+
 def available_pending_episodes(service, buffer_id, books_data, history, archived=()):
     candidates, excluded = eligible_episode_books(books_data, history, archived)
     by_episode = {f"ep_{book['id']}_p{book.get('parts_done', 0) + 1}": book for book in candidates}
@@ -325,6 +338,9 @@ def available_pending_episodes(service, buffer_id, books_data, history, archived
         if editorial_hold_is_waiting(service, existing[episode_id], book):
             excluded.append({"book_id": book["id"], "title": book["title"], "episode_id": episode_id,
                              "reason": "Waiting on an editorial hold. The saved draft is retained."})
+            del by_episode[episode_id]
+        elif reason := story_hold_is_waiting(service, existing[episode_id]):
+            excluded.append({"book_id": book["id"], "title": book["title"], "episode_id": episode_id, "reason": reason})
             del by_episode[episode_id]
     return by_episode, existing, excluded
 

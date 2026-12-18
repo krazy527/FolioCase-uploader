@@ -8,6 +8,7 @@ import { SceneRepairDialog } from "@/components/scene-repair-dialog";
 import { CueEditor } from "@/components/cue-editor";
 import { PronunciationEditor } from "@/components/pronunciation-editor";
 import { DraftReview, type DraftReviewData } from "@/components/draft-review";
+import { StoryReviewPanel, type StoryEpisode } from "@/components/story-review-panel";
 import type { ProductionPlan } from "@/lib/production-plan";
 import { Loading, Notice, PageHeader, postJson, StatusPill, useApi } from "@/components/ui";
 import { alignedSceneBeats, narrationText, type Scene, type SceneFinding } from "@/lib/scene-repair";
@@ -164,6 +165,8 @@ export default function BufferPage() {
             </div>
             {review && <div className="review-summary panel"><span className="review-icon">✦</span><div><b>Editorial review · {String(review.status || "available")}</b><p>{String(review.summary || "Review findings are attached to relevant scenes below.")}</p></div><StatusPill status={String(review.status || "unknown")} /></div>}
             <DraftReview episode={data.episode} />
+            <StoryReviewPanel key={data.folder.id} episode={data.episode as StoryEpisode} folderId={data.folder.id}
+              onSaved={selected.refresh} />
             {data.advisory && <section className="panel form-panel">
               <div className="section-heading"><div><h2>Advisory review</h2><p className="muted small">{data.advisory.model}</p></div><StatusPill status={data.advisory.status} /></div>
               {data.advisory.summary && <p>{data.advisory.summary}</p>}

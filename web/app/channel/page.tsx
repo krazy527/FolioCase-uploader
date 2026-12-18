@@ -7,6 +7,7 @@ import { ChannelDictionary } from "@/components/channel-dictionary";
 import { PresetEditor } from "@/components/preset-editor";
 import { Loading, Notice, PageHeader, useApi } from "@/components/ui";
 import { presets, releaseModes, type ChannelProfile } from "@/lib/channel-profile";
+import { enabledGenres, label, storyCatalog } from "@/lib/story-profile";
 
 type ChannelData = { profile: ChannelProfile; revision: string };
 const cadenceLabels = {
@@ -80,6 +81,21 @@ export default function ChannelPage() {
             {Object.entries(presets).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
           </select></label>
           <p className="muted small">Add final narration or a writing brief from the queue. Factual explainers also need a source excerpt.</p>
+          <label className="field-label">Default fiction genre<select value={profile.content.story_genre}
+            onChange={(e) => update("content", { ...profile.content, story_genre: e.target.value })}>
+            <option value="">Mixed fiction · choose per episode</option>
+            {enabledGenres().map(([key, genre]) => <option key={key} value={key}>{genre.label}</option>)}
+          </select></label>
+          <div className="portal-fields">
+            <label className="field-label">Default story tone<select value={profile.content.story_tone}
+              onChange={(e) => update("content", { ...profile.content, story_tone: e.target.value })}>
+              {storyCatalog.tones.map((tone) => <option key={tone} value={tone}>{label(tone)}</option>)}
+            </select></label>
+            <label className="field-label">Default story audience<select value={profile.content.story_audience}
+              onChange={(e) => update("content", { ...profile.content, story_audience: e.target.value })}>
+              {storyCatalog.audience_profiles.map((row) => <option key={row} value={row}>{label(row)}</option>)}
+            </select></label>
+          </div>
           <label className="field-label">Default tags<textarea rows={3} value={tags ?? profile.content.default_tags.join(", ")} onChange={(e) => setTags(e.target.value)} placeholder="Separate tags with commas or new lines" /></label>
           <div className="portal-fields">
             <label className="field-label">YouTube language<input required value={profile.content.youtube_language} onChange={(e) => update("content", { ...profile.content, youtube_language: e.target.value })} /></label>

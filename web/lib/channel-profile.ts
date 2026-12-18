@@ -35,6 +35,8 @@ export const defaults = {
     default_tags: [] as string[], expected_youtube_channel_id: "", made_for_kids: false, authored_min_seconds: 15,
     max_long_images: "auto" as "auto" | number, image_headroom_percent: 20,
     pronunciation_dictionary: [] as DictionaryEntry[],
+    // Mixed Hindi fiction defaults. Intake copies them into each episode's story profile.
+    story_genre: "", story_tone: "grounded_cinematic", story_audience: "general_hindi_adult",
   },
 };
 
@@ -100,6 +102,20 @@ export function viewProfile(raw: unknown): ChannelProfile {
 
 export class InvalidProfile extends Error {}
 
+// Kept in step with lib/story-profile.ts; duplicated here to avoid a circular import.
+export const storyDefaultOptions = {
+  genres: ["mystery_thriller_suspense"],
+  tones: ["grounded_cinematic", "intimate", "darkly_comic", "hopeful", "lyrical", "urgent"],
+  audiences: ["general_hindi_adult", "general_hindi_teen_plus", "family_all_ages"],
+};
+function storyDefaultsValid(content: JsonObject) {
+  const { genres, tones, audiences } = storyDefaultOptions;
+  const missing = (key: string) => content[key] === undefined;
+  return (missing("story_genre") || content.story_genre === "" || genres.includes(String(content.story_genre))) &&
+    (missing("story_tone") || tones.includes(String(content.story_tone))) &&
+    (missing("story_audience") || audiences.includes(String(content.story_audience)));
+}
+
 export function mergeProfile(previous: unknown, input: unknown): JsonObject {
   const saved = record(previous);
   const incoming = record(input);
@@ -150,6 +166,9 @@ export function mergeProfile(previous: unknown, input: unknown): JsonObject {
   if (content.max_long_images !== "auto" && (typeof content.max_long_images !== "number" ||
       !Number.isInteger(content.max_long_images) || content.max_long_images < 1 || content.max_long_images > 120)) {
     throw new InvalidProfile("Choose automatic budgeting or a Long image budget from 1 to 120.");
+  }
+  if (!storyDefaultsValid(content)) {
+    throw new InvalidProfile("Choose an enabled default genre, a supported tone and a general audience.");
   }
   if (typeof content.image_headroom_percent !== "number" || ![0, 10, 15, 20].includes(content.image_headroom_percent)) {
     throw new InvalidProfile("Choose a valid image headroom percentage.");

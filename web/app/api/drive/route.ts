@@ -9,6 +9,7 @@ import { validDirections, validPronunciations } from "@/lib/production-plan";
 import { approveLesson } from "@/lib/lesson-approval";
 import { readPresets } from "@/lib/creative-presets";
 import { sameOrigin } from "@/lib/request-origin";
+import { storyDecision, storyDecisionFile } from "@/lib/story-approval";
 
 export const runtime = "nodejs";
 export const maxDuration = 30;
@@ -101,10 +102,19 @@ export async function POST(request: NextRequest) {
     const body = await request.json();
     const action = body.action as string;
     const { buffer, state } = await folders();
-    if (action === "saveEpisode" || action === "approveEpisode" || action === "refreshScene" || action === "requestAdvisoryReview") {
+    if (action === "saveEpisode" || action === "approveEpisode" || action === "refreshScene" || action === "requestAdvisoryReview" ||
+        action === "approveStory") {
       const id = body.id;
       if (typeof id !== "string" || !buffer || !(await listFiles(buffer, true)).some((folder) => folder.id === id)) {
         return NextResponse.json({ error: "Episode not found" }, { status: 404 });
+      }
+      if (action === "approveStory") {
+        if (!sameOrigin(request) || !auth.session.user?.name) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+        const saved = await getNamedJson(id, "episode.json");
+        const result = storyDecision(saved?.data, body, auth.session.user.name);
+        if (!result.decision) return NextResponse.json({ error: result.error }, { status: 409 });
+        await putFile(id, storyDecisionFile, JSON.stringify(result.decision, null, 2), "application/json");
+        return NextResponse.json({ ok: true });
       }
       if (action === "requestAdvisoryReview") {
         const saved = await getNamedJson(id, "episode.json");

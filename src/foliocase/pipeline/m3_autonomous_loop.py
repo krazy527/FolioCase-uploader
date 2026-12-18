@@ -25,7 +25,8 @@ ARCHIVE_IMAGE_RETENTION_DAYS = 30
 
 def sync_youtube_statistics(youtube, history_data):
     uploaded = history_data.get("uploaded", [])
-    video_ids = [item["youtube_video_id"] for item in uploaded if item.get("youtube_video_id")]
+    # Shorts get their own stats and publish dates so M3 compares them only with other Shorts.
+    video_ids = [item[field] for item in uploaded for field in ("youtube_video_id", "short_video_id") if item.get(field)]
     if not video_ids:
         return
 
@@ -55,6 +56,11 @@ def sync_youtube_statistics(youtube, history_data):
             entry["stats"] = stats_by_id[vid]
         if public_dates.get(vid):
             entry["published_at"] = public_dates[vid]
+        short = entry.get("short_video_id")
+        if short in stats_by_id:
+            entry["short_stats"] = stats_by_id[short]
+        if public_dates.get(short):
+            entry["short_published_at"] = public_dates[short]
 
 
 def queue_title_key(title):

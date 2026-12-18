@@ -8,6 +8,9 @@ import { Notice, postJson, useApi } from "@/components/ui";
 import { CueEditor } from "@/components/cue-editor";
 import type { PresetList } from "@/lib/creative-presets";
 import { emptyDirection, validDirections } from "@/lib/production-plan";
+import { StoryConcepts } from "@/components/story-concepts";
+import { StoryProfileFields } from "@/components/story-profile-fields";
+import { defaultStoryProfile } from "@/lib/story-profile";
 
 const newScene = (): AuthoredScene => ({ chapter: "", narration: "", visual_prompt: "" });
 const newDraft = (preset: string): AuthoredDraft => ({ preset, title: "", author: "", category: "",
@@ -20,9 +23,20 @@ export function AuthoredIntake({ onSave }: { onSave: () => Promise<void> }) {
   const [edit, setEdit] = useState<AuthoredDraft | null>(null);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ id?: string; error?: string }>();
+  const [storyJson, setStoryJson] = useState("");
   const draft = edit ?? newDraft(fallback && fallback !== "book_narration" ? fallback : "original_story");
   const fromBrief = draft.input_kind === "brief";
   const custom = library.data?.presets.find((item) => item.id === draft.creative_preset_id);
+  const content = (channel.data?.profile?.content || {}) as Record<string, unknown>;
+  const story = draft.preset === "original_story" ? draft.story_profile : undefined;
+  function storyPackage() {
+    if (fromBrief || !story || !storyJson.trim()) return { scenes: draft.scenes };
+    const parsed = JSON.parse(storyJson) as { story_bible?: Record<string, unknown>; scenes?: Record<string, unknown>[] };
+    if (!parsed.story_bible || !Array.isArray(parsed.scenes) || parsed.scenes.length !== draft.scenes.length) {
+      throw new Error("Story JSON needs story_bible and one scenes entry per authored scene.");
+    }
+    return { story_bible: parsed.story_bible, scenes: draft.scenes.map((scene, i) => ({ ...scene, ...parsed.scenes?.[i] })) };
+  }
   const field = (name: keyof Omit<AuthoredDraft, "scenes" | "directions">, value: string) => setEdit({ ...draft, [name]: value });
   function updateScene(index: number, key: keyof AuthoredScene, value: string | boolean) {
     setEdit({ ...draft, scenes: draft.scenes.map((scene, i) => i === index ? { ...scene, [key]: value } : scene) });
@@ -36,9 +50,12 @@ export function AuthoredIntake({ onSave }: { onSave: () => Promise<void> }) {
     setBusy(true);
     setResult(undefined);
     try {
-      const reply = await postJson("/api/authored", fromBrief ? { ...draft, scenes: undefined, directions: undefined } : draft);
+      const shared = { ...draft, story_profile: story, story_bible: undefined };
+      const reply = await postJson("/api/authored", fromBrief ? { ...shared, scenes: undefined, directions: undefined }
+        : { ...shared, selected_concept: undefined, ...storyPackage() });
       setResult({ id: reply.episodeId });
       setEdit(null);
+      setStoryJson("");
       await onSave();
     } catch (error) {
       setResult({ error: error instanceof Error ? error.message : "Could not save episode." });
@@ -61,7 +78,11 @@ export function AuthoredIntake({ onSave }: { onSave: () => Promise<void> }) {
         <label className="field-label" htmlFor="authored-format">Format<select id="authored-format" aria-label="Format"
           value={draft.creative_preset_id || draft.preset} onChange={(e) => {
             const chosen = library.data?.presets.find((row) => row.id === e.target.value);
-            setEdit({ ...draft, preset: chosen?.base || e.target.value, creative_preset_id: chosen?.id, creative_preset_version: chosen?.version });
+            const preset = chosen?.base || e.target.value;
+            const pinned = chosen?.genre ? { ...defaultStoryProfile(content), genre: chosen.genre, subgenre: chosen.subgenre } : undefined;
+            setEdit({ ...draft, preset, creative_preset_id: chosen?.id, creative_preset_version: chosen?.version,
+              story_profile: preset === "original_story" ? pinned ?? draft.story_profile : undefined,
+              selected_concept: preset === "original_story" ? draft.selected_concept : undefined });
           }}>
           {Object.entries(presets).filter(([key]) => key !== "book_narration").map(([key, title]) => <option key={key} value={key}>{title}</option>)}
           {library.data?.presets.map((item) => <option key={item.id} value={item.id}>{item.name} · v{item.version}</option>)}
@@ -74,6 +95,18 @@ export function AuthoredIntake({ onSave }: { onSave: () => Promise<void> }) {
       </div>
       {draft.preset === "kids_story" && channel.data?.profile?.content.made_for_kids !== true &&
         <Notice>Set the Made for Kids audience in <Link href="/channel">Channel settings</Link> before adding this episode.</Notice>}
+      {draft.preset === "original_story" && <label><input type="checkbox" checked={!!story} disabled={!!custom?.genre}
+        onChange={(e) => setEdit({ ...draft, story_profile: e.target.checked ? defaultStoryProfile(content) : undefined,
+          selected_concept: undefined })} /> Use a genre story profile with a Story Bible, character voices and story review</label>}
+      {story && <StoryProfileFields profile={story} lockedGenre={custom?.genre}
+        onChange={(profile) => setEdit({ ...draft, story_profile: profile })} />}
+      {story && fromBrief && <StoryConcepts title={draft.title} brief={draft.brief || ""} profile={story}
+        selected={draft.selected_concept} onSelect={(concept) => setEdit({ ...draft, selected_concept: concept })} />}
+      {story && !fromBrief && <label className="field-label">Story Bible and scene story metadata · JSON, optional
+        <textarea rows={6} value={storyJson} onChange={(e) => setStoryJson(e.target.value)}
+          placeholder={'{"story_bible": {...}, "scenes": [{"location_id": "home", "character_ids": ["meera"]}, ...]}'} />
+        <small>One scenes entry per scene. Your spoken text stays locked. M1 checks every ID and clue before writing artwork.</small>
+      </label>}
       <label className="field-label">Rights reference<input required value={draft.rights_reference} maxLength={1000} onChange={(e) => field("rights_reference", e.target.value)} placeholder="Original work, license, or clearance reference" /></label>
       <label className="field-label">Episode description<textarea value={draft.editorial_notes} rows={2} maxLength={2000} onChange={(e) => field("editorial_notes", e.target.value)} /></label>
       <label className="field-label">Intentional refrain or series line · optional<input value={draft.refrain || ""}

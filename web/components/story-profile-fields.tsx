@@ -1,0 +1,65 @@
+"use client";
+
+import { enabledGenres, label, storyCatalog, storyTextLimits, type StoryProfile, type StoryText } from "@/lib/story-profile";
+
+type Props = { profile: StoryProfile; lockedGenre?: string; onChange: (profile: StoryProfile) => void };
+
+const textLabels: Record<StoryText, string> = {
+  premise: "Premise or creator prompt", setting: "Setting", period: "Time period", region: "Region",
+  main_character: "Main character concept", must_include: "Must include", avoid: "Avoid",
+  content_boundaries: "Content boundaries",
+};
+
+function Choice({ name, value, options, optional, onChange }: {
+  name: string; value?: string; options: string[]; optional?: string; onChange: (value: string) => void;
+}) {
+  return <label className="field-label">{name}<select value={value || ""} onChange={(e) => onChange(e.target.value)}>
+    {optional !== undefined && <option value="">{optional}</option>}
+    {options.map((option) => <option key={option} value={option}>{label(option)}</option>)}
+  </select></label>;
+}
+
+/** Genre, tone, audience and creative boundaries for one original-fiction episode. */
+export function StoryProfileFields({ profile, lockedGenre, onChange }: Props) {
+  const set = (patch: Partial<StoryProfile>) => onChange({ ...profile, ...patch });
+  const genre = storyCatalog.genres[profile.genre];
+  const target = profile.delivery.duration_mode === "target";
+  return <fieldset className="authored-scene">
+    <legend>Story profile</legend>
+    <div className="portal-fields">
+      <label className="field-label">Genre<select value={profile.genre} disabled={!!lockedGenre}
+        onChange={(e) => set({ genre: e.target.value, subgenre: undefined })}>
+        {enabledGenres().map(([key, row]) => <option key={key} value={key}>{row.label}</option>)}
+      </select></label>
+      <Choice name="Subgenre" value={profile.subgenre} options={genre?.subgenres || []} optional="Any"
+        onChange={(value) => set({ subgenre: value || undefined })} />
+      <Choice name="Tone" value={profile.tone} options={storyCatalog.tones} onChange={(tone) => set({ tone })} />
+      <Choice name="Mood" value={profile.mood} options={storyCatalog.moods} onChange={(mood) => set({ mood })} />
+      <Choice name="Audience" value={profile.audience_profile} options={storyCatalog.audience_profiles}
+        onChange={(audience_profile) => set({ audience_profile })} />
+      <Choice name="Intensity" value={profile.intensity} options={storyCatalog.intensities}
+        onChange={(intensity) => set({ intensity })} />
+      <Choice name="Ending" value={profile.ending_type} options={storyCatalog.ending_types} optional="Let the story decide"
+        onChange={(value) => set({ ending_type: value || undefined })} />
+      <label className="field-label">Length<select value={profile.delivery.duration_mode}
+        onChange={(e) => set({ delivery: { long: true, short: true, duration_mode: e.target.value,
+          ...(e.target.value === "target" ? { target_minutes: 8 } : {}) } })}>
+        <option value="story_decides">Let the story decide</option><option value="target">Approximate minutes</option>
+      </select></label>
+      {target && <label className="field-label">Target minutes<input type="number" min={2} max={20} required
+        value={profile.delivery.target_minutes ?? 8}
+        onChange={(e) => set({ delivery: { ...profile.delivery, target_minutes: e.target.valueAsNumber } })} /></label>}
+      <label className="field-label">Series ID · optional<input value={profile.series_id || ""} maxLength={32}
+        pattern="[a-z][a-z0-9_]{0,31}" placeholder="aakhri_chitthi"
+        onChange={(e) => set({ series_id: e.target.value || undefined })} /></label>
+    </div>
+    {(Object.keys(storyTextLimits) as StoryText[]).map((key) => <label key={key} className="field-label">
+      {textLabels[key]} · optional<textarea rows={key === "premise" ? 3 : 1} maxLength={storyTextLimits[key]}
+        value={profile[key] || ""} onChange={(e) => set({ [key]: e.target.value || undefined })} /></label>)}
+    <p className="muted">Output: Long plus a standalone Short. Every story is held for your approval before paid
+      artwork and again before release.</p>
+    <label><input type="checkbox" checked={profile.originality_declared}
+      onChange={(e) => set({ originality_declared: e.target.checked })} /> This story is original, or I hold the rights to
+      any source material named in the rights reference.</label>
+  </fieldset>;
+}

@@ -248,21 +248,53 @@ def sync_optional_youtube_analytics(history_data):
         except Exception as error:
             log_youtube_sync_failure("YouTube first-week analytics", error)
 
+        deadline = monotonic() + LAUNCH_SYNC_SECONDS
+        try:
+            sync_subscriber_gains(request, history_data.get("uploaded", []), videos)
+        except Exception as error:
+            log_youtube_sync_failure("YouTube first-week subscriber change", error)
+
+
+LAUNCH_CUTS = (("youtube_video_id", "published_at", "stats"), ("short_video_id", "short_published_at", "short_stats"))
+SUBSCRIBER_METRICS = "subscribersGained,subscribersLost"
+
+
+def launch_windows(uploads, today):
+    """Public Long and Short uploads whose first-week window has closed, each with its own window.
+
+    Every Long comes before any Short, so the shared time budget keeps Long analytics as complete as before.
+    """
+    for id_field, date_field, stats_field in LAUNCH_CUTS:
+        for entry in uploads:
+            video_id, published = entry.get(id_field), entry.get(date_field)
+            if not video_id or not published or (entry.get(stats_field) or {}).get("privacy_status") != "public":
+                continue
+            try:
+                start, end, available = launch_window_dates(published)
+            except (TypeError, ValueError):
+                continue
+            if today >= available:
+                yield video_id, {"start_date": start.isoformat(), "end_date": end.isoformat()}
+
+
+def sync_subscriber_gains(request, uploads, videos, *, today=None):
+    """Optional first-week subscriber change per video. A rejected query never affects other analytics."""
+    today = today or datetime.now(REPORT_TIMEZONE).date()
+    for video_id, window in launch_windows(uploads, today):
+        launch = videos.setdefault(video_id, {}).setdefault("launch", {})
+        saved = launch.get("subscribers") or {}
+        if all(saved.get(field) == value for field, value in window.items()):
+            continue
+        rows = analytics_rows(request, window["start_date"], window["end_date"], metrics=SUBSCRIBER_METRICS,
+                              dimensions="video", filters=f"video=={video_id}")
+        if rows:
+            launch["subscribers"] = {**window, **{key: value for key, value in rows[0].items() if key != "video"}}
+
 
 def sync_launch_metrics(request, uploads, videos, *, today=None):
     """Capture comparable first-week windows separately from rolling analytics."""
     today = today or datetime.now(REPORT_TIMEZONE).date()
-    for entry in uploads:
-        video_id, published = entry.get("youtube_video_id"), entry.get("published_at")
-        if not video_id or not published or (entry.get("stats") or {}).get("privacy_status") != "public":
-            continue
-        try:
-            start, end, available = launch_window_dates(published)
-        except (TypeError, ValueError):
-            continue
-        if today < available:
-            continue
-        window = {"start_date": start.isoformat(), "end_date": end.isoformat()}
+    for video_id, window in launch_windows(uploads, today):
         launch = videos.setdefault(video_id, {}).setdefault("launch", {})
         for metric in ("watch_time", "retention"):
             saved = launch.get(metric) or {}

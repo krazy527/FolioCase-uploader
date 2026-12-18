@@ -304,6 +304,7 @@ test('applying a repair closes the modal and stages it until the toolbar save', 
     '@/components/draft-review': { DraftReview: 'draft-review' },
     'next/image': { __esModule: true, default: 'image' },
     '@/components/scene-repair-dialog': { SceneRepairDialog: 'scene-repair' },
+    '@/components/story-review-panel': { StoryReviewPanel: 'story-review-panel' },
     '@/components/ui': {
       Loading: 'loading', Notice: 'notice', PageHeader: 'header', StatusPill: 'status',
       useApi: (url) => ({ data: url.includes('action=buffer') ? { episodes: [folder] } : current,
@@ -1351,4 +1352,128 @@ test('M1 and M2 workflow modes dispatch separately and reject conflicting option
     assert.equal((await send(workflow, inputs)).status, 400, JSON.stringify([workflow, inputs]));
   }
   assert.equal(calls.length, valid);
+});
+
+// Original fiction: genre profile, Story Bible intake, story concepts and the story approval gate.
+const pilot = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../tests/fixtures/story_pilot.json'), 'utf8'));
+const storyIntake = { title: 'आख़िरी चिट्ठी', author: 'Creator', category: 'Fiction', preset: 'original_story',
+  input_kind: 'brief', brief: 'Letters that predict tomorrow', rights_reference: 'Original story' };
+
+test('story catalog and channel defaults match the Python catalog', () => {
+  const python = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../src/foliocase/channel/story_catalog.json'), 'utf8'));
+  const { storyCatalog } = load('lib/story-profile.ts');
+  const { storyDefaultOptions } = load('lib/channel-profile.ts');
+  for (const key of ['channel_identity', 'tones', 'moods', 'audience_profiles', 'visual_styles', 'ending_types',
+    'intensities', 'duration_modes']) assert.deepEqual(storyCatalog[key], python[key], key);
+  assert.deepEqual(Object.fromEntries(Object.entries(python.genres).map(([key, { checks, ...genre }]) => [key, genre])),
+    storyCatalog.genres);
+  assert.deepEqual(storyDefaultOptions.genres, Object.keys(python.genres).filter((key) => python.genres[key].enabled));
+  assert.deepEqual(storyDefaultOptions.tones, python.tones);
+  assert.deepEqual(storyDefaultOptions.audiences, python.audience_profiles);
+});
+
+test('story profiles are validated at intake and copied into the queue entry with the chosen concept', () => {
+  const { authoredQueueEntry } = load('lib/authored-queue.ts');
+  const profile = pilot.profile;
+  const concept = { title: 'Aakhri Chitthi', premise: 'चिट्ठियाँ अगले दिन की घटनाएँ बताती हैं।', conflict: 'Who writes them?' };
+  const item = authoredQueueEntry({ ...storyIntake, story_profile: profile, selected_concept: concept }, 'a', false);
+  assert.equal(item.content_submission.story_profile.genre, 'mystery_thriller_suspense');
+  assert.equal(item.content_submission.story_profile.setting, profile.setting);
+  assert.deepEqual(item.content_submission.selected_concept, concept);
+  for (const change of [{ genre: 'horror_supernatural' }, { originality_declared: false }, { tone: 'loud' },
+    { audience_profile: 'family_all_ages', intensity: 'high' },
+    { delivery: { long: true, short: false, duration_mode: 'story_decides' } }, { ending_type: 'series_cliffhanger' }]) {
+    assert.equal(authoredQueueEntry({ ...storyIntake, story_profile: { ...profile, ...change } }, 'a', false), null, JSON.stringify(change));
+  }
+  assert.equal(authoredQueueEntry({ ...storyIntake, story_profile: profile }, 'a', true), null);
+  assert.equal(authoredQueueEntry({ ...storyIntake, preset: 'poetry', story_profile: profile }, 'a', false), null);
+  assert.equal(authoredQueueEntry({ ...storyIntake, selected_concept: concept }, 'a', false), null);
+  assert.equal(authoredQueueEntry({ ...storyIntake, story_profile: profile, selected_concept: { title: 'x' } }, 'a', false), null);
+  const legacy = authoredQueueEntry(storyIntake, 'a', false);
+  assert.equal(legacy.content_submission.story_profile, undefined);
+});
+
+test('authored Story Bible metadata is kept beside locked narration', () => {
+  const { authoredQueueEntry } = load('lib/authored-queue.ts');
+  const scene = { chapter: 'One', narration: 'पहली पंक्ति', visual_prompt: 'A green door', location_id: 'home',
+    character_ids: ['meera'], dialogue_turns: [{ character_id: 'meera', text: 'पहली पंक्ति' }], ignored: true };
+  const draft = { ...storyIntake, input_kind: 'authored', brief: undefined, story_profile: pilot.profile,
+    story_bible: pilot.outline.story_bible, scenes: [scene, { ...scene, character_ids: [] }] };
+  const item = authoredQueueEntry(draft, 'a', false);
+  assert.equal(item.content_submission.scenes[0].narration, 'पहली पंक्ति');
+  assert.deepEqual(item.content_submission.scenes[0].character_ids, ['meera']);
+  assert.equal(item.content_submission.scenes[0].ignored, undefined);
+  assert.equal(item.content_submission.story_bible.story_id, 'aakhri_chitthi');
+  assert.equal(authoredQueueEntry({ ...draft, scenes: [{ ...scene, continuity: 'Same room' }, scene] }, 'a', false), null);
+  assert.equal(authoredQueueEntry({ ...draft, scenes: [{ ...scene, location_id: undefined }, scene] }, 'a', false), null);
+  assert.equal(authoredQueueEntry({ ...draft, story_profile: undefined }, 'a', false), null);
+});
+
+test('genre presets build on original story and intake must use the pinned genre', async () => {
+  const { updatePresets, mysteryTemplate } = load('lib/creative-presets.ts');
+  const saved = updatePresets([], { action: 'save', ...mysteryTemplate, subgenre: 'detective_mystery' });
+  assert.equal(saved[0].genre, 'mystery_thriller_suspense');
+  assert.equal(updatePresets([], { action: 'save', ...mysteryTemplate, base: 'custom' }), null);
+  assert.equal(updatePresets([], { action: 'save', ...mysteryTemplate, genre: 'horror_supernatural' }), null);
+  assert.equal(updatePresets([], { action: 'save', ...mysteryTemplate, subgenre: 'folk_horror' }), null);
+  const plain = updatePresets(saved, { action: 'save', id: saved[0].id, ...mysteryTemplate, genre: undefined });
+  assert.equal(plain[0].genre, undefined);
+  assert.equal(plain[0].version, 2);
+  const files = new Map([['A/state/brand.json', { data: { content: { youtube_language: 'hi' } } }],
+    ['A/state/books.json', { data: { queue: [] } }],
+    ['A/state/creative_presets.json', { id: 'p', data: { schema_version: 1, presets: saved } }]]);
+  const intake = load('app/api/authored/route.ts', { '@/lib/api-auth': routeAuth, '@/lib/drive': {
+    folioCaseRoot: async () => 'A', findFolder: async (name, parent) => ({ id: parent + '/' + name }),
+    getNamedJson: async (folder, name) => files.get(folder + '/' + name),
+    putFile: async (folder, name, value) => files.set(folder + '/' + name, { id: name, data: JSON.parse(value) }) } });
+  const add = (extra) => intake.POST(portalRequest('/api/authored', { ...storyIntake, creative_preset_id: saved[0].id,
+    creative_preset_version: 1, ...extra }));
+  assert.equal((await add({})).status, 400);
+  assert.equal((await add({ story_profile: pilot.profile })).status, 201);
+  const queued = files.get('A/state/books.json').data.queue[0].content_submission;
+  assert.equal(queued.creative_preset.genre, queued.story_profile.genre);
+});
+
+test('story approval needs the exact review, no blockers and a decision for every similarity flag', () => {
+  const { storyDecision } = load('lib/story-approval.ts');
+  const flag = (key, series) => ({ key, field: 'premise', previous_episode: 'ep_old_p1', current: 'a', previous: 'a',
+    similarity: 0.9, series_exception_available: series });
+  const episode = { status: 'awaiting_visuals', story_review: { status: 'revise', review_sha256: 'abc', findings: [],
+    similarity: [flag('premise:ep_old_p1', false), flag('cast:ep_two_p1', true)], questions: [] } };
+  const body = { review_sha256: 'abc', similarity_decisions: { 'premise:ep_old_p1': 'distinct', 'cast:ep_two_p1': 'intentional_series' } };
+  const ok = storyDecision(episode, body, 'editor');
+  assert.equal(ok.decision.approved, true);
+  assert.equal(ok.decision.approved_by, 'editor');
+  assert.match(storyDecision(episode, { ...body, review_sha256: 'old' }, 'editor').error, /changed/);
+  assert.match(storyDecision(episode, { ...body, similarity_decisions: { 'premise:ep_old_p1': 'distinct' } }, 'editor').error, /Decide/);
+  assert.match(storyDecision(episode, { ...body, similarity_decisions: { ...body.similarity_decisions,
+    'premise:ep_old_p1': 'intentional_series' } }, 'editor').error, /series/);
+  assert.match(storyDecision(episode, { ...body, similarity_decisions: { ...body.similarity_decisions, extra: 'distinct' } }, 'editor').error, /match/);
+  assert.match(storyDecision({ ...episode, story_review: { ...episode.story_review, status: 'blocked' } }, body, 'editor').error, /blocking/);
+  assert.match(storyDecision({ ...episode, status: 'buffered' }, body, 'editor').error, /moved past/);
+});
+
+test('fiction concepts must differ and use a valid story profile', () => {
+  const { cleanConcepts, conceptRequest } = load('lib/story-concepts.ts');
+  const concept = (n) => ({ title: `Title ${n}`, premise: `Premise ${n}`, protagonist_goal: 'Goal', conflict: `Conflict ${n}`,
+    distinctness: 'New', emotional_direction: 'Dread', opening_question: 'Who?', payoff: 'Answer', risks: 'None' });
+  assert.equal(cleanConcepts({ concepts: [concept(1), concept(2)] }).length, 2);
+  assert.throws(() => cleanConcepts({ concepts: [concept(1), { ...concept(2), premise: 'Premise 1' }] }), /distinct/);
+  assert.throws(() => cleanConcepts({ concepts: [concept(1)] }));
+  assert.equal(conceptRequest({ brief: 'Letters', story_profile: pilot.profile }).story_profile.genre, 'mystery_thriller_suspense');
+  assert.equal(conceptRequest({ brief: '', story_profile: pilot.profile }), null);
+  assert.equal(conceptRequest({ brief: 'Letters', story_profile: { ...pilot.profile, genre: 'horror_supernatural' } }), null);
+});
+
+test('genre-scoped lesson approval matches the Python fingerprint and keeps format-wide lessons unchanged', () => {
+  const { approveLesson } = load('lib/lesson-approval.ts');
+  const lesson = { id: 'fair-clue', stage: 'outline', instruction: 'दूसरा सुराग बीच से पहले रखें।', rationale: 'Unearned reveal',
+    episode_ids: ['ep_a_p1'], format: 'original_story', language: 'hi', genre: 'mystery_thriller_suspense' };
+  const approved = approveLesson(lesson, 'Editor');
+  assert.equal(approved.approval.sha256, 'dea11f965874262c78d42693dbb64b4119835697e2be1367d7a3d9f9dbddcf1b');
+  assert.equal(approved.genre, 'mystery_thriller_suspense');
+  const wide = approveLesson({ ...lesson, genre: '' }, 'Editor');
+  assert.equal(wide.genre, undefined);
+  assert.equal(wide.approval.sha256, approveLesson({ ...lesson, genre: undefined }, 'Editor').approval.sha256);
+  assert.equal(approveLesson({ ...lesson, genre: 'unknown' }, 'Editor'), null);
 });

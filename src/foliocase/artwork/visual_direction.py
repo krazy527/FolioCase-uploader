@@ -224,6 +224,11 @@ def scene_image_prompt(visual, bible, characters):
             setting = bible.get("era_and_setting", "")
         if setting:
             parts.append("Setting continuity: " + setting.rstrip(" .") + ".")
+        notes = visual.get("continuity_notes")
+        if isinstance(notes, list) and notes:
+            # Story Bible state: time of day, scene wardrobe or condition and recurring props.
+            parts.append("Scene continuity: " + "; ".join(compact_text(note, 200) for note in notes[:8]
+                                                         if isinstance(note, str)).rstrip(" .") + ".")
     if basis not in ("illustrative", "metaphor"):
         character_ids = (char_id for char_id in (visual.get("character_ids") or []) if isinstance(char_id, str))
         descriptions = []
