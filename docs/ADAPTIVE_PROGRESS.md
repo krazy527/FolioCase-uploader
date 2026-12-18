@@ -25,6 +25,7 @@ Check the working tree before editing. The first local implementation covers the
 
 ## Local checks on 18 December 2026
 
+- The full suite with `FOLIOCASE_ADAPTIVE_PREVIEW=1` passed 241 tests and 68 subtests, including all four offline media tests. After adding the decimal and compound-word regression, the default `PYTHONPATH=src python -m pytest -q` passed 238 tests and 68 subtests. Its four skips are the opt-in media checks. These runs overlap.
 - Both Python entry points accepted `--help`. The packaging, P0 production, Trial mode and channel portal suites passed 44 tests and 3 subtests. These cover exact preview selection, release retries, saved video IDs and release order.
 - The web suite passed 61 tests. TypeScript, ESLint and the production build passed. The comparison tests used a simulated Drive, including a mid-copy checksum change, partial retry, foreign folder, changed video and playback position switching.
 - A local Hindi voice check put `AI` in the original line and `एआई` in the spoken version. The two WAVs measured 5.706 s and 5.690 s and had different decoded audio hashes. The script and other voice tracks matched. The local files are `output/trials/adaptive/pronunciation/{original.wav,dictionary.wav,receipt.json}`. This manual check uses eSpeak NG. Listen with the intended channel voice before approving.
