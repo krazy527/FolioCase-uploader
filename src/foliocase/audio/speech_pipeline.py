@@ -33,7 +33,7 @@ from foliocase.audio.speech_tracks import (
     HF_AUDIO_CACHE_VERSION, REVIEW_VOICE_CACHE_VERSION, edge_cast_voice, hf_audio_tracks,
     indic_cast_settings, indic_narrator, indic_track_cast, narration_cache_filename, narration_pace,
     narration_tracks, performance_path, performance_rows, performance_tracks, provider_voice_cache_key,
-    read_performance, speech_voice_config, voice_track_slot,
+    performance_units, read_performance, speech_voice_config, voice_track_slot,
 )
 
 
@@ -61,7 +61,7 @@ async def synthesize_batch(narrations, voice_cfg, work_dir, provider, *, cache=N
 async def synthesize_performance(beats, cast, voice_cfg, work_dir, audio_path, provider, *, cache=None):
     units, chunks = [], []
     indic_cast = (voice_cfg.get("episode_indic_cast") or indic_cast_settings(cast, voice_cfg)) if provider == "indic" else {}
-    for unit in cinematic.units(beats):
+    for unit, spoken in performance_units(beats):
         speaker, tone = unit["speaker"], unit["tone"]
         saved = voice_cfg.get("episode_edge_cast", {}).get(speaker)
         cfg = (edge_cast_voice(voice_cfg, cast[speaker], tone, saved=saved)
@@ -81,7 +81,7 @@ async def synthesize_performance(beats, cast, voice_cfg, work_dir, audio_path, p
         if provider == "edge" and speaker != "narrator" and spoken_voice == narrator_ref:
             voice_unit["fallback_reason"] = "Character performance uses the narrator's voice identity"
         name = "cinematic_part_" + review.digest(
-            [cinematic.VERSION, REVIEW_VOICE_CACHE_VERSION, provider, cfg, unit["text"], tone, VOICE_MASTER,
+            [cinematic.VERSION, REVIEW_VOICE_CACHE_VERSION, provider, cfg, spoken, tone, VOICE_MASTER,
              *provider_voice_cache_key(provider, cfg)]
         )[:24] + ".flac"
         raw = Path(work_dir, name).with_suffix(".wav")
@@ -94,7 +94,7 @@ async def synthesize_performance(beats, cast, voice_cfg, work_dir, audio_path, p
                 raw.unlink()
         if not raw.is_file():
             temp = raw.with_suffix(".tmp.wav")
-            await synthesize_text(unit["text"], str(temp), cfg, provider, tone, chapter_style=DELIVERY[tone].hint)
+            await synthesize_text(spoken, str(temp), cfg, provider, tone, chapter_style=DELIVERY[tone].hint)
             read_voice_frames(temp)
             temp.replace(raw)
             if cache:

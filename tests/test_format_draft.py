@@ -4,6 +4,10 @@ from unittest.mock import patch
 import pytest
 
 from foliocase.artwork.visual_direction import continues_previous_frame, scene_image_prompt, uses_anonymous_art
+from foliocase.audio.elevenlabs_voice import elevenlabs_audio_tracks
+from foliocase.audio.pronunciation import caption_words, voice_text
+from foliocase.audio.speech_tracks import hf_audio_tracks, narration_tracks
+from foliocase.publishing import production_review
 
 from foliocase.channel.content_formats import resolve_format
 from foliocase.drafting import draft_progress, format_draft
@@ -18,6 +22,54 @@ def brief(preset):
     item["content_submission"].pop("scenes")
     item["content_submission"].update(input_kind="brief", brief="घर की छत पर पहली बारिश")
     return item
+
+
+def test_dictionary_does_not_collapse_decimal_or_compound_tokens():
+    item = submission()
+    item["content_submission"]["scenes"][0]["narration"] = "1.0, 1/0, “10!” और 1-0।"
+    item["content_submission"]["scenes"][1]["narration"] = "1.0।"
+    settings = brand(pronunciation_dictionary=[{"language": "hi", "word": "10", "say": "दस"}])
+    script, *_ = format_draft.format_draft(item, settings, None, None)
+    assert voice_text(script["scenes"][0]) == "1.0, 1/0, “दस!” और 1-0।"
+    assert "voice_dictionary" not in script["scenes"][1]
+
+
+def test_channel_pronunciation_is_frozen_per_language_and_overridable():
+    rows = [{"language": "hi-IN", "word": "सुबह", "say": "सुबाह"},
+            {"language": "hi", "word": "सुबह", "say": "सुब्ह"}]
+    settings = brand(youtube_language="hi-in", pronunciation_dictionary=rows)
+    item = submission()
+    item["content_submission"]["scenes"][0]["narration"] = "सुबह, “सुबह!”"
+    script, *_ = format_draft.format_draft(item, settings, None, None, trial=True)
+    first, second = script["scenes"]
+    assert "voice_dictionary" not in second
+    assert voice_text(first) == "सुबाह, “सुबाह!”"
+    assert caption_words(first, [("सुबाह", 0, 1), ("सुबाह", 1, 2)]) == [("सुबह", 0, 1), ("सुबह", 1, 2)]
+    with patch.object(production_review, "find_folder", return_value=None), \
+            patch.object(production_review, "list_file_metadata", return_value={}):
+        def preview():
+            return production_review.preview_source(None, "folder", "state", {"script": script}, settings)
+        saved = preview()
+        rows[0]["say"] = "सवेरा"
+        assert preview() == saved
+        assert voice_text(first) == "सुबाह, “सुबाह!”"
+        first["pronunciations"] = [{"anchor": "सुबह", "occurrence": 2, "say": "सुबह"}]
+        assert preview() != saved
+    assert voice_text(first) == "सुबाह, “सुबह!”"
+    assert first["narration"] == "सुबह, “सुबह!”"
+    fresh, *_ = format_draft.format_draft(item, settings, None, None)
+    assert voice_text(fresh["scenes"][0]) == "सवेरा, “सवेरा!”"
+
+
+@pytest.mark.parametrize("invalid", [
+    [{"word": "AI", "say": "ए आई", "language": "hi"}],
+    [{"word": "AI", "say": "एआई", "language": "hi"}, {"word": "ai", "say": "एआइ", "language": "HI"}],
+    [{"word": "AI", "say": "एआई", "language": "hi"}] * 101,
+])
+def test_bad_dictionary_fails_before_generation(invalid):
+    with patch.object(format_draft, "_write") as writer, pytest.raises(ValueError, match="pronunciation"):
+        format_draft.format_draft(brief("poetry"), brand(pronunciation_dictionary=invalid), None, None)
+    writer.assert_not_called()
 
 
 def response(stage):
@@ -115,6 +167,17 @@ def test_brief_short_uses_only_verified_sentences_from_selected_opening(language
         script, *_ = format_draft.format_draft(entry, brand(youtube_language=language), None, None)
         assert [row["narration"] for row in validated_short_story(script)] == lines
         assert [row["visual_prompt"] for row in script["short_visuals"]] == ["Raindrop", "Wet soil", "Wet soil"]
+        word = "सुबह" if language == "hi" else "When"
+        say = "सुबाह" if language == "hi" else "Wen"
+        config = brand(youtube_language=language, pronunciation_dictionary=[dict(word=word, say=say, language=language)])
+        pinned, *_ = format_draft.format_draft(entry, config, None, None)
+        story = validated_short_story(pinned)
+        assert story[0]["narration"] == lines[0]
+        tracks = narration_tracks(pinned["scenes"], short_story=story)
+        assert tracks[0][0] == tracks[-2][0] == lines[0].replace(word, say)
+        for builder in (lambda s: hf_audio_tracks(s, {}), lambda s: elevenlabs_audio_tracks({"script": s}, "actor")):
+            before, after = list(builder(script)), list(builder(pinned))
+            assert [i for i, (a, b) in enumerate(zip(before, after, strict=True)) if a != b] == [0, 4]
         entry["content_submission"]["opening_choice"] = "alternate"
         changed, *_ = format_draft.format_draft(entry, brand(youtube_language=language), None, None)
         assert not validated_short_story(changed)

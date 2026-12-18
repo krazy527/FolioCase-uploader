@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState, type FormEvent } from "react";
 import { AppShell } from "@/components/app-shell";
+import { ChannelDictionary } from "@/components/channel-dictionary";
 import { PresetEditor } from "@/components/preset-editor";
 import { Loading, Notice, PageHeader, useApi } from "@/components/ui";
 import { presets, releaseModes, type ChannelProfile } from "@/lib/channel-profile";
@@ -131,6 +132,8 @@ export default function ChannelPage() {
             <label className="field-label">Speaking rate<input value={profile.voice.rate} required placeholder="+4%" onChange={(e) => update("voice", { ...profile.voice, rate: e.target.value })} /></label>
             <label className="field-label">Pitch<input value={profile.voice.pitch} required placeholder="-2Hz" onChange={(e) => update("voice", { ...profile.voice, pitch: e.target.value })} /></label>
           </div>
+          <ChannelDictionary language={profile.content.youtube_language} rows={profile.content.pronunciation_dictionary}
+            onChange={(pronunciation_dictionary) => update("content", { ...profile.content, pronunciation_dictionary })} />
           <label className="field-label">Image style guidance<textarea value={profile.visual_style_suffix} maxLength={2000} rows={4} onChange={(e) => update("visual_style_suffix", e.target.value)} /></label>
         </section>
       </div>

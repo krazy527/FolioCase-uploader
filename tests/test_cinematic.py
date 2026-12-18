@@ -62,6 +62,21 @@ def meera_episode():
 
 
 class CinematicContractTests(unittest.TestCase):
+    def test_dictionary_preserves_original_cinematic_pause_and_effect_anchors(self):
+        episode = meera_episode()
+        script = episode["script"]
+        original = speech_tracks.performance_tracks(script)[0]
+        script["scenes"][0]["voice_dictionary"] = {"10": "दस"}
+        beats = speech_tracks.performance_tracks(script)[0]
+        parts = list(speech_tracks.performance_units(beats))
+        self.assertEqual([part for part, _ in parts], cinematic.units(original))
+        unit, spoken = next((part, spoken) for part, spoken in parts if part["text"] == "10 लाख!")
+        self.assertEqual((spoken, unit["pause_ms"]), ("दस लाख!", 380))
+        self.assertEqual(beats[1]["sfx_triggers"][0]["anchor"], "10 लाख!")
+        tracks = speech_pipeline.elevenlabs_audio_tracks(episode, "actor")
+        request = next(row for row, _ in next(iter(tracks.values())) if row["_performance"]["text"] == "10 लाख!")
+        self.assertIn("दस लाख!", request["text"])
+
     def test_cold_open_projects_only_the_opening_narrator_turn(self):
         episode = audition_episode()
         script = episode["script"]

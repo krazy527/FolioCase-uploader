@@ -4,6 +4,8 @@ FolioCase produces Long videos and Shorts from books, final narration or a writi
 
 In **Channel settings → Creative presets**, choose a base format, writing direction and review question. Use **Content queue** to select it for an episode. Choose **Keep my final narration** for exact text and optional sound direction. Choose **Write from a brief** for a generated outline and script. A private M1 Trial uses free providers. M2 Drive Preview uses the production render path and saves both cuts for review.
 
+Use **Channel settings → Voice & art → Pronunciation dictionary** to set readings for future scripts. For a locked authored episode, **Buffer → Pronunciation** lets you correct one occurrence independently. Before rerunning M2, open **Episodes → In production → Preview → Keep this version before rerendering** to save a private comparison copy. This uses extra Drive storage. Approval always targets the current production preview.
+
 ## Current pipeline
 
 | Stage | What it does today |

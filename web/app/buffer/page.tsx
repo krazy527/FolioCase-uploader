@@ -208,6 +208,7 @@ export default function BufferPage() {
                     {plan?.schema_version === 1 && plan.directions[index] && <fieldset disabled={saving}>
                       <legend>Direction · revision {plan.revision}</legend>
                       <PronunciationEditor key={data.folder.id + "-" + scene.scene_id} text={scene.narration || ""}
+                        defaults={scene.voice_dictionary}
                         language={data.episode.content_profile?.youtube_language || "hi"} saved={scene.pronunciations || []}
                         onChange={(pronunciations) => {
                           setDirty(true);

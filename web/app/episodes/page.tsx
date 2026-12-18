@@ -83,7 +83,7 @@ function EpisodeDetail({ data, section, initialTab }: { data: Detail; section: E
       {notice && <Notice tone={notice.failed ? "error" : "success"}>{notice.text} {!notice.failed && <Link href="/commands">Open Actions</Link>}</Notice>}
       {data.approvalUnavailableReason && <Notice>{data.approvalUnavailableReason}</Notice>}
       {data.previewFolder ? <>
-        <RenderReview data={data} />
+        <RenderReview data={data} section={section} onComparisonChange={() => setConfirm(false)} />
         <UsageReport records={data.records} />
         <a className="text-link" target="_blank" rel="noreferrer" href={folderUrl(data.previewFolder.id)}>All preview assets in Drive ↗</a>
         {data.variants.length > 1 && <details><summary>Other trial renders</summary><ul>{data.variants.map((variant) =>
@@ -92,7 +92,7 @@ function EpisodeDetail({ data, section, initialTab }: { data: Detail; section: E
           <label className="field-label">Title to release<select value={selected.code} onChange={(e) => { setChoice(e.target.value); setConfirm(false); }}>
             {data.approvals.map((option) => <option key={option.code} value={option.code}>{option.title}</option>)}
           </select></label>
-          <label className="check-field"><input type="checkbox" checked={confirm} onChange={(e) => setConfirm(e.target.checked)} /> I reviewed both cuts and want to schedule this exact preview.</label>
+          <label className="check-field"><input type="checkbox" checked={confirm} onChange={(e) => setConfirm(e.target.checked)} /> I reviewed both cuts of the current preview and want to schedule this exact version.</label>
           <button className="button primary" disabled={!confirm || sending || notice?.failed === false} onClick={() => void approve()}>{sending ? "Submitting…" : "Approve and schedule"}</button>
         </div>}
       </> : !data.approvalUnavailableReason && <Notice>No saved render preview. Run the relevant workflow from Actions.</Notice>}

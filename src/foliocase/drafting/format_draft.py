@@ -3,7 +3,8 @@
 import json
 import re
 
-from foliocase.channel.channel_profile import episode_content
+from foliocase.audio.pronunciation import channel_dictionary, pin_pronunciations
+from foliocase.channel.channel_profile import channel_content, episode_content
 from foliocase.channel.content_formats import FORMATS, resolve_format
 from foliocase.drafting.authored_draft import authored_draft
 from foliocase.drafting.draft_models import OPENAI_OUTLINE_MODEL
@@ -122,6 +123,7 @@ def _write(entry, brand, preset, sources, service, folder_id, trial, recent, sta
 
 def format_draft(entry, brand, service, folder_id, *, trial=False, recent=(), state_id=None):
     preset, kind = resolve_format(entry, brand)
+    dictionary = channel_dictionary(channel_content(brand), episode_content(brand, preset)["youtube_language"])
     submission = {**entry["content_submission"], "preset": preset}
     _required(submission.get("rights_reference"), "a rights reference", 1000)
     sources = [s for s in source_excerpts(entry) if s["excerpt"]] if preset == "explainer" else []
@@ -146,4 +148,5 @@ def format_draft(entry, brand, service, folder_id, *, trial=False, recent=(), st
         if rules:
             script["editorial_rules"] = rules
     profile["input_kind"] = kind
+    pin_pronunciations(script["scenes"], dictionary)
     return script, profile, sources

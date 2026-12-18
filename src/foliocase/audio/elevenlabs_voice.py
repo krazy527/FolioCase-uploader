@@ -13,6 +13,7 @@ import urllib.request
 from foliocase.channel.brand_copy import ending_invitation
 from foliocase.drafting import cinematic
 from foliocase.drafting.cinematic import short_story as validated_short_story
+from foliocase.audio.pronunciation import voice_text
 from foliocase.services import cost_receipt as cost
 from foliocase.video.media_tools import ffmpeg
 from foliocase.audio.narration_delivery import (
@@ -23,7 +24,9 @@ from foliocase.audio.narration_delivery import (
 from foliocase.publishing import production_review as review
 from foliocase.drafting.short_story import short_call_to_action, validated_short_bridge
 from foliocase.audio.speech_audio import ELEVENLABS_FLASH_MASTER, ELEVENLABS_VOICE_MASTER, PCM_RATE
-from foliocase.audio.speech_tracks import REVIEW_VOICE_CACHE_VERSION, narration_tracks, performance_tracks, voice_track_slot
+from foliocase.audio.speech_tracks import (
+    REVIEW_VOICE_CACHE_VERSION, narration_tracks, performance_tracks, performance_units, voice_track_slot,
+)
 from foliocase.video.visual_pacing import provider_words
 from foliocase.audio.voice_catalog import character_voice, default_narrator, registered_voice
 
@@ -172,7 +175,7 @@ def elevenlabs_audio_tracks(episode, voice_id, *, model=ELEVEN_FLASH, commercial
     narrations = narration_tracks(scenes, include_outro=include_outro, adaptive=model != ELEVEN_FLASH,
                                  short_cta=short_call_to_action(validated_short_bridge(script, short_beats), script),
                                  outro=ending_invitation(script))
-    narrations.extend((beat["narration"], "curious" if index == 0 else "", "", [])
+    narrations.extend((voice_text(beat), "curious" if index == 0 else "", "", [])
                       for index, beat in enumerate(short_beats))
     short_count = len(short_beats)
     by_id = {scene.get("scene_id"): scene for scene in scenes}
@@ -185,20 +188,20 @@ def elevenlabs_audio_tracks(episode, voice_id, *, model=ELEVEN_FLASH, commercial
         opening = long_opening or short_opening
         if beat_tracks[index - 1]:
             performance = []
-            for unit in cinematic.units(beat_tracks[index - 1]):
+            for unit, spoken in performance_units(beat_tracks[index - 1]):
                 speaker, tone = unit["speaker"], unit["tone"]
                 selected = cast_voices.get(speaker, voice_id)
                 if model == ELEVEN_FLASH:
                     setting = DELIVERY[tone]
-                    payload = {"text": unit["text"], "voice_settings": {
+                    payload = {"text": spoken, "voice_settings": {
                         "stability": setting.stability, "speed": setting.speed, "similarity_boost": .75,
                     }}
                 elif model == ELEVEN_V3:
                     tag = DELIVERY[tone].tag
-                    payload = {"text": f"{tag} {unit['text']}" if tag else unit["text"],
+                    payload = {"text": f"{tag} {spoken}" if tag else spoken,
                                "voice_settings": {"stability": DELIVERY[tone].stability, "similarity_boost": .75}}
                 else:
-                    payload = {"text": unit["text"], "voice_settings": multilingual_settings(tone, tone)}
+                    payload = {"text": spoken, "voice_settings": multilingual_settings(tone, tone)}
                 performance.append(({**payload, "_voice_id": selected, "_performance": {
                     **unit, "voice_id": selected, "intended_speaker": speaker,
                     "speaker": "narrator" if selected == voice_id else speaker,

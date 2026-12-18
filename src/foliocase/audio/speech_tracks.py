@@ -24,7 +24,7 @@ from foliocase.audio.speech_providers import (
     edge_delivery_voice_settings, indic_line_styles,
 )
 from foliocase.audio.voice_catalog import CATALOG, character_voice, edge_settings
-from foliocase.audio.pronunciation import voice_text
+from foliocase.audio.pronunciation import pin_pronunciations, voice_text
 
 
 HF_AUDIO_CACHE_VERSION = 4
@@ -79,7 +79,7 @@ def narration_tracks(scenes, *, include_outro=True, short_story=(), adaptive=Tru
         scene = by_id.get(beat["scene_id"], {"chapter_delivery": "curious"})
         base, lines = sentence_delivery(text, scene, excerpt=True, opening=index == 0)
         hints = [DELIVERY[tone].hint if tone else "" for _, tone in lines]
-        tracks.append((text, base, DELIVERY[base].hint, hints if any(hints) else []))
+        tracks.append((voice_text(beat), base, DELIVERY[base].hint, hints if any(hints) else []))
     return tracks
 
 
@@ -135,6 +135,7 @@ def performance_tracks(script, include_outro=True):
                             beat["inline_cues"] = [*beat["inline_cues"], {"after": anchor, "duration_ms": 210}]
                         break
                     position = end + 1
+        pin_pronunciations(beats, scene.get("voice_dictionary"), field="text")
         return beats
 
     tracks = [track(scene, opening=index == 0) for index, scene in enumerate(scenes)]
@@ -143,6 +144,14 @@ def performance_tracks(script, include_outro=True):
     tracks.extend(track(by_id[beat["scene_id"]], beat["narration"], opening=index == 0)
                   for index, beat in enumerate(validated_short_story(script)))
     return tracks
+
+
+def performance_units(beats):
+    """Keep caption, pause and SFX anchors in the transcript while correcting the voice request."""
+    defaults = {beat["beat_id"]: beat["voice_dictionary"] for beat in beats if beat.get("voice_dictionary")}
+    for unit in cinematic.units(beats):
+        dictionary = defaults.get(unit["beat_id"], {})
+        yield unit, voice_text({"narration": unit["text"], "voice_dictionary": dictionary})
 
 
 def performance_path(path):

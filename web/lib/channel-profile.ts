@@ -1,3 +1,7 @@
+import { spokenWords } from "@/lib/production-plan";
+
+export type DictionaryEntry = { language: string; word: string; say: string };
+
 export const presets = {
   book_narration: "Book narration",
   original_story: "Original story",
@@ -30,6 +34,7 @@ export const defaults = {
     preset: "book_narration", publication_mode: "scheduled", youtube_language: "hi", youtube_category_id: "27",
     default_tags: [] as string[], expected_youtube_channel_id: "", made_for_kids: false, authored_min_seconds: 15,
     max_long_images: "auto" as "auto" | number, image_headroom_percent: 20,
+    pronunciation_dictionary: [] as DictionaryEntry[],
   },
 };
 
@@ -39,6 +44,30 @@ export function record(value: unknown): JsonObject {
 
 const color = /^#[\da-f]{6}$/i;
 const languageCode = /^[a-z]{2,3}(?:-[a-z\d]{2,8}){0,3}$/i;
+const singleWord = (value: unknown) => typeof value === "string" &&
+  /^[\p{L}\p{M}\p{N}]{1,60}$/u.test(value) && /[\p{L}\p{N}]/u.test(value);
+
+function dictionary(input: unknown): DictionaryEntry[] {
+  if (!Array.isArray(input) || input.length > 100) throw new InvalidProfile("Use up to 100 channel pronunciations.");
+  const seen = new Set<string>();
+  for (const row of input) {
+    if (!row || Object.keys(row).length !== 3 || typeof row.language !== "string" ||
+        !languageCode.test(row.language) || !singleWord(row.word) || !singleWord(row.say)) {
+      throw new InvalidProfile("Each pronunciation needs a language, one original word and one spoken word.");
+    }
+    const key = row.language.toLowerCase() + "/" + spokenWords(row.word)[0].anchor;
+    if (seen.has(key)) throw new InvalidProfile("This word already has a pronunciation. Edit it in Channel settings.");
+    seen.add(key);
+  }
+  return input;
+}
+
+export function addPronunciation(previous: unknown, entry: unknown) {
+  const saved = record(previous);
+  const content = record(saved.content);
+  const rows = dictionary(content.pronunciation_dictionary ?? []);
+  return { ...saved, content: { ...content, pronunciation_dictionary: dictionary([...rows, entry]) } };
+}
 const validKey = (values: object, value: unknown) => typeof value === "string" && Object.hasOwn(values, value);
 const validZone = (zone: unknown) => {
   if (typeof zone !== "string" || zone.length > 64 || !/^[A-Za-z0-9_+/-]+$/.test(zone)) return false;
@@ -55,7 +84,9 @@ export function viewProfile(raw: unknown): ChannelProfile {
     const stored = record(source[group]);
     const fields = profile[group] as JsonObject;
     for (const [key, fallback] of Object.entries(fields)) {
-      if (key === "max_long_images" && typeof stored[key] === "number") {
+      if (key === "pronunciation_dictionary") {
+        fields[key] = dictionary(stored[key] ?? []);
+      } else if (key === "max_long_images" && typeof stored[key] === "number") {
         fields[key] = stored[key];
       } else if (Array.isArray(fallback) && Array.isArray(stored[key])) {
         fields[key] = stored[key].filter((item): item is string => typeof item === "string");
@@ -84,12 +115,13 @@ export function mergeProfile(previous: unknown, input: unknown): JsonObject {
   for (const group of ["palette", "portal", "voice", "publishing", "content"] as const) {
     const patch = record(incoming[group]);
     const original = record(saved[group]);
-    const allowed = Object.keys(current[group]);
+    const allowed = Object.keys(current[group]).filter((key) => key !== "pronunciation_dictionary" || Object.hasOwn(patch, key));
     if (allowed.some((key) => !Object.hasOwn(patch, key))) throw new InvalidProfile(`Complete all ${group} settings.`);
     result[group] = { ...original, ...Object.fromEntries(allowed.map((key) => [key, patch[key]])) };
   }
   const palette = record(result.palette), portal = record(result.portal), voice = record(result.voice);
   const publishing = record(result.publishing), content = record(result.content);
+  if (Object.hasOwn(content, "pronunciation_dictionary")) dictionary(content.pronunciation_dictionary);
   if ([palette.background, palette.accent, palette.text, portal.accent].some((value) => typeof value !== "string" || !color.test(value)) ||
       !["graphite", "midnight", "warm"].includes(String(portal.theme))) {
     throw new InvalidProfile("Choose a portal theme and valid six-digit colors.");

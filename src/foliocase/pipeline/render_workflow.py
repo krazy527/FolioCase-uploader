@@ -160,6 +160,9 @@ def main():
         if voice_timing:
             for scene, path in zip(scenes, audio_paths, strict=True):
                 voice_timing[path] = caption_words(scene, voice_timing[path])
+            if short_story_audio:
+                for beat, path in zip(cinematic.short_story(script), short_story_audio, strict=True):
+                    voice_timing[path] = caption_words(beat, voice_timing[path])
         if not video_id:
             brand_ranges = [] if source else None
             music_mix["long"] = []

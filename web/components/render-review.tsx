@@ -2,15 +2,38 @@
 
 import { useRef, useState } from "react";
 import { record } from "@/lib/channel-profile";
-import { useApi } from "@/components/ui";
+import { postJson, useApi } from "@/components/ui";
+import type { EpisodeSection } from "@/lib/episode-library";
 import type { DriveFile } from "@/lib/drive";
 
 type Row = Record<string, unknown>;
 type Render = { previewFiles: DriveFile[]; previewRecords: Row; previewFolder?: DriveFile };
 const media = (id: string) => `/api/drive/media?fileId=${encodeURIComponent(id)}`;
 
-function Cut({ render, short }: { render: Render; short: boolean }) {
-  const video = useRef<HTMLVideoElement>(null);
+type PlayerGroup = {
+  players: { current: (HTMLVideoElement | null)[] };
+  comparing: boolean;
+  saved?: boolean;
+};
+
+function Cut({ render, short, players, comparing, saved }: PlayerGroup & { render: Render; short: boolean }) {
+  const slot = (saved ? 2 : 0) + Number(short);
+  const [error, setError] = useState("");
+  async function playAt(time: number) {
+    const video = players.current[slot];
+    if (!video) return;
+    if (time >= video.duration) {
+      setError("This cut ends before that position.");
+      return;
+    }
+    try {
+      setError("");
+      video.currentTime = time;
+      await video.play();
+    } catch {
+      setError("Playback failed. Use the video controls to try again.");
+    }
+  }
   const movie = render.previewFiles.find((file) => file.name === (short ? "short.mp4" : "episode.mp4"));
   const poster = render.previewFiles.find((file) => file.name === "thumbnail.jpg");
   const board = record(render.previewRecords[short ? "short_timed_storyboard.json" : "timed_storyboard.json"]);
@@ -19,37 +42,68 @@ function Cut({ render, short }: { render: Render; short: boolean }) {
   if (!movie) return null;
   return <section>
     <h3>{short ? "Short" : "Long"} preview</h3>
-    <video key={movie.id} ref={video} controls preload="metadata" poster={!short && poster ? media(poster.id) : undefined} src={media(movie.id)} />
+    <video key={movie.id} ref={(node) => { players.current[slot] = node; }} controls preload="metadata"
+      onPlay={() => players.current.forEach((player, index) => { if (index !== slot) player?.pause(); })}
+      poster={!short && poster ? media(poster.id) : undefined} src={media(movie.id)} />
+    {comparing && <button type="button" className="button compact secondary" onClick={() => {
+      const other = players.current[slot + (saved ? -2 : 2)];
+      if (other) void playAt(other.currentTime);
+      else setError("The other version has no matching cut.");
+    }}>Play from the {saved ? "current" : "saved"} {short ? "Short" : "Long"} position</button>}
+    {error && <p role="alert">{error}</p>}
     {!!rows.length && <details open={!placed}>
       <summary>{placed} of {rows.length} effects mixed{!placed && " · all skipped"}</summary>
       {rows.map((cue, i) => <div key={i} className="finding">
         <b>Scene {String(cue.scene_id)} · {String(cue.kind || "effect").replaceAll("_", " ")}</b>
         {cue.status === "used" && typeof cue.start_seconds === "number" ?
-          <button type="button" className="button compact secondary" onClick={() => {
-            if (video.current) {
-              video.current.currentTime = Math.max(0, Number(cue.start_seconds) - 1);
-              void video.current.play().catch(() => undefined);
-            }
-          }}>Listen near {cue.start_seconds.toFixed(2)} s</button> : <small>{String(cue.reason || cue.status)}</small>}
+          <button type="button" className="button compact secondary"
+            onClick={() => void playAt(Math.max(0, Number(cue.start_seconds) - 1))}>Listen near {cue.start_seconds.toFixed(2)} s</button>
+          : <small>{String(cue.reason || cue.status)}</small>}
         {typeof cue.repair === "string" && <small>{cue.repair} · requested end {Number(cue.requested_end_seconds).toFixed(2)} s · actual end {Number(cue.end_seconds).toFixed(2)} s</small>}
       </div>)}
     </details>}
   </section>;
 }
 
-function Pair({ render }: { render: Render }) {
-  return <div className="portal-preview-grid"><Cut render={render} short={false} /><Cut render={render} short /></div>;
+function Pair(props: PlayerGroup & { render: Render }) {
+  return <div className="portal-preview-grid"><Cut {...props} short={false} /><Cut {...props} short /></div>;
 }
 
-export function RenderReview({ data }: { data: Render & { variants: DriveFile[]; folder: DriveFile } }) {
+export function RenderReview({ data, section, onComparisonChange }: {
+  data: Render & { variants: DriveFile[]; folder: DriveFile }; section: EpisodeSection;
+  onComparisonChange: () => void;
+}) {
+  const players = useRef<(HTMLVideoElement | null)[]>([]);
   const [variant, setVariant] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [notice, setNotice] = useState("");
+  const trials = section === "trials";
+  const url = (trials ? "/api/episodes" : "/api/preview-versions") +
+    "?section=" + section + "&id=" + encodeURIComponent(data.folder.id);
+  const versions = useApi<{ variants: DriveFile[] }>(trials ? "" : url);
+  const variants = (trials ? data.variants : versions.data?.variants || [])
+    .filter((item) => item.id !== data.previewFolder?.id);
   const preview = record(data.previewRecords["preview.json"]);
+  const code = typeof preview.preview_sha256 === "string" ? preview.preview_sha256 : "";
+  async function save() {
+    setNotice("");
+    setSaving(true);
+    try {
+      await postJson("/api/preview-versions", { id: data.folder.id, code });
+      setNotice("Saved both cuts in Drive. Run a new preview to compare the changes.");
+      await versions.refresh();
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Could not save this version.");
+    } finally {
+      setSaving(false);
+    }
+  }
   const questions = Object.values(record(record(preview.metadata).story_scorecard || preview.story_scorecard))
     .map(record).filter((row) => typeof row.question === "string");
-  const comparison = useApi<Render>(variant ?
-    `/api/episodes?section=trials&id=${encodeURIComponent(data.folder.id)}&variant=${encodeURIComponent(variant)}` : "");
+  const comparison = useApi<Render>(variant ? url + "&variant=" + encodeURIComponent(variant) : "");
   return <>
-    <Pair render={data} />
+    {!trials && code && <h3>Current preview · {code.slice(0, 12)}</h3>}
+    <Pair render={data} players={players} comparing={!!variant && comparison.data?.previewFolder?.id === variant} />
     {!!questions.length && <details>
       <summary>Review questions · {questions.length}</summary>
       <ul>{questions.map((row, i) => <li key={i}>
@@ -57,16 +111,28 @@ export function RenderReview({ data }: { data: Render & { variants: DriveFile[];
         {String(row.question)}
       </li>)}</ul>
     </details>}
-    {data.variants.length > 1 && <label className="field-label">Compare another private render
-      <select value={variant} onChange={(e) => setVariant(e.target.value)}>
+    {section === "buffer" && code && <details>
+      <summary>Keep this version before rerendering</summary>
+      <p>Save a private copy of both cuts, thumbnail and available timing boards in this episode’s Drive folder.
+        Each new version uses additional Drive storage. Only the current preview can be scheduled.</p>
+      <button type="button" className="button secondary" disabled={saving} onClick={save}>
+        {saving ? "Copying…" : "Save comparison copy"}
+      </button>
+      {notice && <p role="status">{notice}</p>}
+    </details>}
+    {!trials && versions.error && <p role="alert">{versions.error}</p>}
+    {!!variants.length && <label className="field-label">Compare another private render
+      <select value={variant} onChange={(e) => { setVariant(e.target.value); onComparisonChange(); }}>
         <option value="">Current render only</option>
-        {data.variants.filter((item) => item.id !== data.previewFolder?.id).map((item) =>
-          <option key={item.id} value={item.id}>{item.name} · {item.modifiedTime}</option>)}
+        {variants.map((item) =>
+          <option key={item.id} value={item.id}>{item.name.slice(0, 12)} · {item.modifiedTime}</option>)}
       </select>
     </label>}
     {variant && (comparison.loading ? <p>Loading comparison…</p> : comparison.error ?
       <p role="alert">{comparison.error}</p> : comparison.data?.previewFolder?.id === variant &&
-      <><h3>Comparison · {comparison.data.previewFolder.name}</h3><Pair render={comparison.data} /></>)}
+      <><h3>Comparison only · {comparison.data.previewFolder.name.slice(0, 12)}</h3>
+        <Pair key={variant} render={comparison.data} players={players} comparing saved />
+        {!trials && <p>Release controls apply to the current preview above · {code.slice(0, 12)}</p>}</>)}
   </>;
 }
 

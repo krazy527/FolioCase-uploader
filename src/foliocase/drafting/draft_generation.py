@@ -6,6 +6,8 @@ import os
 
 from foliocase.channel.book_catalog import catalog_hint
 from foliocase.channel.brand_copy import DEFAULT_SHORT_CTA, ENDING_INVITATIONS, ENDING_INVITATION_GUIDANCE
+from foliocase.audio.pronunciation import channel_dictionary, pin_pronunciations
+from foliocase.channel.channel_profile import channel_content
 from foliocase.drafting import cinematic
 from foliocase.video.context_labels import CONTEXT_LABEL_GUIDANCE
 from foliocase.video.documentary_cards import CARD_GUIDANCE, qualify_card
@@ -49,6 +51,8 @@ LEGACY_SHORT_CTA = "पूरी कहानी और असली twist क�
 
 def generate_hinglish_script(book, brand, *, service=None, folder_id=None, selection_notes=None, pilot=None,
                              trial=False, recent_example_names=(), recovery_reframe=False, lessons=None):
+    content = channel_content(brand)
+    dictionary = channel_dictionary(content, content.get("youtube_language", "hi"))
     part_num = book.get("parts_done", 0) + 1
     part_total = book.get("parts_total", 1)
     profile = cinematic.text(book.get("presentation_profile") or os.environ.get(
@@ -520,4 +524,5 @@ First-half script for continuity: {json.dumps(context, ensure_ascii=False)}
             del first["short_bridge"]
     if story_first:
         first["short_cta"] = short_call_to_action(bridge, first)
+    pin_pronunciations(first["scenes"], dictionary)
     return first

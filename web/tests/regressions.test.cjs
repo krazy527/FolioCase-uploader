@@ -32,7 +32,7 @@ function harness(relative, apiData, extraMocks = {}, exportName = 'default', pro
     Notice: 'notice', Loading: 'loading', PageHeader: 'header', StatusPill: 'status',
   };
   const page = load(relative, {
-    react: { useEffect: () => {}, useMemo: (build) => build(), useState: (initial) => { const i = cursor++; if (!(i in states)) states[i] = initial; return [states[i], (v) => { states[i] = typeof v === 'function' ? v(states[i]) : v; }]; } },
+    react: { useEffect: () => {}, useRef: current => ({ current }), useMemo: (build) => build(), useState: (initial) => { const i = cursor++; if (!(i in states)) states[i] = initial; return [states[i], (v) => { states[i] = typeof v === 'function' ? v(states[i]) : v; }]; } },
     '@/components/ui': ui,
     '@/components/app-shell': { AppShell: 'shell' },
     '@/components/actions-history': { ActionsHistory: 'actions-history' },
@@ -950,6 +950,63 @@ test('channel settings preserve unfamiliar Drive fields and refuse stale or cros
   assert.equal(writes[0][4], 'brand');
 });
 
+test('adding a pronunciation changes only the selected Drive dictionary and rejects conflicting writes', async () => {
+  const { mergeProfile, viewProfile } = load('lib/channel-profile.ts');
+  let brand = { future: 1, content: { preset: 'poetry', private: 'keep' } };
+  let writes = 0;
+  const { PUT } = load('app/api/channel/route.ts', {
+    '@/lib/api-auth': routeAuth,
+    '@/lib/channel-store': { readChannel: async () => ({ state: 'a/state', revision: String(writes),
+      saved: { id: 'a/brand', data: brand } }) },
+    '@/lib/drive': { putFile: async (folder, file, value, mime, id) => {
+      assert.deepEqual([folder, file, id], ['a/state', 'brand.json', 'a/brand']);
+      brand = JSON.parse(value);
+      writes++;
+    } },
+  });
+  const entry = { word: 'AI', say: 'एआई', language: 'hi' };
+  const add = (row, revision = String(writes)) => PUT(portalRequest('/api/channel',
+    { revision, addPronunciation: row }, 'http://localhost', 'PUT'));
+  assert.equal((await add(entry)).status, 200);
+  assert.deepEqual(brand, { future: 1, content: { preset: 'poetry', private: 'keep', pronunciation_dictionary: [entry] } });
+  assert.equal((await add(entry, '0')).status, 409);
+  assert.equal((await add({ ...entry, word: 'ai', language: 'HI' })).status, 400);
+  assert.equal((await add({ ...entry, say: 'दो शब्द' })).status, 400);
+  assert.equal((await add({ ...entry, language: 'en', say: 'aye' })).status, 200);
+  assert.equal(writes, 2);
+  const profile = viewProfile(brand);
+  assert.equal(profile.content.pronunciation_dictionary.length, 2);
+  const older = structuredClone(profile);
+  delete older.content.pronunciation_dictionary;
+  assert.deepEqual(mergeProfile(brand, older).content.pronunciation_dictionary, brand.content.pronunciation_dictionary);
+  profile.content.pronunciation_dictionary = [];
+  assert.deepEqual(mergeProfile(brand, profile).content.pronunciation_dictionary, []);
+});
+
+test('Buffer dictionary action is separate from changing an occurrence', async () => {
+  const changes = [], requests = [];
+  const editor = harness('components/pronunciation-editor.tsx', null, {}, 'PronunciationEditor', {
+    language: 'hi', text: 'मीरा, मीरा!', saved: [], onChange: rows => changes.push(rows),
+  });
+  const find = (predicate) => editor.nodes(editor.render(), predicate)[0];
+  find(node => node.type === 'select').props.onChange({ target: { value: '1' } });
+  find(node => node.type === 'input').props.onChange({ target: { value: 'मीरा' } });
+  const original = global.fetch;
+  try {
+    global.fetch = async (url, init) => {
+      requests.push([url, init.body ? JSON.parse(init.body) : null]);
+      return { ok: true, json: async () => ({ revision: 'r1' }) };
+    };
+    await find(node => node.props?.children === 'Save to dictionary for future drafts').props.onClick();
+    assert.deepEqual(requests, [['/api/channel', null], ['/api/channel',
+      { revision: 'r1', addPronunciation: { language: 'hi', word: 'मीरा', say: 'मीरा' } }]]);
+    assert.deepEqual(changes, []);
+    find(node => node.props?.children === 'Apply to this occurrence').props.onClick();
+    assert.deepEqual(changes, [[{ anchor: 'मीरा', occurrence: 2, say: 'मीरा' }]]);
+    assert.equal(requests.length, 2);
+  } finally { global.fetch = original; }
+});
+
 test('authored intake preserves Hindi line breaks and checks rights and children’s audience', () => {
   const { authoredQueueEntry } = load('lib/authored-queue.ts');
   const scene = { chapter: 'Opening', narration: 'पहली पंक्ति\nदूसरी पंक्ति', visual_prompt: 'A garden at dawn' };
@@ -1039,6 +1096,103 @@ test('portal allowlist exposes every declared workflow_dispatch input', () => {
     const inputs = [...triggers.matchAll(/^      ([a-z_]+):\s*$/gm)].map((match) => match[1]).sort();
     assert.deepEqual(Object.keys(config.inputs).sort(), inputs, file);
   }
+});
+
+test('Drive comparison copies are scoped, resumable and never provide approval options', async () => {
+  const code = 'a'.repeat(64), id = 'buffer-folder-14', version = 'version-folder-14';
+  const folder = { id, name: 'ep_story_014_p1' };
+  const originals = ['episode.mp4', 'short.mp4', 'timed_storyboard.json', 'approved_preview.json'].map(
+    (name, i) => ({ name, id: 'source-' + i, md5Checksum: 'digest-' + i }));
+  const assets = Object.fromEntries(originals.map(row => [row.name, { ...row }]));
+  const detail = { folder, episodeId: folder.name, previewFolder: { id: 'production_review' }, previewFiles: originals,
+    previewRecords: { 'preview.json': { episode_id: folder.name, preview_sha256: code, assets } } };
+  const saved = [];
+  let receipt, failShort = true, copies = 0;
+  const { POST, GET } = load('app/api/preview-versions/route.ts', {
+    '@/lib/api-auth': routeAuth,
+    '@/lib/channel-store': { channelFolders: async () => ({ root: 'root' }) },
+    '@/lib/episode-library': { ...load('lib/episode-library.ts'),
+      episodeDetail: async (section, key) => section === 'buffer' && key === id ? detail : null },
+    '@/lib/drive': {
+      findFolder: async (name, parent) => parent === 'root' ? { id: name } :
+        parent === id && name === 'preview_versions' ? { id: 'versions' } : null,
+      ensureFolder: async (name, parent) => {
+        if (name === 'preview_versions' && parent === id) return 'versions';
+        assert.deepEqual([name, parent], [code, 'versions']);
+        return version;
+      },
+      listFiles: async (parent) => ({ buffer: [folder], versions: [{ id: version, name: code }], [version]: saved }[parent] || []),
+      copyReviewFile: async (source, parent) => {
+        assert.equal(parent, version);
+        copies++;
+        const copy = { ...source, id: 'copy-' + source.id };
+        if (failShort && source.name === 'short.mp4') copy.md5Checksum = 'changed-during-copy';
+        saved.push(copy);
+        return copy;
+      },
+      putFile: async (parent, name, body) => {
+        assert.deepEqual([parent, name], [version, 'comparison.json']);
+        if (!receipt) saved.push({ name, id: 'receipt' });
+        receipt = JSON.parse(body);
+      },
+      getJson: async key => key === 'receipt' ? receipt : { sound_effects: [] },
+    },
+  });
+  const write = (hash = code, origin) => POST(portalRequest('/api/preview-versions', { id, code: hash }, origin));
+  const read = (variant = version, episode = id) => GET({ nextUrl: new URL(
+    'http://localhost/api/preview-versions?section=buffer&id=' + episode + '&variant=' + variant) });
+  assert.equal((await write(code, 'https://other.test')).status, 403);
+  assert.equal((await write('b'.repeat(64))).status, 409);
+  assert.equal(copies, 0);
+  assert.equal((await write()).status, 409);
+  assert.equal(receipt, undefined);
+  assert.equal((await read()).status, 404);
+  failShort = false;
+  assert.equal((await write()).status, 200);
+  assert.equal((await write()).status, 200);
+  assert.equal(copies, 4);
+  assert.equal((await read('other-version')).status, 404);
+  assert.equal((await read(version, 'foreign-folder')).status, 404);
+  const result = await (await read()).json();
+  assert.equal(result.approvals, undefined);
+  assert.deepEqual(result.previewFiles.map(file => file.name), ['episode.mp4', 'short.mp4', 'timed_storyboard.json']);
+  assert.deepEqual(result.previewRecords, { 'timed_storyboard.json': { sound_effects: [] } });
+  assert.equal((await (await read('')).json()).variants[0].id, version);
+  saved.find(f => f.name === 'episode.mp4').md5Checksum = 'modified';
+  assert.equal((await read()).status, 404);
+});
+
+test('comparison plays the matching cut at the same position, pauses other players and resets confirmation', () => {
+  const version = { name: 'a'.repeat(64), id: 'saved-version' };
+  const render = label => ({ previewFolder: label === 'saved' ? version : { id: 'current' },
+    previewRecords: {}, previewFiles: ['episode.mp4', 'short.mp4'].map(name => ({ name, id: label + name })) });
+  let resets = 0;
+  const h = harness('components/render-review.tsx', url => url.includes('&variant=') ? render('saved') : { variants: [version] },
+    {}, 'RenderReview', { data: { ...render('current'), folder: { id: 'buffer-folder' }, variants: [] },
+      section: 'buffer', onComparisonChange: () => resets++ });
+  h.nodes(h.render(), n => n.type === 'select')[0].props.onChange({ target: { value: version.id } });
+  assert.equal(resets, 1);
+  const pairs = h.nodes(h.render(), n => n.props?.players);
+  const views = pairs.flatMap(pair => h.nodes(pair.type(pair.props), n => n.props?.players)
+    .map(cut => cut.type(cut.props)));
+  const players = views.map((view, i) => {
+    const clip = h.nodes(view, n => n.type === 'video')[0];
+    const player = { currentTime: i + 11, duration: 20, paused: false,
+      pause() { this.paused = true; }, play() { this.paused = false; clip.props.onPlay(); } };
+    clip.ref(player);
+    return player;
+  });
+  assert.equal(players.length, 4);
+  const switchTo = index => h.nodes(views[index], n => n.type === 'button')[0].props.onClick();
+  switchTo(3);
+  assert.equal(players[3].currentTime, 12);
+  assert.deepEqual(players.map(player => player.paused), [true, true, true, false]);
+  switchTo(0);
+  assert.equal(players[0].currentTime, 13);
+  assert.deepEqual(players.map(player => player.paused), [false, true, true, true]);
+  players[0].currentTime = 25;
+  switchTo(2);
+  assert.equal(players[2].currentTime, 13);
 });
 
 test('trial comparison restricts both clips and receipts to the current episode folder', async () => {

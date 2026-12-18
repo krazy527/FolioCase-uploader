@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { apiError, requireUser } from "@/lib/api-auth";
-import { InvalidProfile, mergeProfile, viewProfile } from "@/lib/channel-profile";
+import { addPronunciation, InvalidProfile, mergeProfile, viewProfile } from "@/lib/channel-profile";
 import { readChannel } from "@/lib/channel-store";
 import { putFile } from "@/lib/drive";
 import { sameOrigin } from "@/lib/request-origin";
@@ -24,11 +24,13 @@ export async function PUT(request: Request) {
   if (!sameOrigin(request)) return NextResponse.json({ error: "Forbidden origin" }, { status: 403 });
   try {
     const raw = await request.text();
-    if (raw.length > 20_000) return NextResponse.json({ error: "Profile exceeds the size limit." }, { status: 413 });
+    if (raw.length > 48_000) return NextResponse.json({ error: "Profile exceeds the size limit." }, { status: 413 });
     const body = JSON.parse(raw);
     const { state, saved, revision } = await readChannel();
     if (body?.revision !== revision) return NextResponse.json({ error: "Channel settings changed in Drive. Reload before saving." }, { status: 409 });
-    const updated = mergeProfile(saved.data, body.profile);
+    const updated = Object.hasOwn(body, "addPronunciation")
+      ? addPronunciation(saved.data, body.addPronunciation)
+      : mergeProfile(saved.data, body.profile);
     await putFile(state, "brand.json", JSON.stringify(updated, null, 2), "application/json", saved.id);
     return NextResponse.json({ ok: true, profile: viewProfile(updated) });
   } catch (error) {

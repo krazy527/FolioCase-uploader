@@ -141,6 +141,14 @@ export async function putFile(parentId: string, name: string, content: string | 
   return response.json();
 }
 
+export async function copyReviewFile(source: DriveFile, folder: string): Promise<DriveFile> {
+  const response = await driveFetch(`/files/${encodeURIComponent(source.id)}/copy?fields=id,name,md5Checksum&supportsAllDrives=true`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name: source.name, parents: [folder] }),
+  });
+  return response.json();
+}
+
 export async function fileMetadata(fileId: string): Promise<DriveFile> {
   return (await driveFetch(`/files/${encodeURIComponent(fileId)}?fields=id,name,mimeType,size,parents,trashed`)).json();
 }
