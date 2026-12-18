@@ -62,8 +62,12 @@ def test_kids_profile_requires_explicit_audience_and_sends_it_to_each_cut():
                for call in youtube.videos.return_value.insert.call_args_list)
 
 
-def test_buffer_packages_authored_queue_entry_without_calling_book_writer():
+@pytest.mark.parametrize("directed", [False, True])
+def test_buffer_packages_authored_queue_entry_without_calling_book_writer(directed):
     item = submission()
+    if directed:
+        item["content_submission"]["directions"] = [
+            {"cues": [], "protect": [], "silent": True} for _ in item["content_submission"]["scenes"]]
     settings = brand()
     values = {("state", "brand.json"): settings, ("state", "books.json"): {"queue": [item]},
               ("state", "history.json"): {"uploaded": []}}
@@ -91,6 +95,11 @@ def test_buffer_packages_authored_queue_entry_without_calling_book_writer():
     saved = values["ep_authored_fixture_p1", "episode.json"]
     assert saved["status"] == "buffered"
     assert saved["content_profile"]["preset"] == "original_story"
+    if directed:
+        assert saved["production_plan"] == values["ep_authored_fixture_p1", "production_plan.json"]
+        assert saved["production_plan"]["locks"] == ["spoken_text"]
+    else:
+        assert "production_plan" not in saved
     assert values["state", "books.json"]["queue"][0]["parts_done"] == 1
     writer.assert_not_called()
     editorial.assert_not_called()

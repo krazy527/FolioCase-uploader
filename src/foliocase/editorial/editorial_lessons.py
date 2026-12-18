@@ -4,11 +4,13 @@ import argparse
 import hashlib
 import json
 import math
+import re
 from collections import defaultdict
 from copy import deepcopy
 from datetime import datetime
 
 from foliocase.channel.categories import CATEGORY_LABELS, category_key
+from foliocase.channel.content_formats import FORMATS
 from foliocase.services.drive_utils import channel_drive_root, find_folder, get_drive_service, list_subfolders, read_json, upsert_json
 from foliocase.channel.episode_selection import MIN_CATEGORY_LONG_VIDEOS, MIN_CATEGORY_VIEWS, MIN_VIDEO_VIEWS, number
 from foliocase.publishing.youtube_analytics import REPORT_TIMEZONE, launch_window_dates, thumbnail_metrics
@@ -36,6 +38,10 @@ SEED_RULES = (
 
 
 def rule_digest(rule):
+    if "format" in rule or "language" in rule:
+        fields = [rule.get(key) for key in ("id", "stage", "instruction", "rationale", "episode_ids",
+                                           "categories", "format", "language")]
+        return hashlib.sha256(json.dumps(fields, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
     approved_content = {key: rule.get(key) for key in
                         ("id", "stage", "instruction", "rationale", "episode_ids", "categories")}
     return hashlib.sha256(json.dumps(approved_content, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
@@ -61,6 +67,11 @@ def valid_rule(rule):
     ):
         return False
     episodes, categories = rule.get("episode_ids"), rule.get("categories")
+    if "format" in rule or "language" in rule:
+        if (not isinstance(rule.get("format"), str) or rule["format"] not in (*FORMATS, "book_narration")
+                or not isinstance(rule.get("language"), str)
+                or not re.fullmatch(r"[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8}){0,3}", rule["language"])):
+            return False
     return (rule["stage"] in {"outline", "opening", "performance", "ending"}
             and isinstance(episodes, list) and bool(episodes)
             and all(isinstance(item, str) and item.strip() for item in episodes)
@@ -68,12 +79,14 @@ def valid_rule(rule):
             and all(isinstance(item, str) and item in CATEGORY_LABELS for item in categories))
 
 
-def approved_rules(lessons, category):
+def approved_rules(lessons, category, *, preset="book_narration", language="hi"):
     group = category_key(category)
     selected = {}
     rules = lessons.get("rules") if isinstance(lessons, dict) else None
     for rule in rules if isinstance(rules, list) else ():
         if not valid_rule(rule):
+            continue
+        if rule.get("format", "book_narration") != preset or rule.get("language", language).lower() != language.lower():
             continue
         approval = rule.get("approval")
         if (not isinstance(approval, dict) or not isinstance(approval.get("editor"), str)

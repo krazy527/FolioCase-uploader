@@ -10,6 +10,7 @@ from foliocase.editorial.claim_trace import current_claim_trace
 from foliocase.services import cost_receipt as cost
 from foliocase.services.drive_utils import channel_drive_root, list_file_metadata, read_json
 from foliocase.drafting.episode_length import length_plan
+from foliocase.drafting.production_plan import verify_plan
 from foliocase.channel.episode_queue import archive_records, episode_matches, list_episode_folders, normalize_title
 from foliocase.publishing import production_review as review
 from foliocase.publishing.publishing_schedule import scheduled_slot_due
@@ -112,6 +113,8 @@ def m2_input(drive, get_folder):
     if target:
         folder, episode = target
         receipt = episode.get("youtube_upload") or {}
+        if not (receipt.get("youtube_video_id") or receipt.get("approved_preview_sha256")):
+            verify_plan(episode)
         if music_override() and (receipt.get("youtube_video_id") or receipt.get("approved_preview_sha256")):
             raise ValueError("This episode's release has started. Its existing soundtrack is locked to the release.")
         if (not (episode_id or preview_only() or (episode.get("youtube_upload") or {}).get("youtube_video_id"))

@@ -2,12 +2,13 @@
 
 import { useState } from "react";
 import { AuthoredIntake } from "@/components/authored-intake";
+import { LessonEditor } from "@/components/lesson-editor";
 import { AppShell } from "@/components/app-shell";
 import { Loading, Notice, PageHeader, postJson, useApi } from "@/components/ui";
 import type { EpisodeAngle } from "@/app/api/ideation/route";
 
 type Book = { id: string; title: string; author: string; category: string; status: string; editorial_notes?: string; requires_disclaimer?: boolean; parts_done?: number; [key: string]: unknown };
-type QueueResponse = { books: { queue?: Book[]; [key: string]: unknown } | null; lessons: unknown; queueRevision?: string };
+type QueueResponse = { books: { queue?: Book[]; [key: string]: unknown } | null; lessons: unknown; queueRevision?: string; lessonsRevision?: string };
 
 export default function QueuePage() {
   const { data, error, loading, refresh } = useApi<QueueResponse>("/api/drive?action=queue");
@@ -36,7 +37,7 @@ export default function QueuePage() {
     setBusy(true); setNotice(""); setFailed(false);
     try {
       const lessons = JSON.parse(lessonsText ?? JSON.stringify(data?.lessons ?? [], null, 2));
-      await postJson("/api/drive", { action: "saveLessons", lessons }); await refresh(); setLessonsText(null); setNotice("Editorial lessons saved to Drive.");
+      await postJson("/api/drive", { action: "saveLessons", lessons, ...(data?.lessonsRevision ? { revision: data.lessonsRevision } : {}) }); await refresh(); setLessonsText(null); setNotice("Editorial lessons saved to Drive.");
     } catch (cause) { setFailed(true); setNotice(cause instanceof Error ? cause.message : "Lessons must be valid JSON"); }
     finally { setBusy(false); }
   }
@@ -118,6 +119,7 @@ export default function QueuePage() {
         </form>
         <div className="panel form-panel">
           <div className="eyebrow">PERSISTENT LEARNING</div><h2>Editorial lessons</h2>
+          {data?.lessonsRevision && lessonsText === null && <LessonEditor lessons={data.lessons} revision={data.lessonsRevision} refresh={refresh} />}
           <p className="muted small">Edit the JSON rules injected into future scripts. This file may be created on first save.</p>
           <textarea className="json-editor" spellCheck={false} rows={17} value={lessonsText ?? JSON.stringify(data?.lessons ?? [], null, 2)} onChange={(event) => setLessonsText(event.target.value)} />
           <button className="button secondary" disabled={busy} onClick={() => void saveLessons()}>Save lessons</button>

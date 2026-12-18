@@ -24,6 +24,7 @@ from foliocase.audio.speech_providers import (
     edge_delivery_voice_settings, indic_line_styles,
 )
 from foliocase.audio.voice_catalog import CATALOG, character_voice, edge_settings
+from foliocase.audio.pronunciation import voice_text
 
 
 HF_AUDIO_CACHE_VERSION = 4
@@ -68,7 +69,7 @@ def narration_tracks(scenes, *, include_outro=True, short_story=(), adaptive=Tru
                 hints = [INDIC_LINE_STYLES.get(tone, DELIVERY[tone].hint) if tone else "" for _, tone in lines]
                 if any(hints):
                     line_styles = hints
-            tracks.append((narration, cue, chapter_style, line_styles))
+            tracks.append((voice_text(scene), cue, chapter_style, line_styles))
     tracks.append((short_cta, "", "", []))
     if include_outro:
         tracks.append((*outro, "", []))

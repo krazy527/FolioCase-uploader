@@ -1,0 +1,56 @@
+"""Shared structure and review questions for non-book queue entries."""
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Treatment:
+    label: str
+    opening: str
+    writing: str
+    review: str
+
+
+FORMATS = {
+    "original_story": Treatment(
+        "Original story", "fiction",
+        "Open on a specific action. Follow one person's choice and its consequence. "
+        "Let one concrete detail return with a new meaning. End on the payoff without explaining the moral.",
+        "Can a first-time listener follow the choice and feel its consequence?"),
+    "poetry": Treatment(
+        "Poetry", "poetry",
+        "Open with the first image. Give each stanza its own scene and preserve verse breaks with newlines. "
+        "Let sound, rhythm and stillness carry the turn. A deliberate refrain may repeat. Avoid a prose summary.",
+        "Do line breaks, breath and the return of any refrain support the final image?"),
+    "kids_story": Treatment(
+        "Children’s story", "fiction",
+        "Use simple concrete words, a reassuring arc and one playful action a child can anticipate. "
+        "Avoid frightening surprises, dangerous imitation, commercial appeals and requests for personal details.",
+        "Is the language age-appropriate and is the action safe for a child to imitate?"),
+    "explainer": Treatment(
+        "Factual explainer", "idea",
+        "Start with the viewer's question and a concrete observation. Explain one cause or step at a time. "
+        "Use only the provided excerpts for factual assertions. Preserve uncertainty, qualifications and attribution. "
+        "Separate illustration from evidence. End with a useful answer.",
+        "Does each claim follow from the cited excerpt with the original qualifications intact?"),
+    "custom": Treatment(
+        "Narration", "custom",
+        "Use the creator's requested order and tone. Deliver the purpose in the brief. "
+        "Do not impose a fictional conflict or invent factual material.",
+        "Does this follow the supplied structure, purpose and tone?"),
+}
+
+
+def resolve_format(entry, brand):
+    submission = entry.get("content_submission")
+    if submission is None:
+        return "book_narration", "book"
+    if not isinstance(submission, dict):
+        raise ValueError("Enter an episode submission")
+    kind = submission.get("input_kind", "authored")
+    preset = submission.get("preset") or (brand.get("content") or {}).get("preset")
+    if kind not in ("authored", "brief") or not isinstance(preset, str) or preset not in FORMATS:
+        raise ValueError("Choose a supported format and input type")
+    if kind == "brief" and ("scenes" in submission or "directions" in submission):
+        raise ValueError("Use authored mode to preserve supplied scenes and sound direction")
+    return preset, kind

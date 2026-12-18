@@ -3,8 +3,10 @@
 from datetime import datetime, timezone
 
 from foliocase.artwork.artwork_assets import refresh_buffered_visuals, upload_visuals
-from foliocase.drafting.authored_draft import authored_draft
+from foliocase.drafting.format_draft import format_draft
+from foliocase.drafting.production_plan import PLAN_FILE, attach_plan, verify_plan
 from foliocase.editorial.buffer_editorial import apply_editorial_review, prepare_title_packaging
+from foliocase.editorial.variation import compare_script, recent_episodes
 from foliocase.channel.channel_profile import authored_episode, branded_copy, episode_content
 from foliocase.services import cost_receipt as cost
 from foliocase.drafting.draft_generation import generate_hinglish_script
@@ -65,17 +67,19 @@ def main(refresh_episode=None, *, review_mode="report", selection_only=False, re
     if resume_visuals:
         cost.cache_hit("text")
     prior_example_names = ()
+    recent = []
     if package is None or (
         package.get("status") == "awaiting_visuals"
         and not package.get("editorial_review", {}).get("auto_reframe_attempted")
     ):
-        prior_example_names = recent_original_example_names(
-            history_data, archived, recent_buffer_records(service, buffer_id), episode_id,
-        )
+        buffered = recent_buffer_records(service, buffer_id)
+        prior_example_names = recent_original_example_names(history_data, archived, buffered, episode_id)
+        recent = list(recent_episodes(history_data, archived, buffered, episode_id))
     if package is None:
         upsert_json(service, selection.SELECTION_FILE, selection_notes, ep_folder_id)
-        if book.get("content_submission"):
-            script, profile = authored_draft(book, brand)
+        sources = []
+        if book.get("content_submission") is not None:
+            script, profile, sources = format_draft(book, brand, service, ep_folder_id, recent=recent, state_id=state_id)
         else:
             book = prepare_book_context(service, state_id, book)
             profile = episode_content(brand)
@@ -92,11 +96,20 @@ def main(refresh_episode=None, *, review_mode="report", selection_only=False, re
             "parts_total": book.get("parts_total", 1), "status": "awaiting_visuals", "script": script,
             "selection": selection_notes,
             **({"content_profile": profile} if profile else {}),
+            **({"documentary_sources": sources} if sources else {}),
             "audio_first_visuals": AUDIO_FIRST_VERSION,
             "word_count": sum(narration_word_count(scene["narration"]) for scene in script["scenes"]),
         }
+        attach_plan(package, book)
+        if authored_episode(package):
+            package["variation_review"] = compare_script(
+                script, recent, refrain=book["content_submission"].get("refrain", ""),
+            )
         upsert_json(service, "episode.json", package, ep_folder_id)
     if package.get("status") == "awaiting_visuals":
+        verify_plan(package)
+        if "production_plan" in package:
+            upsert_json(service, PLAN_FILE, package["production_plan"], ep_folder_id)
         if not authored_episode(package):
             if not apply_editorial_review(
                 service, ep_folder_id, package, book, review_mode, brand=brand,

@@ -5,12 +5,18 @@ import Image from "next/image";
 import Link from "next/link";
 import { AppShell } from "@/components/app-shell";
 import { SceneRepairDialog } from "@/components/scene-repair-dialog";
+import { CueEditor } from "@/components/cue-editor";
+import { PronunciationEditor } from "@/components/pronunciation-editor";
+import { DraftReview, type DraftReviewData } from "@/components/draft-review";
+import type { ProductionPlan } from "@/lib/production-plan";
 import { Loading, Notice, PageHeader, postJson, StatusPill, useApi } from "@/components/ui";
 import { alignedSceneBeats, narrationText, type Scene, type SceneFinding } from "@/lib/scene-repair";
 
 type EpisodeFolder = { id: string; name: string; modifiedTime?: string };
 type FileRef = { id: string; name: string; mimeType?: string };
-type EpisodePayload = {
+type EpisodePayload = DraftReviewData & {
+  production_plan?: ProductionPlan;
+  content_profile?: { youtube_language?: string };
   script?: { scenes?: Scene[]; opening_mode?: string; story_spine?: Record<string, unknown>;
     episode_length?: { profile: string; target_minutes: number } };
   duration_review?: { status: string; reason?: string; natural_seconds?: number; duration_seconds?: number };
@@ -50,6 +56,7 @@ export default function BufferPage() {
   const selected = useApi<EpisodeResponse>(episodeUrl);
   const data = selected.data && "episode" in selected.data ? selected.data : null;
   const scenes = data?.episode.script?.scenes || [];
+  const plan = data?.episode.production_plan;
   const lengthPlan = data?.episode.script?.episode_length;
   const duration = data?.episode.duration_review;
   const measuredSeconds = duration?.duration_seconds ?? duration?.natural_seconds;
@@ -92,7 +99,7 @@ export default function BufferPage() {
   }
 
   function repairButton(scene: Scene | undefined, finding: SceneFinding) {
-    if (!scene?.narration?.trim() || !finding.issue) return null;
+    if (plan || !scene?.narration?.trim() || !finding.issue) return null;
     if (finding.quotedLine && !narrationText(scene.narration).includes(narrationText(finding.quotedLine))) {
       return <small>Quoted line has changed. Recheck this finding against the current draft.</small>;
     }
@@ -107,11 +114,12 @@ export default function BufferPage() {
     if (!data) return;
     setSaving(true); setMessage(""); setFailed(false);
     try {
-      await postJson("/api/drive", { action: "saveEpisode", id: data.folder.id, episode: data.episode, editRevision: data.editRevision });
+      const reply = await postJson("/api/drive", { action: "saveEpisode", id: data.folder.id, episode: data.episode, editRevision: data.editRevision });
       setDirty(false);
       setApplied([]);
       await selected.refresh();
-      setMessage("Episode edits saved to Drive. Changed scripts need a new editorial review before approval.");
+      setMessage(reply?.warning || (plan ? "Direction saved. Run M2 Drive Preview for this episode to review the new mix."
+        : "Episode edits saved to Drive. Changed scripts need a new editorial review before approval."));
     } catch (error) { setFailed(true); setMessage(error instanceof Error ? error.message : "Save failed"); }
     finally { setSaving(false); }
   }
@@ -154,6 +162,7 @@ export default function BufferPage() {
               </div>
             </div>
             {review && <div className="review-summary panel"><span className="review-icon">✦</span><div><b>Editorial review · {String(review.status || "available")}</b><p>{String(review.summary || "Review findings are attached to relevant scenes below.")}</p></div><StatusPill status={String(review.status || "unknown")} /></div>}
+            <DraftReview episode={data.episode} />
             {data.advisory && <section className="panel form-panel">
               <div className="section-heading"><div><h2>Advisory review</h2><p className="muted small">{data.advisory.model}</p></div><StatusPill status={data.advisory.status} /></div>
               {data.advisory.summary && <p>{data.advisory.summary}</p>}
@@ -190,11 +199,26 @@ export default function BufferPage() {
                 </div>)}
                 <div className="scene-content">
                   <div className="scene-fields">
-                    <label className="field-label">Hindi narration<textarea disabled={saving} rows={5} value={String(scene.narration || "")} onChange={(event) => {
+                    <label className="field-label">Narration{plan && " · locked"}<textarea disabled={saving} readOnly={!!plan} rows={5} value={String(scene.narration || "")} onChange={(event) => {
                       setDirty(true);
                       const updated = [...scenes]; updated[index] = { ...scene, narration: event.target.value };
                       selected.setData({ ...data, episode: { ...data.episode, script: { ...data.episode.script, scenes: updated } } });
                     }} /></label>
+                    {plan?.schema_version === 1 && plan.directions[index] && <fieldset disabled={saving}>
+                      <legend>Direction · revision {plan.revision}</legend>
+                      <PronunciationEditor key={data.folder.id + "-" + scene.scene_id} text={scene.narration || ""}
+                        language={data.episode.content_profile?.youtube_language || "hi"} saved={scene.pronunciations || []}
+                        onChange={(pronunciations) => {
+                          setDirty(true);
+                          const updated = [...scenes]; updated[index] = { ...scene, pronunciations };
+                          selected.setData({ ...data, episode: { ...data.episode, script: { ...data.episode.script, scenes: updated } } });
+                        }} />
+                      <CueEditor narration={scene.narration || ""} direction={plan.directions[index]} onChange={(value) => {
+                        setDirty(true);
+                        const directions = plan.directions.map((row, i) => i === index ? value : row);
+                        selected.setData({ ...data, episode: { ...data.episode, production_plan: { ...plan, directions } } });
+                      }} />
+                    </fieldset>}
                     <label className="field-label">Visual prompt · English<textarea disabled={saving} rows={4} value={String(scene.visual_prompt || "")} onChange={(event) => {
                       setDirty(true);
                       const updated = [...scenes]; updated[index] = { ...scene, visual_prompt: event.target.value };

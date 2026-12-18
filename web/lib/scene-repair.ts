@@ -1,4 +1,5 @@
 export type Scene = Record<string, unknown> & {
+  pronunciations?: import("@/lib/production-plan").Pronunciation[];
   scene_id: number;
   chapter?: string;
   narration?: string;

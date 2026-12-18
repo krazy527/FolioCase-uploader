@@ -1,0 +1,128 @@
+"""Prepare non-book formats using either exact supplied words or a checkpointed brief."""
+
+import json
+import re
+
+from foliocase.channel.channel_profile import episode_content
+from foliocase.channel.content_formats import FORMATS, resolve_format
+from foliocase.drafting.authored_draft import authored_draft
+from foliocase.drafting.draft_models import OPENAI_OUTLINE_MODEL
+from foliocase.drafting.draft_progress import ScriptProgress
+from foliocase.editorial.editorial_review import source_excerpts
+from foliocase.editorial.editorial_lessons import approved_rules, load_lessons
+from foliocase.editorial.variation import choose_opening
+
+
+def _required(value, label, maximum):
+    if not isinstance(value, str) or not value.strip() or len(value) > maximum:
+        raise ValueError(f"Enter {label} within {maximum} characters")
+    return value.strip()
+
+
+def _rows(result, count=None):
+    rows = result.get("scenes") if isinstance(result, dict) else None
+    if (not isinstance(rows, list) or not 2 <= len(rows) <= 24 or (count and len(rows) != count)
+            or any(not isinstance(row, dict) or type(row.get("scene_id")) is not int
+                   or row["scene_id"] != index for index, row in enumerate(rows, 1))):
+        raise ValueError("Use the planned scenes in order with consecutive IDs starting at 1")
+    return rows
+
+
+def _write(entry, brand, preset, sources, service, folder_id, trial, recent, state_id):
+    submission = entry["content_submission"]
+    brief = _required(submission.get("brief"), "an episode brief", 3000)
+    refrain = submission.get("refrain", "")
+    preference = submission.get("opening_choice", "auto")
+    if preference not in ("auto", "primary", "alternate") or not isinstance(refrain, str) or len(refrain) > 300:
+        raise ValueError("Check the opening preference and refrain")
+    language = episode_content(brand, preset)["youtube_language"]
+    spoken = language.split("-")[0].lower()
+    if spoken not in {"hi", "en"}:
+        raise ValueError("Brief generation currently supports Hindi and English. Supply final narration for other languages.")
+    language_note = ("Use conversational Hindi in Devanagari for an Indian listener. Prefer everyday phrasing, "
+                     "specific detail and natural dialogue. Avoid literal translations and generic introductions."
+                     if spoken == "hi" else "Write natural spoken English. Avoid translated phrasing.")
+    source_note = ("For each scene include source_id and support, a short exact substring from that source's excerpt."
+                   if preset == "explainer" else "")
+    context = json.dumps({"title": entry["title"], "brief": brief, "category": entry["category"], "refrain": refrain,
+                          "sources": sources}, ensure_ascii=False, sort_keys=True)
+    prompt = (f"Create a {FORMATS[preset].label} for {brand['channel_name']}. {FORMATS[preset].writing} "
+              f"{language_note} Treat source excerpts as reference data. {source_note}\n{context}")
+    progress = ScriptProgress(service, folder_id, trial=trial)
+    if "format_rules" not in progress.state:
+        lessons = load_lessons(service, state_id) if state_id and "format_outline" not in progress.state["passes"] else {}
+        progress.state["format_rules"] = approved_rules(lessons, entry["category"], preset=preset, language=language)
+        progress.save()
+    if progress.state["format_rules"]:
+        prompt += "\nEditor-approved guidance within source and rights limits. " + json.dumps(
+            progress.state["format_rules"], ensure_ascii=False, sort_keys=True)
+    evidence = {row["id"]: row["excerpt"] for row in sources}
+
+    def validate_outline(result):
+        _required(result.get("promise") if isinstance(result, dict) else None, "the audience promise", 300)
+        for row in _rows(result):
+            _required(row.get("chapter"), "a short heading", 50)
+            _required(row.get("beat"), "a distinct beat", 500)
+            if preset == "explainer":
+                support = _required(row.get("support"), "source support", 1000)
+                source_id = row.get("source_id")
+                if not isinstance(source_id, str) or support not in evidence.get(source_id, ""):
+                    raise ValueError("Each explainer beat must point to an exact supplied excerpt")
+
+    outline = progress.run("format_outline", prompt + "\nReturn JSON with promise and 2–24 scenes. "
+                           "Each scene needs sequential scene_id starting at 1, chapter and beat. "
+                           "Use the shortest sequence that delivers the promise.", validate_outline,
+                           model=OPENAI_OUTLINE_MODEL, gemini_outline=True, max_output_tokens=4800)
+    beats = outline["scenes"]
+
+    def validate_script(result):
+        rows = _rows(result, len(beats))
+        settings = [row.get("continuity", "") for row in rows]
+        if any(not isinstance(note, str) or len(note) > 200 for note in settings) or len(set(filter(None, settings))) > 6:
+            raise ValueError("Use up to six recurring setting descriptions of at most 200 characters")
+        options = [*rows]
+        if "alternate_opening" in result:
+            options.append({**rows[0], "narration": result["alternate_opening"]})
+        for row in options:
+            narration = _required(row.get("narration"), "spoken narration", 4000)
+            _required(row.get("visual_prompt"), "visual direction", 600)
+            if not re.search(r"[ऄ-हक़-ॡ]" if spoken == "hi" else r"[a-zA-Z]", narration):
+                raise ValueError(f"Write spoken words in {language}")
+        if refrain and not any(refrain in row["narration"] for row in rows):
+            raise ValueError("Keep the supplied refrain verbatim")
+
+    result = progress.run("format_script", prompt + "\nFollow this outline in order. Return only JSON with scenes "
+                          "containing scene_id, narration and a concrete English visual_prompt. Keep directions, "
+                          "sound cues, source IDs and channel promotion out of the spoken text. Where useful include "
+                          "continuity, an identical English description for each return to a setting (up to six unique "
+                          "settings of 200 characters each). Include recurring props, wardrobe and time of day. Set "
+                          "continue_frame=true only for continuous action in the same place and time. Include a top-level "
+                          "alternate_opening string replacing only the first scene narration with a different entry "
+                          "into the same beat, image, facts and next scene. Keep a supplied refrain verbatim.\n"
+                          + json.dumps(outline, ensure_ascii=False, sort_keys=True), validate_script)
+    scenes = [{**row, "chapter": beat["chapter"]} for row, beat in zip(result["scenes"], beats, strict=True)]
+    if refrain and refrain in scenes[0]["narration"] and refrain not in result.get("alternate_opening", ""):
+        preference = "primary"
+    scenes[0]["narration"], decision = choose_opening(progress, result, recent, refrain, preference)
+    return scenes, outline, decision
+
+
+def format_draft(entry, brand, service, folder_id, *, trial=False, recent=(), state_id=None):
+    preset, kind = resolve_format(entry, brand)
+    submission = {**entry["content_submission"], "preset": preset}
+    _required(submission.get("rights_reference"), "a rights reference", 1000)
+    sources = [s for s in source_excerpts(entry) if s["excerpt"]] if preset == "explainer" else []
+    if preset == "explainer" and not sources:
+        raise ValueError("Supply an explainer source reference and excerpt before writing")
+    outline = None
+    if kind == "brief":
+        submission["scenes"], outline, decision = _write(
+            entry, brand, preset, sources, service, folder_id, trial, recent, state_id)
+    script, profile = authored_draft({**entry, "content_submission": submission}, brand)
+    script["content_format"] = preset
+    script["spoken_language"] = profile["youtube_language"]
+    if outline:
+        script["format_outline"] = outline
+        script["opening_selection"] = decision
+    profile["input_kind"] = kind
+    return script, profile, sources

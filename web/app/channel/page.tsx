@@ -77,7 +77,7 @@ export default function ChannelPage() {
           <label className="field-label">Default format<select value={profile.content.preset} onChange={(e) => update("content", { ...profile.content, preset: e.target.value, made_for_kids: e.target.value === "kids_story" || profile.content.made_for_kids })}>
             {Object.entries(presets).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
           </select></label>
-          <p className="muted small">Add authored scenes for story, poetry, children’s and custom formats from the queue.</p>
+          <p className="muted small">Add final narration or a writing brief from the queue. Factual explainers also need a source excerpt.</p>
           <label className="field-label">Default tags<textarea rows={3} value={tags ?? profile.content.default_tags.join(", ")} onChange={(e) => setTags(e.target.value)} placeholder="Separate tags with commas or new lines" /></label>
           <div className="portal-fields">
             <label className="field-label">YouTube language<input required value={profile.content.youtube_language} onChange={(e) => update("content", { ...profile.content, youtube_language: e.target.value })} /></label>

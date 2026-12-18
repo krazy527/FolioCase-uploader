@@ -174,6 +174,7 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, category=""
         "visual_prompt": script.get("thumbnail_prompt", ""),
         "visual_basis": script.get("thumbnail_visual_basis"),
         "setting_id": script.get("thumbnail_setting_id"),
+        "creator_setting": bool(script.get("content_format") and script.get("thumbnail_setting_id")),
         "character_ids": [script.get("thumbnail_character_id")],
         "anonymous_subject": script.get("thumbnail_anonymous_subject"),
     }

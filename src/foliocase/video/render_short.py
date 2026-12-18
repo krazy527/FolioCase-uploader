@@ -8,6 +8,7 @@ import subprocess
 
 from PIL import Image, ImageFilter, ImageOps
 from googleapiclient.errors import HttpError
+from foliocase.audio.authored_cues import authored_cues
 
 from foliocase.video.caption_timing import short_cut_points, timed_captions, wrap_caption
 from foliocase.drafting import cinematic
@@ -213,6 +214,10 @@ def build_vertical_short(episode, files_map, drive, audio_paths, cta_path, work_
             beats = cinematic.scene_beats(script, scene, segment["text"])
             speech = measure_speech(segment["text"], duration, segment["pauses"], performance=performance,
                                     aligned_words=(voice_timing or {}).get(segment["audio"], ()), tempo=1 / scale)
+            if not standalone:
+                cinematic_sounds.extend(authored_cues(
+                    episode, scene["scene_id"], speech, lambda at: round(start_frame / SHORT_FRAME_RATE + at, 6),
+                ))
             pooled = bool(scene.get("visual_pool"))
             hold = (1.8 if pooled else 1.65) * SHORT_FRAME_RATE
             if pooled:
@@ -338,7 +343,7 @@ def build_vertical_short(episode, files_map, drive, audio_paths, cta_path, work_
     effects = select_cinematic_effects(cinematic_sounds, sound_cache, limit=3,
                                        horror_score=bool(bgm and bgm.source == HORROR_PIANO))
     effects.extend(schedule_label_sounds(context_labels, work_dir, PCM_RATE, limit=2,
-                                         occupied=[(start, start + length) for _, start, length in effects]))
+                                         occupied=[(effect[1], effect[1] + effect[2]) for effect in effects]))
     turns = [turn for scene in performance_story for turn in scene["measured_turns"]]
     shots, dialogue_labels = dialogue_edit(turns, script, narrator, total_dur, blocked=portrait_exclusions)
     if narrator and narrator.name and not untimed_dialogue and not any(is_character_turn(row) for row in turns):
@@ -390,7 +395,8 @@ def build_vertical_short(episode, files_map, drive, audio_paths, cta_path, work_
                     "duration_seconds": rendered_duration, "shots": storyboard, "context_labels": context_labels,
                     **({"artwork_fallbacks": vertical_issues} if vertical_issues else {}),
                     **({"short_bridge": bridge} if bridge else {}),
-                    **({"performance": performance_story, "speaker_labels": dialogue_labels, "sound_effects": cinematic_sounds,
+                    **({"sound_effects": cinematic_sounds} if cinematic_sounds or cinematic.enabled(script) else {}),
+                    **({"performance": performance_story, "speaker_labels": dialogue_labels,
                         "avatar_composited": bool(avatar_composited),
                         "cinematic_music": mood_cues} if cinematic.enabled(script) else {})},
                    ensure_ascii=False, indent=2) + "\n", encoding="utf-8",

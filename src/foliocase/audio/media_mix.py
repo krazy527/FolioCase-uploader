@@ -113,7 +113,7 @@ def music_filter(label, volume):
 def ducked_music(voice_input, music_label, duration, effects=(), quiet_windows=()):
     # Reduce the bed around effects and quiet reveals without changing the narration gain.
     extra_duck = ""
-    reductions = [(start, length, .30) for _, start, length in effects] + list(quiet_windows)
+    reductions = [(effect[1], effect[2], .30) for effect in effects] + list(quiet_windows)
     if reductions:
         envelopes = [
             f"{depth:.2f}*min(1,min(max(0,(t-({start - .22:.3f}))/.22),"
@@ -250,7 +250,8 @@ def select_cinematic_effects(rows, cache, *, limit=12, occupied=(), horror_score
             continue
         path, available = loaded
         length = min(available, row["duration_seconds"])
-        effects.append((path, start, length))
+        gain = row.get("gain_percent", 100)
+        effects.append((path, start, length, gain) if gain != 100 else (path, start, length))
         used.append((start, start + length, group))
         if kind != row["kind"]:
             row.update(original_kind=row["kind"], kind=kind)
@@ -261,12 +262,14 @@ def select_cinematic_effects(rows, cache, *, limit=12, occupied=(), horror_score
 
 def sound_effect_inputs(effects, first_input):
     inputs, filters = [], []
-    for idx, (path, start, length) in enumerate(effects):
+    for idx, effect in enumerate(effects):
+        path, start, length = effect[:3]
+        volume = f"{.60 * effect[3] / 100:.4f}" if len(effect) == 4 else "0.60"
         inputs.extend(("-i", path))
         fade = min(.45, length / 3)
         filters.append(
             f"[{first_input + idx}:a]aresample={PCM_RATE},aformat=channel_layouts=stereo,"
-            "highpass=f=55,lowpass=f=5500,volume=0.60,"
+            f"highpass=f=55,lowpass=f=5500,volume={volume},"
             f"atrim=duration={length:.3f},afade=t=in:d=0.025,"
             f"afade=t=out:st={length - fade:.3f}:d={fade:.3f},adelay={round(start * 1000)}:all=1[sfx{idx}]"
         )

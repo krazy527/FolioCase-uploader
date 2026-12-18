@@ -1,13 +1,9 @@
 """Resolve channel settings stored in Drive and validate episode metadata."""
 
 import re
+from foliocase.channel.content_formats import FORMATS
 
-AUTHORED_PRESETS = {
-    "original_story": "Original story",
-    "poetry": "Poetry",
-    "kids_story": "Children’s story",
-    "custom": "Narration",
-}
+AUTHORED_PRESETS = {key: value.label for key, value in FORMATS.items()}
 PUBLICATION_MODES = {"scheduled", "review", "private"}
 
 

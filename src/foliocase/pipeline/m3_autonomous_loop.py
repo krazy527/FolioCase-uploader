@@ -200,10 +200,13 @@ def main():
     except Exception as error:
         log_youtube_sync_failure("Editorial observations", error)
 
-    # Replenish generated book queues. Authored formats are supplied by an editor.
-    if channel_content(brand).get("preset", "book_narration") != "book_narration":
-        return
+    # Older authored-only queues can predate the channel preset.
+    preset = channel_content(brand).get("preset")
     queue = books_data.setdefault("queue", [])
+    nonbook_only = queue and all(item.get("content_submission") for item in queue)
+    if (preset and preset != "book_narration") or (not preset and nonbook_only):
+        print("Skipping book refill for a creator-managed queue.", flush=True)
+        return
     pending, _, _ = available_pending_episodes(drive, buffer_id, books_data, history_data)
     pending_count = len(pending)
     if pending_count < MIN_PENDING_BOOKS:

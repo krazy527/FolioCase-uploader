@@ -65,25 +65,31 @@ async function namedFiles(files: DriveFile[], names: string[]) {
   })));
 }
 
-export async function episodeDetail(section: FolderSection, id: string) {
+export async function episodeDetail(section: FolderSection, id: string, variant = "") {
   const { root, state } = await channelFolders();
   const parent = await findFolder(section, root);
   if (!parent) return null;
   const folder = (await listFiles(parent.id, true)).find((entry) => entry.id === id);
   if (!folder) return null;
   const files = await listFiles(id, false);
+  const receiptFiles = files.filter((file) => /^cost_receipt_(m1|m2)_[\w-]+\.json$/.test(file.name))
+    .sort((a, b) => (b.modifiedTime || "").localeCompare(a.modifiedTime || ""));
   const records = await namedFiles(files, [
     "episode.json", "script_progress.json", "editorial_review.json", "editorial_suggestions.json",
     "editorial_decision.json", "cost_receipt.json", "timed_storyboard.json", "short_timed_storyboard.json",
-    "selection.json", "title_packaging.json",
+    "selection.json", "title_packaging.json", "production_plan.json",
+    ...receiptFiles.slice(0, 12).map((file) => file.name),
   ]);
   const renderRoot = section === "trials" ? await findFolder("renders", id) : null;
   const variants = renderRoot ? await listFiles(renderRoot.id, true) : [];
+  variants.sort((a, b) => (b.modifiedTime || "").localeCompare(a.modifiedTime || ""));
+  if (variant && (section !== "trials" || !variants.some((folder) => folder.id === variant))) return null;
   const previewFolder = section === "trials"
-    ? variants.sort((a, b) => (b.modifiedTime || "").localeCompare(a.modifiedTime || ""))[0]
+    ? (variant ? variants.find((folder) => folder.id === variant) : variants[0])
     : await findFolder("production_review", id);
   const previewFiles = previewFolder ? await listFiles(previewFolder.id, false) : [];
-  const previewRecords = await namedFiles(previewFiles, ["preview.json", "approved_preview.json", "approval_options.json", "outline.json"]);
+  const previewRecords = await namedFiles(previewFiles, ["preview.json", "approved_preview.json", "approval_options.json",
+    "outline.json", "timed_storyboard.json", "short_timed_storyboard.json"]);
   const preview = record(previewRecords["preview.json"]);
   const storedEpisode = record(records["episode.json"]);
   const release = record(storedEpisode.youtube_upload);
@@ -95,7 +101,7 @@ export async function episodeDetail(section: FolderSection, id: string) {
   const brand = section === "buffer" ? await getNamedJson(state, "brand.json") : null;
   let approvalUnavailableReason: string | undefined;
   if (section === "buffer") {
-    if (release.youtube_video_id || release.short_status) {
+    if (release.youtube_video_id || release.short_status || release.approved_preview_sha256) {
       approvalUnavailableReason = "This episode already has a release receipt. Follow its upload in Actions.";
     } else if (record(record(brand?.data).content).publication_mode === "private") {
       approvalUnavailableReason = "Channel settings use Private previews only. Select Approve every new preview to enable scheduling after review.";
@@ -106,6 +112,8 @@ export async function episodeDetail(section: FolderSection, id: string) {
     } else if (preview.episode_id !== storedEpisode.episode_id || preview.episode_id !== folder.name ||
         typeof preview.preview_sha256 !== "string" || !approvalPattern.test(preview.preview_sha256)) {
       approvalUnavailableReason = "The preview manifest is missing, unreadable, or belongs to a different episode. Run Drive Preview again.";
+    } else if (storedEpisode.creator_edit_id && storedEpisode.creator_edit_id !== record(preview.metadata).creator_edit_id) {
+      approvalUnavailableReason = "This episode was edited after the saved preview. Run M2 Drive Preview again before approving.";
     } else if (!["episode.mp4", "thumbnail.jpg", "captions.srt", "short.mp4"].every((name) => Object.hasOwn(record(preview.assets), name)) ||
         !assets.every(fileMatches)) {
       approvalUnavailableReason = "The saved preview files are incomplete or have changed. Run Drive Preview again and review both new cuts.";

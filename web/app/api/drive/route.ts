@@ -5,14 +5,18 @@ import { expectedMusicFiles } from "@/lib/audio-library";
 import { ensureFolder, findFolder, folioCaseRoot, getJson, getNamedJson, listFiles, putFile } from "@/lib/drive";
 import { dispatchWorkflow } from "@/lib/github";
 import { savedSceneBeats, type Scene } from "@/lib/scene-repair";
+import { validDirections, validPronunciations } from "@/lib/production-plan";
+import { approveLesson } from "@/lib/lesson-approval";
+import { sameOrigin } from "@/lib/request-origin";
 
 export const runtime = "nodejs";
 export const maxDuration = 30;
 
-function sceneEditRevision(scenes: unknown) {
+function sceneEditRevision(scenes: unknown, plan?: unknown) {
   const fields = Array.isArray(scenes)
-    ? scenes.map((scene) => [scene?.scene_id, scene?.narration, scene?.visual_prompt, scene?.beats]) : [];
-  return createHash("sha256").update(JSON.stringify(fields)).digest("hex");
+    ? scenes.map((scene) => [scene?.scene_id, scene?.narration, scene?.visual_prompt, scene?.beats,
+      ...(scene?.pronunciations ? [scene.pronunciations] : [])]) : [];
+  return createHash("sha256").update(JSON.stringify(plan ? [fields, plan] : fields)).digest("hex");
 }
 
 function queueRevision(books: unknown) {
@@ -59,7 +63,8 @@ export async function GET(request: NextRequest) {
         advisory,
         progress,
         episodeFileId: episodeFile.id,
-        editRevision: sceneEditRevision((episode as { script?: { scenes?: unknown } })?.script?.scenes),
+        editRevision: sceneEditRevision((episode as { script?: { scenes?: unknown } })?.script?.scenes,
+          (episode as { production_plan?: unknown })?.production_plan),
       });
     }
     if (action === "queue") {
@@ -67,7 +72,8 @@ export async function GET(request: NextRequest) {
         getNamedJson(state, "books.json"),
         getNamedJson(state, "editorial_lessons.json"),
       ]);
-      return NextResponse.json({ books: books?.data ?? null, queueRevision: books ? queueRevision(books.data) : null, lessons: lessons?.data ?? null });
+      return NextResponse.json({ books: books?.data ?? null, queueRevision: books ? queueRevision(books.data) : null,
+        lessons: lessons?.data ?? null, lessonsRevision: queueRevision(lessons?.data ?? null) });
     }
     if (action === "assets") {
       const bgm = await findFolder("bgm_library", state);
@@ -131,15 +137,35 @@ export async function POST(request: NextRequest) {
         if (invalidEdit) {
           return NextResponse.json({ error: "Scene edits are invalid or no longer match the saved episode." }, { status: 409 });
         }
-        if (body.editRevision !== undefined && body.editRevision !== sceneEditRevision(scenes)) {
+        const plan = stored.data.production_plan;
+        if ((plan || body.editRevision !== undefined) && body.editRevision !== sceneEditRevision(scenes, plan)) {
           return NextResponse.json({ error: "This script changed in Drive since it was opened. Copy any unsaved edits before reloading." }, { status: 409 });
         }
         const edits = edited as Scene[];
+        let nextPlan = plan;
+        if (plan) {
+          if (plan.schema_version !== 1 || plan.input_kind !== "authored" || !Number.isSafeInteger(plan.revision)
+              || plan.revision < 1 || edits.some((scene, i) => scene.narration !== scenes[i].narration)) {
+            return NextResponse.json({ error: "The production plan locks this narration. Reload the saved script." }, { status: 409 });
+          }
+          const directions = body.episode.production_plan?.directions;
+          if (!validDirections(directions, scenes)) {
+            return NextResponse.json({ error: "Check sound choices, word occurrences and timing." }, { status: 400 });
+          }
+          if (edits.some((scene) => !validPronunciations(scene.pronunciations ?? [], scene.narration || ""))) {
+            return NextResponse.json({ error: "Select an existing word and supply one pronunciation." }, { status: 400 });
+          }
+          if (JSON.stringify(plan.directions) !== JSON.stringify(directions) || edits.some((scene, i) =>
+            JSON.stringify(scene.pronunciations ?? []) !== JSON.stringify(scenes[i].pronunciations ?? []))) {
+            nextPlan = { ...plan, directions, revision: plan.revision + 1 };
+          }
+        }
         const updatedScenes = (scenes as Scene[]).map((scene, index) => ({
           ...scene,
           narration: edits[index].narration,
           visual_prompt: edits[index].visual_prompt,
-          beats: savedSceneBeats(scene, edits[index]),
+          beats: plan ? scene.beats : savedSceneBeats(scene, edits[index]),
+          ...(plan ? { pronunciations: edits[index].pronunciations?.length ? edits[index].pronunciations : undefined } : {}),
         }));
         const changed = (scenes as Scene[]).some((scene, index) => {
           const next = updatedScenes[index];
@@ -148,16 +174,26 @@ export async function POST(request: NextRequest) {
         });
         const updated = {
           ...stored.data,
-          editorial_review: {
-            ...stored.data.editorial_review,
-            script_sha256: changed ? null : stored.data.editorial_review?.script_sha256,
-          },
+          ...(plan ? { production_plan: nextPlan } : {}),
+          ...(changed ? { editorial_review: { ...stored.data.editorial_review, script_sha256: null } } : {}),
           script: {
             ...stored.data.script,
             scenes: updatedScenes,
           },
         };
-        await putFile(id, "episode.json", JSON.stringify(updated, null, 2), "application/json");
+        if (changed || nextPlan !== plan) {
+          updated.creator_edit_id = createHash("sha256").update(JSON.stringify([
+            updated.script.scenes, nextPlan, stored.data.creator_edit_id,
+          ])).digest("hex");
+          await putFile(id, "episode.json", JSON.stringify(updated, null, 2), "application/json", stored.id);
+        }
+        if (plan) {
+          try {
+            await putFile(id, "production_plan.json", JSON.stringify(nextPlan, null, 2), "application/json");
+          } catch {
+            return NextResponse.json({ ok: true, warning: "The active episode is saved. Save again to sync the separate production plan copy." });
+          }
+        }
         return NextResponse.json({ ok: true });
       }
       if (action === "approveEpisode") {
@@ -209,7 +245,37 @@ export async function POST(request: NextRequest) {
       await putFile(state, "books.json", JSON.stringify({ ...stored?.data, ...body.books }, null, 2), "application/json", stored?.id);
       return NextResponse.json({ ok: true });
     }
+    if (action === "approveLesson" || action === "revokeLesson") {
+      if (!sameOrigin(request) || !auth.session.user?.name) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+      const stored = await getNamedJson(state, "editorial_lessons.json");
+      const lessons = stored?.data ?? { version: 1, rules: [] };
+      if (!Array.isArray(lessons.rules) || body.revision !== queueRevision(stored?.data ?? null)) {
+        return NextResponse.json({ error: "Check the saved lesson format or reload the current revision." }, { status: 409 });
+      }
+      const rules = [...lessons.rules];
+      if (action === "approveLesson") {
+        const rule = approveLesson(body.rule, auth.session.user.name);
+        if (!rule || rules.some((item) => item?.id === rule.id)) {
+          return NextResponse.json({ error: "Check the lesson, scope and evidence episode IDs." }, { status: 400 });
+        }
+        rules.push(rule);
+      } else {
+        const index = rules.findIndex((item) => item?.id === body.id && item.format && item.approval);
+        if (index < 0) return NextResponse.json({ error: "No active scoped lesson found." }, { status: 404 });
+        rules[index] = { ...rules[index], approval: null };
+      }
+      const payload = JSON.stringify({ ...lessons, rules }, null, 2);
+      if (payload.length > 1_000_000) return NextResponse.json({ error: "Lessons data exceeds 1 MB" }, { status: 413 });
+      await putFile(state, "editorial_lessons.json", payload, "application/json", stored?.id);
+      return NextResponse.json({ ok: true });
+    }
     if (action === "saveLessons") {
+      if (body.revision !== undefined) {
+        const stored = await getNamedJson(state, "editorial_lessons.json");
+        if (body.revision !== queueRevision(stored?.data ?? null)) {
+          return NextResponse.json({ error: "Lessons changed. Reload before saving." }, { status: 409 });
+        }
+      }
       const serialized = JSON.stringify(body.lessons ?? [], null, 2);
       if (serialized.length > 1_000_000) return NextResponse.json({ error: "Lessons data exceeds 1 MB" }, { status: 413 });
       await putFile(state, "editorial_lessons.json", serialized, "application/json");

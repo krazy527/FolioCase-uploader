@@ -29,7 +29,8 @@ from foliocase.artwork.visual_direction import (
     visual_character_entries,
 )
 from foliocase.video.visual_pacing import AUDIO_FIRST_VERSION, STORYBOARD_FILE, card_only_scenes
-from foliocase.drafting.authored_draft import authored_draft
+from foliocase.drafting.format_draft import format_draft
+from foliocase.drafting.production_plan import PLAN_FILE, attach_plan, verify_plan
 from foliocase.channel.channel_profile import authored_episode
 from foliocase.artwork.artwork_providers import ASSET_STYLE, fitted_jpeg, flux_prompt, jpeg_bytes
 from foliocase.channel.brand_copy import ending_invitation
@@ -39,7 +40,8 @@ from foliocase.video.documentary_cards import SHORT_STORYBOARD_FILE, TEMPLATE_VE
 from foliocase.drafting.draft_generation import generate_hinglish_script
 from foliocase.drafting.draft_validation import narration_word_count
 from foliocase.editorial.editorial_review import source_excerpts
-from foliocase.channel.episode_queue import archive_records, eligible_episode_books, optional_drive_json
+from foliocase.channel.episode_queue import archive_records, eligible_episode_books, optional_drive_json, recent_buffer_records
+from foliocase.editorial.variation import compare_script, recent_episodes
 from foliocase.publishing.publish_metadata import build_noir_thumbnail
 from foliocase.video.render_assets import prepare_render_assets
 from foliocase.video.render_long import render_long_video
@@ -91,10 +93,12 @@ def prepare_trial(episode_id="", *, reuse_only=False):
     trials = get_or_create_folder(drive, "trials", root)
     books = read_json(drive, "books.json", state)
     book = None
+    archived = history = None
     if not episode_id:
         archive = find_folder(drive, "archive", root)
         archived = archive_records(drive, archive, books["queue"]) if archive else []
-        candidates, _ = eligible_episode_books(books, read_json(drive, "history.json", state), archived)
+        history = read_json(drive, "history.json", state)
+        candidates, _ = eligible_episode_books(books, history, archived)
         if not candidates:
             raise ValueError("No pending trial candidate. Select an existing buffered or archived episode ID.")
         book = candidates[0]
@@ -118,13 +122,21 @@ def prepare_trial(episode_id="", *, reuse_only=False):
         if source:
             origin, saved = source
             fields = ("episode_id", "book_title", "book_id", "author", "category", "part", "word_count", "script",
-                      "documentary_sources", "content_profile")
+                      "documentary_sources", "content_profile", "production_plan", "variation_review")
             episode = {field: deepcopy(saved[field]) for field in fields if field in saved}
             episode["trial_source_folder"] = origin
         else:
             profile = {}
-            if book.get("content_submission"):
-                script, profile = authored_draft(book, brand)
+            if book.get("content_submission") is not None:
+                if archived is None:
+                    archive = find_folder(drive, "archive", root)
+                    archived = archive_records(drive, archive, books["queue"]) if archive else []
+                    history = optional_drive_json(drive, "history.json", state)
+                buffer = find_folder(drive, "buffer", root)
+                buffered = recent_buffer_records(drive, buffer) if buffer else []
+                recent = list(recent_episodes(history, archived, buffered, episode_id))
+                script, profile, sources = format_draft(book, brand, drive, folder, trial=True, recent=recent,
+                                                         state_id=state)
             elif not cached_catalog(book) and not any(row["excerpt"] for row in source_excerpts(book)):
                 try:
                     book = {**book, "catalog_context": lookup_catalog(book)}
@@ -134,13 +146,22 @@ def prepare_trial(episode_id="", *, reuse_only=False):
                 script = generate_hinglish_script(book, brand, service=drive, folder_id=folder, trial=True)
             episode = {"episode_id": episode_id, "book_id": book["id"], "book_title": book["title"],
                        "author": book["author"], "category": book["category"], "script": script,
-                       "documentary_sources": [] if profile else source_excerpts(book),
+                       "documentary_sources": sources if profile else source_excerpts(book),
                        **({"content_profile": profile} if profile else {}),
                        "word_count": sum(narration_word_count(scene["narration"]) for scene in script["scenes"])}
+            attach_plan(episode, book)
+            if profile:
+                episode["variation_review"] = compare_script(
+                    script, recent, refrain=book["content_submission"].get("refrain", ""),
+                )
         episode.update(generation_mode="trial", status="trial_ready")
+        verify_plan(episode)
         upsert_json(drive, "episode.json", episode, folder)
     if episode.get("generation_mode") != "trial":
         raise ValueError(f"{episode_id} is missing the trial marker in its trial folder.")
+    if "production_plan" in episode:
+        verify_plan(episode)
+        upsert_json(drive, PLAN_FILE, episode["production_plan"], folder)
     if book and not authored_episode(episode) and not episode.get("trial_source_folder") and not episode.get("editorial_review"):
         apply_editorial_review(drive, folder, episode, book, "report", trial=True)
     upsert_json(drive, "latest_trial.json", {"episode_id": episode_id}, trials)
@@ -249,6 +270,7 @@ def trial_artwork(drive, folder, episode, brand, work_dir, choice, *, originals=
         allocated = allocated_frames(scenes, image_limit(brand, len(scenes)))
     sources = {}
     cover = {"visual_prompt": script.get("thumbnail_prompt") or "A closed book on a desk",
+             "creator_setting": bool(script.get("content_format") and script.get("thumbnail_setting_id")),
              "visual_basis": script.get("thumbnail_visual_basis"), "setting_id": script.get("thumbnail_setting_id"),
              "anonymous_subject": script.get("thumbnail_anonymous_subject"),
              "character_ids": [script.get("thumbnail_character_id")]}
@@ -314,6 +336,7 @@ def render_trial(episode_id="", art="reuse", scene_id=None):
     episode = read_json(drive, "episode.json", folder)
     if episode.get("generation_mode") != "trial" or episode.get("episode_id") != episode_id:
         raise ValueError("The selected folder does not contain this trial episode.")
+    verify_plan(episode)
     cost.bind(episode_id, drive, folder)
 
     with tempfile.TemporaryDirectory(prefix="foliocase_trial_") as work_dir:

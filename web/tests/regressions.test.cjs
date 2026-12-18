@@ -37,6 +37,7 @@ function harness(relative, apiData, extraMocks = {}, exportName = 'default', pro
     '@/components/app-shell': { AppShell: 'shell' },
     '@/components/actions-history': { ActionsHistory: 'actions-history' },
     '@/components/authored-intake': { AuthoredIntake: 'authored-intake' },
+    '@/components/lesson-editor': { LessonEditor: 'lesson-editor' },
     ...extraMocks,
   })[exportName];
   function render() { cursor = 0; return page(props); }
@@ -289,6 +290,9 @@ test('applying a repair closes the modal and stages it until the toolbar save', 
     review: { issues: [{ id: 1, scene_id: 2, issue: 'Original example not labeled' }] } };
   const writes = [];
   const h = harness('app/buffer/page.tsx', null, {
+    '@/components/cue-editor': { CueEditor: 'cue-editor' },
+    '@/components/pronunciation-editor': { PronunciationEditor: 'pronunciation-editor' },
+    '@/components/draft-review': { DraftReview: 'draft-review' },
     'next/image': { __esModule: true, default: 'image' },
     '@/components/scene-repair-dialog': { SceneRepairDialog: 'scene-repair' },
     '@/components/ui': {
@@ -310,6 +314,76 @@ test('applying a repair closes the modal and stages it until the toolbar save', 
   button('Save edits').props.onClick();
   assert.equal(writes[0].editRevision, 'original');
   assert.equal(writes[0].episode.script.scenes[0].narration, 'एक काल्पनिक मिसाल में फोन बजा। क्या हुआ?');
+});
+
+test('writing briefs keep sources and cannot silently replace a supplied script', () => {
+  const { authoredQueueEntry } = load('lib/authored-queue.ts');
+  const draft = { title: 'Cooling', author: 'Creator', category: 'Science', preset: 'explainer',
+    input_kind: 'brief', brief: 'Explain cooling.', rights_reference: 'Own work' };
+  assert.equal(authoredQueueEntry(draft, 'a', false), null);
+  const valid = { ...draft, reference: 'Notes', excerpt: 'Water evaporates.' };
+  assert.equal(authoredQueueEntry({ ...valid, scenes: [{}] }, 'a', false), null);
+  const item = authoredQueueEntry(valid, 'a', false);
+  assert.equal(item.content_submission.brief, draft.brief);
+  assert.equal(item.editorial_sources[0].excerpt, 'Water evaporates.');
+});
+
+test('authored directions keep repeated Hindi words distinct and reject missing anchors', () => {
+  const { spokenWords, emptyDirection } = load('lib/production-plan.ts');
+  const { authoredQueueEntry } = load('lib/authored-queue.ts');
+  const scene = { narration: '“रानी, सुनो!” रानी।', chapter: 'टेप', visual_prompt: 'A cassette' };
+  const cue = { kind: 'glass_clink', anchor: 'रानी', occurrence: 2, offset_ms: -500, duration_ms: 300 };
+  const draft = { preset: 'original_story', title: 'Tape', author: 'Author', category: 'Family',
+    rights_reference: 'Original', scenes: [scene, scene], directions: [{ ...emptyDirection(), cues: [cue] }, emptyDirection()] };
+  assert.equal(spokenWords(scene.narration)[2].occurrence, 2);
+  assert.deepEqual(authoredQueueEntry(draft, 'a', false).content_submission.directions, draft.directions);
+  for (const change of [{ occurrence: 3 }, { kind: '__proto__' }, { offset_ms: 1001 }, { duration_ms: 0 }]) {
+    const invalid = structuredClone(draft);
+    Object.assign(invalid.directions[0].cues[0], change);
+    assert.equal(authoredQueueEntry(invalid, 'a', false), null);
+  }
+});
+
+test('buffer saves only direction edits to a locked plan and refuses stale or released changes', async () => {
+  const writes = [];
+  const stored = { production_plan: { schema_version: 1, revision: 1, input_kind: 'authored',
+    locks: ['spoken_text'], directions: [{ cues: [], protect: ['रानी'], silent: false }] },
+    script: { scenes: [{ scene_id: 1, narration: 'रानी।', visual_prompt: 'Kitchen' }] } };
+  const { GET, POST } = load('app/api/drive/route.ts', {
+    '@/lib/api-auth': { requireUser: async () => ({ response: null }), apiError: (error) => { throw error; } },
+    '@/lib/github': {},
+    '@/lib/drive': {
+      folioCaseRoot: async () => 'root', findFolder: async (name) => ({ id: name }),
+      listFiles: async (_, folder) => folder ? [{ id: 'episode' }] : [{ id: 'file', name: 'episode.json' }],
+      getJson: async () => stored, getNamedJson: async () => ({ data: stored }),
+      putFile: async (_, name, value) => { writes.push([name, JSON.parse(value)]); },
+    },
+  });
+  const { NextRequest } = require('next/server');
+  const { episode, editRevision } = await (await GET(new NextRequest('http://localhost/api/drive?action=episode&id=episode'))).json();
+  const save = () => POST(new Request('http://localhost/api/drive', { method: 'POST',
+    body: JSON.stringify({ id: 'episode', action: 'saveEpisode', episode, editRevision }) }));
+  episode.production_plan.locks = [];
+  episode.script.scenes[0].narration = 'नया।';
+  assert.equal((await save()).status, 409);
+  episode.script.scenes[0].narration = 'रानी।';
+  episode.production_plan.directions[0].protect = ['नया'];
+  assert.equal((await save()).status, 400);
+  episode.production_plan.directions[0].protect = [];
+  episode.script.scenes[0].pronunciations = [{ anchor: 'रानी', occurrence: 1, say: 'नई पंक्ति' }];
+  assert.equal((await save()).status, 400);
+  episode.script.scenes[0].pronunciations[0].say = 'राणी';
+  assert.equal((await save()).status, 200);
+  assert.deepEqual(writes.map(([name]) => name), ['episode.json', 'production_plan.json']);
+  assert.deepEqual(writes[0][1].script, episode.script);
+  assert.deepEqual(writes[1][1], writes[0][1].production_plan);
+  assert.deepEqual(writes[1][1].locks, ['spoken_text']);
+  assert.equal(writes[1][1].revision, 2);
+  stored.production_plan = writes[1][1];
+  assert.equal((await save()).status, 409);
+  stored.youtube_upload = { approved_preview_sha256: 'confirmed' };
+  assert.equal((await save()).status, 409);
+  assert.equal(writes.length, 2);
 });
 
 test('final scene save preserves beat speakers and cues, invalidates review, and rejects stale saves', async () => {
@@ -875,6 +949,27 @@ test('portal allowlist exposes every declared workflow_dispatch input', () => {
   }
 });
 
+test('trial comparison restricts both clips and receipts to the current episode folder', async () => {
+  const { episodeDetail } = load('lib/episode-library.ts', {
+    '@/lib/channel-store': { channelFolders: async () => ({ root: 'channel_a', state: 'state' }) },
+    '@/lib/drive': {
+      findFolder: async (name) => ({ id: name }), getJson: async (id) => ({ id }),
+      listFiles: async (id) => ({
+        trials: [{ id: 'episode', name: 'ep_demo_p1' }],
+        episode: [{ name: 'cost_receipt_m2_trial_1_1_render.json', id: 'receipt' }],
+        renders: [{ id: 'v1', modifiedTime: '2026-01' }, { id: 'v2', modifiedTime: '2026-02' }],
+        v1: [{ id: 'clip1', name: 'episode.mp4' }], v2: [{ id: 'clip2', name: 'episode.mp4' }],
+      }[id] || []),
+    },
+  });
+  const latest = await episodeDetail('trials', 'episode');
+  assert.equal(latest.previewFiles[0].id, 'clip2');
+  assert.equal(latest.records['cost_receipt_m2_trial_1_1_render.json'].id, 'receipt');
+  assert.equal((await episodeDetail('trials', 'episode', 'v1')).previewFiles[0].id, 'clip1');
+  assert.equal(await episodeDetail('trials', 'episode', 'unrelated'), null);
+  assert.deepEqual(latest.approvals, []);
+});
+
 test('episode library exposes approval only for the current manifest assets in this buffer', async () => {
   const expected = 'a'.repeat(64);
   const previewName = 'production_review';
@@ -888,6 +983,7 @@ test('episode library exposes approval only for the current manifest assets in t
   let mode = 'review';
   let status = 'buffered';
   let manifestAvailable = true;
+  let edit;
   let release = {};
   const { episodeDetail } = load('lib/episode-library.ts', {
     '@/lib/channel-store': { channelFolders: async () => ({ root: 'root', state: 'state' }) },
@@ -896,13 +992,20 @@ test('episode library exposes approval only for the current manifest assets in t
       getNamedJson: async () => ({ data: { content: { publication_mode: mode } } }),
       listFiles: async (id) => id === 'buffer' ? [folder] : id === folder.id ? [{ id: 'episode-json', name: 'episode.json' }]
         : id === previewName ? [{ id: 'preview-json', name: 'preview.json' }, ...assetRows.map((asset, index) => index === 0 ? { ...asset, md5Checksum: checksum } : asset)] : [],
-      getJson: async (id) => id === 'episode-json' ? { episode_id: folder.name, status, youtube_upload: release }
+      getJson: async (id) => id === 'episode-json' ? { episode_id: folder.name, status, youtube_upload: release, creator_edit_id: edit }
         : manifestAvailable ? manifest : Promise.reject(new Error('Missing preview manifest')),
     },
   });
   const read = () => episodeDetail('buffer', folder.id);
   assert.deepEqual((await read()).approvals, [{ title: 'Reviewed title', code: expected }]);
   assert.equal((await read()).approvalUnavailableReason, undefined);
+  edit = 'new-mix';
+  assert.deepEqual((await read()).approvals, []);
+  manifest.metadata.creator_edit_id = edit;
+  assert.equal((await read()).approvals.length, 1);
+  release = { approved_preview_sha256: expected };
+  assert.deepEqual((await read()).approvals, []);
+  release = {};
   checksum = 'changed';
   assert.deepEqual((await read()).approvals, []);
   assert.match((await read()).approvalUnavailableReason, /files are incomplete or have changed/);

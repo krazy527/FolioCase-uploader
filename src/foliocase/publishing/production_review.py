@@ -32,6 +32,7 @@ from foliocase.audio.narration_delivery import configured_elevenlabs_model
 from foliocase.audio.soundtrack import requested_music
 from foliocase.video.narrator_avatar import AVATAR_EDIT_VERSION
 from foliocase.video.visual_pacing import STORYBOARD_FILE
+from foliocase.channel.content_formats import FORMATS
 
 
 REVIEW_FOLDER = "production_review"
@@ -279,6 +280,8 @@ def refresh_preview_packaging(drive, folder, preview, packaging):
 
 
 def save_preview(drive, episode_folder, episode, source, media, metadata, qa):
+    if episode.get("creator_edit_id"):
+        metadata = {**metadata, "creator_edit_id": episode["creator_edit_id"]}
     folder = get_or_create_folder(drive, REVIEW_FOLDER, episode_folder)
     files = list_file_metadata(drive, folder)
     assets = {name: preview_asset(drive, folder, name, path, files.get(name, {})) for name, path in media.items()}
@@ -288,7 +291,8 @@ def save_preview(drive, episode_folder, episode, source, media, metadata, qa):
     })
     upsert_json(drive, "script.json", episode["script"], folder)
     with suppress(FileNotFoundError):
-        plan = read_json(drive, "script_progress.json", episode_folder).get("passes", {}).get("outline", {}).get("result")
+        plan = episode["script"].get("format_outline") or read_json(
+            drive, "script_progress.json", episode_folder).get("passes", {}).get("outline", {}).get("result")
         if plan:
             upsert_json(drive, "outline.json", plan, folder)
     with suppress(FileNotFoundError):
@@ -359,10 +363,18 @@ def story_scorecard(script, long_board, short_board):
         return {"question": question, "timestamp_seconds": (row or {}).get("start_seconds"),
                 "decision": None, "observation": "", **data}
 
+    treatment = FORMATS.get(script.get("content_format"))
+    outline = script.get("format_outline") or {}
+    language = script.get("spoken_language")
+    if treatment and not opening:
+        opening = next(iter(pictures), {})
     return {
-        "hook": item("Did the story create and answer a specific reason to keep watching?", opening,
-                     strategy=script.get("hook_strategy"), promise=script.get("story_spine", {}).get("question")),
-        "story_clarity": item("Can a first-time listener explain the problem, decision and payoff?", opening),
+        "hook": item("Does the opening fit the intended audience and format?" if treatment else
+                     "Did the story create and answer a specific reason to keep watching?", opening,
+                     strategy=script.get("hook_strategy"),
+                     promise=outline.get("promise") or script.get("story_spine", {}).get("question")),
+        "story_clarity": item(treatment.review if treatment else
+                              "Can a first-time listener explain the problem, decision and payoff?", opening),
         "narrator": item("Do emphasis, pace, weight and pauses fit the moment?", opening),
         "character_voices": item("Can a listener follow the distinct voices on phone speakers?", dialogue,
                                  fallbacks=[row for scene in long_board.get("performance", ())
@@ -371,10 +383,12 @@ def story_scorecard(script, long_board, short_board):
         "visual_relevance": item("Does the frame follow the spoken beat?", (fallbacks or holds or list(pictures) or [{}])[0],
                                  holds=holds, fallbacks=fallbacks),
         "sound": item("Do the room and action sounds support intelligible speech?", action),
-        "language": item("Is the Hindi easy to follow aloud?", opening),
+        "language": item(f"Is the spoken language ({language}) natural and easy to follow?" if language else
+                         "Is the Hindi easy to follow aloud?", opening),
         "tone_and_colour": item("Does each shot's light and mood fit its setting?", next(iter(pictures), {})),
         "length": item("Does the final cut keep the needed context and dialogue?", close),
-        "ending": item("Does the emotional payoff land before the invitation?", close,
+        "ending": item("Does the final line have room to land before the invitation?" if treatment else
+                       "Does the emotional payoff land before the invitation?", close,
                        invitation=script.get("ending_invitation")),
         "integrity": item("Are original examples disclosed and material factual claims supported?",
                           long_disclosure, short_disclosure_seconds=short_disclosure.get("start_seconds")),

@@ -2,6 +2,7 @@ export const presets = {
   book_narration: "Book narration",
   original_story: "Original story",
   poetry: "Poetry",
+  explainer: "Factual explainer",
   kids_story: "Children’s story",
   custom: "Custom narration",
 } as const;

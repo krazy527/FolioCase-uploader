@@ -1,0 +1,40 @@
+{
+  "cassette": {
+    "title": "गाने के बाद",
+    "content_submission": {
+      "preset": "original_story",
+      "rights_reference": "Original offline cassette fixture",
+      "scenes": [
+        {
+          "chapter": "पुरानी कैसेट",
+          "visual_prompt": "A woman's hand resting on the fast forward button of a cassette player",
+          "narration": "नानी की एक ही रिकॉर्डिंग बची थी। माँ ने कहा, “गाना आगे कर।” मैंने पूछा, “ये तो तुम्हारा सबसे पसंदीदा गाना था?” “हाँ। उसके बाद वाला हिस्सा सुनना है।”"
+        },
+        {
+          "chapter": "रसोई की आवाज़",
+          "visual_prompt": "A steel bowl beside a milk pan in a small sunlit kitchen",
+          "narration": "टेप में बर्तन खनके। “रानी, दूध उबल रहा है!” माँ हँस पड़ीं। “अब कोई मुझे रानी नहीं बुलाता।”"
+        }
+      ]
+    }
+  },
+  "poem": {
+    "title": "आधी धूप",
+    "content_submission": {
+      "preset": "poetry",
+      "rights_reference": "Original offline poetry fixture",
+      "scenes": [
+        {
+          "chapter": "आँगन",
+          "visual_prompt": "Late winter sunlight on the courtyard floor",
+          "narration": "आँगन में धूप उतरी थी।\nमैंने आधी तुम्हारे लिए रख दी।"
+        },
+        {
+          "chapter": "कुर्सी",
+          "visual_prompt": "Empty cane chair at dusk, a folded shawl on its arm",
+          "narration": "शाम हुई तो खाली कुर्सी पर,\nतुम्हारी शॉल अब भी गरम थी।"
+        }
+      ]
+    }
+  }
+}

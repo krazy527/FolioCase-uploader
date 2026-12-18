@@ -8,6 +8,8 @@ import os
 from pathlib import Path
 import subprocess
 
+from foliocase.audio.authored_cues import authored_cues
+
 from PIL import Image
 
 from foliocase.audio.background_music import episode_music_profiles
@@ -307,6 +309,7 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
             after_bumper = hook_break and (seconds > cut or seconds == cut and not ending)
             return round(resumed + seconds - cut if after_bumper else cursor + seconds, 6)
 
+        cinematic_sounds.extend(authored_cues(episode, scene_id, speech, playback_time))
         if cinematic_profile:
             limits = (cut,) if hook_break else ()
             effects, moods = cinematic.timed_cues(beats, speech, performance, playback_time, scene_id=scene_id, limits=limits)
@@ -412,7 +415,7 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
     scene_effects.extend(story_effects)
     if sting:
         scene_effects.append(sting)
-    occupied.extend((start, start + length) for _, start, length in story_effects)
+    occupied.extend((effect[1], effect[1] + effect[2]) for effect in story_effects)
     sound_plan.extend(cinematic_sounds)
     scene_effects.extend(schedule_label_sounds(context_labels, work_dir, PCM_RATE, limit=6, occupied=occupied))
     scene_effects.sort(key=lambda effect: effect[1])

@@ -5,6 +5,8 @@ import Link from "next/link";
 import { type AuthoredDraft, type AuthoredScene } from "@/lib/authored-queue";
 import { presets, type ChannelProfile } from "@/lib/channel-profile";
 import { Notice, postJson, useApi } from "@/components/ui";
+import { CueEditor } from "@/components/cue-editor";
+import { emptyDirection, validDirections } from "@/lib/production-plan";
 
 const newScene = (): AuthoredScene => ({ chapter: "", narration: "", visual_prompt: "" });
 const newDraft = (preset: string): AuthoredDraft => ({ preset, title: "", author: "", category: "",
@@ -17,16 +19,21 @@ export function AuthoredIntake({ onSave }: { onSave: () => Promise<void> }) {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ id?: string; error?: string }>();
   const draft = edit ?? newDraft(fallback && fallback !== "book_narration" ? fallback : "original_story");
-  const field = (name: keyof Omit<AuthoredDraft, "scenes">, value: string) => setEdit({ ...draft, [name]: value });
-  function updateScene(index: number, key: keyof AuthoredScene, value: string) {
+  const fromBrief = draft.input_kind === "brief";
+  const field = (name: keyof Omit<AuthoredDraft, "scenes" | "directions">, value: string) => setEdit({ ...draft, [name]: value });
+  function updateScene(index: number, key: keyof AuthoredScene, value: string | boolean) {
     setEdit({ ...draft, scenes: draft.scenes.map((scene, i) => i === index ? { ...scene, [key]: value } : scene) });
   }
   async function save(event: FormEvent) {
     event.preventDefault();
+    if (!fromBrief && draft.directions && !validDirections(draft.directions, draft.scenes)) {
+      setResult({ error: "A selected word changed. Update the sound or protected word before saving." });
+      return;
+    }
     setBusy(true);
     setResult(undefined);
     try {
-      const reply = await postJson("/api/authored", draft);
+      const reply = await postJson("/api/authored", fromBrief ? { ...draft, scenes: undefined, directions: undefined } : draft);
       setResult({ id: reply.episodeId });
       setEdit(null);
       await onSave();
@@ -35,9 +42,16 @@ export function AuthoredIntake({ onSave }: { onSave: () => Promise<void> }) {
     } finally { setBusy(false); }
   }
   return <details className="panel authored-panel">
-    <summary>Add an authored episode</summary>
+    <summary>Add an authored episode or writing brief</summary>
     <form className="form-panel" onSubmit={save}>
-      <p className="muted">Supply the final narration and visual direction for each scene. You can prepare a private M1 trial before sending it through production.</p>
+      <label className="field-label">Writing mode<select value={draft.input_kind || "authored"}
+        onChange={(event) => field("input_kind", event.target.value)}>
+        <option value="authored">Keep my final narration</option>
+        <option value="brief" disabled={!/^(hi|en)(-|$)/i.test(channel.data?.profile.content.youtube_language || "hi")}>
+          Write from a brief in the channel language (Hindi or English)</option>
+      </select></label>
+      <p className="muted">{fromBrief ? "M1 will write an outline and scenes for a private review. Any text in the other mode is excluded."
+        : "Supply the final narration and visual direction for each scene."} Try M1 Trial first to use free providers.</p>
       {result?.error && <Notice tone="error">{result.error}</Notice>}
       {result?.id && <Notice tone="success">{result.id} was queued. <Link href="/commands">Open Actions</Link></Notice>}
       <div className="portal-fields">
@@ -52,14 +66,47 @@ export function AuthoredIntake({ onSave }: { onSave: () => Promise<void> }) {
         <Notice>Set the Made for Kids audience in <Link href="/channel">Channel settings</Link> before adding this episode.</Notice>}
       <label className="field-label">Rights reference<input required value={draft.rights_reference} maxLength={1000} onChange={(e) => field("rights_reference", e.target.value)} placeholder="Original work, license, or clearance reference" /></label>
       <label className="field-label">Episode description<textarea value={draft.editorial_notes} rows={2} maxLength={2000} onChange={(e) => field("editorial_notes", e.target.value)} /></label>
+      <label className="field-label">Intentional refrain or series line · optional<input value={draft.refrain || ""}
+        maxLength={300} onChange={(e) => field("refrain", e.target.value)} /></label>
+      {fromBrief && <label className="field-label">Opening<select value={draft.opening_choice || "auto"}
+        onChange={(e) => field("opening_choice", e.target.value)}>
+        <option value="auto">Prefer a fresh opening when the first one repeats</option>
+        <option value="primary">Keep the writer’s first opening</option>
+        <option value="alternate">Use the alternate if available</option>
+      </select></label>}
+      {draft.preset === "explainer" && <>
+        <label className="field-label">Source reference<input required maxLength={300} value={draft.reference || ""} onChange={(e) => field("reference", e.target.value)} /></label>
+        <label className="field-label">Source excerpt<textarea required maxLength={1000} rows={4} value={draft.excerpt || ""} onChange={(e) => field("excerpt", e.target.value)} /></label>
+      </>}
+      {fromBrief ? <label className="field-label">Episode brief<textarea rows={5} required maxLength={3000} value={draft.brief || ""}
+        placeholder="Who is listening, what should they feel or understand, and which details matter?" onChange={(e) => field("brief", e.target.value)} /></label> : <>
+      <label><input type="checkbox" checked={!!draft.directions}
+        onChange={(event) => setEdit({ ...draft, directions: event.target.checked ? draft.scenes.map(emptyDirection) : undefined })} />
+        Lock spoken text after submission and direct scene sounds</label>
       {draft.scenes.map((scene, index) => <fieldset key={index} className="authored-scene">
         <legend>Scene {index + 1}</legend>
         <label className="field-label">{draft.preset === "poetry" ? "Stanza or chapter" : "Chapter"}<input value={scene.chapter} required maxLength={50} onChange={(e) => updateScene(index, "chapter", e.target.value)} /></label>
         <label className="field-label">Spoken text<textarea value={scene.narration} required rows={4} maxLength={4000} onChange={(e) => updateScene(index, "narration", e.target.value)} /></label>
         <label className="field-label">Visual direction<textarea value={scene.visual_prompt} required rows={2} maxLength={600} onChange={(e) => updateScene(index, "visual_prompt", e.target.value)} /></label>
-        {draft.scenes.length > 2 && <button type="button" className="button secondary compact" onClick={() => setEdit({ ...draft, scenes: draft.scenes.filter((_, i) => i !== index) })}>Remove scene</button>}
+        <label className="field-label">Recurring setting · optional, up to six per episode
+          <input list="recurring-settings" maxLength={200} value={scene.continuity || ""}
+            placeholder="Same kitchen, green tiles, brass kettle, morning light" onChange={(e) => updateScene(index, "continuity", e.target.value)} />
+        </label>
+        {index > 0 && scene.continuity && scene.continuity === draft.scenes[index - 1].continuity &&
+          scene.chapter === draft.scenes[index - 1].chapter && ["original_story", "kids_story"].includes(draft.preset) &&
+          <label><input type="checkbox" checked={!!scene.continue_frame}
+            onChange={(e) => updateScene(index, "continue_frame", e.target.checked)} /> Continue the previous frame’s action when supported</label>}
+        {draft.directions && <CueEditor narration={scene.narration} direction={draft.directions[index]}
+          onChange={(value) => setEdit({ ...draft, directions: draft.directions?.map((row, i) => i === index ? value : row) })} />}
+        {draft.scenes.length > 2 && <button type="button" className="button secondary compact" onClick={() => setEdit({ ...draft, scenes: draft.scenes.filter((_, i) => i !== index),
+          directions: draft.directions?.filter((_, i) => i !== index) })}>Remove scene</button>}
       </fieldset>)}
-      <div className="toolbar-actions"><button type="button" className="button secondary" disabled={draft.scenes.length >= 24} onClick={() => setEdit({ ...draft, scenes: [...draft.scenes, newScene()] })}>Add scene</button>
+      <datalist id="recurring-settings">
+        {[...new Set(draft.scenes.map((row) => row.continuity).filter(Boolean))].map((value) => <option key={value} value={value} />)}
+      </datalist>
+      </>}
+      <div className="toolbar-actions">{!fromBrief && <button type="button" className="button secondary" disabled={draft.scenes.length >= 24} onClick={() => setEdit({ ...draft, scenes: [...draft.scenes, newScene()],
+        directions: draft.directions && [...draft.directions, emptyDirection()] })}>Add scene</button>}
         <button className="button primary" disabled={busy}>{busy ? "Saving…" : "Add episode to queue"}</button></div>
     </form>
   </details>;

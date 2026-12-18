@@ -15,12 +15,16 @@ export async function GET(request: NextRequest) {
     const params = request.nextUrl.searchParams;
     const section = (params.get("section") || "buffer") as EpisodeSection;
     const id = params.get("id");
+    const variant = params.get("variant") || "";
+    if (variant && (!id || section !== "trials" || !driveIdPattern.test(variant))) {
+      return NextResponse.json({ error: "Choose a saved trial render." }, { status: 400 });
+    }
     const page = Number(params.get("page") || 1);
     if (!episodeSections.includes(section) || !Number.isSafeInteger(page) || page < 1 || (id && !driveIdPattern.test(id))) {
       return NextResponse.json({ error: "Invalid episode filter." }, { status: 400 });
     }
     if (id && section !== "history") {
-      const result = await episodeDetail(section, id);
+      const result = await episodeDetail(section, id, variant);
       return result ? NextResponse.json(result) : NextResponse.json({ error: "Episode not found." }, { status: 404 });
     }
     return NextResponse.json(await episodeIndex(section, (params.get("q") || "").trim().toLocaleLowerCase().slice(0, 120), page));

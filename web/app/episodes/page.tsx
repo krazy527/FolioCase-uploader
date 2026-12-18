@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { AppShell } from "@/components/app-shell";
+import { RenderReview, UsageReport } from "@/components/render-review";
 import { Loading, Notice, PageHeader, postJson, StatusPill, useApi } from "@/components/ui";
 import { record, presets } from "@/lib/channel-profile";
 import type { EpisodeSection } from "@/lib/episode-library";
@@ -21,7 +22,6 @@ const asText = (value: unknown) => typeof value === "string" ? value : "";
 const date = (value: unknown) => value && Number.isFinite(Date.parse(String(value))) ? new Date(String(value)).toLocaleString() : "—";
 const folderUrl = (id: string) => `https://drive.google.com/drive/folders/${encodeURIComponent(id)}`;
 const assetUrl = (id: string) => `https://drive.google.com/file/d/${encodeURIComponent(id)}/view`;
-const mediaUrl = (id: string) => `/api/drive/media?fileId=${encodeURIComponent(id)}`;
 const youtubeId = (value: unknown) => typeof value === "string" && /^[\w-]{11}$/.test(value) ? value : "";
 const statusLabel = (row: Row) => asText(row.status) || (youtubeId(row.youtube_video_id) ? (Date.parse(String(row.publish_at)) > Date.now() ? "scheduled" : "uploaded") : "recorded");
 
@@ -43,11 +43,10 @@ function EpisodeDetail({ data, section, initialTab }: { data: Detail; section: E
   const episode = record(data.records["episode.json"]);
   const script = record(episode.script);
   const scenes = Array.isArray(script.scenes) ? script.scenes.map(record) : [];
-  const progress = record(record(record(data.records["script_progress.json"]).passes).outline).result;
+  const progress = script.format_outline || record(record(record(data.records["script_progress.json"]).passes).outline).result;
   const receipt = record(episode.youtube_upload);
   const selected = data.approvals.find((option) => option.code === choice) || data.approvals[0];
   const title = asText(episode.book_title) || data.folder.name;
-  const thumbnail = data.previewFiles.find((file) => file.name === "thumbnail.jpg");
 
   async function approve() {
     if (!confirm || !selected) return;
@@ -82,8 +81,8 @@ function EpisodeDetail({ data, section, initialTab }: { data: Detail; section: E
       {notice && <Notice tone={notice.failed ? "error" : "success"}>{notice.text} {!notice.failed && <Link href="/commands">Open Actions</Link>}</Notice>}
       {data.approvalUnavailableReason && <Notice>{data.approvalUnavailableReason}</Notice>}
       {data.previewFolder ? <>
-        <div className="portal-preview-grid">{data.previewFiles.filter((file) => ["episode.mp4", "short.mp4"].includes(file.name)).map((file) =>
-          <section key={file.id}><h3>{file.name === "episode.mp4" ? "Long preview" : "Short preview"}</h3><video controls preload="none" poster={file.name === "episode.mp4" && thumbnail ? mediaUrl(thumbnail.id) : undefined} src={mediaUrl(file.id)} /></section>)}</div>
+        <RenderReview data={data} />
+        <UsageReport records={data.records} />
         <a className="text-link" target="_blank" rel="noreferrer" href={folderUrl(data.previewFolder.id)}>All preview assets in Drive ↗</a>
         {data.variants.length > 1 && <details><summary>Other trial renders</summary><ul>{data.variants.map((variant) =>
           <li key={variant.id}><a href={folderUrl(variant.id)} target="_blank" rel="noreferrer">{variant.name} · {date(variant.modifiedTime)}</a></li>)}</ul></details>}
@@ -97,6 +96,7 @@ function EpisodeDetail({ data, section, initialTab }: { data: Detail; section: E
       </> : !data.approvalUnavailableReason && <Notice>No saved render preview. Run the relevant workflow from Actions.</Notice>}
     </>}
     {tab === "reports" && <div className="episode-script">
+      <UsageReport records={data.records} />
       {receipt.youtube_video_id ? <details open><summary>Upload receipt</summary><pre>{JSON.stringify(receipt, null, 2)}</pre></details> : <Notice>No upload receipt yet.</Notice>}
       {Object.entries({ ...data.records, ...data.previewRecords }).filter(([name]) => !["episode.json", "script_progress.json", "approval_options.json"].includes(name))
         .map(([name, value]) => <details key={name}><summary>{name.replace(/\.json$/, "").replaceAll("_", " ")}</summary><pre>{JSON.stringify(value, null, 2)}</pre></details>)}
@@ -148,7 +148,7 @@ export default function EpisodesPage() {
         </>}
       </section>
       {section !== "history" && (detail.loading ? <Loading /> : detail.error ? <Notice tone="error">{detail.error}</Notice> :
-        detail.data ? <EpisodeDetail data={detail.data} key={detail.data.folder.id} section={section} initialTab={initialTab} /> : <div className="panel empty-state tall">Select an episode to inspect its script and files.</div>)}
+        detail.data ? <EpisodeDetail data={detail.data} key={detail.data.folder.id + (detail.data.approvals[0]?.code || "")} section={section} initialTab={initialTab} /> : <div className="panel empty-state tall">Select an episode to inspect its script and files.</div>)}
     </div>
   </AppShell>;
 }

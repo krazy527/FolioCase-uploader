@@ -340,6 +340,8 @@ Current Long + Short behavior preserve karein. Future mein Short-only, Long-only
 
 ## 11. Delivery order
 
+[Implementation progress and restart notes](ADAPTIVE_PROGRESS.md)
+
 Har phase ka result private preview ya inspectable report ke through verify ho. Pehle ek working example complete karein, phir same capability ko aur formats mein expand karein.
 
 | Order | Deliverable | Exit evidence |

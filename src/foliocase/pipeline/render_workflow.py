@@ -36,6 +36,7 @@ from foliocase.video.render_short import build_vertical_short
 from foliocase.audio.scene_sfx import SceneSoundCache
 from foliocase.audio.soundtrack import music_override, requested_music
 from foliocase.audio.speech_cache import cached_voice_timing
+from foliocase.audio.pronunciation import caption_words
 from foliocase.audio.speech_pipeline import prepare_episode_voice, voice_run_details
 from foliocase.audio.speech_tracks import episode_voice_config
 from foliocase.video.visual_pacing import AUDIO_FIRST_VERSION, STORYBOARD_FILE
@@ -156,6 +157,9 @@ def main():
             path: cached_voice_timing(drive, ep_folder_id, files_map, Path(path).name)
             for path in (*audio_paths, *short_story_audio)
         } if voice_provider == "elevenlabs" else None
+        if voice_timing:
+            for scene, path in zip(scenes, audio_paths, strict=True):
+                voice_timing[path] = caption_words(scene, voice_timing[path])
         if not video_id:
             brand_ranges = [] if source else None
             music_mix["long"] = []
@@ -255,7 +259,7 @@ def main():
                 render_episode, files_map, drive, audio_paths, cta_path, work_dir, bgm, narrator=narrator,
                 story_audio_paths=short_story_audio, card_cache=card_cache,
                 **({"sound_cache": SceneSoundCache(drive, state_id, work_dir), "voice_timing": voice_timing}
-                   if cinematic.enabled(script) else {}),
+                   if cinematic.enabled(script) or render_episode.get("production_plan") else {}),
             )
             short_storyboard = Path(work_dir, SHORT_STORYBOARD_FILE)
             storyboard_bytes = short_storyboard.read_bytes()

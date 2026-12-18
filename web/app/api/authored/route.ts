@@ -20,7 +20,11 @@ export async function POST(request: Request) {
     const { state, saved } = await readChannel();
     const kids = record(record(saved.data).content).made_for_kids === true;
     const item = authoredQueueEntry(draft, `authored_${randomUUID().replaceAll("-", "")}`, kids);
-    if (!item) return NextResponse.json({ error: "Enter a supported format, credit, rights reference and 2–24 complete scenes. Children’s stories also require the Made for Kids setting." }, { status: 400 });
+    if (!item) return NextResponse.json({ error: "Check the format, credit, rights and brief or 2–24 scenes. Explainers need source material. Children’s stories require Made for Kids." }, { status: 400 });
+    const language = record(record(saved.data).content).youtube_language || "hi";
+    if (record(item.content_submission).input_kind === "brief" && !/^(hi|en)(-|$)/i.test(String(language))) {
+      return NextResponse.json({ error: "Brief writing currently supports Hindi and English." }, { status: 400 });
+    }
     const books = await getNamedJson(state, "books.json");
     const queue = books?.data?.queue;
     if (!Array.isArray(queue)) return NextResponse.json({ error: "Initialize the Drive queue first." }, { status: 409 });

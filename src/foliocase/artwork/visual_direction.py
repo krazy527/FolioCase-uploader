@@ -109,7 +109,7 @@ def uses_anonymous_art(visual, opening_mode, category):
         return True
     if fiction:
         return False
-    return opening_mode != "idea" or basis not in ("illustrative", "metaphor")
+    return opening_mode not in ("idea", "poetry", "custom") or basis not in ("illustrative", "metaphor")
 
 
 def anonymous_art_prompt(visual):
@@ -214,7 +214,9 @@ def scene_image_prompt(visual, bible, characters):
     basis = visual.get("visual_basis")
     if isinstance(basis, str) and basis in VISUAL_BASES:
         parts.append(VISUAL_BASES[basis])
-    if basis in ("book_event", "book_case", "fictional_scene"):
+    if basis in ("book_event", "book_case", "fictional_scene") or (
+        basis == "illustrative" and visual.get("creator_setting") is True
+    ):
         setting_id = visual.get("setting_id")
         settings = bible.get("settings", [])
         setting = next((row["description"] for row in settings if row["id"] == setting_id), "")
