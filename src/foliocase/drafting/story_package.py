@@ -111,6 +111,10 @@ def cinematic_shots(beats, plan):
         if beat is None:
             unplaced.append(shot["shot_id"])
             continue
+        if "visual_id" in shot:
+            shots.append({"shot_id": shot["shot_id"], "beat_id": beat["beat_id"], "anchor": shot["anchor"],
+                          "visual_id": shot["visual_id"], "transition": "cut"})
+            continue
         shots.append({"shot_id": shot["shot_id"], "beat_id": beat["beat_id"], "anchor": shot["anchor"],
                       "framing": shot["framing"], "visual_prompt": shot["visual_prompt"]})
     return shots, unplaced
@@ -147,11 +151,13 @@ def apply_story(script, bible, metas, *, next_questions=(), dialogue_voices=True
     ]
     speakers = cinematic_cast(bible)
     # Cinematic beats normalize whitespace, so locked text with line breaks stays with the narrator.
-    reformatted = any(" ".join(scene["narration"].split()) != scene["narration"] for scene in scenes)
+    reformatted = any(cinematic.clean_narration(scene["narration"]) != scene["narration"] for scene in scenes)
     if not dialogue_voices or not speakers or reformatted:
+        if any(scene.get("visual_pool") for scene in scenes):
+            raise ValueError("Story visual pools need Hindi, a voiced character and single-spaced narration without cue tags")
         if any(meta["dialogue_turns"] for meta in metas):
             result["dialogue_voice_note"] = ("The narrator reads every line. Character voices need Hindi, "
-                                             "single-paragraph narration without locked sound directions.")
+                                             "a voice in the Story Bible and single-spaced narration without cue tags.")
         return result
     ids = [scene["scene_id"] for scene in scenes]
     for index, scene in enumerate(scenes):
@@ -159,6 +165,8 @@ def apply_story(script, bible, metas, *, next_questions=(), dialogue_voices=True
         if unvoiced:
             scene["unvoiced_line_ids"] = unvoiced
         scene["shots"], unplaced = cinematic_shots(scene["beats"], scene.get("shot_plan", []))
+        if unplaced and scene.get("visual_pool"):
+            raise ValueError(f"Scene {scene['scene_id']}: keep shot {unplaced[0]} inside one speaker turn")
         if unplaced:
             scene["unplaced_shot_ids"] = unplaced
         question = next_questions[index] if index < len(next_questions) else ""

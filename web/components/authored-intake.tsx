@@ -11,7 +11,8 @@ import { emptyDirection, validDirections } from "@/lib/production-plan";
 import { StoryConcepts } from "@/components/story-concepts";
 import { StoryProfileFields } from "@/components/story-profile-fields";
 import { defaultStoryProfile } from "@/lib/story-profile";
-import { aiPrompt, example, parseEpisode } from "@/lib/episode-import";
+import { parseEpisode } from "@/lib/episode-import";
+import { episodeTemplate, example, soundExample } from "@/lib/episode-examples";
 
 const newScene = (): AuthoredScene => ({ chapter: "", narration: "", visual_prompt: "" });
 const newDraft = (preset: string): AuthoredDraft => ({ preset, title: "", author: "", category: "",
@@ -28,10 +29,14 @@ export function AuthoredIntake({ onSave }: { onSave: () => Promise<void> }) {
   const [source, setSource] = useState("");
   const [reading, setReading] = useState(false);
   const [copied, setCopied] = useState("");
+  const [template, setTemplate] = useState<"cinematic" | "sound" | null>(null);
+  const hindi = /^hi(-|$)/i.test(channel.data?.profile.content.youtube_language || "hi");
+  const mode = template ?? (channel.data?.profile.content.made_for_kids || !hindi ? "sound" : "cinematic");
+  const { json, prompt, filename } = episodeTemplate(mode);
   let preview: ReturnType<typeof parseEpisode> | undefined;
   let problem = "";
   if (source.trim()) {
-    try { preview = parseEpisode(source, channel.data?.profile.content.made_for_kids === true); }
+    try { preview = parseEpisode(source, channel.data?.profile.content.made_for_kids === true, channel.data?.profile.content.youtube_language); }
     catch (error) { problem = error instanceof Error ? error.message : "Invalid episode."; }
   }
   async function readEpisode(file: File) {
@@ -96,17 +101,53 @@ export function AuthoredIntake({ onSave }: { onSave: () => Promise<void> }) {
         <summary className="button secondary">Import JSON</summary>
         <div className="form-panel">
           <p>Choose a complete episode or paste AI output. Check the credit and rights before adding it. Your manual draft stays separate.</p>
+          <label className="field-label">Example and AI prompt
+            <select value={mode} onChange={(e) => {
+              setTemplate(e.target.value === "sound" ? "sound" : "cinematic");
+              setCopied("");
+            }}>
+              <option value="cinematic">Hindi mystery · voices, reusable visuals and sound cues</option>
+              <option value="sound">Narrator · sound cues and recurring settings</option>
+            </select>
+          </label>
+          <details>
+            <summary>How the add-ons work in scene 2</summary>
+            {mode === "cinematic" ? <>
+              <p lang="hi">{example.scenes[1].narration}</p>
+              <ul className="list-disc pl-5">
+                <li><code>location_id</code> and <code>time_id</code> match scene 1. The chapter also matches, so <code>continue_frame</code> can carry the action forward.</li>
+                <li><code>character_ids</code> and <code>prop_ids</code> link to the Story Bible. <code>character_states</code> gives Dev a startled expression for this scene.</li>
+                <li><code>dialogue_turns</code> gives Dev, Ira and Dev three exact lines. The narrator reads the words between them.</li>
+                <li><code>visual_pool</code> defines four frames. Five shots use them in order. The second and fourth shots share <code>s2_dev</code> for Dev’s two lines.</li>
+                <li><code>directions[1]</code> requests a drawer slide 250 ms after the second “देव”. The voices stay intact. Effects without reliable timing are skipped.</li>
+                <li><code>setup_ids</code> plants the slowing tune as a clue. Scene 3 references it in <code>payoff_ids</code> and the reveal.</li>
+              </ul>
+            </> : <>
+              <p lang="hi">{soundExample.scenes[1].narration}</p>
+              <ul className="list-disc pl-5">
+                <li>Repeat <code>continuity</code> exactly to reuse the setting. Scene 2 also continues the previous frame.</li>
+                <li><code>directions[1]</code> belongs to scene 2. The first “पन्ना” triggers rustling. The second triggers a page turn 80 ms later at 30% gain.</li>
+                <li><code>protect</code> keeps effects away from “काका” and “चाय”. <code>allow_trim</code> lets the page turn end early. Scene 3 mutes effects only.</li>
+              </ul>
+            </>}
+            <label className="field-label">Scene 2 excerpt · download the full example to import
+              <textarea rows={12} readOnly value={JSON.stringify({
+                scene: (mode === "cinematic" ? example : soundExample).scenes[1],
+                direction: (mode === "cinematic" ? example : soundExample).directions[1]
+              }, null, 2)} />
+            </label>
+          </details>
           <div className="toolbar-actions">
             <button type="button" className="button secondary" onClick={async () => {
-              try { await navigator.clipboard.writeText(aiPrompt); setCopied("Prompt copied. Add your story and credits at the end."); }
+              try { await navigator.clipboard.writeText(prompt); setCopied("Prompt copied. Add your story and credits at the end."); }
               catch { setCopied("Select and copy the prompt below."); }
             }}>Copy AI prompt</button>
-            <a className="button secondary" download="episode.json"
-              href={`data:application/json;charset=utf-8,${encodeURIComponent(JSON.stringify(example, null, 2))}`}>Download example</a>
+            <a className="button secondary" download={filename}
+              href={`data:application/json;charset=utf-8,${encodeURIComponent(json)}`}>Download example</a>
           </div>
           <span role="status">{copied}</span>
           <details><summary>View AI prompt and example</summary>
-            <textarea aria-label="AI prompt" rows={10} readOnly value={aiPrompt} onFocus={(e) => e.target.select()} />
+            <textarea aria-label="AI prompt" rows={10} readOnly value={prompt} onFocus={(e) => e.target.select()} />
           </details>
           <label className="field-label">Episode file<input type="file" accept=".json,application/json" disabled={busy || reading}
             onChange={(e) => {
@@ -118,6 +159,9 @@ export function AuthoredIntake({ onSave }: { onSave: () => Promise<void> }) {
             placeholder="Paste your complete episode here" onChange={(e) => { setSource(e.target.value); setResult(undefined); }} /></label>
           {problem && <Notice tone="error">{problem}</Notice>}
           {preview && <strong>{preview.title} · {preview.count} scenes</strong>}
+          {!!preview?.draft.story_bible && <Notice>
+            M1 checks Story Bible references and clues. Hindi character voices, visual pools and manual sound cues can work together. Use single-spaced narration without line breaks or cue tags.
+          </Notice>}
           <button type="button" className="button primary" disabled={!preview || busy || reading}
             onClick={() => preview && void save(undefined, preview.draft)}>{reading ? "Reading…" : busy ? "Saving…" : "Import and add to queue"}</button>
         </div>

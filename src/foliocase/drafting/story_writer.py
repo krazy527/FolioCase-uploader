@@ -168,7 +168,8 @@ def authored_story(script, submission, profile, *, dialogue_voices=True):
     bible = validate_bible(submission["story_bible"], scene_count=len(rows), mystery=uses_mystery_checks(profile))
     metas = [validate_scene(row, bible, scene_id=index, narration=normalized(row["narration"]))
              for index, row in enumerate(rows, 1)]
-    return apply_story(script, bible, metas, dialogue_voices=dialogue_voices and "directions" not in submission)
+    # Manual effects are timed against the finished speech, independently of who speaks each line.
+    return apply_story(script, bible, metas, dialogue_voices=dialogue_voices)
 
 
 def short_words(text, spoken):

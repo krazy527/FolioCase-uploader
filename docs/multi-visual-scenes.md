@@ -2,6 +2,17 @@
 
 ## Multi-Visual Scenes & Dialogue Cut System (Visual Pool Architecture)
 
+### Import a finished Hindi story from the website
+
+Open **Import JSON → Hindi mystery**. Start with the [complete episode](episode-example.json) or [copy this AI prompt](story-ai-prompt.txt). The website accepts a Story Bible, character dialogue, reusable frames and manual effects in one authored submission. The `episode.json` schema further down describes the generated package.
+
+1. Include `story_profile` and `story_bible` for an original Hindi mystery. Give each speaker a voice. Use single spaces and keep stage instructions and line breaks out of the narration.
+2. Copy each spoken line exactly once from the scene into `dialogue_turns`. M1 derives the speaker beats. Leave out `beats`, `beat_id`, `shots` and image filenames.
+3. For multiple frames, define `visual_pool` on that scene. Give each frame a distinct episode-wide ID, a role, framing, visible character IDs and a prompt. For speaker frames, supply the visible character's ID as `speaker`. Place each `shot_plan` anchor inside one speaker turn and reference a frame from that scene. Scenes without a pool still use shot prompts.
+4. To direct effects, add an episode-level `directions` array in scene order, including entries for quiet scenes. Each cue selects a spoken word and its occurrence within the scene. Even with manual effects, the cast reads its own lines.
+
+In scene 2, five shots reference four frames. The planned sequence is `s2_shop → s2_dev → s2_ira → s2_dev → s2_drawer`. The second “देव” starts the sentence about opening the drawer. The effect is requested 250 ms after that word starts. The renderer can skip an effect if timing is unavailable or protected speech would overlap. Image budgets and minimum hold times can also change the final cuts.
+
 ### Overview
 Scenes without a pool keep their existing base image, timed details and reframing. New cinematic drafts can request a pool where dialogue or action calls for one. The example below shows the visual fields of a scene. Keep its normal narration, script cast and visual basis alongside them.
 

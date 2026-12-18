@@ -7,6 +7,7 @@ chain. ``story_package`` turns it into the smaller representation the artwork, v
 from hashlib import sha256
 import re
 
+from foliocase.artwork.visual_pool import validate_pools
 from foliocase.channel.story_profile import CATALOG
 from foliocase.drafting.cinematic import ACTORS, TONES, VOICE_AGES, VOICE_STYLES
 
@@ -258,6 +259,20 @@ def validate_scene(row, bible, *, scene_id, narration):
             if value := _text(state.get(key), f"the {key} state", 120, optional=True):
                 entry[key] = value
         meta["character_states"].append(entry)
+    if "visual_pool" in row:
+        pool = row["visual_pool"]
+        validate_pools([{"scene_id": scene_id, "visual_pool": pool}], set(meta["character_ids"]))
+        for frame in pool:
+            if frame.get("image_file") or frame.get("role") not in ("establishing", "speaker", "action_insert", "reaction"):
+                raise ValueError(f"Scene {scene_id}: supply a supported visual role and no image filename")
+            speaker = frame.get("speaker")
+            if (speaker or frame["role"] == "speaker") and (
+                    speaker not in ids["speakers"] or speaker not in frame.get("character_ids", [])):
+                raise ValueError(f"Scene {scene_id}: visual speaker must be a visible voiced character")
+        if pool:
+            meta["visual_pool"] = [{key: frame[key] for key in (
+                "visual_id", "role", "framing", "visual_prompt", "character_ids", "speaker"
+            ) if key in frame} for frame in pool]
     meta["shot_plan"] = validate_shots(row.get("shot_plan"), meta, scene_id=scene_id, narration=narration)
     meta["continue_frame"] = row.get("continue_frame") is True
     return meta
@@ -270,16 +285,25 @@ def validate_shots(value, meta, *, scene_id, narration):
     if not isinstance(value, list) or len(value) > MAX_SHOTS:
         raise ValueError(f"Scene {scene_id}: use up to {MAX_SHOTS} planned shots")
     shots, seen = [], set()
+    pool = {item["visual_id"]: item for item in meta.get("visual_pool", [])}
     for row in value:
         if not isinstance(row, dict):
             raise ValueError(f"Scene {scene_id}: each planned shot must be an object")
         shot_id = _id(row.get("shot_id"), "a shot", seen)
+        if pool or "visual_id" in row:
+            key = row.get("visual_id")
+            if not isinstance(key, str) or key not in pool:
+                raise ValueError(f"Scene {scene_id}: shot {shot_id} needs a visual_id from this scene's pool")
+            frame = pool[key]
+            row = {**row, "framing": frame["framing"], "visual_prompt": frame["visual_prompt"],
+                   "character_ids": frame.get("character_ids", [])}
         if row.get("purpose") not in CATALOG["shot_purposes"] or row.get("framing") not in CATALOG["shot_framings"]:
             raise ValueError(f"Scene {scene_id}: shot {shot_id} needs a supported purpose and framing")
         anchor = _text(row.get("anchor"), "a shot anchor", 120)
         if len(phrase_hits(narration, anchor)) != 1:
             raise ValueError(f"Scene {scene_id}: shot {shot_id} anchor must be an exact unique narration phrase")
         shots.append({
+            **({"visual_id": row["visual_id"]} if pool else {}),
             "shot_id": shot_id, "purpose": row["purpose"], "framing": row["framing"], "anchor": anchor,
             "action": _text(row.get("action"), "the shot action", 200),
             "visual_prompt": _text(row.get("visual_prompt"), "a shot visual prompt", 420),

@@ -1,21 +1,451 @@
 {
   "preset": "original_story",
   "input_kind": "authored",
-  "title": "आखिरी चिट्ठी",
+  "title": "बंद दुकान की आखिरी घंटी",
+  "category": "Mystery",
   "author": "मीरा शर्मा",
-  "category": "Drama",
-  "rights_reference": "Original work by Meera Sharma",
-  "editorial_notes": "एक डाकिए की आखिरी डिलीवरी।",
+  "rights_reference": "Original fiction by Meera Sharma (sample)",
+  "editorial_notes": "पिता की घड़ी की दुकान खाली करते वक्त दो भाई-बहनों को एक अनजान आवाज़ सुनाई देती है।",
+  "story_profile": {
+    "schema_version": 1,
+    "genre": "mystery_thriller_suspense",
+    "subgenre": "detective_mystery",
+    "tone": "grounded_cinematic",
+    "mood": "suspenseful",
+    "audience_profile": "general_hindi_adult",
+    "intensity": "moderate",
+    "visual_style": "cinematic_illustrated",
+    "ending_type": "resolved",
+    "delivery": {
+      "long": true,
+      "short": true,
+      "duration_mode": "story_decides"
+    },
+    "originality_declared": true
+  },
+  "story_bible": {
+    "schema_version": 1,
+    "story_id": "last_bell",
+    "premise": "A bell rings in a clock shop after the last clock has been packed.",
+    "world": {
+      "summary": "Two siblings must hand over their late father's clock shop tonight.",
+      "period": "Present day",
+      "locations": [
+        {
+          "id": "shop",
+          "name": "Clock shop",
+          "visual_anchor": "Teal shutters, bare brass hooks, walnut workbench under an amber lamp.",
+          "rules": [
+            "All clocks are packed. Keep the shutter down."
+          ]
+        }
+      ]
+    },
+    "characters": [
+      {
+        "id": "ira",
+        "name": "इरा",
+        "role": "protagonist",
+        "age_band": "adult",
+        "appearance_lock": "Indian woman with a short black bob and round brass glasses.",
+        "wardrobe_rules": [
+          "Indigo kurta with rolled sleeves"
+        ],
+        "personality": [
+          "observant",
+          "practical"
+        ],
+        "goal": "Find the sound before handing over the keys.",
+        "fear_or_flaw": "Leaving a part of her father behind.",
+        "knowledge_boundaries": [
+          "Does not know what is inside the bench until the reveal."
+        ],
+        "arc": "From rushing the sale to taking time to listen.",
+        "voice": {
+          "voice_role": "female",
+          "perceived_age": "adult",
+          "style": "calm"
+        }
+      },
+      {
+        "id": "dev",
+        "name": "देव",
+        "role": "ally",
+        "age_band": "young_adult",
+        "appearance_lock": "Young Indian man with curly black hair in a rust cotton shirt.",
+        "voice": {
+          "voice_role": "male",
+          "perceived_age": "young_adult",
+          "style": "conversational"
+        }
+      }
+    ],
+    "relationships": [
+      {
+        "from": "dev",
+        "to": "ira",
+        "kind": "younger brother"
+      }
+    ],
+    "timeline": [
+      {
+        "id": "evening",
+        "label": "Ten minutes before the 7 pm handover"
+      }
+    ],
+    "props": [
+      {
+        "id": "bench",
+        "name": "Workbench",
+        "description": "Walnut bench with a shallow drawer and a loose back panel."
+      },
+      {
+        "id": "key",
+        "name": "Key",
+        "description": "Small brass key on red thread."
+      },
+      {
+        "id": "box",
+        "name": "Music box",
+        "description": "Palm-sized brass wind-up box with a tiny silver bell."
+      }
+    ],
+    "continuity_rules": [
+      "Keep the music box hidden until scene 3."
+    ],
+    "setups": [
+      {
+        "id": "keepsake",
+        "description": "The key has no matching lock.",
+        "setup_scene_id": 1,
+        "payoff_scene_id": 3
+      }
+    ],
+    "mystery": {
+      "central_question": "What rings when all the clocks are packed?",
+      "stakes": "The bench stays with the buyer.",
+      "deadline": "Keys change hands at seven.",
+      "known_facts": [
+        "The shop has been emptied."
+      ],
+      "unknown_facts": [
+        "The source of the bell."
+      ],
+      "clues": [
+        {
+          "id": "vibration",
+          "kind": "clue",
+          "description": "The sound comes from inside the bench.",
+          "planted_scene_id": 1,
+          "evidence": "मेज़ के भीतर कुछ काँपा",
+          "payoff_scene_id": 3
+        },
+        {
+          "id": "spring",
+          "kind": "clue",
+          "description": "A wound spring is unwinding.",
+          "planted_scene_id": 2,
+          "evidence": "हर बार सुर थोड़ा धीमा हो रहा है",
+          "payoff_scene_id": 3
+        }
+      ],
+      "reveal": {
+        "scene_id": 3,
+        "clue_ids": [
+          "vibration",
+          "spring"
+        ],
+        "explanation": "A wind-up music box is running down behind the drawer. The loose panel carries its vibrations."
+      },
+      "payoff": "The key winds the music box and the siblings recognise their childhood lullaby.",
+      "spoiler_terms": [
+        "संगीत का डिब्बा"
+      ]
+    }
+  },
   "scenes": [
     {
-      "chapter": "लिफाफा",
-      "narration": "रिटायरमेंट के दिन रामू काका के थैले में बस एक चिट्ठी बची थी। उस पर पता था उन्हीं के घर का।",
-      "visual_prompt": "An elderly Indian postman in khaki studies a blue envelope outside a yellow house at sunset."
+      "chapter": "दस मिनट",
+      "location_id": "shop",
+      "time_id": "evening",
+      "mood": "suspenseful",
+      "narration": "आखिरी घड़ी पैक हो चुकी थी। फिर भी घंटी बजी। सात बजे दुकान और मेज़ दोनों नए मालिक की हो जातीं। बस दस मिनट थे। इरा ने लाल धागे वाली चाबी मेज़ पर रखी। इसका ताला कहाँ है? तभी मेज़ के भीतर कुछ काँपा।",
+      "visual_prompt": "Wide view of Ira in indigo at the bare walnut bench. Dev seals the last carton beneath empty clock hooks.",
+      "character_ids": [
+        "ira",
+        "dev"
+      ],
+      "prop_ids": [
+        "key",
+        "bench"
+      ],
+      "character_states": [
+        {
+          "character_id": "ira",
+          "emotion": "puzzled",
+          "wardrobe": "Indigo sleeves rolled up"
+        }
+      ],
+      "dialogue_turns": [
+        {
+          "character_id": "ira",
+          "text": "इसका ताला कहाँ है?",
+          "intent": "Ask Dev about the key",
+          "performance_tag": "curious"
+        }
+      ],
+      "shot_plan": [
+        {
+          "shot_id": "hooks",
+          "purpose": "new_information",
+          "framing": "wide",
+          "anchor": "आखिरी घड़ी",
+          "action": "Dev seals the last carton.",
+          "character_ids": [
+            "dev"
+          ],
+          "camera": "Slow push in",
+          "visual_prompt": "Dev seals a cardboard box under rows of empty brass hooks in the amber shop."
+        },
+        {
+          "shot_id": "key_moves",
+          "purpose": "action",
+          "framing": "detail",
+          "anchor": "मेज़ के भीतर",
+          "action": "The key trembles.",
+          "prop_ids": [
+            "key",
+            "bench"
+          ],
+          "camera": "Static macro",
+          "visual_prompt": "Brass key on red thread trembling on the walnut surface, shallow focus."
+        }
+      ],
+      "setup_ids": [
+        "keepsake",
+        "vibration"
+      ],
+      "payoff_ids": [],
+      "continue_frame": false
     },
     {
-      "chapter": "घर वापसी",
-      "narration": "अंदर पूरे मोहल्ले के दस्तख़त थे। नीचे लिखा था, काका, कल से चाय पीने आना। खाली हाथ भी आ सकते हो।",
-      "visual_prompt": "The same postman smiles through tears holding the opened blue envelope as neighbours bring tea."
+      "chapter": "दस मिनट",
+      "location_id": "shop",
+      "time_id": "evening",
+      "mood": "tense",
+      "continue_frame": true,
+      "narration": "देव ने मेज़ पर कान लगाया। दीदी, फिर बजा। इरा ने उसकी कलाई थाम ली। ज़रा ठहरो। दोनों ने साँस रोक ली। हर बार सुर थोड़ा धीमा हो रहा है। देव ने दराज़ खींची। पीछे की लकड़ी हिल रही थी।",
+      "visual_prompt": "Dev leans down to listen at the walnut bench as Ira grips his wrist under the same amber lamp.",
+      "character_ids": [
+        "ira",
+        "dev"
+      ],
+      "prop_ids": [
+        "bench",
+        "key"
+      ],
+      "character_states": [
+        {
+          "character_id": "dev",
+          "condition": "Ear against the wood",
+          "emotion": "startled"
+        },
+        {
+          "character_id": "ira",
+          "wardrobe": "Indigo sleeves rolled up",
+          "emotion": "concentrating"
+        }
+      ],
+      "dialogue_turns": [
+        {
+          "character_id": "dev",
+          "text": "दीदी, फिर बजा।",
+          "intent": "Alert Ira",
+          "performance_tag": "whisper"
+        },
+        {
+          "character_id": "ira",
+          "text": "ज़रा ठहरो।",
+          "intent": "Ask for silence",
+          "performance_tag": "calm"
+        },
+        {
+          "character_id": "dev",
+          "text": "हर बार सुर थोड़ा धीमा हो रहा है।",
+          "intent": "Compare the notes",
+          "performance_tag": "curious"
+        }
+      ],
+      "visual_pool": [
+        {
+          "visual_id": "s2_shop",
+          "role": "establishing",
+          "framing": "wide",
+          "character_ids": [
+            "dev",
+            "ira"
+          ],
+          "visual_prompt": "Wide view of Dev leaning over the walnut bench while Ira stands by the amber lamp."
+        },
+        {
+          "visual_id": "s2_dev",
+          "role": "speaker",
+          "speaker": "dev",
+          "framing": "close_up",
+          "character_ids": [
+            "dev"
+          ],
+          "visual_prompt": "Close on Dev's startled eyes just above the polished walnut surface."
+        },
+        {
+          "visual_id": "s2_ira",
+          "role": "speaker",
+          "speaker": "ira",
+          "framing": "interaction",
+          "character_ids": [
+            "ira",
+            "dev"
+          ],
+          "visual_prompt": "Ira in round brass glasses holds Dev's wrist, both listening in warm lamplight."
+        },
+        {
+          "visual_id": "s2_drawer",
+          "role": "action_insert",
+          "framing": "detail",
+          "character_ids": [],
+          "visual_prompt": "A thin line of light appears behind the open walnut drawer as its back panel moves."
+        }
+      ],
+      "shot_plan": [
+        {
+          "shot_id": "shop",
+          "purpose": "action",
+          "visual_id": "s2_shop",
+          "anchor": "देव ने मेज़ पर कान लगाया",
+          "action": "Dev listens."
+        },
+        {
+          "shot_id": "listen",
+          "purpose": "reaction",
+          "visual_id": "s2_dev",
+          "anchor": "दीदी, फिर बजा",
+          "action": "Dev looks up."
+        },
+        {
+          "shot_id": "wait",
+          "purpose": "intentional_hold",
+          "visual_id": "s2_ira",
+          "anchor": "ज़रा ठहरो",
+          "action": "Ira holds Dev still."
+        },
+        {
+          "shot_id": "return",
+          "purpose": "reaction",
+          "visual_id": "s2_dev",
+          "anchor": "हर बार सुर",
+          "action": "Dev recognises the pattern."
+        },
+        {
+          "shot_id": "panel",
+          "purpose": "new_information",
+          "visual_id": "s2_drawer",
+          "anchor": "देव ने दराज़ खींची",
+          "action": "The panel shifts.",
+          "prop_ids": [
+            "bench"
+          ],
+          "camera": "Low angle"
+        }
+      ],
+      "setup_ids": [
+        "spring"
+      ],
+      "payoff_ids": []
+    },
+    {
+      "chapter": "चाबी",
+      "location_id": "shop",
+      "time_id": "evening",
+      "mood": "relieved",
+      "continue_frame": false,
+      "narration": "पट्टी हटाते ही इरा की हथेली में पीतल का एक छोटा सा संगीत का डिब्बा आ गिरा। उसकी कमानी खुलते ही घंटी थम गई। चाबी किसी ताले की नहीं थी। इरा ने उसे डिब्बे में लगाकर घुमाया। वही धुन! पापा हमें इसी से सुलाते थे। सात बजे दोनों ने दुकान सौंप दी। धुन उनके साथ घर गई।",
+      "visual_prompt": "Ira winds a small brass music box while Dev smiles beside the open drawer, amber light on the silver bell.",
+      "character_ids": [
+        "ira",
+        "dev"
+      ],
+      "prop_ids": [
+        "bench",
+        "key",
+        "box"
+      ],
+      "character_states": [
+        {
+          "character_id": "dev",
+          "emotion": "relieved smile"
+        }
+      ],
+      "dialogue_turns": [
+        {
+          "character_id": "dev",
+          "text": "वही धुन! पापा हमें इसी से सुलाते थे।",
+          "intent": "Recognise the lullaby",
+          "performance_tag": "tender"
+        }
+      ],
+      "shot_plan": [
+        {
+          "shot_id": "wind",
+          "purpose": "action",
+          "framing": "detail",
+          "anchor": "डिब्बे में लगाकर",
+          "action": "Ira winds the mechanism.",
+          "character_ids": [
+            "ira"
+          ],
+          "prop_ids": [
+            "key",
+            "box"
+          ],
+          "camera": "Overhead",
+          "visual_prompt": "Ira's hand turns the red-threaded key in the brass music box beside its tiny silver bell."
+        }
+      ],
+      "setup_ids": [],
+      "payoff_ids": [
+        "vibration",
+        "spring",
+        "keepsake"
+      ]
+    }
+  ],
+  "directions": [
+    {
+      "silent": false,
+      "protect": [],
+      "cues": []
+    },
+    {
+      "silent": false,
+      "protect": [
+        "दीदी"
+      ],
+      "cues": [
+        {
+          "kind": "drawer_slide",
+          "anchor": "देव",
+          "occurrence": 2,
+          "offset_ms": 250,
+          "duration_ms": 600,
+          "gain_percent": 30,
+          "allow_trim": true
+        }
+      ]
+    },
+    {
+      "silent": true,
+      "protect": [],
+      "cues": []
     }
   ]
 }

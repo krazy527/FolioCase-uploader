@@ -1,0 +1,83 @@
+{
+  "preset": "original_story",
+  "input_kind": "authored",
+  "title": "आखिरी चिट्ठी",
+  "author": "मीरा शर्मा",
+  "category": "Drama",
+  "rights_reference": "Original fiction by Meera Sharma (sample)",
+  "editorial_notes": "एक डाकिए की आखिरी डिलीवरी।",
+  "scenes": [
+    {
+      "chapter": "घर वापसी",
+      "continuity": "Yellow house, green gate, brass letterbox, evening light. Ramu wears a khaki uniform.",
+      "continue_frame": false,
+      "narration": "रामू काका के कदम अपने घर के सामने थम गए। थैले में एक नीला लिफाफा बचा था। उस पर पता था उन्हीं के घर का।",
+      "visual_prompt": "An elderly postman in khaki stops by a green gate and studies a blue envelope."
+    },
+    {
+      "chapter": "घर वापसी",
+      "continuity": "Yellow house, green gate, brass letterbox, evening light. Ramu wears a khaki uniform.",
+      "continue_frame": true,
+      "narration": "उन्होंने पहला पन्ना खोला। उस पर पूरे मोहल्ले के दस्तख़त थे। दूसरा पन्ना पलटा तो बस एक लाइन थी। काका, कल से चाय पीने आना। खाली हाथ भी आ सकते हो।",
+      "visual_prompt": "The same postman unfolds a second page by the green gate, his eyes wet with tears."
+    },
+    {
+      "chapter": "पहली छुट्टी",
+      "continuity": "Same yellow house and green gate in morning sunlight.",
+      "continue_frame": false,
+      "narration": "अगली सुबह काका ने पहली बार थैला घर पर छोड़ा। बाहर पूरा मोहल्ला दो केतलियाँ लिए खड़ा था।",
+      "visual_prompt": "The elderly postman opens the green gate to neighbours holding two tea kettles in soft morning light."
+    }
+  ],
+  "directions": [
+    {
+      "silent": false,
+      "protect": [
+        "पता"
+      ],
+      "cues": [
+        {
+          "kind": "footsteps",
+          "anchor": "कदम",
+          "occurrence": 1,
+          "offset_ms": -120,
+          "duration_ms": 700,
+          "gain_percent": 35,
+          "allow_trim": true
+        }
+      ]
+    },
+    {
+      "silent": false,
+      "protect": [
+        "काका",
+        "चाय"
+      ],
+      "cues": [
+        {
+          "kind": "page_rustle",
+          "anchor": "पन्ना",
+          "occurrence": 1,
+          "offset_ms": 0,
+          "duration_ms": 450,
+          "gain_percent": 25,
+          "allow_trim": false
+        },
+        {
+          "kind": "paper_flip",
+          "anchor": "पन्ना",
+          "occurrence": 2,
+          "offset_ms": 80,
+          "duration_ms": 300,
+          "gain_percent": 30,
+          "allow_trim": true
+        }
+      ]
+    },
+    {
+      "silent": true,
+      "protect": [],
+      "cues": []
+    }
+  ]
+}

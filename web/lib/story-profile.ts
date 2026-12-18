@@ -104,8 +104,48 @@ export function storyConcept(input: unknown): StoryConcept | null {
   return concept.premise ? concept : null;
 }
 
-const sceneStoryKeys = ["location_id", "time_id", "character_ids", "prop_ids", "character_states", "dialogue_turns",
-  "shot_plan", "setup_ids", "payoff_ids", "mood", "continue_frame"] as const;
+export const sceneStoryKeys = ["location_id", "time_id", "character_ids", "prop_ids", "character_states", "dialogue_turns",
+  "shot_plan", "visual_pool", "setup_ids", "payoff_ids", "mood", "continue_frame"] as const;
+
+/** Authored pools supply prompts only. M1 assigns filenames and derives beat IDs from dialogue. */
+export function visualPoolProblem(bible: unknown, scenes: unknown[], language: string) {
+  const cast = record(bible).characters;
+  const speakers = new Set(Array.isArray(cast) ? cast.filter(c => record(record(c).voice).voice_role).map(c => record(c).id) : []);
+  const seen = new Set<string>();
+  for (const [index, raw] of scenes.entries()) {
+    const scene = record(raw);
+    const pool = scene.visual_pool;
+    const shots = Array.isArray(scene.shot_plan) ? scene.shot_plan : [];
+    const prefix = `Scene ${index + 1} · `;
+    if (pool === undefined && !shots.some(shot => record(shot).visual_id !== undefined)) continue;
+    if (!Array.isArray(pool) || !pool.length) return prefix + "Provide a nonempty visual_pool for visual_id references.";
+    if (!speakers.size || !/^hi(-|$)/i.test(language))
+      return prefix + "Visual pools need a Hindi channel and a Story Bible character with a voice.";
+    const local = new Set<string>();
+    const present = new Set(Array.isArray(scene.character_ids) ? scene.character_ids : []);
+    for (const item of pool) {
+      const { visual_id: key, role, framing, character_ids: ids = [], visual_prompt: prompt, speaker, image_file } = record(item);
+      if (typeof key !== "string" || !/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/.test(key) || seen.has(key))
+        return prefix + "Each visual_id must be unique across the episode and start with a letter.";
+      seen.add(key);
+      local.add(key);
+      if (typeof role !== "string" || !["establishing", "speaker", "action_insert", "reaction"].includes(role) ||
+          typeof framing !== "string" || !["wide", "interaction", "close_up", "detail"].includes(framing) ||
+          typeof prompt !== "string" || !prompt.trim() || prompt.length > 420 || (image_file !== undefined && image_file !== ""))
+        return prefix + `${key} needs a role, framing and visual_prompt (1–420 characters). Omit image filenames.`;
+      if (!Array.isArray(ids) || ids.some(id => typeof id !== "string" || !present.has(id)) ||
+          ((role === "speaker" || speaker !== undefined) && (!speakers.has(speaker) || !ids.includes(speaker))))
+        return prefix + `Check ${key} character_ids. A speaker must be visible and have a voice.`;
+    }
+    for (const shot of shots) {
+      const key = record(shot).visual_id;
+      if (typeof key !== "string" || !local.has(key))
+        return prefix + "Every shot_plan entry needs a visual_id from this scene's visual_pool.";
+    }
+  }
+  if (seen.size && scenes.some(row => /\s{2,}|[\r\n\t]/u.test(String(record(row).narration).trim())))
+    return "For visual pools use single spaces and no line breaks in every scene’s narration.";
+}
 
 /** Shape checks for creator-supplied Story Bible data. M1 validates every reference before writing. */
 export function authoredStory(bible: unknown, scenes: unknown[]) {

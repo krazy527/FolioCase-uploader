@@ -1,0 +1,103 @@
+Meri story ko FolioCase ke authored episode mein convert karo. Neeche ka JSON sirf format ka example hai. Uski kahani, credits, IDs ya rights meri story mein copy mat karna.
+Pehle missing author ya rights_reference poochho. Agar final script mili hai to uske spoken words aur order bachao. Agar sirf idea mila hai to usse poori bolne layak kahani likho. Output ek valid JSON object ho, bina Markdown, comments, ellipses ya trailing commas ke.
+
+preset original_story aur input_kind authored rakho. Character limits: title 160, author 120, category 60, rights_reference 1000, optional editorial_notes 2000. 2–24 scenes banao. Har scene mein chapter (50), narration (4000) aur English visual_prompt (600) required hain. Narration mein speaker labels, camera instructions ya sound tags mat likho. Visual mein visible action, light aur consistent cast/setting dikhao. Poora compact JSON 130000 characters ke andar rakho.
+Sirf example ke supported fields use karo. beats, beat_id, shots, image_file aur scene_id mat bhejo. Ye system khud banata hai.
+
+Narrator aur timed sound effects ke liye ye format use karo. story_profile, story_bible, dialogue_turns, visual_pool aur shot_plan mat jodo.
+Same setting ho to continuity (max 200 characters, max 6 unique settings) exact repeat karo. Same chapter aur setting mein action aage badhe to continue_frame true rakho. Samay ya jagah badle to nayi setting aur false use karo.
+Scene 2 mein pehle पन्ना par page_rustle, doosre par paper_flip hai.
+
+Sound rules
+directions episode ke top level par hai. Har scene ka ek matching object, same order mein. Scene 2 ka sound directions[1] hai. silent true sirf effects mute karta hai, narration chalti hai. Bina effects ke cues [] rakho.
+Har scene mein max 12 cues aur 12 protect words. anchor ek spoken word ho, punctuation hatakar lowercase mein. occurrence us scene mein 1 se count karo. protect mein important spoken words rakho jinke upar effect nahi chahiye.
+kind sirf glass_clink, light_switch, door_close, clock_tick, page_rustle, footsteps, phone_vibrate, paper_flip ya drawer_slide. offset_ms -1000 se 1000 (negative pehle, positive baad), duration_ms 150–3000, gain_percent 0–100. Integers use karo. allow_trim true se protected word se pehle effect chhota ho sakta hai.
+Final check mein directions count, har anchor ki occurrence aur protect words ko usi scene ki narration se match karo.
+
+{
+  "preset": "original_story",
+  "input_kind": "authored",
+  "title": "आखिरी चिट्ठी",
+  "author": "मीरा शर्मा",
+  "category": "Drama",
+  "rights_reference": "Original fiction by Meera Sharma (sample)",
+  "editorial_notes": "एक डाकिए की आखिरी डिलीवरी।",
+  "scenes": [
+    {
+      "chapter": "घर वापसी",
+      "continuity": "Yellow house, green gate, brass letterbox, evening light. Ramu wears a khaki uniform.",
+      "continue_frame": false,
+      "narration": "रामू काका के कदम अपने घर के सामने थम गए। थैले में एक नीला लिफाफा बचा था। उस पर पता था उन्हीं के घर का।",
+      "visual_prompt": "An elderly postman in khaki stops by a green gate and studies a blue envelope."
+    },
+    {
+      "chapter": "घर वापसी",
+      "continuity": "Yellow house, green gate, brass letterbox, evening light. Ramu wears a khaki uniform.",
+      "continue_frame": true,
+      "narration": "उन्होंने पहला पन्ना खोला। उस पर पूरे मोहल्ले के दस्तख़त थे। दूसरा पन्ना पलटा तो बस एक लाइन थी। काका, कल से चाय पीने आना। खाली हाथ भी आ सकते हो।",
+      "visual_prompt": "The same postman unfolds a second page by the green gate, his eyes wet with tears."
+    },
+    {
+      "chapter": "पहली छुट्टी",
+      "continuity": "Same yellow house and green gate in morning sunlight.",
+      "continue_frame": false,
+      "narration": "अगली सुबह काका ने पहली बार थैला घर पर छोड़ा। बाहर पूरा मोहल्ला दो केतलियाँ लिए खड़ा था।",
+      "visual_prompt": "The elderly postman opens the green gate to neighbours holding two tea kettles in soft morning light."
+    }
+  ],
+  "directions": [
+    {
+      "silent": false,
+      "protect": [
+        "पता"
+      ],
+      "cues": [
+        {
+          "kind": "footsteps",
+          "anchor": "कदम",
+          "occurrence": 1,
+          "offset_ms": -120,
+          "duration_ms": 700,
+          "gain_percent": 35,
+          "allow_trim": true
+        }
+      ]
+    },
+    {
+      "silent": false,
+      "protect": [
+        "काका",
+        "चाय"
+      ],
+      "cues": [
+        {
+          "kind": "page_rustle",
+          "anchor": "पन्ना",
+          "occurrence": 1,
+          "offset_ms": 0,
+          "duration_ms": 450,
+          "gain_percent": 25,
+          "allow_trim": false
+        },
+        {
+          "kind": "paper_flip",
+          "anchor": "पन्ना",
+          "occurrence": 2,
+          "offset_ms": 80,
+          "duration_ms": 300,
+          "gain_percent": 30,
+          "allow_trim": true
+        }
+      ]
+    },
+    {
+      "silent": true,
+      "protect": [],
+      "cues": []
+    }
+  ]
+}
+
+Author:
+Rights reference:
+Meri story:

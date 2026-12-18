@@ -11,16 +11,78 @@ from unittest.mock import patch
 import pytest
 
 from foliocase.artwork.visual_direction import normalize_visual_bible, scene_image_prompt
+from foliocase.audio.authored_cues import authored_cues
 from foliocase.audio.speech_tracks import narration_tracks, performance_tracks
 from foliocase.channel.content_formats import story_profile, validate_snapshot
 from foliocase.channel.story_profile import review_questions, validate_story_profile, writing_brief
-from foliocase.drafting import draft_progress, format_draft
+from foliocase.drafting import cinematic, draft_progress, format_draft, production_plan
 from foliocase.drafting.short_story import validated_short_story
 from foliocase.editorial import story_review
 from foliocase.publishing import production_review
+from foliocase.video.visual_pacing import measure_speech
 from test_channel_portal import brand, submission
 
 PILOT = json.loads(Path(__file__).with_name("fixtures").joinpath("story_pilot.json").read_text(encoding="utf-8"))
+
+
+def website_entry(filename="episode-example.json"):
+    raw = json.loads((Path(__file__).parents[1] / "docs" / filename).read_text(encoding="utf-8"))
+    item = submission()
+    for field in ("title", "author", "category", "editorial_notes"):
+        item[field] = raw.pop(field)
+    raw.pop("input_kind")
+    item["content_submission"] = raw
+    return item
+
+
+@pytest.mark.parametrize("filename", ["episode-example.json", "episode-sound-example.json"])
+def test_website_authored_examples_survive_drafting(filename):
+    item = website_entry(filename)
+    raw = item["content_submission"]
+    script, profile, _ = format_draft.format_draft(item, brand(youtube_language="hi"), None, None)
+    scenes = script["scenes"]
+    assert [s["narration"] for s in scenes] == [s["narration"] for s in raw["scenes"]]
+    assert scenes[1]["reuse_previous_frame"] and not scenes[2].get("reuse_previous_frame")
+    episode = {"script": script, "content_profile": profile}
+    production_plan.attach_plan(episode, item)
+    production_plan.verify_plan(episode)
+    if "story_bible" not in raw:
+        assert [cue["occurrence"] for cue in episode["production_plan"]["directions"][1]["cues"]] == [1, 2]
+    else:
+        assert script["presentation_profile"] == "cinematic"
+        assert [b["speaker"] for b in scenes[1]["beats"] if b["speaker"] != "narrator"] == ["dev", "ira", "dev"]
+        for scene in scenes:
+            assert [s["shot_id"] for s in scene["shots"]] == [s["shot_id"] for s in scene["shot_plan"]]
+        review = story_review.review_story(script, profile=script["story_profile"])
+        assert review["status"] == "pass", review["findings"]
+
+
+def test_manual_sound_keeps_speaker_turns_and_reuses_the_returning_speaker_frame():
+    item = website_entry()
+    script, profile, _ = format_draft.format_draft(item, brand(), None, None)
+    episode = {"script": script, "content_profile": profile}
+    production_plan.attach_plan(episode, item)
+    scene = script["scenes"][1]
+    beats = performance_tracks(script)[1]
+    assert [b["speaker"] for b in beats if b["speaker"] != "narrator"] == ["dev", "ira", "dev"]
+    turns = [{**beat, "start_seconds": i * 3, "end_seconds": i * 3 + 3} for i, beat in enumerate(beats)]
+    speech = measure_speech(scene["narration"], len(turns) * 3, [], performance=turns)
+    cuts = cinematic.shot_cues(scene, speech, beats, turns)
+    assert [shot["visual_id"] for _, _, shot in cuts] == ["s2_shop", "s2_dev", "s2_ira", "s2_dev", "s2_drawer"]
+    cue, = authored_cues(episode, 2, speech, lambda at: at)
+    assert cue["status"] == "planned" and cue["kind"] == "drawer_slide"
+    assert cue["start_seconds"] == turns[-1]["start_seconds"] + .25
+    del item["content_submission"]["directions"]
+    without_fx, *_ = format_draft.format_draft(item, brand(), None, None)
+    assert performance_tracks(without_fx) == performance_tracks(script)
+
+
+@pytest.mark.parametrize("field,value", [("visual_id", "unknown"), ("anchor", "लगाया। दीदी")])
+def test_pooled_shots_require_local_frames_and_a_single_turn(field, value):
+    item = website_entry()
+    item["content_submission"]["scenes"][1]["shot_plan"][0][field] = value
+    with pytest.raises(ValueError, match="Scene 2"):
+        format_draft.format_draft(item, brand(), None, None)
 
 
 def story_entry(**changes):

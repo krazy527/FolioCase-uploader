@@ -55,16 +55,71 @@ function harness(relative, apiData, extraMocks = {}, exportName = 'default', pro
 }
 
 test('AI episode JSON validates every scene and preserves the full draft', () => {
-  const { parseEpisode, example } = load('lib/episode-import.ts');
+  const { parseEpisode } = load('lib/episode-import.ts');
+  const { example } = load('lib/episode-examples.ts');
   const raw = fs.readFileSync(path.resolve(__dirname, '../../docs/episode-example.json'), 'utf8');
   assert.deepEqual(parseEpisode('```json\n' + raw + '\n```', false).draft, example);
   assert.throws(() => parseEpisode('{', false), /Invalid JSON/);
-  assert.throws(() => parseEpisode(JSON.stringify({ ...example, scenes: [example.scenes[0], {}] }), false), /Scene 2.*chapter/);
+  const broken = structuredClone(example);
+  delete broken.scenes[1].chapter;
+  assert.throws(() => parseEpisode(JSON.stringify(broken), false), /Scene 2.*chapter/);
   assert.throws(() => parseEpisode(JSON.stringify({ ...example, preset: 'kids_story' }), false), /Made for Kids/);
 });
 
+test('both template downloads preserve scene add-ons through the queue and match the AI prompts', () => {
+  const { episodeTemplate } = load('lib/episode-examples.ts');
+  const { parseEpisode } = load('lib/episode-import.ts');
+  const { authoredQueueEntry } = load('lib/authored-queue.ts');
+  const doc = name => fs.readFileSync(path.resolve(__dirname, '../../docs', name), 'utf8').replaceAll('\r\n', '\n').trim();
+  for (const mode of ['cinematic', 'sound']) {
+    const { json, prompt, filename } = episodeTemplate(mode);
+    assert.equal(doc(filename), json);
+    assert.equal(doc(mode === 'sound' ? 'story-sound-ai-prompt.txt' : 'story-ai-prompt.txt'), prompt);
+    assert.ok(prompt.includes(json));
+    const { draft } = parseEpisode(json, false);
+    const submission = authoredQueueEntry(draft, 'sample', false).content_submission;
+    assert.deepEqual(submission.scenes, draft.scenes);
+    assert.deepEqual(submission.story_bible, draft.story_bible);
+    assert.deepEqual(submission.story_profile, draft.story_profile);
+    assert.deepEqual(submission.directions, draft.directions);
+  }
+});
+
+test('import explains broken scene anchors and unsupported scene fields', () => {
+  const { example, soundExample } = load('lib/episode-examples.ts');
+  const { parseEpisode } = load('lib/episode-import.ts');
+  const check = draft => parseEpisode(JSON.stringify(draft), false);
+  example.scenes[1].shot_plan[0].anchor = 'missing';
+  assert.throws(() => check(example), /Scene 2.*shot_plan.*anchor/);
+  example.scenes[1].shot_plan[0].anchor = 'लगाया। दीदी';
+  assert.throws(() => check(example), /Scene 2.*speaker turn/);
+  soundExample.scenes[0].visual_pool = [];
+  assert.throws(() => check(soundExample), /Scene 1.*visual_pool/);
+  delete soundExample.scenes[0].visual_pool;
+  soundExample.directions[1].cues[1].occurrence = 3;
+  assert.throws(() => check(soundExample), /Scene 2.*occurrence/);
+});
+
+test('pooled scenes reject missing frames, duplicate IDs, unvoiced speakers and imported filenames', () => {
+  const { example } = load('lib/episode-examples.ts');
+  const { parseEpisode } = load('lib/episode-import.ts');
+  const { authoredQueueEntry } = load('lib/authored-queue.ts');
+  for (const change of [
+    scene => { scene.shot_plan[0].visual_id = 'absent'; },
+    scene => { scene.visual_pool[0].visual_id = scene.visual_pool[1].visual_id; },
+    scene => { scene.visual_pool[1].speaker = 'unknown'; },
+    scene => { scene.visual_pool[0].image_file = 'private.png'; },
+  ]) {
+    const draft = structuredClone(example);
+    change(draft.scenes[1]);
+    assert.throws(() => parseEpisode(JSON.stringify(draft), false), /Scene 2/);
+    assert.equal(authoredQueueEntry(draft, 'test', false), null);
+  }
+  assert.equal(authoredQueueEntry(example, 'test', false, 'en'), null);
+});
+
 test('import retries after a queue failure and clears JSON only on success', async () => {
-  const { example } = load('lib/episode-import.ts');
+  const { example } = load('lib/episode-examples.ts');
   const calls = [];
   let refreshed = 0;
   const { render, nodes } = harness('components/authored-intake.tsx', null, {
@@ -80,6 +135,12 @@ test('import retries after a queue failure and clears JSON only on success', asy
   }, 'AuthoredIntake', { onSave: async () => { refreshed++; } });
   const paste = () => nodes(render(), n => n.props.placeholder?.startsWith('Paste your complete'))[0].props;
   const submit = () => nodes(render(), n => n.props.children === 'Import and add to queue')[0].props;
+  const download = () => nodes(render(), n => n.props.download)[0].props;
+  assert.equal(download().download, 'episode-example.json');
+  nodes(render(), n => n.type === 'select' && n.props.value === 'cinematic')[0].props.onChange({ target: { value: 'sound' } });
+  assert.equal(download().download, 'episode-sound-example.json');
+  const soundJson = decodeURIComponent(download().href.split(',')[1]);
+  assert.ok(nodes(render(), n => n.props['aria-label'] === 'AI prompt')[0].props.value.includes(soundJson));
   assert.equal(submit().disabled, true);
   const value = JSON.stringify(example);
   const fileInput = nodes(render(), n => n.props.type === 'file')[0].props;

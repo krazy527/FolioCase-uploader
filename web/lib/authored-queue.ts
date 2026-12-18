@@ -1,6 +1,6 @@
 import { presets, record } from "@/lib/channel-profile";
 import { validDirections, type Direction } from "@/lib/production-plan";
-import { authoredStory, storyConcept, storyProfile, type StoryConcept, type StoryProfile } from "@/lib/story-profile";
+import { authoredStory, storyConcept, storyProfile, visualPoolProblem, type StoryConcept, type StoryProfile } from "@/lib/story-profile";
 
 export type AuthoredScene = { chapter: string; narration: string; visual_prompt: string;
   continuity?: string; continue_frame?: boolean };
@@ -12,7 +12,7 @@ export type AuthoredDraft = { preset: string; title: string; author: string; cat
   story_profile?: StoryProfile; selected_concept?: StoryConcept; story_bible?: Record<string, unknown>;
   rights_reference: string; editorial_notes: string; scenes: AuthoredScene[]; directions?: Direction[] };
 
-export function authoredQueueEntry(input: unknown, id: string, madeForKids: boolean) {
+export function authoredQueueEntry(input: unknown, id: string, madeForKids: boolean, language = "hi") {
   const draft = record(input);
   const { preset, scenes } = draft;
   if (typeof preset !== "string" || preset === "book_narration" || !Object.hasOwn(presets, preset)) return null;
@@ -60,6 +60,7 @@ export function authoredQueueEntry(input: unknown, id: string, madeForKids: bool
   if (scenes.some((row, i) => record(row).continuity && !checkedScenes[i].continuity) ||
       new Set(checkedScenes.map((row) => row.continuity).filter(Boolean)).size > 6) return null;
   if (draft.directions !== undefined && !validDirections(draft.directions, checkedScenes)) return null;
+  if (visualPoolProblem(draft.story_bible, scenes, language)) return null;
   const authored = draft.story_bible === undefined ? undefined : authoredStory(draft.story_bible, scenes);
   if (authored === null || (authored && checkedScenes.some((row) => row.continuity))) return null;
   const storyScenes = authored ? checkedScenes.map((row, i) => ({ ...row, ...authored.metadata[i] })) : checkedScenes;
