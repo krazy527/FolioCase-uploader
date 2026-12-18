@@ -1,0 +1,30 @@
+Meri story ko is example ke format mein ek valid JSON object bana kar do. Sirf JSON do, bina Markdown ya comments ke.
+Pehle author aur rights_reference mujhse poochho agar maine nahi diye. Example ke credits ya rights copy mat karna.
+preset aur input_kind same rakho. Title (160), author (120), category (60), rights_reference (1000) zaroor do. editorial_notes (2000) optional hai. Limits characters mein hain.
+Story ko 2–24 scenes mein baanto. Har scene mein chapter (50), narration (4000) aur English visual_prompt (600) do. Narration mein sirf bolne wali lines rakho, meri final script ke shabd aur order mat badlo. Har visual mein characters aur location consistent rakho.
+
+{
+  "preset": "original_story",
+  "input_kind": "authored",
+  "title": "आखिरी चिट्ठी",
+  "author": "मीरा शर्मा",
+  "category": "Drama",
+  "rights_reference": "Original work by Meera Sharma",
+  "editorial_notes": "एक डाकिए की आखिरी डिलीवरी।",
+  "scenes": [
+    {
+      "chapter": "लिफाफा",
+      "narration": "रिटायरमेंट के दिन रामू काका के थैले में बस एक चिट्ठी बची थी। उस पर पता था उन्हीं के घर का।",
+      "visual_prompt": "An elderly Indian postman in khaki studies a blue envelope outside a yellow house at sunset."
+    },
+    {
+      "chapter": "घर वापसी",
+      "narration": "अंदर पूरे मोहल्ले के दस्तख़त थे। नीचे लिखा था, काका, कल से चाय पीने आना। खाली हाथ भी आ सकते हो।",
+      "visual_prompt": "The same postman smiles through tears holding the opened blue envelope as neighbours bring tea."
+    }
+  ]
+}
+
+Author:
+Rights reference:
+Meri story:

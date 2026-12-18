@@ -54,6 +54,50 @@ function harness(relative, apiData, extraMocks = {}, exportName = 'default', pro
   return { render, nodes, requests };
 }
 
+test('AI episode JSON validates every scene and preserves the full draft', () => {
+  const { parseEpisode, example } = load('lib/episode-import.ts');
+  const raw = fs.readFileSync(path.resolve(__dirname, '../../docs/episode-example.json'), 'utf8');
+  assert.deepEqual(parseEpisode('```json\n' + raw + '\n```', false).draft, example);
+  assert.throws(() => parseEpisode('{', false), /Invalid JSON/);
+  assert.throws(() => parseEpisode(JSON.stringify({ ...example, scenes: [example.scenes[0], {}] }), false), /Scene 2.*chapter/);
+  assert.throws(() => parseEpisode(JSON.stringify({ ...example, preset: 'kids_story' }), false), /Made for Kids/);
+});
+
+test('import retries after a queue failure and clears JSON only on success', async () => {
+  const { example } = load('lib/episode-import.ts');
+  const calls = [];
+  let refreshed = 0;
+  const { render, nodes } = harness('components/authored-intake.tsx', null, {
+    '@/components/ui': {
+      useApi: () => ({}), Notice: 'notice',
+      postJson: async (url, data) => {
+        calls.push([url, data]);
+        if (calls.length === 1) throw new Error('Offline');
+        return { episodeId: 'ep_test' };
+      },
+    },
+    '@/components/cue-editor': {}, '@/components/story-concepts': {}, '@/components/story-profile-fields': {},
+  }, 'AuthoredIntake', { onSave: async () => { refreshed++; } });
+  const paste = () => nodes(render(), n => n.props.placeholder?.startsWith('Paste your complete'))[0].props;
+  const submit = () => nodes(render(), n => n.props.children === 'Import and add to queue')[0].props;
+  assert.equal(submit().disabled, true);
+  const value = JSON.stringify(example);
+  const fileInput = nodes(render(), n => n.props.type === 'file')[0].props;
+  fileInput.onChange({ target: { files: [{ size: value.length, text: async () => value }] } });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(paste().value, value);
+  assert.equal(calls.length, 0);
+  paste().onChange({ target: { value } });
+  for (const expected of [value, '']) {
+    assert.equal(submit().disabled, false);
+    submit().onClick();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(paste().value, expected);
+  }
+  assert.equal(refreshed, 1);
+  assert.deepEqual(calls, Array(2).fill(['/api/authored', example]));
+});
+
 test('audio catalog looks up the packaged file and supports repositories before the source move', async () => {
   const paths = [];
   const track = { track: 'Night Train', artist: 'Artist' };

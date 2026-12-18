@@ -11,6 +11,7 @@ import { emptyDirection, validDirections } from "@/lib/production-plan";
 import { StoryConcepts } from "@/components/story-concepts";
 import { StoryProfileFields } from "@/components/story-profile-fields";
 import { defaultStoryProfile } from "@/lib/story-profile";
+import { aiPrompt, example, parseEpisode } from "@/lib/episode-import";
 
 const newScene = (): AuthoredScene => ({ chapter: "", narration: "", visual_prompt: "" });
 const newDraft = (preset: string): AuthoredDraft => ({ preset, title: "", author: "", category: "",
@@ -24,6 +25,28 @@ export function AuthoredIntake({ onSave }: { onSave: () => Promise<void> }) {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ id?: string; error?: string }>();
   const [storyJson, setStoryJson] = useState("");
+  const [source, setSource] = useState("");
+  const [reading, setReading] = useState(false);
+  const [copied, setCopied] = useState("");
+  let preview: ReturnType<typeof parseEpisode> | undefined;
+  let problem = "";
+  if (source.trim()) {
+    try { preview = parseEpisode(source, channel.data?.profile.content.made_for_kids === true); }
+    catch (error) { problem = error instanceof Error ? error.message : "Invalid episode."; }
+  }
+  async function readEpisode(file: File) {
+    setReading(true);
+    setResult(undefined);
+    try {
+      if (file.size > 1_000_000) throw new Error("Choose a JSON file under 1 MB.");
+      const text = await file.text();
+      if (!text.trim()) throw new Error("The file is empty.");
+      setSource(text);
+    } catch (error) {
+      setSource("");
+      setResult({ error: error instanceof Error ? error.message : "Cannot read file." });
+    } finally { setReading(false); }
+  }
   const draft = edit ?? newDraft(fallback && fallback !== "book_narration" ? fallback : "original_story");
   const fromBrief = draft.input_kind === "brief";
   const custom = library.data?.presets.find((item) => item.id === draft.creative_preset_id);
@@ -41,9 +64,10 @@ export function AuthoredIntake({ onSave }: { onSave: () => Promise<void> }) {
   function updateScene(index: number, key: keyof AuthoredScene, value: string | boolean) {
     setEdit({ ...draft, scenes: draft.scenes.map((scene, i) => i === index ? { ...scene, [key]: value } : scene) });
   }
-  async function save(event: FormEvent) {
-    event.preventDefault();
-    if (!fromBrief && draft.directions && !validDirections(draft.directions, draft.scenes)) {
+  async function save(event?: FormEvent, imported?: Record<string, unknown>) {
+    event?.preventDefault();
+    if (busy || reading) return;
+    if (!imported && !fromBrief && draft.directions && !validDirections(draft.directions, draft.scenes)) {
       setResult({ error: "A selected word changed. Update the sound or protected word before saving." });
       return;
     }
@@ -51,18 +75,56 @@ export function AuthoredIntake({ onSave }: { onSave: () => Promise<void> }) {
     setResult(undefined);
     try {
       const shared = { ...draft, story_profile: story, story_bible: undefined };
-      const reply = await postJson("/api/authored", fromBrief ? { ...shared, scenes: undefined, directions: undefined }
-        : { ...shared, selected_concept: undefined, ...storyPackage() });
+      const reply = await postJson("/api/authored", imported ?? (fromBrief ? { ...shared, scenes: undefined, directions: undefined }
+        : { ...shared, selected_concept: undefined, ...storyPackage() }));
       setResult({ id: reply.episodeId });
-      setEdit(null);
-      setStoryJson("");
-      await onSave();
+      if (imported) setSource("");
+      else {
+        setEdit(null);
+        setStoryJson("");
+      }
+      try { await onSave(); }
+      catch { setResult({ id: reply.episodeId, error: "Queue refresh failed. Reload to see the saved episode." }); }
     } catch (error) {
       setResult({ error: error instanceof Error ? error.message : "Could not save episode." });
     } finally { setBusy(false); }
   }
   return <details className="panel authored-panel">
     <summary>Add an authored episode or writing brief</summary>
+    <div className="form-panel">
+      <details>
+        <summary className="button secondary">Import JSON</summary>
+        <div className="form-panel">
+          <p>Choose a complete episode or paste AI output. Check the credit and rights before adding it. Your manual draft stays separate.</p>
+          <div className="toolbar-actions">
+            <button type="button" className="button secondary" onClick={async () => {
+              try { await navigator.clipboard.writeText(aiPrompt); setCopied("Prompt copied. Add your story and credits at the end."); }
+              catch { setCopied("Select and copy the prompt below."); }
+            }}>Copy AI prompt</button>
+            <a className="button secondary" download="episode.json"
+              href={`data:application/json;charset=utf-8,${encodeURIComponent(JSON.stringify(example, null, 2))}`}>Download example</a>
+          </div>
+          <span role="status">{copied}</span>
+          <details><summary>View AI prompt and example</summary>
+            <textarea aria-label="AI prompt" rows={10} readOnly value={aiPrompt} onFocus={(e) => e.target.select()} />
+          </details>
+          <label className="field-label">Episode file<input type="file" accept=".json,application/json" disabled={busy || reading}
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = "";
+              if (file) void readEpisode(file);
+            }} /></label>
+          <label className="field-label">Episode JSON<textarea rows={8} disabled={busy || reading} value={source}
+            placeholder="Paste your complete episode here" onChange={(e) => { setSource(e.target.value); setResult(undefined); }} /></label>
+          {problem && <Notice tone="error">{problem}</Notice>}
+          {preview && <strong>{preview.title} · {preview.count} scenes</strong>}
+          <button type="button" className="button primary" disabled={!preview || busy || reading}
+            onClick={() => preview && void save(undefined, preview.draft)}>{reading ? "Reading…" : busy ? "Saving…" : "Import and add to queue"}</button>
+        </div>
+      </details>
+      {result?.error && <Notice tone="error">{result.error}</Notice>}
+      {result?.id && <Notice tone="success">{result.id} was queued. <Link href="/commands">Open Actions</Link></Notice>}
+    </div>
     <form className="form-panel" onSubmit={save}>
       <label className="field-label">Writing mode<select value={draft.input_kind || "authored"}
         onChange={(event) => field("input_kind", event.target.value)}>
@@ -72,8 +134,6 @@ export function AuthoredIntake({ onSave }: { onSave: () => Promise<void> }) {
       </select></label>
       <p className="muted">{fromBrief ? "M1 will write an outline and scenes for a private review. Any text in the other mode is excluded."
         : "Supply the final narration and visual direction for each scene."} Try M1 Trial first to use free providers.</p>
-      {result?.error && <Notice tone="error">{result.error}</Notice>}
-      {result?.id && <Notice tone="success">{result.id} was queued. <Link href="/commands">Open Actions</Link></Notice>}
       <div className="portal-fields">
         <label className="field-label" htmlFor="authored-format">Format<select id="authored-format" aria-label="Format"
           value={draft.creative_preset_id || draft.preset} onChange={(e) => {
