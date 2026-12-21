@@ -10,7 +10,8 @@ type Details = { scenes: Array<{ id: number; chapter: string }>; approvals: Arra
   previewFolderId?: string; approvalUnavailableReason?: string };
 const tasks = {
   m1: [
-    ["draft", "Draft next episode"], ["selection", "Preview queue selection"], ["trial", "Prepare private trial"],
+    ["draft", "Draft next episode"], ["selected", "Draft selected episode"],
+    ["selection", "Preview queue selection"], ["trial", "Prepare private trial"],
     ["review", "Review saved episode"], ["refresh", "Refresh artwork"], ["cloudflare", "Check artwork provider"],
   ],
   m2: [
@@ -25,6 +26,7 @@ const auditionChoices = [
 ];
 
 function sectionsFor(stage: Stage, task: string) {
+  if (stage === "m1" && task === "selected") return ["queue"];
   if (task === "trial") return stage === "m1" ? ["queue", "buffer", "archive", "trials"] : ["trials", "buffer", "archive", "audition"];
   if (["hf", "captions", "review"].includes(task)) return ["buffer", "archive"];
   if (["refresh", "prod", "preview", "approve"].includes(task)) return ["buffer"];
@@ -44,12 +46,12 @@ export function WorkflowSelect({ label, value, options, onChange, required }: {
   </select></label>;
 }
 
-export function PipelineRunForm({ stage }: { stage: Stage }) {
-  const [task, setTask] = useState(stage === "m1" ? "draft" : "prod");
+export function PipelineRunForm({ stage, initialEpisode = "" }: { stage: Stage; initialEpisode?: string }) {
+  const [task, setTask] = useState(stage === "m1" ? (initialEpisode ? "selected" : "draft") : "prod");
   const options = sectionsFor(stage, task);
   const [location, setLocation] = useState("");
   const section = options.includes(location) ? location : options[0] || "";
-  const [episodeId, setEpisodeId] = useState("");
+  const [episodeId, setEpisodeId] = useState(initialEpisode);
   const [target, setTarget] = useState("");
   const [approval, setApproval] = useState("");
   const [voice, setVoice] = useState("auto");
@@ -98,6 +100,7 @@ export function PipelineRunForm({ stage }: { stage: Stage }) {
     const inputs: Record<string, string | boolean> = {};
     if (stage === "m1") {
       if (task === "draft") inputs.editorial_review = editorial;
+      if (task === "selected") Object.assign(inputs, { episode, editorial_review: editorial });
       if (task === "selection") inputs.selection_only = true;
       if (task === "trial") Object.assign(inputs, { mode: "trial", trial_episode: episode });
       if (task === "review") Object.assign(inputs, { review_episode: episode, editorial_review: editorial });
@@ -141,6 +144,9 @@ export function PipelineRunForm({ stage }: { stage: Stage }) {
         ...items.map((item) => [item.episode, item.title === item.episode ? item.episode : `${item.title} · ${item.episode}`]),
       ]} onChange={(value) => { setEpisodeId(value); setTarget(""); setApproval(""); }} />}
     {listing.error && section !== "audition" && <Notice tone="error">{listing.error}</Notice>}
+    {task === "selected" && <p className="muted small">M1 will process only this pending episode now. Imported narration stays as written. Check Buffer for story approval before artwork.</p>}
+    {task === "selected" && !listing.loading && !listing.error && !selected && (episodeId || !items.length) &&
+      <Notice>{episodeId ? "This episode is no longer pending. Check Buffer or choose another episode." : "No pending episodes. Add one in Queue."}</Notice>}
     {listing.loading && section && section !== "audition" && <p className="muted small">Loading episodes from Drive…</p>}
     {allowMusic && <div>
       <WorkflowSelect label="Background music" value={music} onChange={setMusic} options={[
@@ -168,7 +174,7 @@ export function PipelineRunForm({ stage }: { stage: Stage }) {
       options={[["", "Select a reviewed title"], ...(detail.data?.approvals ?? []).map((item) => [item.code, item.title])]} onChange={setApproval} />}
     {task === "approve" && selected && detail.data && !detail.data.approvals.length &&
       <Notice>{detail.data.approvalUnavailableReason || "No eligible saved preview for this episode."}</Notice>}
-    {["draft", "review"].includes(task) && <WorkflowSelect label="Editorial review" value={editorial} options={editorialChoices} onChange={setEditorial} />}
+    {["draft", "selected", "review"].includes(task) && <WorkflowSelect label="Editorial review" value={editorial} options={editorialChoices} onChange={setEditorial} />}
     {task === "cloudflare" && <WorkflowSelect label="Provider check" value={cloudflare} onChange={setCloudflare}
       options={[["access", "Check access"], ["samples", "Generate artwork samples"]]} />}
     {stage === "m2" && (productionSettings || (task === "trial" && section !== "audition")) && <details open={advanced} onToggle={(event) => setAdvanced(event.currentTarget.open)}>
@@ -177,6 +183,6 @@ export function PipelineRunForm({ stage }: { stage: Stage }) {
       <WorkflowSelect label="Narrator avatar" value={avatar} options={avatarChoices} onChange={setAvatar} />
     </details>}
     {notice && <Notice tone={notice.error ? "error" : "success"}>{notice.text}</Notice>}
-    <button type="submit" className="button primary" disabled={busy || !canRun || (task === "refresh" && detail.loading)}>{busy ? "Queuing…" : task === "approve" ? "Approve and schedule" : "Run workflow"}</button>
+    <button type="submit" className="button primary" disabled={busy || !canRun || (task === "refresh" && detail.loading)}>{busy ? "Queuing…" : task === "approve" ? "Approve and schedule" : task === "selected" ? "Run M1 for this episode" : "Run workflow"}</button>
   </form>;
 }

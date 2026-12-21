@@ -209,6 +209,17 @@ test('empty lesson edits stay empty and cannot silently erase rules', async () =
   assert.equal(h.requests.length, 0);
 });
 
+test('queue links only pending parts to M1 and never starts a workflow on navigation', () => {
+  const h = harness('app/queue/page.tsx', { books: { queue: [
+    { id: 'authored_1', status: 'pending', title: 'Imported story' },
+    { id: 'book_1', status: 'pending', parts_done: 1, parts_total: 3 },
+    { id: 'done', status: 'buffered' }, { id: 'stale', status: 'pending', parts_done: 1, parts_total: 1 },
+  ] } });
+  assert.deepEqual(h.nodes(h.render(), n => n.props?.href?.startsWith('/commands?m1_episode=')).map(n => n.props.href),
+    ['/commands?m1_episode=ep_authored_1_p1', '/commands?m1_episode=ep_book_1_p2']);
+  assert.equal(h.requests.length, 0);
+});
+
 test('Drive episode and scene choices dispatch only inputs for the selected action', async () => {
   const episode = 'ep_book_014_p1';
   const driveFolder = 'buffer-folder-14';
@@ -272,6 +283,21 @@ test('Drive episode and scene choices dispatch only inputs for the selected acti
     set(m1, 'Artwork to refresh', 'scene:3');
     await run(m1);
     assert.deepEqual(m1.requests[0].payload.inputs, { refresh_episode: episode, refresh_scene: '3' });
+    set(m1, 'Draft action', 'selected');
+    await run(m1);
+    assert.ok(urls.includes('/api/workflow-options?section=queue'));
+    assert.equal(m1.requests.length, 1);
+    set(m1, 'Episode', episode);
+    await run(m1);
+    assert.deepEqual(m1.requests[1].payload.inputs, { episode, editorial_review: 'report' });
+    set(m1, 'Draft action', 'draft');
+    await run(m1);
+    assert.deepEqual(m1.requests[2].payload.inputs, { editorial_review: 'report' });
+    const linked = harness('components/pipeline-run-form.tsx', data, {}, 'PipelineRunForm', { stage: 'm1', initialEpisode: episode });
+    assert.equal(field(linked, 'Episode').value, episode);
+    assert.equal(linked.requests.length, 0);
+    await run(linked);
+    assert.deepEqual(linked.requests[0].payload.inputs, { episode, editorial_review: 'report' });
   } finally { global.window = originalWindow; }
 });
 
@@ -1423,7 +1449,7 @@ test('M1 and M2 workflow modes dispatch separately and reject conflicting option
   const m1 = 'm1_write_buffer.yml', m2 = 'm2_render_upload.yml', id = 'ep_book_014_p1';
   const send = (workflow, inputs) => POST(portalRequest('/api/workflows', { workflow, inputs }));
   for (const [workflow, inputs] of [
-    [m1, {}], [m1, { selection_only: true }], [m1, { mode: 'trial', trial_episode: id }],
+    [m1, {}], [m1, { episode: 'ep_authored_123_p1' }], [m1, { selection_only: true }], [m1, { mode: 'trial', trial_episode: id }],
     [m1, { review_episode: id, editorial_review: 'revise' }], [m1, { refresh_episode: id, refresh_scene: '2' }],
     ...['all', 'thumbnail', 'short_1', 'short_2', 'short_3'].map(refresh_asset => [m1, { refresh_episode: id, refresh_asset }]),
     [m1, { cloudflare_check: 'access' }], [m1, { cloudflare_check: 'samples' }],
@@ -1443,6 +1469,8 @@ test('M1 and M2 workflow modes dispatch separately and reject conflicting option
   }
   const valid = calls.length;
   for (const [workflow, inputs] of [
+    [m1, { episode: 'bad' }], [m1, { episode: id, mode: 'trial' }], [m1, { episode: id, selection_only: true }],
+    [m1, { episode: id, review_episode: id }], [m1, { episode: id, refresh_episode: id }],
     [m1, { mode: 'trial', refresh_episode: id }], [m1, { review_episode: id, cloudflare_check: 'access' }],
     [m1, { refresh_episode: id, refresh_scene: '1', refresh_asset: 'thumbnail' }], [m1, { refresh_asset: 'short_1' }],
     [m2, { trial_scene: '1' }], [m2, { mode: 'trial', approve_preview: 'a'.repeat(64) }],

@@ -1,6 +1,7 @@
 """Select and buffer a FolioCase episode. This is the M1 CLI entry point."""
 
 import argparse
+import re
 from pathlib import Path
 
 from foliocase.artwork.artwork_providers import REFRESH_ASSETS, VISUAL_PROVIDER_ERRORS, check_cloudflare_artwork
@@ -20,9 +21,16 @@ def cli():
     parser.add_argument("--selection-only", action="store_true", help="Rank books and save a report without drafting")
     parser.add_argument("--review-mode", choices=REVIEW_MODES, default="report")
     parser.add_argument("--mode", choices=("trial", "prod"), default="prod")
+    parser.add_argument("--episode", help="Process only this pending production episode ID, outside the usual schedule.")
     parser.add_argument("--trial-episode", default="", help="Optional existing episode ID to use in a trial.")
     parser.add_argument("--review-episode", help="Review a saved episode. Use --review-mode revise to retry a held draft.")
     args = parser.parse_args()
+    if args.episode is not None:
+        if not re.fullmatch(r"ep_[A-Za-z0-9_-]+_p[1-9][0-9]*", args.episode):
+            parser.error("Choose a valid pending episode ID for --episode.")
+        if (args.mode != "prod" or args.trial_episode or args.review_episode or args.refresh_visuals
+                or args.refresh_scene is not None or args.refresh_asset or args.cloudflare_check or args.selection_only):
+            parser.error("Use --episode only for a production draft.")
     cost.start("m1", args.mode)
     if args.review_episode:
         if (args.mode != "prod" or args.trial_episode or args.refresh_visuals or args.refresh_scene is not None
@@ -53,7 +61,7 @@ def cli():
             parser.exit(1, f"Cloudflare check failed: {error}\n")
         raise SystemExit(0)
     main(args.refresh_visuals, review_mode=args.review_mode, selection_only=args.selection_only,
-         refresh_scene=args.refresh_scene, refresh_asset=args.refresh_asset)
+         refresh_scene=args.refresh_scene, refresh_asset=args.refresh_asset, target_episode=args.episode)
 
 
 # Compatibility imports for callers of the original runner.

@@ -3,6 +3,7 @@ export const workflows = {
     label: "M1 · Write buffer",
     inputs: {
       mode: ["prod", "trial"],
+      episode: "text",
       trial_episode: "text",
       review_episode: "text",
       refresh_episode: "text",
@@ -60,9 +61,10 @@ export function workflowInputIssue(workflow: keyof typeof workflows, inputs: Rec
     const targetAsset = inputs.refresh_asset && inputs.refresh_asset !== "all";
     const refresh = inputs.refresh_episode || inputs.refresh_scene || targetAsset;
     const check = inputs.cloudflare_check && inputs.cloudflare_check !== "off";
+    if (inputs.episode && !episodeIdPattern.test(String(inputs.episode))) return "Choose a valid pending episode.";
     if (inputs.trial_episode && !trial) return "Choose trial mode to draft a trial episode.";
-    if ([trial, !!inputs.review_episode, !!refresh, !!check, !!inputs.selection_only].filter(Boolean).length > 1) {
-      return "Choose one M1 action: trial, saved review, refresh, Cloudflare check, or selection only.";
+    if ([trial, !!inputs.episode, !!inputs.review_episode, !!refresh, !!check, !!inputs.selection_only].filter(Boolean).length > 1) {
+      return "Choose one M1 action: selected draft, trial, saved review, refresh, Cloudflare check, or selection only.";
     }
     if ((inputs.refresh_scene || targetAsset) && !inputs.refresh_episode) return "A targeted refresh requires an episode ID.";
     if (inputs.refresh_scene && targetAsset) return "Choose either one scene or one thumbnail/Short asset.";

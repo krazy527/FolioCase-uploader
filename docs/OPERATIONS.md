@@ -17,6 +17,14 @@ M1 and M2 poll daily. The queue and render cadence follow the last successful sc
 
 For a separate channel, set `FOLIOCASE_DRIVE_ROOT_ID` to its Drive folder in both the portal environment and the Actions repository variable, configure that account's credentials, then run M0. The legacy `FolioCase` folder is the default when the variable is empty. Set the expected YouTube channel ID in Channel settings to bind uploads to the intended account.
 
+### Process one pending episode in M1
+
+After importing JSON, follow **Select for M1** on the success message or the pending Queue entry. You can also open **Actions → M1 → Draft selected episode** and choose the title and part. Check the episode ID, then click **Run M1 for this episode**. Opening the link alone never starts a job.
+
+This run skips the scheduled preparation window and keeps the automatic selection separate. It preserves authored narration and checks duplicate, rights and review holds. A stale or unavailable target stops the run. If the story needs approval, open **Buffer**, review it, choose **Approve story for artwork**, then follow **Continue in M1** and run the same episode again. Once buffered, use M2 Drive Preview for that episode.
+
+In GitHub Actions, select M1 production mode and set the **episode** input to the pending part ID. Leave it blank for automatic selection.
+
 ### Local commands
 
 Run from the repository root. The two launchers under `src/` keep the existing M1 and M2 flags.
@@ -25,6 +33,7 @@ Run from the repository root. The two launchers under `src/` keep the existing M
 | --- | --- |
 | M0 Drive setup | `PYTHONPATH=src python -m foliocase.pipeline.m0_init` |
 | M1 flags | `python src/m1_write_buffer.py --help` |
+| M1 selected pending part | `python src/m1_write_buffer.py --episode ep_authored_123_p1` (replace the sample ID) |
 | M2 flags | `python src/m2_render_upload.py --help` |
 | M3 analytics and queue | `PYTHONPATH=src python -m foliocase.pipeline.m3_autonomous_loop` |
 | Caption recovery | `PYTHONPATH=src python -m foliocase.publishing.youtube_captions EPISODE_ID` |

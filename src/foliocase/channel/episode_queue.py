@@ -345,8 +345,18 @@ def available_pending_episodes(service, buffer_id, books_data, history, archived
     return by_episode, existing, excluded
 
 
-def choose_next_episode(service, state_id, buffer_id, books_data, history, archived, brand, *, preview=False):
+def choose_next_episode(service, state_id, buffer_id, books_data, history, archived, brand, *, preview=False, target_episode=None):
     by_episode, existing, excluded = available_pending_episodes(service, buffer_id, books_data, history, archived)
+    if target_episode is not None:
+        # A one-off selection must not replace the scheduled run's saved winner or profile cache.
+        book = by_episode.get(target_episode)
+        if not book:
+            reason = next((row["reason"] for row in excluded if row.get("episode_id") == target_episode or
+                           (not row.get("episode_id") and target_episode.rsplit("_p", 1)[0] == f"ep_{row['book_id']}")),
+                          "This part is no longer pending. Reload the queue.")
+            raise ValueError(f"Cannot draft {target_episode}. {reason}")
+        notes, = selection.rank_candidates([book], {}, history)
+        return book, {**notes, "reason": "Selected manually for M1", "resume_existing": target_episode in existing}
     for entry in excluded:
         if entry.get("episode_id"):
             print(f"Deferring {entry['episode_id']} ({entry['title']}). {entry['reason']}", flush=True)

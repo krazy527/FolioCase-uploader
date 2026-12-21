@@ -1,13 +1,14 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { Notice, postJson } from "@/components/ui";
 import type { StoryReview } from "@/lib/story-approval";
 
 type Character = { id: string; name: string; role: string; appearance_lock: string; voice?: { voice_role: string } };
 type Clue = { id: string; kind: string; description: string; planted_scene_id: number; evidence?: string };
 export type StoryEpisode = {
-  status?: string; story_review?: StoryReview;
+  episode_id?: string; status?: string; story_review?: StoryReview;
   script?: { story_bible?: { premise: string; characters: Character[];
     mystery?: { central_question: string; clues: Clue[]; reveal: { scene_id: number; explanation: string } } } };
 };
@@ -31,7 +32,7 @@ export function StoryReviewPanel({ episode, folderId, onSaved }: { episode: Stor
     try {
       await postJson("/api/drive", { action: "approveStory", id: folderId, review_sha256: review.review_sha256,
         similarity_decisions: choices });
-      setNotice({ text: "Story approved. The next M1 run generates artwork for this episode.", failed: false });
+      setNotice({ text: "Story approved. Run M1 again for this episode to generate artwork.", failed: false });
       await onSaved();
     } catch (error) {
       setNotice({ text: error instanceof Error ? error.message : "Could not approve the story.", failed: true });
@@ -65,7 +66,8 @@ export function StoryReviewPanel({ episode, folderId, onSaved }: { episode: Stor
       <ol>{review.questions.map((row, i) => <li key={i}>{row.question}
         {row.evidence ? <small> · {Array.isArray(row.evidence) ? row.evidence.join(", ") : String(row.evidence)}</small> : null}</li>)}</ol>
     </details>
-    {notice && <Notice tone={notice.failed ? "error" : "success"}>{notice.text}</Notice>}
+    {notice && <Notice tone={notice.failed ? "error" : "success"}>{notice.text} {!notice.failed && episode.episode_id &&
+      <Link href={`/commands?m1_episode=${encodeURIComponent(episode.episode_id)}`}>Continue in M1 →</Link>}</Notice>}
     {waiting && <button type="button" className="button primary" disabled={busy || review.status === "blocked" || undecided > 0}
       onClick={() => void approve()}>{review.status === "blocked" ? "Blocked · resubmit the story"
         : undecided ? `Decide ${undecided} similarity flag${undecided === 1 ? "" : "s"}` : "Approve story for artwork"}</button>}

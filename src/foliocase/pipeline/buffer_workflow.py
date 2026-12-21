@@ -25,7 +25,8 @@ from foliocase.artwork.visual_direction import normalize_visual_bible, visual_ch
 from foliocase.video.visual_pacing import AUDIO_FIRST_VERSION
 
 
-def main(refresh_episode=None, *, review_mode="report", selection_only=False, refresh_scene=None, refresh_asset=None):
+def main(refresh_episode=None, *, review_mode="report", selection_only=False, refresh_scene=None, refresh_asset=None,
+         target_episode=None):
     service = get_drive_service()
     root_id = channel_drive_root(service, get_or_create_folder)
     state_id = get_or_create_folder(service, "state", root_id)
@@ -38,12 +39,14 @@ def main(refresh_episode=None, *, review_mode="report", selection_only=False, re
     archive_id = get_or_create_folder(service, "archive", root_id)
     books_data = read_json(service, "books.json", state_id)
     history_data = read_json(service, "history.json", state_id)
-    if not selection_only and not scheduled_slot_due(brand, history_data, datetime.now(timezone.utc), prepare=True):
+    if target_episode is None and not selection_only and not scheduled_slot_due(
+            brand, history_data, datetime.now(timezone.utc), prepare=True):
         print("The next Long slot is outside the current buffer preparation window.", flush=True)
         return
     archived = archive_records(service, archive_id, books_data.get("queue", []))
     book, selection_notes = choose_next_episode(
         service, state_id, buffer_id, books_data, history_data, archived, brand, preview=selection_only,
+        target_episode=target_episode,
     )
     if not book:
         print("No eligible pending book. Buffer skipped.")
@@ -63,6 +66,8 @@ def main(refresh_episode=None, *, review_mode="report", selection_only=False, re
     except FileNotFoundError:
         package = None
     resume_visuals = package is not None
+    if target_episode and package is not None and package.get("episode_id") != target_episode:
+        raise ValueError("The saved draft does not match the selected episode.")
     if package and package.get("generation_mode") == "trial":
         raise ValueError("Trial drafts belong under FolioCase/trials. Generate the production draft from its book sources.")
     if resume_visuals:

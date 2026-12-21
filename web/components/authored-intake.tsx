@@ -167,7 +167,7 @@ export function AuthoredIntake({ onSave }: { onSave: () => Promise<void> }) {
         </div>
       </details>
       {result?.error && <Notice tone="error">{result.error}</Notice>}
-      {result?.id && <Notice tone="success">{result.id} was queued. <Link href="/commands">Open Actions</Link></Notice>}
+      {result?.id && <Notice tone="success">{result.id} was queued. <Link href={`/commands?m1_episode=${encodeURIComponent(result.id)}`}>Select for M1 →</Link></Notice>}
     </div>
     <form className="form-panel" onSubmit={save}>
       <label className="field-label">Writing mode<select value={draft.input_kind || "authored"}

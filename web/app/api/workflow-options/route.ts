@@ -58,6 +58,7 @@ export async function GET(request: NextRequest) {
     if (section === "queue") {
       const items = queue.filter((entry) => entry.status === "pending").flatMap((entry) => {
         const part = typeof entry.parts_done === "number" ? entry.parts_done + 1 : 1;
+        if (typeof entry.id !== "string" || part > Number(entry.parts_total ?? 1)) return [];
         const episode = `ep_${entry.id}_p${part}`;
         return episodeIdPattern.test(episode) ? [{ id: "", episode, title: String(entry.title || episode) }] : [];
       });

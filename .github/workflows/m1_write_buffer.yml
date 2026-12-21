@@ -11,6 +11,10 @@ on:
         type: choice
         options: [prod, trial]
         default: prod
+      episode:
+        description: 'Process only this pending production episode ID. Leave blank for automatic selection.'
+        type: string
+        required: false
       trial_episode:
         description: 'Optional episode ID for trial mode. Blank chooses a pending book.'
         type: string
@@ -81,7 +85,7 @@ jobs:
           GEMINI_TRIAL_API_KEY: ${{ secrets.GEMINI_TRIAL_API_KEY }}
           RUN_MODE: ${{ inputs.mode }}
           TRIAL_EPISODE: ${{ inputs.trial_episode }}
-          PROD_REFRESH: ${{ inputs.refresh_episode }}${{ inputs.refresh_scene }}
+          PROD_REFRESH: ${{ inputs.episode }}${{ inputs.refresh_episode }}${{ inputs.refresh_scene }}
           PROD_REFRESH_ASSET: ${{ inputs.refresh_asset || 'all' }}
           PROD_CHECK: ${{ inputs.cloudflare_check || 'off' }}
           PROD_SELECTION: ${{ inputs.selection_only && 'true' || 'false' }}
@@ -118,7 +122,7 @@ jobs:
           REVIEW_EPISODE: ${{ inputs.review_episode }}
           EDITORIAL_MODE: ${{ inputs.editorial_review || 'report' }}
           RUN_MODE: ${{ inputs.mode }}
-          OTHER_EPISODE_INPUTS: ${{ inputs.trial_episode }}${{ inputs.refresh_episode }}${{ inputs.refresh_scene }}
+          OTHER_EPISODE_INPUTS: ${{ inputs.episode }}${{ inputs.trial_episode }}${{ inputs.refresh_episode }}${{ inputs.refresh_scene }}
           REFRESH_ASSET: ${{ inputs.refresh_asset || 'all' }}
           CLOUDFLARE_CHECK: ${{ inputs.cloudflare_check || 'off' }}
           SELECTION_ONLY: ${{ inputs.selection_only && 'true' || 'false' }}
@@ -148,7 +152,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_CHECK: ${{ inputs.cloudflare_check }}
-          REFRESH_EPISODE: ${{ inputs.refresh_episode }}
+          REFRESH_EPISODE: ${{ inputs.episode }}${{ inputs.refresh_episode }}
           REFRESH_SCENE: ${{ inputs.refresh_scene }}
           REFRESH_ASSET: ${{ inputs.refresh_asset || 'all' }}
           SELECTION_ONLY: ${{ inputs.selection_only && 'true' || 'false' }}
@@ -198,6 +202,7 @@ jobs:
           NVIDIA_REVIEW_API_KEY: ${{ secrets.NVIDIA_REVIEW_API_KEY }}
           NVIDIA_REVIEW_ENDPOINT: ${{ vars.NVIDIA_REVIEW_ENDPOINT }}
           NVIDIA_REVIEW_MODEL: ${{ vars.NVIDIA_REVIEW_MODEL }}
+          FOLIOCASE_M1_EPISODE: ${{ inputs.episode }}
           FOLIOCASE_REFRESH_EPISODE: ${{ inputs.refresh_episode }}
           FOLIOCASE_REFRESH_SCENE: ${{ inputs.refresh_scene }}
           FOLIOCASE_REFRESH_ASSET: ${{ inputs.refresh_asset || 'all' }}
@@ -206,7 +211,10 @@ jobs:
           FOLIOCASE_EDITORIAL_REVIEW: ${{ inputs.editorial_review || vars.FOLIOCASE_EDITORIAL_REVIEW || 'report' }}
           FOLIOCASE_SELECTION_ONLY: ${{ inputs.selection_only && 'true' || 'false' }}
         run: |
-          if { [ -n "$FOLIOCASE_REFRESH_SCENE" ] || [ "$FOLIOCASE_REFRESH_ASSET" != 'all' ]; } && [ -z "$FOLIOCASE_REFRESH_EPISODE" ]; then
+          if [ -n "$FOLIOCASE_M1_EPISODE" ] && { [ -n "$FOLIOCASE_REFRESH_EPISODE" ] || [ "$FOLIOCASE_SELECTION_ONLY" = 'true' ]; }; then
+            echo 'Choose a pending episode separately from refresh or selection preview.'
+            exit 1
+          elif { [ -n "$FOLIOCASE_REFRESH_SCENE" ] || [ "$FOLIOCASE_REFRESH_ASSET" != 'all' ]; } && [ -z "$FOLIOCASE_REFRESH_EPISODE" ]; then
             echo 'A targeted refresh requires an episode ID.'
             exit 1
           elif [ "$FOLIOCASE_SELECTION_ONLY" = 'true' ] && [ -n "$FOLIOCASE_REFRESH_EPISODE" ]; then
@@ -227,5 +235,9 @@ jobs:
             if [ "${FOLIOCASE_REVIEW_REQUIRED,,}" = 'true' ]; then
               FOLIOCASE_EDITORIAL_REVIEW=enforce
             fi
-            python src/m1_write_buffer.py --review-mode "$FOLIOCASE_EDITORIAL_REVIEW"
+            args=(--review-mode "$FOLIOCASE_EDITORIAL_REVIEW")
+            if [ -n "$FOLIOCASE_M1_EPISODE" ]; then
+              args+=(--episode="$FOLIOCASE_M1_EPISODE")
+            fi
+            python src/m1_write_buffer.py "${args[@]}"
           fi

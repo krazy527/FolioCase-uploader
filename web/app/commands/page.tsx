@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { Suspense, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { AppShell } from "@/components/app-shell";
 import { Notice, PageHeader, postJson } from "@/components/ui";
 import { NarratorRunForm } from "@/components/narrator-run-form";
@@ -19,6 +20,11 @@ const workflows = [
     { key: "decision", value: "none", options: ["none", "repeat", "revise", "retire"] },
   ] },
 ];
+
+function DraftRunForm() {
+  const episode = useSearchParams().get("m1_episode") || "";
+  return <PipelineRunForm key={episode} stage="m1" initialEpisode={episode} />;
+}
 
 export default function CommandsPage() {
   const [values, setValues] = useState<Record<string, Record<string, string>>>({});
@@ -52,7 +58,7 @@ export default function CommandsPage() {
     <section className="section-block">
       <div className="section-heading"><div><div className="eyebrow">RUN CONTROL</div><h2>Dispatch a workflow</h2></div></div>
       <div className="portal-grid">
-        <PipelineRunForm stage="m1" />
+        <Suspense fallback={<p>Loading M1…</p>}><DraftRunForm /></Suspense>
         <PipelineRunForm stage="m2" />
       </div>
       <details className="section-block">

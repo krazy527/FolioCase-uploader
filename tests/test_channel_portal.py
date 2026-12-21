@@ -5,6 +5,7 @@ import pytest
 
 from foliocase.drafting.authored_draft import authored_draft
 from foliocase.pipeline import buffer_workflow
+from foliocase.channel import episode_queue
 from foliocase.channel.channel_profile import needs_preview, upload_profile, verify_youtube_channel
 from foliocase.publishing import episode_release
 from foliocase.publishing import production_review as review
@@ -63,7 +64,8 @@ def test_kids_profile_requires_explicit_audience_and_sends_it_to_each_cut():
 
 
 @pytest.mark.parametrize("directed", [False, True])
-def test_buffer_packages_authored_queue_entry_without_calling_book_writer(directed):
+@pytest.mark.parametrize("target", [None, "ep_authored_fixture_p1"])
+def test_buffer_packages_authored_queue_entry_without_calling_book_writer(directed, target):
     item = submission()
     if directed:
         item["content_submission"]["directions"] = [
@@ -71,6 +73,10 @@ def test_buffer_packages_authored_queue_entry_without_calling_book_writer(direct
     settings = brand()
     values = {("state", "brand.json"): settings, ("state", "books.json"): {"queue": [item]},
               ("state", "history.json"): {"uploaded": []}}
+    other = {**submission(), "id": "other", "title": "Automatic choice"}
+    values["state", "books.json"]["queue"].insert(0, other)
+    selected = "ep_other_p1" if target else "ep_authored_fixture_p1"
+    values["state", episode_queue.selection.SELECTION_FILE] = {"selected": {"episode_id": selected, "angle": "Opening"}}
     def read(_drive, name, folder):
         if (folder, name) not in values:
             raise FileNotFoundError(name)
@@ -86,12 +92,18 @@ def test_buffer_packages_authored_queue_entry_without_calling_book_writer(direct
         patch.object(buffer_workflow, "upsert_json", side_effect=save),
         patch.object(buffer_workflow, "archive_records", return_value=[]),
         patch.object(buffer_workflow, "recent_buffer_records", return_value=[]),
-        patch.object(buffer_workflow, "choose_next_episode", return_value=(item, {"angle": "Opening"})),
+        patch.object(buffer_workflow, "scheduled_slot_due", return_value=target is None) as due,
+        patch.object(episode_queue, "list_episode_folders", return_value=[]),
+        patch.object(episode_queue, "read_json", side_effect=read),
+        patch.object(episode_queue, "upsert_json") as selection_write,
         patch.object(buffer_workflow, "generate_hinglish_script") as writer,
         patch.object(buffer_workflow, "apply_editorial_review") as editorial,
         patch.object(buffer_workflow, "upload_visuals") as artwork,
     ):
-        buffer_workflow.main()
+        buffer_workflow.main(target_episode=target)
+    if target:
+        due.assert_not_called()
+    selection_write.assert_not_called()
     saved = values["ep_authored_fixture_p1", "episode.json"]
     assert saved["status"] == "buffered"
     assert saved["content_profile"]["preset"] == "original_story"
@@ -100,10 +112,34 @@ def test_buffer_packages_authored_queue_entry_without_calling_book_writer(direct
         assert saved["production_plan"]["locks"] == ["spoken_text"]
     else:
         assert "production_plan" not in saved
-    assert values["state", "books.json"]["queue"][0]["parts_done"] == 1
+    assert values["state", "books.json"]["queue"][0] == other
+    assert values["state", "books.json"]["queue"][1]["parts_done"] == 1
+    assert saved["script"]["scenes"][0]["narration"] == item["content_submission"]["scenes"][0]["narration"]
     writer.assert_not_called()
     editorial.assert_not_called()
     artwork.assert_called_once()
+
+
+def test_manual_m1_never_falls_back_on_stale_part_duplicate_or_story_hold():
+    item = {**submission(), "parts_done": 1, "parts_total": 2}
+    other = {**submission(), "id": "other", "title": "Eligible alternative"}
+    target = "ep_authored_fixture_p2"
+    def pick(episode, archived=()):
+        return episode_queue.choose_next_episode(None, "state", "buffer", {"queue": [other, item]},
+                                                  {}, archived, brand(), target_episode=episode)
+
+    with patch.object(episode_queue, "list_episode_folders", return_value=[{"name": target, "id": "folder"}]), \
+            patch.object(episode_queue, "editorial_hold_is_waiting", return_value=False), \
+            patch.object(episode_queue, "story_hold_is_waiting", return_value="Waiting for story approval") as hold:
+        with pytest.raises(ValueError, match="no longer pending"):
+            pick("ep_authored_fixture_p1")
+        with pytest.raises(ValueError, match="Waiting for story approval"):
+            pick(target)
+        with pytest.raises(ValueError, match="already covered"):
+            pick(target, [{"episode_id": target}])
+        hold.return_value = None
+        book, notes = pick(target)
+        assert book is item and notes["episode_id"] == target and notes["resume_existing"]
 
 
 def test_preview_theme_does_not_stale_an_approval_and_private_mode_blocks_release():

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { AuthoredIntake } from "@/components/authored-intake";
 import { LessonEditor } from "@/components/lesson-editor";
 import { AppShell } from "@/components/app-shell";
@@ -83,7 +84,10 @@ export default function QueuePage() {
               <input aria-label="Book author" value={editDraft.author} onChange={(event) => setEditDraft({ ...editDraft, author: event.target.value })} />
               <input aria-label="Book category" value={editDraft.category} onChange={(event) => setEditDraft({ ...editDraft, category: event.target.value })} />
               <input aria-label="Editorial notes" value={editDraft.editorial_notes} onChange={(event) => setEditDraft({ ...editDraft, editorial_notes: event.target.value })} />
-            </> : <><b>{book.title}</b><small>{book.author} · {book.category}</small>{book.editorial_notes && <p>{book.editorial_notes}</p>}</>}</div>
+            </> : <><b>{book.title}</b><small>{book.author} · {book.category}</small>{book.editorial_notes && <p>{book.editorial_notes}</p>}
+              {book.status === "pending" && !busy && (book.parts_done ?? 0) < Number(book.parts_total ?? 1) &&
+                <Link className="text-link small" href={`/commands?m1_episode=${encodeURIComponent(`ep_${book.id}_p${(book.parts_done ?? 0) + 1}`)}`}>Select for M1 →</Link>}
+            </>}</div>
             {editingId === book.id ? <button className="button secondary compact" disabled={busy} onClick={() => {
               const next = [...queue]; next[index] = { ...book, ...editDraft }; void saveQueue(next).then((saved) => { if (saved) setEditingId(""); });
             }}>Save</button> : <button className="icon-button" aria-label="Edit book" disabled={busy} onClick={() => {
