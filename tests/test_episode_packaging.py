@@ -160,6 +160,27 @@ class EpisodePackagingTests(unittest.TestCase):
             self.assertEqual(m2.pending_review("drive", inputs), (False, None))
             announce.assert_called_once()
 
+    def test_old_manual_and_automatic_sfx_mixes_refresh_only_on_new_preview(self):
+        episode = episode_fixture()
+        inputs = ("state", "buffer", "archive", {}, ("folder", episode))
+        for manual in (False, True):
+            with self.subTest(manual=manual):
+                if manual:
+                    episode["production_plan"] = {"schema_version": 1}
+                preview = review.set_preview_digest({
+                    "episode_id": episode["episode_id"], "source_sha256": "source", "assets": {},
+                    "metadata": {"sound_effects": [] if manual else [{"status": "used"}]},
+                })
+                with (
+                    patch.object(review, "existing_preview", return_value=("review", preview)),
+                    patch.object(review, "preview_source", return_value="source"),
+                    patch.object(episode_release, "release_preview") as release,
+                ):
+                    self.assertEqual(m2.pending_review("drive", inputs), (True, "source"))
+                    release.assert_not_called()
+                    self.assertEqual(m2.pending_review("drive", inputs, preview["preview_sha256"]), (False, None))
+                    self.assertIs(release.call_args.args[-1], preview)
+
     def test_forced_preview_runs_both_production_cuts_before_saving_to_drive(self):
         episode = episode_fixture()
         inputs = ("state", "buffer", "archive", {"channel_name": "FolioCase"}, ("folder", episode))

@@ -14,7 +14,10 @@ from foliocase.audio.soundtrack import HORROR_PIANO
 from foliocase.audio.speech_audio import PCM_RATE
 
 
-CINEMATIC_SFX_VERSION = 2
+CINEMATIC_SFX_VERSION = 3
+# Cached effects peak around -20 dBFS. Apply the lift here so existing WAVs
+# and new recordings use the same gain, before the creator's percentage.
+SFX_GAIN = 2.4
 LONG_EFFECT_BUDGETS = ((0, 0), (8 * 60, 35), (12 * 60, 55), (13 * 60, 80))
 
 
@@ -129,8 +132,9 @@ def ducked_music(voice_input, music_label, duration, effects=(), quiet_windows=(
         stems = "".join(f"[sfx{idx}]" for idx in range(len(effects)))
         sfx_bus = (
             f"{stems}amix=inputs={len(effects)}:duration=longest:normalize=0[effect_bus];"
-            "[effect_bus][effect_key]sidechaincompress=threshold=0.055:ratio=3:"
-            "attack=9:release=200:detection=rms[effects_under_voice];"
+            "[effect_bus][effect_key]sidechaincompress=threshold=0.10:ratio=2:"
+            "attack=12:release=120:detection=rms,"
+            "alimiter=limit=0.32:level=false:latency=true[effects_under_voice];"
         )
         audio_inputs += "[effects_under_voice]"
     return (
@@ -138,7 +142,7 @@ def ducked_music(voice_input, music_label, duration, effects=(), quiet_windows=(
         f"{music_label}afade=t=in:d=1.25,afade=t=out:st={max(0, duration-2):.3f}:d=2[bed];"
         f"[bed][key]sidechaincompress=threshold=0.035:ratio=8:attack=20:release=650:detection=rms{extra_duck}[ducked];"
         f"{sfx_bus}{audio_inputs}amix=inputs={3 if effects else 2}:duration=first:normalize=0,"
-        "alimiter=limit=0.95:level=false:latency=true[mix]"
+        f"alimiter=limit={0.84 if effects else 0.95}:level=false:latency=true[mix]"
     )
 
 
@@ -264,13 +268,13 @@ def sound_effect_inputs(effects, first_input):
     inputs, filters = [], []
     for idx, effect in enumerate(effects):
         path, start, length = effect[:3]
-        volume = f"{.60 * effect[3] / 100:.4f}" if len(effect) == 4 else "0.60"
+        volume = SFX_GAIN * (effect[3] / 100 if len(effect) == 4 else 1)
         inputs.extend(("-i", path))
         fade = min(.45, length / 3)
         filters.append(
             f"[{first_input + idx}:a]aresample={PCM_RATE},aformat=channel_layouts=stereo,"
-            f"highpass=f=55,lowpass=f=5500,volume={volume},"
-            f"atrim=duration={length:.3f},afade=t=in:d=0.025,"
+            f"highpass=f=55,lowpass=f=5500,volume={volume:.4f},"
+            f"atrim=duration={length:.3f},afade=t=in:d=0.005,"
             f"afade=t=out:st={length - fade:.3f}:d={fade:.3f},adelay={round(start * 1000)}:all=1[sfx{idx}]"
         )
     return inputs, filters

@@ -225,8 +225,7 @@ def main():
                 preview_metadata["long"] = long_metadata
                 preview_metadata["packaging"] = preview_packaging(drive, ep_folder_id, episode, brand, title, title_credit)
                 preview_metadata["sound_effects"] = sound_effects
-                if cinematic.enabled(script):
-                    preview_metadata["cinematic_sfx_version"] = CINEMATIC_SFX_VERSION
+                preview_metadata["cinematic_sfx_version"] = CINEMATIC_SFX_VERSION
                 if runtime:
                     preview_metadata["duration"] = runtime
             else:

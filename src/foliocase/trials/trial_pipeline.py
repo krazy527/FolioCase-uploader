@@ -375,7 +375,7 @@ def render_trial(episode_id="", art="reuse", scene_id=None):
                                    art_versions, review.file_digest(CATALOG_PATH),
                                    *([sorted(allocated)] if allocated else []),
                                    *(["continuous_sting"] if script.get("story_first") else []),
-                                   *([CINEMATIC_SFX_VERSION] if cinematic_enabled(script) else []),
+                                   CINEMATIC_SFX_VERSION,
                                    *((PERFORMANCE_VERSION, scene_id) if cinematic_enabled(script)
                                                    or scene_id is not None else ()),
                                    review.preview_source(

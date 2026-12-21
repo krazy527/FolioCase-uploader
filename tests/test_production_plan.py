@@ -1,4 +1,7 @@
+from array import array
 from copy import deepcopy
+import shutil
+import subprocess
 from unittest.mock import patch
 
 import pytest
@@ -6,9 +9,10 @@ import pytest
 from foliocase.audio.authored_cues import authored_cues
 from foliocase.audio.elevenlabs_voice import elevenlabs_audio_tracks
 from foliocase.audio.pronunciation import caption_words, voice_text
-from foliocase.audio.media_mix import select_cinematic_effects, sound_effect_inputs
+from foliocase.audio.media_mix import ducked_music, select_cinematic_effects, sound_effect_inputs
 from foliocase.audio.speech_tracks import hf_audio_tracks, narration_cache_filename
-from foliocase.audio.scene_sfx_synth import RECIPES
+from foliocase.audio.scene_sfx_synth import RECIPES, synthesize_effect
+from foliocase.audio.speech_audio import PCM_RATE
 from foliocase.audio.speech_tracks import narration_tracks
 from foliocase.drafting.production_plan import EFFECTS, attach_plan, build_plan, scene_anchors, verify_plan
 from foliocase.publishing import production_review
@@ -104,7 +108,7 @@ def test_repeated_word_provider_timing_and_quiet_lock():
     assert repaired["duration_seconds"] == .25
     assert repaired["requested_end_seconds"] == 11.9
     effects = select_cinematic_effects([repaired], {"glass_clink": ("clink.wav", .45)})
-    assert "volume=0.3000" in sound_effect_inputs(effects, 2)[1][0]
+    assert "volume=1.2000" in sound_effect_inputs(effects, 2)[1][0]
     cue["gain_percent"] = 0
     assert "muted" in result()["reason"]
     cue["gain_percent"] = 100
@@ -115,3 +119,34 @@ def test_repeated_word_provider_timing_and_quiet_lock():
     assert "no measured timing" in result()["reason"]
     timing = measure_speech("सुनो। रानी।", 3, [])
     assert "missing" in result()["reason"]
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="FFmpeg is required")
+def test_effects_remain_audible_under_voice_and_respect_manual_gain(tmp_path):
+    path = tmp_path / "door.wav"
+    duration = synthesize_effect("door_close", path)
+
+    def render(gain, voice=.21, layers=1):
+        effects = [(str(path), .5, duration, gain)] * layers
+        inputs, filters = sound_effect_inputs(effects, 2)
+        graph = ";".join([*filters, ducked_music("[0:a]", "[1:a]", 3, effects)])
+        data = subprocess.check_output([
+            "ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"aevalsrc={voice}*sin(2*PI*230*t):s={PCM_RATE}:d=3",
+            "-f", "lavfi", "-i", f"aevalsrc=0.02*sin(2*PI*118*t):s={PCM_RATE}:d=3",
+            *inputs, "-filter_complex", graph, "-map", "[mix]", "-ac", "1", "-f", "f32le", "-"
+        ], timeout=30)
+        return array("f", data)
+
+    muted = render(0)
+
+    def effect_rms(gain):
+        # Subtract identical voice and music to measure just the effect.
+        samples = render(gain)
+        start, end = PCM_RATE // 2, round((.5 + duration) * PCM_RATE)
+        assert samples[:start] == muted[:start]
+        return (sum((samples[i] - muted[i]) ** 2 for i in range(start, end)) / (end - start)) ** .5
+
+    full = effect_rms(100)
+    assert .02 < full < .06
+    assert effect_rms(50) == pytest.approx(full / 2, rel=.01)
+    assert max(map(abs, render(100, voice=1.1, layers=3))) <= .85

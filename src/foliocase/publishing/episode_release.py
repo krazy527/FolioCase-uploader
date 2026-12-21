@@ -257,7 +257,8 @@ def pending_review(drive, inputs, approval_code=""):
         catalog_checksum = preview["metadata"].get("voice_catalog_checksum")
         if catalog_checksum:
             current = catalog_checksum == review.file_digest(CATALOG_PATH)
-        if cinematic.enabled(episode["script"]) and preview["metadata"].get("cinematic_sfx_version") != CINEMATIC_SFX_VERSION:
+        uses_sfx = cinematic.enabled(episode["script"]) or episode.get("production_plan") or preview["metadata"].get("sound_effects")
+        if uses_sfx and preview["metadata"].get("cinematic_sfx_version") != CINEMATIC_SFX_VERSION:
             current = False
     if approved:
         uploaded_long = receipt.get("youtube_video_id")
