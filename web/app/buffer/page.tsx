@@ -7,11 +7,12 @@ import { AppShell } from "@/components/app-shell";
 import { SceneRepairDialog } from "@/components/scene-repair-dialog";
 import { CueEditor } from "@/components/cue-editor";
 import { PronunciationEditor } from "@/components/pronunciation-editor";
-import { DraftReview, type DraftReviewData } from "@/components/draft-review";
+import { DraftReview, hasDraftReview, type DraftReviewData } from "@/components/draft-review";
 import { StoryReviewPanel, type StoryEpisode } from "@/components/story-review-panel";
 import type { ProductionPlan } from "@/lib/production-plan";
-import { Loading, Notice, PageHeader, postJson, StatusPill, useApi } from "@/components/ui";
+import { Loading, Notice, PageHeader, postJson, StatusPill, TabList, TabPanel, useApi, useTabs } from "@/components/ui";
 import { alignedSceneBeats, narrationText, type Scene, type SceneFinding } from "@/lib/scene-repair";
+import { formatDate } from "@/lib/format-date";
 
 type EpisodeFolder = { id: string; name: string; modifiedTime?: string };
 type FileRef = { id: string; name: string; mimeType?: string };
@@ -80,6 +81,16 @@ export default function BufferPage() {
     }
     return map;
   }, [issues]);
+  const story = data?.episode as StoryEpisode | undefined;
+  const storyReady = !!(story?.story_review && story.script?.story_bible);
+  const awaitingStory = storyReady && story?.status === "awaiting_visuals";
+  const episodeTabs = data ? [
+    { id: "scenes", label: "Scenes", badge: scenes.length },
+    ...(storyReady ? [{ id: "story", label: "Story review", badge: story?.story_review?.findings.length ?? 0 }] : []),
+    ...(hasDraftReview(data.episode) ? [{ id: "writing", label: "Writing decisions", badge: data.episode.variation_review?.length ?? 0 }] : []),
+    ...(data.advisory ? [{ id: "advisory", label: "Second review", badge: data.advisory.suggestions?.length ?? 0 }] : []),
+  ] : [];
+  const tabs = useTabs(episodeTabs, "scenes", "review");
 
   function applyRepair(segments: string[]) {
     if (!repair || !data) return;
@@ -144,15 +155,22 @@ export default function BufferPage() {
       <aside className="episode-rail panel">
         <div className="section-heading"><div><div className="eyebrow">DRIVE BUFFER</div><h2>Episodes</h2></div><span className="count-chip">{folders.data?.episodes.length || 0}</span></div>
         {!folders.data?.episodes.length ? <div className="empty-state">No buffered episodes found.</div> :
-          folders.data.episodes.map((folder) => <button key={folder.id} disabled={saving || dirty} className={`episode-item ${folder.id === selectedId ? "selected" : ""}`} onClick={() => { setSelectedId(folder.id); setDirty(false); setApplied([]); setMessage(""); }}>
-            <span className="episode-bullet">◉</span><span><b>{folder.name}</b><small>{folder.modifiedTime ? new Date(folder.modifiedTime).toLocaleDateString() : "Episode draft"}</small></span><span className="chevron">›</span>
+          folders.data.episodes.map((folder) => <button key={folder.id} disabled={saving || dirty} className={`episode-item ${folder.id === selectedId ? "selected" : ""}`} onClick={() => { setSelectedId(folder.id); setDirty(false); setApplied([]); setMessage(""); tabs.select("scenes"); }}>
+            <span className="episode-bullet">◉</span><span><b>{folder.name}</b><small>{formatDate(folder.modifiedTime, "date", "Episode draft")}</small></span><span className="chevron">›</span>
           </button>)}
       </aside>
       <section className="studio-main">
         {!selectedId ? <div className="empty-state panel tall">Choose an episode from your Drive buffer to review its scenes.</div> :
           selected.loading ? <Loading rows={4} /> : selected.error ? <Notice tone="error">{selected.error}</Notice> : data ? <>
             <div className="episode-toolbar panel">
-              <div><div className="eyebrow">SELECTED DRAFT</div><h2>{data.folder.name}</h2><p>{lengthPlan && `${lengthPlan.profile} · ${lengthPlan.target_minutes} min target · `}{scenes.length} scenes · {issues.length} findings · {progressPasses.length} progress checkpoints · Last modified {data.folder.modifiedTime ? new Date(data.folder.modifiedTime).toLocaleString() : "unknown"}</p></div>
+              <div><div className="eyebrow">SELECTED DRAFT</div><h2>{data.folder.name}</h2>
+                <div className="chip-row">
+                  {lengthPlan && <span className="chip">{lengthPlan.profile} · {lengthPlan.target_minutes} min</span>}
+                  <span className="chip">{scenes.length} scenes</span>
+                  <span className={`chip ${issues.length ? "accent" : ""}`}>{issues.length} findings</span>
+                  <span className="chip">{progressPasses.length} checkpoints</span>
+                </div>
+                <p>Last modified {formatDate(data.folder.modifiedTime, "datetime", "unknown")}</p></div>
               <div className="toolbar-actions">
                 {!dirty && <Link className="button secondary" href={`/episodes?episode=${encodeURIComponent(data.folder.id)}&tab=preview`}>Review render preview</Link>}
                 {dirty && <button className="button secondary" disabled={saving} onClick={() => { setDirty(false); setApplied([]); void selected.refresh(); }}>Discard edits</button>}
@@ -164,11 +182,20 @@ export default function BufferPage() {
               </div>
             </div>
             {review && <div className="review-summary panel"><span className="review-icon">✦</span><div><b>Editorial review · {String(review.status || "available")}</b><p>{String(review.summary || "Review findings are attached to relevant scenes below.")}</p></div><StatusPill status={String(review.status || "unknown")} /></div>}
-            <DraftReview episode={data.episode} />
-            <StoryReviewPanel key={data.folder.id} episode={data.episode as StoryEpisode} folderId={data.folder.id}
-              onSaved={selected.refresh} />
-            {data.advisory && <section className="panel form-panel">
-              <div className="section-heading"><div><h2>Advisory review</h2><p className="muted small">{data.advisory.model}</p></div><StatusPill status={data.advisory.status} /></div>
+            {awaitingStory && tabs.active !== "story" && <Notice>The story is waiting for approval before artwork is generated.{" "}
+              <button type="button" className="text-link" onClick={() => tabs.select("story")}>Open story review →</button></Notice>}
+            {checkpoint?.claim_hold === true && <Notice tone="error">This draft needs a completed evidence review. Resolve the flagged claim or let the pending provider retry run.</Notice>}
+            {duration?.status === "needs_review" && <Notice tone="error">
+              {duration.reason || "This episode needs a runtime review."}{typeof measuredSeconds === "number" && ` Measured ${(measuredSeconds / 60).toFixed(1)} minutes.`} The episode is eligible again after narration, voice settings or brand clips change.
+            </Notice>}
+            {episodeTabs.length > 1 && <TabList items={episodeTabs} tabs={tabs} label="Episode review sections" />}
+            <TabPanel id="story" tabs={tabs}>
+              <StoryReviewPanel key={data.folder.id} episode={data.episode as StoryEpisode} folderId={data.folder.id}
+                onSaved={selected.refresh} />
+            </TabPanel>
+            <TabPanel id="writing" tabs={tabs}><DraftReview episode={data.episode} /></TabPanel>
+            <TabPanel id="advisory" tabs={tabs}>{data.advisory && <section className="panel form-panel">
+              <div className="section-heading"><div><h2>Second review</h2><p className="muted small">{data.advisory.model}</p></div><StatusPill status={data.advisory.status} /></div>
               {data.advisory.summary && <p>{data.advisory.summary}</p>}
               {data.advisory.suggestions?.map((item, index) => <div className="finding" key={index}>
                 <b>{item.scene_id === null ? "Whole episode" : `Scene ${item.scene_id}`} · {item.category.replaceAll("_", " ")} · {item.priority}</b>
@@ -178,11 +205,9 @@ export default function BufferPage() {
                   suggestion: item.suggested_change,
                 })}
               </div>)}
-            </section>}
-            {checkpoint?.claim_hold === true && <Notice tone="error">This draft needs a completed evidence review. Resolve the flagged claim or let the pending provider retry run.</Notice>}
-            {duration?.status === "needs_review" && <Notice tone="error">
-              {duration.reason || "This episode needs a runtime review."}{typeof measuredSeconds === "number" && ` Measured ${(measuredSeconds / 60).toFixed(1)} minutes.`} The episode is eligible again after narration, voice settings or brand clips change.
-            </Notice>}
+              {!data.advisory.suggestions?.length && <div className="empty-state">No suggestions in this review.</div>}
+            </section>}</TabPanel>
+            <TabPanel id="scenes" tabs={tabs} className="scene-stack">
             {episodeIssues.map((issue, index) => <div className={`finding ${issue.severity === "blocker" ? "blocker" : ""}`} key={index}>
               <b>Whole episode · {String(issue.severity)} · {String(issue.kind)}</b><span>{String(issue.issue)}</span><small>{String(issue.suggested_fix)}</small>
             </div>)}
@@ -238,6 +263,7 @@ export default function BufferPage() {
                 </div>
               </article>;
             })}
+            </TabPanel>
             {repair && <SceneRepairDialog key={repair.finding.key} scene={repair.scene} finding={repair.finding}
               previous={scenes[scenes.indexOf(repair.scene) - 1]?.narration}
               next={scenes[scenes.indexOf(repair.scene) + 1]?.narration} sources={data.episode.documentary_sources}

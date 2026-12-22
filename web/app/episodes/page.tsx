@@ -8,6 +8,7 @@ import { Loading, Notice, PageHeader, postJson, StatusPill, useApi } from "@/com
 import { record, presets } from "@/lib/channel-profile";
 import type { EpisodeSection } from "@/lib/episode-library";
 import type { DriveFile } from "@/lib/drive";
+import { formatDate } from "@/lib/format-date";
 
 const sections: { key: EpisodeSection; label: string }[] = [
   { key: "buffer", label: "In production" }, { key: "archive", label: "Archive" },
@@ -19,7 +20,7 @@ type Detail = { folder: DriveFile; files: DriveFile[]; records: Record<string, u
   previewFiles: DriveFile[]; previewRecords: Record<string, unknown>; variants: DriveFile[]; approvals: Array<{ title: string; code: string }>;
   approvalUnavailableReason?: string };
 const asText = (value: unknown) => typeof value === "string" ? value : "";
-const date = (value: unknown) => value && Number.isFinite(Date.parse(String(value))) ? new Date(String(value)).toLocaleString() : "—";
+const date = (value: unknown) => formatDate(value);
 const folderUrl = (id: string) => `https://drive.google.com/drive/folders/${encodeURIComponent(id)}`;
 const assetUrl = (id: string) => `https://drive.google.com/file/d/${encodeURIComponent(id)}/view`;
 const youtubeId = (value: unknown) => typeof value === "string" && /^[\w-]{11}$/.test(value) ? value : "";
@@ -101,7 +102,7 @@ function EpisodeDetail({ data, section, initialTab }: { data: Detail; section: E
       <UsageReport records={data.records} />
       {receipt.youtube_video_id ? <details open><summary>Upload receipt</summary><pre>{JSON.stringify(receipt, null, 2)}</pre></details> : <Notice>No upload receipt yet.</Notice>}
       {Object.entries({ ...data.records, ...data.previewRecords }).filter(([name]) => !["episode.json", "script_progress.json", "approval_options.json"].includes(name))
-        .map(([name, value]) => <details key={name}><summary>{name.replace(/\.json$/, "").replaceAll("_", " ")}</summary><pre>{JSON.stringify(value, null, 2)}</pre></details>)}
+        .map(([name, value]) => <details key={name}><summary>{name.replace(/\.json$/, "").replaceAll("_", " ").replace(/^./, (c) => c.toUpperCase())}</summary><pre>{JSON.stringify(value, null, 2)}</pre></details>)}
     </div>}
     {tab === "files" && <div className="episode-files">{[...data.files, ...data.previewFiles].map((file) =>
       <a key={file.id} className="run-row" target="_blank" rel="noreferrer" href={assetUrl(file.id)}><b>{file.name}</b><span className="muted">{date(file.modifiedTime)}</span><span>↗</span></a>)}</div>}

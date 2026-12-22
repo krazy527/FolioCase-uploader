@@ -4,6 +4,7 @@ import { useState } from "react";
 import { AppShell } from "@/components/app-shell";
 import { Loading, Notice, PageHeader, StatusPill, useApi } from "@/components/ui";
 import type { UsageResponse, UsageMetric } from "@/lib/usage-types";
+import { formatDate } from "@/lib/format-date";
 
 function display(metric: UsageMetric) {
   return new Intl.NumberFormat(undefined, metric.unit === "USD"
@@ -25,7 +26,7 @@ export default function UsagePage() {
     <Notice>Balance, token usage and quota are different. Estimates are not prepaid credits or guaranteed spendable allowance. Missing reports are shown as unavailable—not zero. No generation requests run when refreshing.</Notice>
     {error && <Notice tone="error">{error}</Notice>}
     {loading ? <Loading rows={6} /> : data && <>
-      <p className="muted small">Last checked: {new Date(data.fetchedAt).toLocaleString()} · Refresh on demand; reports may lag.</p>
+      <p className="muted small">Last checked: {formatDate(data.fetchedAt, "datetime", "not yet")} · Refresh on demand; reports may lag.</p>
       <div className="provider-grid">{data.providers.map((provider) => <article className="panel provider-card" key={provider.id}>
         <div className="section-heading"><div><div className="eyebrow">{provider.period}</div><h2>{provider.name}</h2></div><StatusPill status={provider.state} /></div>
         {provider.metrics.length ? <dl className="provider-metrics">{provider.metrics.map((metric) => <div key={metric.label}>

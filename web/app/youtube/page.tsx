@@ -5,6 +5,7 @@ import Image from "next/image";
 import { AppShell } from "@/components/app-shell";
 import { Loading, Notice, PageHeader, StatusPill, useApi } from "@/components/ui";
 import type { YouTubeOverview, YouTubeVideo } from "@/lib/youtube-types";
+import { formatDate } from "@/lib/format-date";
 
 function localTime(iso: string | null) {
   if (!iso) return "";
@@ -108,7 +109,7 @@ export default function YouTubePage() {
         <div className="stat-card"><div className="stat-label">Subscribers</div><strong>{data.channel.subscribers === null ? "Hidden" : Number(data.channel.subscribers).toLocaleString()}</strong><small>YouTube may round this count</small></div>
         <div className="stat-card"><div className="stat-label">Lifetime channel views</div><strong>{Number(data.channel.views).toLocaleString()}</strong><small>Reported by YouTube</small></div>
         <div className="stat-card"><div className="stat-label">Channel videos</div><strong>{Number(data.channel.videos).toLocaleString()}</strong><small>YouTube channel statistic</small></div>
-        <div className="stat-card"><div className="stat-label">Last fetched</div><strong className="youtube-time">{new Date(data.fetchedAt).toLocaleTimeString()}</strong><small>Refresh on demand · no background polling</small></div>
+        <div className="stat-card"><div className="stat-label">Last fetched</div><strong className="youtube-time">{formatDate(data.fetchedAt, "time", "Not yet")}</strong><small>Refresh on demand · no background polling</small></div>
       </div>
       <section className="section-block">
         <div className="section-heading"><div><div className="eyebrow">LAST 28 DAYS · THROUGH YESTERDAY</div><h2>Channel analytics</h2></div><small className="muted">{data.analytics.startDate} — {data.analytics.endDate}</small></div>
@@ -125,7 +126,7 @@ export default function YouTubePage() {
           {video.thumbnailUrl && <Image unoptimized width={320} height={180} src={video.thumbnailUrl} alt="" />}
           <div className="youtube-video-info"><h3>{video.title}</h3><StatusPill status={video.publishAt ? "scheduled" : video.privacy} />
             <p className="muted small">{Number(video.views).toLocaleString()} views · {Number(video.likes).toLocaleString()} likes · {Number(video.comments).toLocaleString()} comments</p>
-            <small className="muted">{video.publishAt ? `Scheduled: ${new Date(video.publishAt).toLocaleString()}` : video.publishedAt ? `Uploaded/published: ${new Date(video.publishedAt).toLocaleString()}` : "Date unavailable"}</small>
+            <small className="muted">{video.publishAt ? `Scheduled: ${formatDate(video.publishAt)}` : video.publishedAt ? `Uploaded/published: ${formatDate(video.publishedAt)}` : "Date unavailable"}</small>
             <div className="toolbar-actions"><button className="button secondary compact" onClick={() => setSelected(video.id)}>Manage video</button><a className="text-link" href={`https://studio.youtube.com/video/${video.id}/edit`} target="_blank" rel="noreferrer">Studio ↗</a></div>
           </div>
         </article>)}</div>

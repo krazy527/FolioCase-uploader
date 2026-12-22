@@ -5,7 +5,8 @@ import Link from "next/link";
 import { AuthoredIntake } from "@/components/authored-intake";
 import { LessonEditor } from "@/components/lesson-editor";
 import { AppShell } from "@/components/app-shell";
-import { Loading, Notice, PageHeader, postJson, useApi } from "@/components/ui";
+import { Loading, Notice, PageHeader, postJson, TabList, TabPanel, useApi, useTabs } from "@/components/ui";
+import { presets } from "@/lib/channel-profile";
 import type { EpisodeAngle } from "@/app/api/ideation/route";
 
 type Book = { id: string; title: string; author: string; category: string; status: string; editorial_notes?: string; requires_disclaimer?: boolean; parts_done?: number; [key: string]: unknown };
@@ -70,49 +71,83 @@ export default function QueuePage() {
     setDraft({ ...draft, editorial_notes: [draft.editorial_notes.trim(), picked].filter(Boolean).join("\n\n") });
   }
 
+  const pending = queue.filter((book) => book.status === "pending").length;
+  const tabItems = [
+    { id: "queue", label: "Queue", badge: queue.length },
+    { id: "episode", label: "Add episode" },
+    { id: "book", label: "Add book" },
+    { id: "lessons", label: "Editorial lessons" },
+  ];
+  const tabs = useTabs(tabItems);
+  function chips(book: Book) {
+    const submission = (book.content_submission || {}) as { preset?: string; input_kind?: string;
+      story_profile?: { series_id?: string; episode_number?: number; genre?: string } };
+    const story = submission.story_profile;
+    return <span className="chip-row">
+      <span className="chip">{submission.preset ? (presets as Record<string, string>)[submission.preset] || submission.preset : "Book"}</span>
+      {submission.input_kind === "brief" && <span className="chip">Brief</span>}
+      {story?.genre && <span className="chip accent">{story.genre.replaceAll("_", " ")}</span>}
+      {story?.series_id && <span className="chip accent">{story.series_id}{story.episode_number ? ` · E${story.episode_number}` : ""}</span>}
+      {Number(book.parts_total ?? 1) > 1 && <span className="chip">Part {(book.parts_done ?? 0) + 1}/{String(book.parts_total)}</span>}
+    </span>;
+  }
+
   return <AppShell>
-    <PageHeader eyebrow="PIPELINE INPUTS" title="Content queue & lessons" detail="Prioritize book narration and authored episodes, and manage editorial rules." />
+    <PageHeader eyebrow="PIPELINE INPUTS" title="Content queue" detail="Prioritize what M1 drafts next, add authored episodes or books, and manage editorial lessons." />
     {notice && <Notice tone={failed ? "error" : "success"}>{notice}</Notice>}
     {loading ? <Loading rows={4} /> : error ? <Notice tone="error">{error}</Notice> : <>
-      <section className="section-block">
-        <div className="section-heading"><div><div className="eyebrow">BOOKS.JSON · QUEUE</div><h2>Production priority</h2></div><span className="count-chip">{queue.length} entries</span></div>
+      <TabList items={tabItems} tabs={tabs} label="Content queue sections" />
+      <TabPanel id="queue" tabs={tabs}>
+        <div className="section-heading"><div><div className="eyebrow">BOOKS.JSON · QUEUE</div><h2>Production priority</h2></div>
+          <span className="count-chip">{pending} pending · {queue.length} total</span></div>
         {!data?.books ? <Notice tone="error">books.json was not found. Run M0 to initialize Drive state.</Notice> :
+          !queue.length ? <div className="empty-state panel">The queue is empty. Add an episode or a book to get started.</div> :
           <div className="queue-list">{queue.map((book, index) => <article className="queue-row panel" key={book.id}>
             <span className="queue-rank">{String(index + 1).padStart(2, "0")}</span>
-            <div className="queue-book">{editingId === book.id ? <>
+            <div className="queue-book">{editingId === book.id ? <div className="queue-edit">
               <input aria-label="Book title" value={editDraft.title} onChange={(event) => setEditDraft({ ...editDraft, title: event.target.value })} />
               <input aria-label="Book author" value={editDraft.author} onChange={(event) => setEditDraft({ ...editDraft, author: event.target.value })} />
               <input aria-label="Book category" value={editDraft.category} onChange={(event) => setEditDraft({ ...editDraft, category: event.target.value })} />
               <input aria-label="Editorial notes" value={editDraft.editorial_notes} onChange={(event) => setEditDraft({ ...editDraft, editorial_notes: event.target.value })} />
-            </> : <><b>{book.title}</b><small>{book.author} · {book.category}</small>{book.editorial_notes && <p>{book.editorial_notes}</p>}
+            </div> : <><b>{book.title}</b><small>{book.author} · {book.category}</small>{chips(book)}{book.editorial_notes && <p>{book.editorial_notes}</p>}
               {book.status === "pending" && !busy && (book.parts_done ?? 0) < Number(book.parts_total ?? 1) &&
                 <Link className="text-link small" href={`/commands?m1_episode=${encodeURIComponent(`ep_${book.id}_p${(book.parts_done ?? 0) + 1}`)}`}>Select for M1 →</Link>}
             </>}</div>
-            {editingId === book.id ? <button className="button secondary compact" disabled={busy} onClick={() => {
-              const next = [...queue]; next[index] = { ...book, ...editDraft }; void saveQueue(next).then((saved) => { if (saved) setEditingId(""); });
-            }}>Save</button> : <button className="icon-button" aria-label="Edit book" disabled={busy} onClick={() => {
-              setEditingId(book.id); setEditDraft({ title: book.title, author: book.author, category: book.category, editorial_notes: book.editorial_notes || "" });
-            }}>✎</button>}
-            <select className="status-select" disabled={busy} value={book.status || "pending"} onChange={(event) => {
-              const next = [...queue]; next[index] = { ...book, status: event.target.value }; void saveQueue(next);
-            }}><option value="pending">Pending</option><option value="skipped">Skipped</option><option value="buffered">Buffered</option><option value="published">Published</option></select>
-            <button aria-label="Move up" className="icon-button" disabled={index === 0 || busy} onClick={() => move(index, -1)}>↑</button>
-            <button aria-label="Move down" className="icon-button" disabled={index === queue.length - 1 || busy} onClick={() => move(index, 1)}>↓</button>
+            <div className="queue-actions">
+              {editingId === book.id ? <>
+                <button className="button primary compact" disabled={busy} onClick={() => {
+                  const next = [...queue]; next[index] = { ...book, ...editDraft }; void saveQueue(next).then((saved) => { if (saved) setEditingId(""); });
+                }}>Save</button>
+                <button className="button secondary compact" disabled={busy} onClick={() => setEditingId("")}>Cancel</button>
+              </> : <button className="icon-button" aria-label={`Edit ${book.title}`} title="Edit" disabled={busy} onClick={() => {
+                setEditingId(book.id); setEditDraft({ title: book.title, author: book.author, category: book.category, editorial_notes: book.editorial_notes || "" });
+              }}>✎</button>}
+              <select className="status-select" aria-label={`Status of ${book.title}`} disabled={busy} value={book.status || "pending"} onChange={(event) => {
+                const next = [...queue]; next[index] = { ...book, status: event.target.value }; void saveQueue(next);
+              }}><option value="pending">Pending</option><option value="skipped">Skipped</option><option value="buffered">Buffered</option><option value="published">Published</option></select>
+              <button aria-label="Move up" title="Move up" className="icon-button" disabled={index === 0 || busy} onClick={() => move(index, -1)}>↑</button>
+              <button aria-label="Move down" title="Move down" className="icon-button" disabled={index === queue.length - 1 || busy} onClick={() => move(index, 1)}>↓</button>
+            </div>
           </article>)}</div>}
-      </section>
-      <section className="section-block"><AuthoredIntake onSave={refresh} /></section>
-      <section className="two-column section-block">
+      </TabPanel>
+      <TabPanel id="episode" tabs={tabs}><AuthoredIntake onSave={refresh} /></TabPanel>
+      <TabPanel id="book" tabs={tabs}>
         <form className="panel form-panel" onSubmit={addBook}>
-          <div className="eyebrow">ADD TO THE PIPELINE</div><h2>New book</h2>
-          <label className="field-label">Title<input required value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} /></label>
-          <label className="field-label">Author<input required value={draft.author} onChange={(event) => setDraft({ ...draft, author: event.target.value })} /></label>
-          <label className="field-label">Category<input required value={draft.category} onChange={(event) => setDraft({ ...draft, category: event.target.value })} /></label>
+          <div className="panel-heading"><div><div className="eyebrow">BOOK NARRATION</div><h2>New book</h2>
+            <p>M1 ranks books by story, audience fit and available sources, then writes a story-led episode.</p></div></div>
+          <div className="field-grid three">
+            <label className="field-label">Title<input required value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} /></label>
+            <label className="field-label">Author<input required value={draft.author} onChange={(event) => setDraft({ ...draft, author: event.target.value })} /></label>
+            <label className="field-label">Category<input required value={draft.category} onChange={(event) => setDraft({ ...draft, category: event.target.value })} /></label>
+          </div>
           <label className="field-label">Editorial notes or episode brief<textarea rows={3} value={draft.editorial_notes} onChange={(event) => setDraft({ ...draft, editorial_notes: event.target.value })} /></label>
           <label className="check-field"><input type="checkbox" checked={draft.requires_disclaimer} onChange={(event) => setDraft({ ...draft, requires_disclaimer: event.target.checked })} /> Requires disclaimer</label>
-          <button className="button primary" disabled={busy || !data?.books}>Add book</button>
-          <button type="button" className="button secondary" disabled={ideating || !!currentIdeas || (!brief.title.trim() && !brief.brief.trim())}
-            onClick={() => void generateIdeas()}>{ideating ? "Developing ideas…" : "Generate episode ideas"}</button>
-          {currentIdeas && <section aria-label="Episode ideas">
+          <div className="form-actions">
+            <button className="button primary" disabled={busy || !data?.books}>Add book</button>
+            <button type="button" className="button secondary" disabled={ideating || !!currentIdeas || (!brief.title.trim() && !brief.brief.trim())}
+              onClick={() => void generateIdeas()}>{ideating ? "Developing ideas…" : "Generate episode ideas"}</button>
+          </div>
+          {currentIdeas && <section className="form-panel" aria-label="Episode ideas">
             <h3>Episode ideas</h3><p className="muted small">{currentIdeas.model}</p>
             {currentIdeas.angles.map((angle, index) => <div className="finding" key={index}>
               <b>{angle.title}</b><span>{angle.hook}</span><p>{angle.audiencePayoff}</p>
@@ -122,15 +157,23 @@ export default function QueuePage() {
             </div>)}
           </section>}
         </form>
+      </TabPanel>
+      <TabPanel id="lessons" tabs={tabs}>
         <div className="panel form-panel">
-          <div className="eyebrow">PERSISTENT LEARNING</div><h2>Editorial lessons</h2>
+          <div className="panel-heading"><div><div className="eyebrow">PERSISTENT LEARNING</div><h2>Editorial lessons</h2>
+            <p>Only approved lessons matching the format, language and genre guide new drafts. Editing approved text requires fresh approval.</p></div></div>
           {data?.lessonsRevision && lessonsText === null && <LessonEditor lessons={data.lessons} revision={data.lessonsRevision}
             review={data.promotionReview} refresh={refresh} />}
-          <p className="muted small">Only approved lessons matching the format and language guide new drafts. Editing approved text requires fresh approval.</p>
-          <textarea className="json-editor" spellCheck={false} rows={17} value={lessonsText ?? JSON.stringify(data?.lessons ?? [], null, 2)} onChange={(event) => setLessonsText(event.target.value)} />
-          <button className="button secondary" disabled={busy} onClick={() => void saveLessons()}>Save lessons</button>
+          <details open={lessonsText !== null}>
+            <summary>Advanced · edit lessons JSON</summary>
+            <textarea className="json-editor" spellCheck={false} rows={17} value={lessonsText ?? JSON.stringify(data?.lessons ?? [], null, 2)} onChange={(event) => setLessonsText(event.target.value)} />
+            <div className="form-actions">
+              <button className="button secondary" disabled={busy} onClick={() => void saveLessons()}>Save lessons</button>
+              {lessonsText !== null && <button type="button" className="button secondary" disabled={busy} onClick={() => setLessonsText(null)}>Discard JSON edits</button>}
+            </div>
+          </details>
         </div>
-      </section>
+      </TabPanel>
     </>}
   </AppShell>;
 }

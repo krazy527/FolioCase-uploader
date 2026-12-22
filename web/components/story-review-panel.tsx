@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { Notice, postJson } from "@/components/ui";
+import { Notice, postJson, StatusPill } from "@/components/ui";
 import type { StoryReview } from "@/lib/story-approval";
 
 type Character = { id: string; name: string; role: string; appearance_lock: string; voice?: { voice_role: string } };
@@ -38,18 +38,23 @@ export function StoryReviewPanel({ episode, folderId, onSaved }: { episode: Stor
       setNotice({ text: error instanceof Error ? error.message : "Could not approve the story.", failed: true });
     } finally { setBusy(false); }
   }
-  return <details className="panel form-panel" open={waiting}>
-    <summary>Story review · {review.status} · {review.findings.length} findings · {review.similarity.length} similar plots</summary>
-    <p>{bible.premise}</p>
+  return <section className="panel form-panel">
+    <div className="panel-heading"><div><div className="eyebrow">STORY BIBLE</div><h2>Story review</h2>
+      <p>{review.findings.length} findings · {review.similarity.length} similar plots. Approval releases M1 to generate artwork.</p></div>
+      <StatusPill status={review.status} /></div>
+    <div className="subtle-panel"><h3>Premise</h3><p>{bible.premise}</p></div>
+    <div className="subtle-panel">
     <h3>Cast</h3>
     <ul>{bible.characters.map((row) => <li key={row.id}><b>{row.name}</b> ({row.role}{row.voice ? `, ${row.voice.voice_role} voice` : ", silent"})
       · {row.appearance_lock}</li>)}</ul>
-    {bible.mystery && <>
+    </div>
+    {bible.mystery && <div className="subtle-panel">
       <h3>Mystery · {bible.mystery.central_question}</h3>
       <ol>{bible.mystery.clues.map((clue) => <li key={clue.id}>{clue.kind === "red_herring" ? "Red herring" : "Clue"} ·
         scene {clue.planted_scene_id} · {clue.description}{clue.evidence && <blockquote>{clue.evidence}</blockquote>}</li>)}</ol>
       <p>Reveal in scene {bible.mystery.reveal.scene_id}: {bible.mystery.reveal.explanation}</p>
-    </>}
+    </div>}
+    {(review.findings.length > 0 || review.similarity.length > 0) && <h3>Findings</h3>}
     {review.findings.map((row, i) => <div className="finding" key={i}>
       <b>{severityLabel[row.severity]} · {row.kind.replaceAll("_", " ")}</b><span>{row.issue}</span></div>)}
     {review.similarity.map((flag) => <div className="finding" key={flag.key}>
@@ -68,10 +73,12 @@ export function StoryReviewPanel({ episode, folderId, onSaved }: { episode: Stor
     </details>
     {notice && <Notice tone={notice.failed ? "error" : "success"}>{notice.text} {!notice.failed && episode.episode_id &&
       <Link href={`/commands?m1_episode=${encodeURIComponent(episode.episode_id)}`}>Continue in M1 →</Link>}</Notice>}
-    {waiting && <button type="button" className="button primary" disabled={busy || review.status === "blocked" || undecided > 0}
-      onClick={() => void approve()}>{review.status === "blocked" ? "Blocked · resubmit the story"
-        : undecided ? `Decide ${undecided} similarity flag${undecided === 1 ? "" : "s"}` : "Approve story for artwork"}</button>}
-    <p className="muted">Similarity compares premise, conflict, reveal, ending and cast wording. It is a prompt to look,
-      not proof of originality or plagiarism.</p>
-  </details>;
+    <div className="form-actions">
+      {waiting && <button type="button" className="button primary" disabled={busy || review.status === "blocked" || undecided > 0}
+        onClick={() => void approve()}>{review.status === "blocked" ? "Blocked · resubmit the story"
+          : undecided ? `Decide ${undecided} similarity flag${undecided === 1 ? "" : "s"}` : "Approve story for artwork"}</button>}
+      <span className="muted small">Similarity compares premise, conflict, reveal, ending and cast wording. It is a prompt to look,
+        not proof of originality or plagiarism.</span>
+    </div>
+  </section>;
 }

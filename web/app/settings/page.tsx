@@ -4,6 +4,7 @@ import { useState } from "react";
 import { elevenLabsModels } from "@/lib/elevenlabs-model";
 import { AppShell } from "@/components/app-shell";
 import { Loading, Notice, PageHeader, useApi } from "@/components/ui";
+import { formatDate } from "@/lib/format-date";
 
 type SettingsData = {
   variables: Array<{ name: string; value: string }>;
@@ -71,7 +72,7 @@ export default function SettingsPage() {
       <section className="section-block">
         <div className="section-heading"><div><div className="eyebrow">ACTIONS SECRETS</div><h2>Credential rotation</h2></div></div>
         <div className="secret-grid">{data.secrets.map((item) => <article className="secret-card panel" key={item.name}>
-          <div className="secret-heading"><div><b>{item.name}</b><small>{item.configured ? `Updated ${item.updated_at ? new Date(item.updated_at).toLocaleDateString() : "previously"}` : "Not configured"}</small></div><span className={`secret-state ${item.configured ? "configured" : ""}`}>{item.configured ? "Configured" : "Missing"}</span></div>
+          <div className="secret-heading"><div><b>{item.name}</b><small>{item.configured ? `Updated ${formatDate(item.updated_at, "date", "previously")}` : "Not configured"}</small></div><span className={`secret-state ${item.configured ? "configured" : ""}`}>{item.configured ? "Configured" : "Missing"}</span></div>
           <label className="field-label">New value<input type="password" autoComplete="new-password" value={secretDrafts[item.name] || ""} onChange={(event) => setSecretDrafts((drafts) => ({ ...drafts, [item.name]: event.target.value }))} placeholder="Enter to rotate · never displayed again" /></label>
           <button className="button secondary compact" disabled={busy !== "" || !secretDrafts[item.name]} onClick={() => void save(item.name, secretDrafts[item.name], true)}>{busy === item.name ? "Encrypting…" : "Encrypt & update"}</button>
         </article>)}</div>

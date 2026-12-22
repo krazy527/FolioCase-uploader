@@ -73,3 +73,49 @@ export function StatusPill({ status }: { status?: string }) {
   const value = status || "unknown";
   return <span className={`status-pill status-${value.replaceAll("_", "-")}`}>{value.replaceAll("_", " ")}</span>;
 }
+
+export type TabItem = { id: string; label: string; badge?: string | number };
+
+/**
+ * Tab state that survives a reload through the URL hash (#tab-<id>). The first render always uses the
+ * fallback so server and client markup match; the hash is applied after mount.
+ */
+export function useTabs(items: TabItem[], fallback = items[0]?.id ?? "", prefix = "tab") {
+  const [active, setActive] = useState(fallback);
+  const ids = items.map((item) => item.id).join("|");
+  useEffect(() => {
+    const fromHash = window.location.hash.replace(`#${prefix}-`, "");
+    if (ids.split("|").includes(fromHash)) setActive(fromHash);
+  }, [ids, prefix]);
+  const select = useCallback((id: string) => {
+    setActive(id);
+    window.history.replaceState(null, "", `#${prefix}-${id}`);
+  }, [prefix]);
+  return { active: items.some((item) => item.id === active) ? active : fallback, select, prefix };
+}
+
+export function TabList({ items, tabs, label }: { items: TabItem[]; tabs: ReturnType<typeof useTabs>; label: string }) {
+  function move(event: React.KeyboardEvent<HTMLButtonElement>, index: number) {
+    const offset = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+    if (!offset) return;
+    event.preventDefault();
+    const next = items[(index + offset + items.length) % items.length];
+    tabs.select(next.id);
+    document.getElementById(`${tabs.prefix}-button-${next.id}`)?.focus();
+  }
+  return <div className="tab-list" role="tablist" aria-label={label}>
+    {items.map((item, index) => <button key={item.id} type="button" role="tab" id={`${tabs.prefix}-button-${item.id}`}
+      aria-selected={tabs.active === item.id} aria-controls={`${tabs.prefix}-panel-${item.id}`}
+      tabIndex={tabs.active === item.id ? 0 : -1} className="tab-button"
+      onClick={() => tabs.select(item.id)} onKeyDown={(event) => move(event, index)}>
+      {item.label}{item.badge !== undefined && item.badge !== "" && <span className="tab-badge">{item.badge}</span>}
+    </button>)}
+  </div>;
+}
+
+/** Inactive panels stay mounted (hidden) so unsaved form input survives switching tabs. */
+export function TabPanel({ id, tabs, children, className = "" }: { id: string; tabs: ReturnType<typeof useTabs>;
+  children: React.ReactNode; className?: string }) {
+  return <div role="tabpanel" id={`${tabs.prefix}-panel-${id}`} aria-labelledby={`${tabs.prefix}-button-${id}`}
+    data-tab={id} hidden={tabs.active !== id} className={`tab-panel ${className}`}>{children}</div>;
+}

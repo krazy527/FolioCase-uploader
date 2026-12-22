@@ -30,6 +30,8 @@ function harness(relative, apiData, extraMocks = {}, exportName = 'default', pro
     useApi: (url) => ({ data: typeof apiData === 'function' ? apiData(url) : apiData, loading: false, error: '', refresh: async () => {}, setData: () => {} }),
     postJson: async (url, payload) => { requests.push({ url, payload }); },
     Notice: 'notice', Loading: 'loading', PageHeader: 'header', StatusPill: 'status',
+    useTabs: (items, fallback) => ({ active: fallback || items[0].id, select() {}, prefix: 'tab' }),
+    TabList: 'tab-list', TabPanel: 'tab-panel',
   };
   const page = load(relative, {
     react: { useEffect: () => {}, useRef: current => ({ current }), useMemo: (build) => build(), useState: (initial) => { const i = cursor++; if (!(i in states)) states[i] = initial; return [states[i], (v) => { states[i] = typeof v === 'function' ? v(states[i]) : v; }]; } },
@@ -432,12 +434,14 @@ test('applying a repair closes the modal and stages it until the toolbar save', 
   const h = harness('app/buffer/page.tsx', null, {
     '@/components/cue-editor': { CueEditor: 'cue-editor' },
     '@/components/pronunciation-editor': { PronunciationEditor: 'pronunciation-editor' },
-    '@/components/draft-review': { DraftReview: 'draft-review' },
+    '@/components/draft-review': { DraftReview: 'draft-review', hasDraftReview: () => false },
     'next/image': { __esModule: true, default: 'image' },
     '@/components/scene-repair-dialog': { SceneRepairDialog: 'scene-repair' },
     '@/components/story-review-panel': { StoryReviewPanel: 'story-review-panel' },
     '@/components/ui': {
       Loading: 'loading', Notice: 'notice', PageHeader: 'header', StatusPill: 'status',
+      useTabs: (items, fallback) => ({ active: fallback || items[0].id, select() {}, prefix: 'review' }),
+      TabList: 'tab-list', TabPanel: 'tab-panel',
       useApi: (url) => ({ data: url.includes('action=buffer') ? { episodes: [folder] } : current,
         setData: (value) => { current = value; }, refresh: async () => {} }),
       postJson: async (_, payload) => { writes.push(payload); },
@@ -1647,4 +1651,23 @@ test('imported JSON can name its series at the top level or in the Story Bible',
   assert.equal(authoredQueueEntry(authored, 'a', false).content_submission.story_profile.episode_number, 4);
   assert.equal(authoredQueueEntry({ ...authored, episode_number: 5 }, 'a', false), null);
   assert.equal(authoredQueueEntry({ ...storyIntake, series_id: 'atharahwaan_musafir' }, 'a', false), null);
+});
+
+test('missing or broken timestamps never render as Invalid Date', () => {
+  const { formatDate } = load('lib/format-date.ts');
+  assert.equal(formatDate(undefined), '—');
+  assert.equal(formatDate('', 'time', 'Not yet'), 'Not yet');
+  assert.equal(formatDate('not a date', 'date', 'previously'), 'previously');
+  assert.equal(formatDate('2026-12-12T12:00:00Z'), new Date('2026-12-12T12:00:00Z').toLocaleString());
+  assert.ok(!formatDate('2026-12-12T12:00:00Z', 'time').includes('Invalid'));
+});
+
+test('content queue keeps intake, books and lessons in separate tabs', () => {
+  const h = harness('app/queue/page.tsx', { books: { queue: [{ id: 'b1', status: 'pending', title: 'A', author: 'B', category: 'C',
+    content_submission: { preset: 'original_story', story_profile: { series_id: 'night-bus', episode_number: 2 } } }] }, lessons: [] });
+  const tree = h.render();
+  const panels = h.nodes(tree, (n) => n.type === 'tab-panel').map((n) => n.props.id);
+  assert.deepEqual(panels, ['queue', 'episode', 'book', 'lessons']);
+  const chips = h.nodes(tree, (n) => n.props?.className?.startsWith?.('chip')).map((n) => [].concat(n.props.children).join(''));
+  assert.ok(chips.includes('night-bus · E2'));
 });

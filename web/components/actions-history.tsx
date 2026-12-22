@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Loading, Notice, postJson, StatusPill, useApi } from "@/components/ui";
 import { workflows } from "@/lib/workflows";
+import { formatDate } from "@/lib/format-date";
 
 type Run = { id: number; name: string; status: string; conclusion?: string; html_url: string; created_at: string; event: string; run_attempt: number; head_branch: string };
 type Job = { id: number; name: string; status: string; conclusion?: string; html_url: string; steps?: Array<{ number: number; name: string; status: string; conclusion?: string }> };
@@ -62,7 +63,7 @@ export function ActionsHistory() {
     <div className="portal-library">
       <div>{history.loading ? <Loading /> : history.error ? <Notice tone="error">{history.error}</Notice> : history.data && <>
         <div className="run-list">{history.data.runs.length ? history.data.runs.map((run) => <button type="button" className="run-row episode-list-button" aria-pressed={runId === String(run.id)} key={run.id} onClick={() => { setRunId(String(run.id)); setPending(undefined); setMessage(undefined); }}>
-          <span className="run-main"><b>{run.name}</b><small>{run.event} · {new Date(run.created_at).toLocaleString()}</small></span>
+          <span className="run-main"><b>{run.name}</b><small>{run.event} · {formatDate(run.created_at)}</small></span>
           <StatusPill status={run.conclusion || run.status} />
         </button>) : <div className="empty-state">No workflow runs in this view.</div>}</div>
         <div className="portal-pagination"><small>{history.data.total} runs</small><button className="button secondary compact" disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</button><span>Page {page}</span><button className="button secondary compact" disabled={page >= 50 || page * 20 >= history.data.total} onClick={() => setPage(page + 1)}>Next</button></div>

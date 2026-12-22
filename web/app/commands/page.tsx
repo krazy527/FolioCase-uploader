@@ -8,6 +8,8 @@ import { NarratorRunForm } from "@/components/narrator-run-form";
 import { PipelineRunForm } from "@/components/pipeline-run-form";
 import { ActionsHistory } from "@/components/actions-history";
 
+const sentenceCase = (key: string) => { const words = key.replaceAll("_", " ").replace(/\bid\b/g, "ID"); return words.charAt(0).toUpperCase() + words.slice(1); };
+
 type Field = { key: string; value: string; options?: string[] };
 
 const workflows = [
@@ -65,7 +67,7 @@ export default function CommandsPage() {
       <summary>Maintenance and pilot workflows</summary>
       <div className="command-grid">{workflows.map((flow) => <article className="command-card panel" key={flow.file}>
         <div className="command-title"><span className="command-mark">{flow.file.startsWith("m") ? flow.file.slice(1, 2) : "✦"}</span><div><h3>{flow.title}</h3><p>{flow.description}</p></div></div>
-        <div className="command-fields">{flow.fields.map((field) => <label key={field.key} className="field-label">{field.key.replaceAll("_", " ")}
+        <div className="command-fields">{flow.fields.map((field) => <label key={field.key} className="field-label">{sentenceCase(field.key)}
           {field.options ? <select value={getValue(flow.file, field)} onChange={(event) => update(flow.file, field.key, event.target.value)}>{field.options.map((option) => <option key={option} value={option}>{option}</option>)}</select> :
             <input value={getValue(flow.file, field)} onChange={(event) => update(flow.file, field.key, event.target.value)} placeholder="Optional" />}
         </label>)}</div>

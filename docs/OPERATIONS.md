@@ -15,7 +15,7 @@ How to run, configure and review FolioCase. Code locations are in the [module gu
 
 M1 and M2 poll daily. The queue and render cadence follow the last successful scheduled Long, elapsed spacing, release lead time and an optional local publish time. In `brand.json → publishing`, `long_interval_hours`, `long_lead_hours` and `short_delay_hours` override the 48, 48 and 12 hour defaults. `slot_local_time` (for example `"18:00"`) and `slot_timezone` (for example `"Asia/Kolkata"`) fix the time of day; the next eligible slot is rounded forward to keep the spacing. The Short is scheduled relative to its Long and at least ten minutes ahead on a late retry. Direct and approved uploads use the same scheduler.
 
-For a separate channel, set `FOLIOCASE_DRIVE_ROOT_ID` to its Drive folder in both the portal environment and the Actions repository variable, configure that account's credentials, then run M0. The legacy `FolioCase` folder is the default when the variable is empty. Set the expected YouTube channel ID in Channel settings to bind uploads to the intended account.
+For a separate channel, set `FOLIOCASE_DRIVE_ROOT_ID` to its Drive folder in both the portal environment and the Actions repository variable, configure that account's credentials, then run M0. The legacy `FolioCase` folder is the default when the variable is empty. Set the expected YouTube channel ID in **Channel settings → Content & YouTube** to bind uploads to the intended account.
 
 ### Process one pending episode in M1
 
@@ -44,18 +44,18 @@ Run from the repository root. The two launchers under `src/` keep the existing M
 
 ## Content queue
 
-The portal **Content queue** holds books, authored episodes and writing briefs.
+The portal **Content queue** holds books, authored episodes and writing briefs. Its tabs are **Queue** (priority, status and series chips), **Add episode**, **Add book** and **Editorial lessons**. *Add episode* offers three methods: **Import JSON** (default; the scene-by-scene form stays hidden), **Write final narration** and **Writing brief**.
 
 - **Books** use the generated book path below. Add `editorial_notes` to bring your own angle, and optional `editorial_sources` with exact excerpts.
-- **Keep my final narration** queues authored text in a format (Original story, Poetry, Children’s story, Factual explainer, Custom narration) with a creator credit, rights reference and ordered chapters, narration and visual prompts. The writer is bypassed.
-- **Write from a brief** runs the `format_outline` and `format_script` passes in the channel's Hindi or English setting. M1 and Trial share the writer with separate provider policies, and both reuse the writing checkpoint.
+- **Write final narration** queues authored text in a format (Original story, Poetry, Children’s story, Factual explainer, Custom narration) with a creator credit, rights reference and ordered chapters, narration and visual prompts. The writer is bypassed.
+- **Writing brief** runs the `format_outline` and `format_script` passes in the channel's Hindi or English setting. M1 and Trial share the writer with separate provider policies, and both reuse the writing checkpoint.
 - Explainers need a source reference and excerpt. Each generated outline beat must cite an exact passage. Check factual support against the final narration during review.
 - Children’s stories require the channel's Made for Kids setting. Generated and authored non-book episodes always need a reviewed preview.
 - M3 skips book refill for non-book channels and for older creator-only queues without a preset.
 
 ### Creative presets
 
-In **Channel settings → Creative presets**, choose a base format, name, structure and review question (for example *Letters from home* on Custom narration with a greeting, memory and sign-off). The portal creates `state/creative_presets.json` on first save. A preset reuses existing media tools; it cannot add a renderer or remove audience, rights or source requirements. *Start from the Mystery / Thriller / Suspense template* creates a preset on Original story with `genre` pinned.
+In **Channel settings → Format presets**, choose a base format, name, structure and review question (for example *Letters from home* on Custom narration with a greeting, memory and sign-off). The portal creates `state/creative_presets.json` on first save. A preset reuses existing media tools; it cannot add a renderer or remove audience, rights or source requirements. *Start from the Mystery / Thriller / Suspense template* creates a preset on Original story with `genre` pinned.
 
 Select the preset in **Content queue**. The server looks up the saved version under the active Drive root and copies that snapshot into the queue entry. Revisions and removal affect future selections only; older entries keep their version. Authored text bypasses writing instructions. The preset's review question appears in the preview scorecard.
 
@@ -69,11 +69,11 @@ In **Buffer**, adjust each directed sound's level, mute it or allow a shorter ta
 
 ### Variation and openings
 
-For new non-book episodes, **Buffer → Writing decisions** shows the outline, evidence, opening choice and matched passages. Similarity compares normalized words and the first frame prompt against up to ten buffered and ten published scripts. Brief writers supply an alternate opening in the same pass; retries keep the selected opening. The queue supports an intentional refrain (kept verbatim) and a choice of primary, alternate or automatic opening.
+For new non-book episodes, **Buffer → Writing decisions** tab shows the outline, evidence, opening choice and matched passages. Similarity compares normalized words and the first frame prompt against up to ten buffered and ten published scripts. Brief writers supply an alternate opening in the same pass; retries keep the selected opening. The queue supports an intentional refrain (kept verbatim) and a choice of primary, alternate or automatic opening.
 
 ### Pronunciation
 
-- Use **Channel settings → Voice & art → Pronunciation dictionary** for future scripts. Drive stores up to 100 entries under `content.pronunciation_dictionary`, for example `{"language":"hi","word":"AI","say":"एआई"}`. A rule applies to one language code (`hi` and `hi-IN` are independent). Case variants share an entry. Both spellings allow letters, marks and numbers up to 60 characters, and the reading is one word to preserve timing. A rule for `10` matches `“10!”` but leaves `1.0`, `1/0` and `1-0` alone. Save channel settings after editing.
+- Use **Channel settings → Voice & pronunciation → Pronunciation dictionary** for future scripts. Drive stores up to 100 entries under `content.pronunciation_dictionary`, for example `{"language":"hi","word":"AI","say":"एआई"}`. A rule applies to one language code (`hi` and `hi-IN` are independent). Case variants share an entry. Both spellings allow letters, marks and numbers up to 60 characters, and the reading is one word to preserve timing. A rule for `10` matches `“10!”` but leaves `1.0`, `1/0` and `1-0` alone. Save channel settings after editing.
 - For a locked authored episode, choose a word occurrence in **Buffer → Pronunciation**. A local browser voice can audition the spelling when available; use a Drive Preview to hear the production voice. **Apply to this occurrence** edits the draft and takes priority over the dictionary; removing it restores the previous reading and its cached track. **Save to dictionary for future drafts** writes a channel rule without changing the current episode.
 - M1 and new Trial drafts copy only matching readings into each scene. Long, standalone Short excerpts and cinematic dialogue use them. Captions, pause markers and sound cues keep the original words. Buffered episodes, Trial snapshots and approvals keep their previous settings. Fixed greetings and closing calls to action are separate from scene narration.
 
@@ -83,8 +83,8 @@ Enter a recurring setting once and reuse it from the scene dropdown (up to six p
 
 ## Original fiction
 
-1. **Channel settings → Content.** Pick a default fiction genre, tone and audience. Intake copies them into each episode; later changes do not alter queued episodes.
-2. **Content queue.** For Original story, tick *Use a genre story profile*. Select the treatment and optional boundaries, then confirm originality. The channel supplies the initial genre, tone and audience. Mystery / Thriller / Suspense is the enabled genre. The output includes a Long and a Short. The opening is the default source for the Short.
+1. **Channel settings → Fiction defaults.** Pick a default fiction genre, tone and audience. Intake copies them into each episode; later changes do not alter queued episodes.
+2. **Content queue → Add episode.** For Original story, tick *Use a genre story profile*. Select the treatment and optional boundaries, then confirm originality. The channel supplies the initial genre, tone and audience. Mystery / Thriller / Suspense is the enabled genre. The output includes a Long and a Short. The opening is the default source for the Short.
 3. **Optional brief controls.** *Propose 2-3 story concepts* uses `GEMINI_IDEATION_API_KEY`. Pick a concept to pin it in the writing prompt, or submit the brief directly. For an adapted Short, enable *Compose a standalone Short from exact script excerpts*. That is the current shared form label. A brief with a story profile uses it to request four or five adapted beats with their own hook, context, conflict and payoff. Invalid adapted plans fall back to the opening.
 4. **M1 writing.** The outline also returns the Story Bible and per-scene location, cast, intention, obstacle, turn and next question. The script returns one-paragraph narration, dialogue turns copied from it, shot plans with a stated purpose, character states, props and exact clue evidence. Invalid IDs, missing evidence, overlapping or glued dialogue, or a reveal using clues the viewer has not received make the validator reject the response so the writer revises it. Approved lessons apply when their format, language and genre scope match.
 5. **Story gate.** When a draft carries a Story Bible, M1 saves it as `awaiting_visuals` for story review. In **Buffer → Story review**, read the cast, clues and findings, decide each similarity flag and choose **Approve story for artwork**. A matching `story_decision.json` makes the draft eligible to resume when M1 selects it. For a blocked review, resolve the findings and resubmit. M1 keeps drafts awaiting approval in Drive and can select other eligible entries.
@@ -187,7 +187,7 @@ Production writing uses `gpt-6.2-sol` for outline and narration through `OPENAI_
 
 1. **Write the spoken beat.** M1 saves `emotion`, `tension`, `visual_anchor`, `shot_type` and optional `music_mood`. An optional `shot_intent` describes one distinct angle or action in the same setting and cast, anchored to the start of a later sentence.
 2. **Measure before editing.** M2 uses timestamps from new ElevenLabs narration or measured silence for other voices. Pooled scenes can cut as often as the 1.8-second hold allows; ordinary scenes keep their six-shot edit. Without a good cut point, M2 holds the image with motion.
-3. **Share artwork across dialogue.** M1 prepares [visual pools](ARCHITECTURE.md#visual-pools); M2 reuses a returning speaker's frame. **Channel settings → Long image budget** controls the shared budget. A missing image falls back to the speaker or scene artwork.
+3. **Share artwork across dialogue.** M1 prepares [visual pools](ARCHITECTURE.md#visual-pools); M2 reuses a returning speaker's frame. **Channel settings → Images → Long image budget** controls the shared budget. A missing image falls back to the speaker or scene artwork.
 4. **Inspect timing.** `timed_storyboard.json` lists shots, scenes, assets, start and end times, aligned speech, chapter starts, brand clips and music and SFX cues. The logged visual changes per story minute exclude brand clips.
 
 ### Corner labels, badges and cards
@@ -289,7 +289,7 @@ Under **Settings → Secrets and variables → Actions → Variables**, set `FOL
 | `false` or unset | Scheduled M2 renders and schedules; M1 uses its configured review mode. |
 | `true` | M1 enforces script review. M2 renders both cuts to `production_review/` and waits for approval; scheduled runs reuse a current preview. |
 
-`FOLIOCASE_REVIEW_ON_VOICE_FALLBACK=true` requires approval only when the voice route falls back. The release mode in **Channel settings** (schedule, approve every preview, private previews only) applies too. Authored, Made for Kids and fiction episodes always need a reviewed preview.
+`FOLIOCASE_REVIEW_ON_VOICE_FALLBACK=true` requires approval only when the voice route falls back. The release mode in **Channel settings → Publishing** (schedule, approve every preview, private previews only) applies too. Authored, Made for Kids and fiction episodes always need a reviewed preview.
 
 1. Run **M2 → Drive Preview** for the episode (Actions: `mode=preview`, `episode=<id>`; blank uses the next eligible draft). The Drive folder holds both cuts, a voice sample, storyboards, thumbnail and 160 px mobile copy, captions, script, metadata, outline and findings. The summary reports extended silence and black frames outside the intro and outro.
 2. Check both cuts and the mobile thumbnail. In **Episodes → Preview**, review requested effects, skip reasons, the scorecard and story items; the timestamp button plays from one second before a mixed effect. To replace an image, run M1 refresh and then M2 with approval blank. Edited narration reuses unchanged tracks and images.

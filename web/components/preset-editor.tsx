@@ -4,7 +4,7 @@ import { useState, type FormEvent } from "react";
 import { presets } from "@/lib/channel-profile";
 import type { PresetList } from "@/lib/creative-presets";
 import { enabledGenres, label, mysteryTemplate } from "@/lib/story-profile";
-import { Notice, postJson, useApi } from "@/components/ui";
+import { Loading, Notice, postJson, useApi } from "@/components/ui";
 
 export function PresetEditor() {
   const library = useApi<PresetList>("/api/creative-presets");
@@ -30,11 +30,13 @@ export function PresetEditor() {
     } catch (error) { setMessage(error instanceof Error ? error.message : "Preset save failed."); }
     finally { setBusy(false); }
   }
-  return <details className="panel form-panel">
-    <summary>Creative presets · {library.data?.presets.length ?? 0}</summary>
-    <p className="muted">Build a format from an existing workflow. Source requirements, audience checks and preview approval stay in place.</p>
+  return <section className="panel form-panel narrow-panel">
+    <div className="panel-heading"><div><div className="eyebrow">CREATIVE PRESETS</div><h2>Format presets</h2>
+      <p>Build a format from an existing workflow. Source requirements, audience checks and preview approval stay in place.</p></div>
+      <span className="count-chip">{library.data?.presets.length ?? 0} saved</span></div>
+    {library.loading && <Loading rows={2} />}
     {library.error && <Notice tone="error">{library.error}</Notice>}
-    {message && <p role="status">{message}</p>}
+    {message && <p role="status" className="inline-status">{message}</p>}
     {library.data && !id && !template && <button type="button" className="button secondary compact"
       onClick={() => { setTemplate(true); setBase(""); }}>Start from the Mystery / Thriller / Suspense template</button>}
     {library.data && <form className="form-panel" key={id + library.data.revision + template} onSubmit={submit}>
@@ -65,8 +67,12 @@ export function PresetEditor() {
         placeholder="Start with the date and greeting. Let a small everyday detail lead into a personal memory." defaultValue={selected?.writing} /></label>
       <label className="field-label">4. Add a review question<textarea name="review" required rows={2} maxLength={300}
         placeholder="Would the closing line make sense to the person receiving this letter?" defaultValue={selected?.review} /></label>
-      {selected && <label><input type="checkbox" checked={remove} onChange={(e) => setRemove(e.target.checked)} /> Remove from future choices</label>}
-      <button className="button primary" disabled={busy}>{remove ? "Confirm removal" : "Save preset to Drive"}</button>
+      {selected && <label className="check-field"><input type="checkbox" checked={remove} onChange={(e) => setRemove(e.target.checked)} /> Remove from future choices</label>}
+      <div className="form-actions">
+        <button className={remove ? "button danger" : "button primary"} disabled={busy}>{remove ? "Confirm removal" : "Save preset to Drive"}</button>
+        {(id || template) && <button type="button" className="button secondary" disabled={busy}
+          onClick={() => { setId(""); setRemove(false); setTemplate(false); setBase(""); setMessage(""); }}>Cancel</button>}
+      </div>
     </form>}
-  </details>;
+  </section>;
 }
