@@ -6,7 +6,9 @@ export type AuthoredScene = { chapter: string; narration: string; visual_prompt:
   continuity?: string; continue_frame?: boolean };
 export type AuthoredDraft = { preset: string; title: string; author: string; category: string;
   input_kind?: "authored" | "brief"; brief?: string; reference?: string; excerpt?: string;
-  refrain?: string; opening_choice?: string;
+  refrain?: string; opening_choice?: string; thumbnail_text?: string;
+  /** Auto-split: 2 or 3 planned parts; the server turns the brief into one series entry per part. */
+  parts?: number; part_plan?: import("@/lib/part-plan-types").PartPlan;
   creative_preset_id?: string; creative_preset_version?: number;
   standalone_short?: boolean;
   story_profile?: StoryProfile; selected_concept?: StoryConcept; story_bible?: Record<string, unknown>;
@@ -30,6 +32,10 @@ export function authoredQueueEntry(input: unknown, id: string, madeForKids: bool
   const excerpt = field(draft.excerpt, 1000);
   const refrain = field(draft.refrain, 300);
   if (draft.refrain && !refrain) return null;
+  // A short line for the thumbnail, in the episode's language. The title and tagline stay off the image.
+  const thumbnail = field(draft.thumbnail_text, 34).split(/\s+/).filter(Boolean).join(" ");
+  if ((draft.thumbnail_text && !thumbnail) || thumbnail.split(/\s+/).length > 6) return null;
+  const thumbnailField = thumbnail ? { thumbnail_text: thumbnail } : {};
   if (preset === "explainer" && (!reference || !excerpt)) return null;
   // An imported JSON may name its series at the top level or in the Story Bible; both must agree with the profile.
   const hints = record(draft.story_bible);
@@ -59,7 +65,8 @@ export function authoredQueueEntry(input: unknown, id: string, madeForKids: bool
     if (concept === null || draft.story_bible !== undefined) return null;
     return { ...base, content_submission: { preset, rights_reference: rights, input_kind: "brief", brief, ...storyFields,
       ...(concept ? { selected_concept: concept } : {}),
-      opening_choice: choice, ...(draft.standalone_short ? { standalone_short: true } : {}), ...(refrain ? { refrain } : {}) } };
+      opening_choice: choice, ...(draft.standalone_short ? { standalone_short: true } : {}), ...(refrain ? { refrain } : {}),
+      ...thumbnailField } };
   }
   if ((draft.input_kind !== undefined && draft.input_kind !== "authored") ||
       !Array.isArray(scenes) || scenes.length < 2 || scenes.length > 24) return null;
@@ -80,6 +87,6 @@ export function authoredQueueEntry(input: unknown, id: string, madeForKids: bool
   return { ...base,
     content_submission: { preset, rights_reference: rights, scenes: storyScenes, ...storyFields,
       ...(authored ? { story_bible: authored.bible } : {}),
-      ...(refrain ? { refrain } : {}),
+      ...(refrain ? { refrain } : {}), ...thumbnailField,
       ...(draft.directions ? { directions: draft.directions } : {}) } };
 }

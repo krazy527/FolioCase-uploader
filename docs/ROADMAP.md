@@ -77,7 +77,7 @@ Do not spend the next cycle adding generic SFX, hook templates or image count; t
 
 ## Fiction workflow target
 
-**Content queue → Brief → Story options → Story direction → Preview → Fix or approve → Release.** Saved channel defaults fill non-essential fields; ask only for information that blocks a safe or coherent draft.
+**Content queue → Brief → Story options → Story direction → Preview → Fix or approve → Release.** Saved channel defaults fill non-essential fields; ask only for information that blocks a safe or coherent draft. A brief can also be split into a planned two- or three-part series (done 22 December 2026).
 
 - **Brief.** Required: working title or idea, premise, genre and optional subgenre, audience, spoken and script language, tone and mood, length or `story_decides`, output, must-include and avoid lists, rights and originality declaration with sources if any. Optional: setting, period and region, main character, series and recurring characters, ending type (resolved, bittersweet, ambiguous, fair twist, intentional series cliffhanger), boundaries and intensity, exact lines to preserve. Long-only or Short-only output waits until release receipts and retries support it.
 - **Story options.** Two or three concepts that differ in conflict, choice, point of view or reveal, each with premise, protagonist and goal, conflict and stakes, distinctness from recent episodes, emotional direction, opening question, payoff and risks. The chosen concept is saved so retries keep it. Concepts are generated with the ten newest buffered and archived premises as data and each shows its closest recent episode.

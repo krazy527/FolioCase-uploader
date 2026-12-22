@@ -58,6 +58,7 @@ export function parseEpisode(text: string, kids: boolean, language = "hi") {
   check(draft, "category", 60);
   check(draft, "rights_reference", 1000);
   if (draft.editorial_notes) check(draft, "editorial_notes", 2000);
+  if (draft.thumbnail_text !== undefined) check(draft, "thumbnail_text", 34);
   const directions = draft.directions;
   if (directions !== undefined && (!Array.isArray(directions) || directions.length !== scenes.length))
     throw new Error("Use one directions entry per scene, in the same order.");

@@ -136,6 +136,7 @@ test('import retries after a queue failure and clears JSON only on success', asy
     },
     '@/components/cue-editor': {}, '@/components/story-concepts': {}, '@/components/story-profile-fields': {},
     '@/components/story-bible-editor': { StoryBibleEditor: 'story-bible-editor', cleanBible: (bible) => bible, emptyBible: () => ({}) },
+    '@/components/part-planner': { PartPlanner: 'part-planner' },
   }, 'AuthoredIntake', { onSave: async () => { refreshed++; } });
   const paste = () => nodes(render(), n => n.props.placeholder?.startsWith('Paste your complete'))[0].props;
   const submit = () => nodes(render(), n => n.props.children === 'Import and add to queue')[0].props;
@@ -1028,6 +1029,7 @@ test('preset library is root scoped, checks revisions and pins trusted settings 
     '@/lib/api-auth': routeAuth,
     '@/lib/drive': {
       folioCaseRoot: async () => root, findFolder: async (name, parent) => ({ id: parent + '/' + name }),
+      ensureFolder: async (name, parent) => parent + '/' + name,
       getNamedJson: async (folder, name) => files.get(folder + '/' + name),
       putFile: async (folder, name, value) => files.set(folder + '/' + name, { id: name, data: JSON.parse(value) }),
     },
@@ -1568,6 +1570,7 @@ test('genre presets build on original story and intake must use the pinned genre
     ['A/state/creative_presets.json', { id: 'p', data: { schema_version: 1, presets: saved } }]]);
   const intake = load('app/api/authored/route.ts', { '@/lib/api-auth': routeAuth, '@/lib/drive': {
     folioCaseRoot: async () => 'A', findFolder: async (name, parent) => ({ id: parent + '/' + name }),
+    ensureFolder: async (name, parent) => parent + '/' + name,
     getNamedJson: async (folder, name) => files.get(folder + '/' + name),
     putFile: async (folder, name, value) => files.set(folder + '/' + name, { id: name, data: JSON.parse(value) }) } });
   const add = (extra) => intake.POST(portalRequest('/api/authored', { ...storyIntake, creative_preset_id: saved[0].id,
@@ -1637,6 +1640,7 @@ test('series episodes need a series ID and the intake rejects a repeated episode
     ['A/state/books.json', { data: { queue: [] } }]]);
   const intake = load('app/api/authored/route.ts', { '@/lib/api-auth': routeAuth, '@/lib/drive': {
     folioCaseRoot: async () => 'A', findFolder: async (name, parent) => ({ id: parent + '/' + name }),
+    ensureFolder: async (name, parent) => parent + '/' + name,
     getNamedJson: async (folder, name) => files.get(folder + '/' + name),
     putFile: async (folder, name, value) => files.set(folder + '/' + name, { id: name, data: JSON.parse(value) }) } });
   const add = (profile) => intake.POST(portalRequest('/api/authored', { ...storyIntake, story_profile: profile }));
@@ -1888,4 +1892,77 @@ test('run estimate counts fresh work, subtracts cached files and applies a bound
   assert.deepEqual(row.withReserve, { frames: 2, portraits: 2, narrationCharacters: 12 });
   assert.equal(runEstimate(episode, brand, [], 50).reservePercent, 0);
   assert.equal(runEstimate(episode, { content: { max_long_images: 1, image_headroom_percent: 0 } }, [], 0).freshFrames, 1);
+});
+
+test('thumbnail layouts match the renderer and thumbnail text is short', () => {
+  const { thumbnailStyles } = load('lib/channel-profile.ts');
+  const python = fs.readFileSync(path.resolve(__dirname, '../../src/foliocase/publishing/thumbnail_styles.py'), 'utf8');
+  const block = python.slice(python.indexOf('STYLE_LABELS = {'), python.indexOf('}', python.indexOf('STYLE_LABELS = {')));
+  const labels = Object.fromEntries([...block.matchAll(/"(\w+)": "([^"]+)"/g)].map((match) => [match[1], match[2]]));
+  assert.deepEqual(thumbnailStyles, labels);
+  const { authoredQueueEntry } = load('lib/authored-queue.ts');
+  const draft = { title: 'Cooling', author: 'Creator', category: 'Science', preset: 'original_story', input_kind: 'brief',
+    brief: 'A story about letters.', rights_reference: 'Own work' };
+  assert.equal(authoredQueueEntry({ ...draft, thumbnail_text: ' किसने  लिखा? ' }, 'a', false).content_submission.thumbnail_text, 'किसने लिखा?');
+  assert.equal(authoredQueueEntry({ ...draft, thumbnail_text: 'one two three four five six seven' }, 'a', false), null);
+  assert.equal('thumbnail_text' in authoredQueueEntry(draft, 'a', false).content_submission, false);
+});
+
+test('auto-split plans 2-3 parts and queues them as one series with cliffhangers', () => {
+  const { cleanPartPlan, partEntries, partSeriesId } = load('lib/part-plan.ts');
+  const plan = { title: ' चिट्ठियों  का रहस्य ', arc_question: 'चिट्ठियाँ कौन भेज रहा है?', final_payoff: 'कबीर ने भेजीं।',
+    parts: [{ part: 9, title: 'पहली चिट्ठी', summary: 'मीरा को पहली चिट्ठी मिलती है।', plants: 'नीली स्याही', ends_on: 'चिट्ठी उसकी अपनी लिखावट में है।' },
+      { title: 'आख़िरी चिट्ठी', summary: 'सच सामने आता है।', ends_on: 'कबीर शहर चला जाता है।' }] };
+  const clean = cleanPartPlan(plan, 2);
+  assert.equal(clean.title, 'चिट्ठियों का रहस्य');
+  assert.deepEqual(clean.parts.map((row) => row.part), [1, 2]);
+  assert.equal(clean.parts[1].plants, '');
+  assert.equal(cleanPartPlan(plan, 3), null);
+  assert.equal(cleanPartPlan({ ...plan, parts: [plan.parts[0], { ...plan.parts[1], ends_on: '' }] }, 2), null);
+  assert.equal(cleanPartPlan(plan, 4), null);
+
+  const item = { id: 'authored_abc', title: 'आख़िरी चिट्ठी', status: 'pending', parts_total: 1, parts_done: 0,
+    content_submission: { input_kind: 'brief', brief: 'b', story_profile: { genre: 'mystery_thriller_suspense', ending_type: 'resolved' } } };
+  const entries = partEntries(item, clean, true);
+  assert.deepEqual(entries.map((row) => row.id), ['authored_abc_part1', 'authored_abc_part2']);
+  assert.deepEqual(entries.map((row) => row.title), ['आख़िरी चिट्ठी · भाग 1', 'आख़िरी चिट्ठी · भाग 2']);
+  const [one, two] = entries.map((row) => row.content_submission.story_profile);
+  assert.equal(one.series_id, two.series_id);
+  assert.match(one.series_id, /^[a-z][a-z0-9_]{0,31}$/);
+  assert.deepEqual([one.episode_number, two.episode_number], [1, 2]);
+  assert.equal(one.ending_type, 'series_cliffhanger');
+  assert.equal(two.ending_type, 'resolved');
+  assert.equal(one.series_title, 'चिट्ठियों का रहस्य');
+  assert.deepEqual(entries[1].content_submission.part_plan, { part: 2, of: 2, plan: clean });
+  assert.equal(item.content_submission.story_profile.series_id, undefined);
+  assert.equal(partSeriesId({ series_id: 'night_bus' }, 'x'), 'night_bus');
+  assert.match(partSeriesId({}, 'The Night Bus!'), /^the_night_bus_[a-f0-9]{8}$/);
+  const numbered = partEntries({ ...item, content_submission: { ...item.content_submission,
+    story_profile: { series_id: 'night_bus', episode_number: 4 } } }, clean, false);
+  assert.deepEqual(numbered.map((row) => row.content_submission.story_profile.episode_number), [4, 5]);
+  assert.equal(numbered[0].title, 'आख़िरी चिट्ठी · Part 1');
+});
+
+test('new queue entries keep their content in a checked submission file, not in books.json', async () => {
+  const { createHash } = require('node:crypto');
+  const files = new Map([['A/state/brand.json', { data: { content: { youtube_language: 'hi' } } }],
+    ['A/state/books.json', { data: { queue: [] } }]]);
+  const raw = new Map();
+  const intake = load('app/api/authored/route.ts', { '@/lib/api-auth': routeAuth, '@/lib/drive': {
+    folioCaseRoot: async () => 'A', findFolder: async (name, parent) => ({ id: parent + '/' + name }),
+    ensureFolder: async (name, parent) => parent + '/' + name,
+    getNamedJson: async (folder, name) => files.get(folder + '/' + name),
+    putFile: async (folder, name, value) => { raw.set(folder + '/' + name, Buffer.from(value));
+      files.set(folder + '/' + name, { id: name, data: JSON.parse(value) }); } } });
+  const scenes = [{ chapter: 'एक', narration: 'पहला दृश्य।', visual_prompt: 'A door' }, { chapter: 'दो', narration: 'दूसरा दृश्य।', visual_prompt: 'A key' }];
+  const response = await intake.POST(portalRequest('/api/authored', { preset: 'original_story', input_kind: 'authored',
+    title: 'Two scenes', author: 'Creator', category: 'Drama', rights_reference: 'Original', scenes }));
+  assert.equal(response.status, 201);
+  const entry = files.get('A/state/books.json').data.queue[0];
+  assert.equal(entry.content_submission.scenes, undefined);
+  assert.equal(entry.content_submission.preset, 'original_story');
+  const name = `A/state/submissions/${entry.submission_ref.file}`;
+  assert.deepEqual(files.get(name).data.scenes.map((row) => row.narration), ['पहला दृश्य।', 'दूसरा दृश्य।']);
+  assert.equal(entry.submission_ref.sha256, createHash('sha256').update(raw.get(name)).digest('hex'));
+  assert.deepEqual(entry.submission_ref.keys, ['scenes']);
 });

@@ -6,7 +6,7 @@ import { AppShell } from "@/components/app-shell";
 import { ChannelDictionary } from "@/components/channel-dictionary";
 import { PresetEditor } from "@/components/preset-editor";
 import { Loading, Notice, PageHeader, TabList, TabPanel, useApi, useTabs } from "@/components/ui";
-import { creativeModes, presets, releaseModes, type ChannelProfile } from "@/lib/channel-profile";
+import { creativeModes, presets, releaseModes, thumbnailStyles, type ChannelProfile } from "@/lib/channel-profile";
 import { enabledGenres, label, storyCatalog } from "@/lib/story-profile";
 
 type ChannelData = { profile: ChannelProfile; revision: string };
@@ -124,6 +124,11 @@ export default function ChannelPage() {
               <label className="field-label">YouTube language<input required value={profile.content.youtube_language} onChange={(e) => update("content", { ...profile.content, youtube_language: e.target.value })} /></label>
               <label className="field-label">YouTube category ID<input required value={profile.content.youtube_category_id} inputMode="numeric" onChange={(e) => update("content", { ...profile.content, youtube_category_id: e.target.value })} /></label>
             </div>
+            <label className="field-label">Thumbnail layout<select value={profile.content.thumbnail_style}
+              onChange={(e) => update("content", { ...profile.content, thumbnail_style: e.target.value })}>
+              <option value="auto">Rotate · a different layout from the last three uploads</option>
+              {Object.entries(thumbnailStyles).map(([key, title]) => <option key={key} value={key}>{title}</option>)}
+            </select><small>The thumbnail shows one short line in the video’s language (Hindi for Hindi videos), not the full title.</small></label>
             <label className="field-label">Expected YouTube channel ID<input value={profile.content.expected_youtube_channel_id} placeholder="UC…" onChange={(e) => update("content", { ...profile.content, expected_youtube_channel_id: e.target.value.trim() })} /></label>
             <label className="check-field"><input type="checkbox" checked={profile.content.link_short_to_long}
               onChange={(e) => update("content", { ...profile.content, link_short_to_long: e.target.checked })} />

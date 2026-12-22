@@ -481,7 +481,7 @@ class CinematicContractTests(unittest.TestCase):
             patch.object(trials, "prepare_render_assets", return_value=(None, None, ())),
             patch.object(trials, "render_long_video", side_effect=render),
             patch.object(trials, "build_vertical_short", side_effect=short),
-            patch.object(trials, "build_noir_thumbnail", side_effect=lambda _, path, *args: Path(path).write_bytes(b"art")),
+            patch.object(trials, "build_noir_thumbnail", side_effect=lambda _, path, *args, **kwargs: Path(path).write_bytes(b"art")),
             patch.object(trials, "upload_review_asset", side_effect=upload) as upload_media,
             patch.object(trials, "upsert_json") as save,
         ):

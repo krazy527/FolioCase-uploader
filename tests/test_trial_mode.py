@@ -158,7 +158,7 @@ class TrialTests(unittest.TestCase):
                 patch.object(trial, "prepare_render_assets", return_value=(None, None, ())), \
                 patch.object(trial, "render_long_video", side_effect=render), \
                 patch.object(trial, "build_vertical_short", side_effect=render_short) as shorts, \
-                patch.object(trial, "build_noir_thumbnail", side_effect=lambda _, path, *args: Path(path).write_bytes(b"art")), \
+                patch.object(trial, "build_noir_thumbnail", side_effect=lambda _, path, *args, **kwargs: Path(path).write_bytes(b"art")), \
                 patch.object(render_workflow, "get_youtube_service") as youtube, patch.object(render_workflow, "prepare_episode_voice") as production_voice, \
                 patch.object(trial, "upload_review_asset", side_effect=upload) as uploads, \
                 patch.object(trial, "upsert_json", side_effect=save_manifest) as writes:

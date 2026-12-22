@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireUser } from "@/lib/api-auth";
 import { cleanConcepts, conceptInstructions, conceptRequest, conceptSchema } from "@/lib/story-concepts";
+import { cleanPartPlan, partPlanInstructions, partPlanRequest, partPlanSchema } from "@/lib/part-plan";
 import { closestEpisode, historyNote, recentStory, type RecentStory } from "@/lib/concept-distinctness";
 import { channelFolders } from "@/lib/channel-store";
 import { findFolder, getNamedJson, listFiles } from "@/lib/drive";
@@ -79,6 +80,21 @@ export async function POST(request: NextRequest) {
   const body = await request.json().catch(() => null);
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     return NextResponse.json({ error: "Enter a book title or a short episode brief." }, { status: 400 });
+  }
+  if (body.mode === "parts") {
+    const payload = conceptRequest(body);
+    const parts = partPlanRequest(body);
+    if (!payload || !parts) return NextResponse.json({ error: "Enter a brief, a valid story profile and 2 or 3 parts." }, { status: 400 });
+    const key = process.env.GEMINI_IDEATION_API_KEY?.trim();
+    if (!key) {
+      return NextResponse.json({ error: "Set GEMINI_IDEATION_API_KEY to a Gemini Free Tier project key to plan parts." },
+        { status: 503 });
+    }
+    return generate(key, partPlanInstructions, partPlanSchema, { ...payload, parts }, (result) => {
+      const plan = cleanPartPlan(result, parts);
+      if (!plan) throw new Error("Invalid part plan");
+      return { plan };
+    });
   }
   if (body.mode === "fiction") {
     const payload = conceptRequest(body);

@@ -15,6 +15,9 @@ type Field = { key: string; value: string; options?: string[] };
 const workflows = [
   { file: "m3_autonomous_loop.yml", title: "M3 · Analytics & queue", description: "Sync YouTube analytics and replenish the book queue.", fields: [] },
   { file: "m0_init.yml", title: "M0 · Initialize Drive", description: "Create FolioCase Drive state folders and safe defaults.", fields: [] },
+  { file: "queue_migration.yml", title: "Queue · Move content out of books.json",
+    description: "One-time cleanup: keep each episode's scenes and Story Bible in state/submissions. Run check first, then move (a books.json backup is saved first).",
+    fields: [{ key: "mode", value: "check", options: ["check", "move"] }] },
   { file: "editorial_pilots.yml", title: "Editorial pilots", description: "Draft, preview, or compare an editorial pilot.", fields: [
     { key: "action", value: "draft", options: ["draft", "preview", "compare"] },
     { key: "pilot", value: "book_idea", options: ["book_idea", "original_mystery"] },

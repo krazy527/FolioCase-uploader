@@ -67,6 +67,7 @@ def _write(entry, brand, preset, sources, service, folder_id, trial, recent, sta
     cast = progress.state.get("series_cast") if story else None
     if story:
         prompt += story_writer.base_prompt(story, story_writer.selected_concept(submission), cast)
+        prompt += story_writer.part_prompt(story_writer.part_plan(submission.get("part_plan")))
     if "format_rules" not in progress.state:
         lessons = load_lessons(service, state_id) if state_id and "format_outline" not in progress.state["passes"] else {}
         scope = snapshot["id"] if snapshot else preset
@@ -174,6 +175,8 @@ def format_draft(entry, brand, service, folder_id, *, trial=False, recent=(), st
     if story:
         script["story_profile"] = story
         profile.update(content_scope(story))
+        if plan := story_writer.part_plan(submission.get("part_plan")):
+            script["part_plan"] = plan
     script["content_format"] = preset
     script["spoken_language"] = profile["youtube_language"]
     if snapshot := submission.get("creative_preset"):
@@ -190,6 +193,9 @@ def format_draft(entry, brand, service, folder_id, *, trial=False, recent=(), st
         if rules:
             script["editorial_rules"] = rules
     profile["input_kind"] = kind
+    thumbnail = submission.get("thumbnail_text")
+    if isinstance(thumbnail, str) and thumbnail.strip() and len(thumbnail) <= 34 and len(thumbnail.split()) <= 6:
+        script["thumbnail_text"] = " ".join(thumbnail.split())
     if (kind == "authored" and hindi and "directions" not in submission
             and (script.get("story_bible") or {}).get("story_id") == "teesri_thaap"):
         from foliocase.drafting.teesri_thaap import direct_episode

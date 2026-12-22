@@ -190,6 +190,8 @@ def release_preview(drive, inputs, preview, *, review_folder=None):
                 "title": preview["metadata"]["long"]["title"],
                 "title_id": preview["metadata"].get("packaging", {}).get("selected_title_id", "default"),
                 "thumbnail_md5": preview["assets"]["thumbnail.jpg"]["md5Checksum"],
+                **({"thumbnail_style": preview["metadata"]["thumbnail_style"]}
+                   if preview["metadata"].get("thumbnail_style") else {}),
                 "thumbnail_drive_id": preview["assets"]["thumbnail.jpg"]["id"],
                 "thumbnail_status": "pending",
             }

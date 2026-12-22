@@ -43,8 +43,18 @@ export const defaults = {
     link_short_to_long: false,
     // Auto writes from a brief; Guided asks for a concept and portrait approval; Manual takes only final narration.
     creative_mode: "auto" as CreativeMode,
+    // "auto" rotates the thumbnail layout per episode; any key of thumbnailStyles pins one layout.
+    thumbnail_style: "auto",
   },
 };
+
+// Mirrors src/foliocase/publishing/thumbnail_styles.py STYLE_LABELS; a web test keeps them equal.
+export const thumbnailStyles = {
+  spotlight: "Spotlight · dark side panel", bottom_band: "Bottom band", stacked: "Stacked words",
+  diagonal: "Diagonal colour panel", ring: "Focus ring", ribbon: "Angled ribbon", frame: "Accent frame",
+  question: "Big question mark", highlight: "Highlighted word", cinema: "Cinema bars", glow: "Glow title",
+  duotone: "Duotone",
+} as const;
 
 export const creativeModes = {
   auto: "Auto · M1 writes from a brief and follows the release policy",
@@ -195,6 +205,9 @@ export function mergeProfile(previous: unknown, input: unknown): JsonObject {
   if (typeof content.cast_approval !== "boolean") throw new InvalidProfile("Choose whether portraits need approval.");
   if (typeof content.link_short_to_long !== "boolean") throw new InvalidProfile("Choose whether Shorts link to their Long.");
   if (!Object.hasOwn(creativeModes, String(content.creative_mode))) throw new InvalidProfile("Choose Auto, Guided or Manual creative mode.");
+  if (content.thumbnail_style !== "auto" && !Object.hasOwn(thumbnailStyles, String(content.thumbnail_style))) {
+    throw new InvalidProfile("Choose a thumbnail layout.");
+  }
   if (typeof content.image_headroom_percent !== "number" || ![0, 10, 15, 20].includes(content.image_headroom_percent)) {
     throw new InvalidProfile("Choose a valid image headroom percentage.");
   }

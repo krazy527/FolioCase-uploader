@@ -13,6 +13,7 @@ from PIL import Image, ImageDraw, ImageFont
 from googleapiclient.errors import HttpError
 
 from foliocase.channel.series import episode_series
+from foliocase.channel.queue_submissions import hydrate as hydrate_submission
 from foliocase.audio.media_mix import CINEMATIC_SFX_VERSION
 from foliocase.publishing import production_review as review
 from foliocase.services import cost_receipt as cost
@@ -109,6 +110,8 @@ def prepare_trial(episode_id="", *, reuse_only=False):
         if lookup and int(match[2]) <= lookup.get("parts_total", 1):
             book = {**lookup, "parts_done": int(match[2]) - 1}
 
+    if book:
+        book = hydrate_submission(drive, state, book)
     folder = find_folder(drive, episode_id, trials)
     episode = optional_drive_json(drive, "episode.json", folder) if folder else {}
     if episode:
@@ -444,7 +447,7 @@ def render_trial(episode_id="", art="reuse", scene_id=None):
             thumbnail = str(Path(work_dir, "thumbnail.jpg"))
             build_noir_thumbnail(str(Path(work_dir, script["thumbnail_image_file"])), thumbnail,
                                  episode["book_title"], episode["category"], script.get("thumbnail_hook"),
-                                 **({"brand": brand} if episode.get("content_profile") else {}))
+                                 brand=brand, episode=episode)
             checksums = {}
             assets = [("episode.mp4", video, "video/mp4"), ("captions.srt", captions, "application/x-subrip"),
                       ("thumbnail.jpg", thumbnail, "image/jpeg"),

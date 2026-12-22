@@ -39,6 +39,35 @@ DELIVERY = {
     "whisper": Delivery("Drop into a close, intentional whisper briefly, keeping every word distinct.", "[whispers]", .39, .41, .95),
 }
 LINE_TONES = frozenset(DELIVERY) - {"calm", "hmm", COLD_OPEN_TONE}
+
+# The hook takes its manner from the scene: a hyped "excited" read suits an upbeat book recap but breaks the spell of
+# a mystery or a family drama. Each variant replaces the generic cold open for ElevenLabs narration.
+COLD_OPEN_VARIANTS = {
+    "suspense": Delivery(
+        "Open low and close, as if sharing a secret: an unhurried pace, weight on the concrete detail, "
+        "and let the final question hang before moving on.", "[curious]", .40, .55, .97),
+    "warm": Delivery(
+        "Open warmly and personally, as if speaking to one listener; gentle emphasis on what is at stake.",
+        "[thoughtful]", .44, .45, .98),
+    "energetic": DELIVERY[COLD_OPEN_TONE],
+}
+SUSPENSE_MOODS = {"subtle_suspense", "tension", "investigative", "suspenseful", "eerie", "tense"}
+WARM_MOODS = {"reflective", "quiet", "melancholic", "warm", "hopeful", "tender", "relieved"}
+HOOK_PAUSE_MS = 380
+
+
+def cold_open_variant(scene):
+    """Suspense for tense or investigative openings, warm for reflective ones, otherwise the energetic default."""
+    moods = {str(scene.get(key)) for key in ("music_mood", "mood", "emotion", "chapter_delivery", "delivery")}
+    if moods & SUSPENSE_MOODS or scene_tension(scene) >= 4:
+        return "suspense"
+    if moods & WARM_MOODS:
+        return "warm"
+    return "energetic"
+
+
+def delivery_for(tone, scene):
+    return COLD_OPEN_VARIANTS[cold_open_variant(scene)] if tone == COLD_OPEN_TONE else DELIVERY[tone]
 ELEVEN_FLASH = "eleven_flash_v2_5"
 ELEVEN_MULTILINGUAL = "eleven_multilingual_v2"
 ELEVEN_V3 = "eleven_v3"
@@ -124,8 +153,8 @@ def sentence_pause(text):
     return 210 if re.search(r"\?[!?]*$", ending) else 125
 
 
-def multilingual_settings(base, tone):
-    foundation, cue = DELIVERY[base], DELIVERY[tone]
+def multilingual_settings(base, tone, scene=None):
+    foundation, cue = DELIVERY[base], delivery_for(tone, scene or {})
     return {
         "stability": round(.30 * foundation.stability + .70 * cue.stability, 2),
         "style": round(.30 * foundation.style + .70 * cue.style, 2),
@@ -143,11 +172,11 @@ def elevenlabs_performance(narration, scene, model, *, excerpt=False, before="",
         parts = []
         active = "calm"
         tags = 0
-        stability = min(DELIVERY[tone or base].stability for _, tone in lines)
+        stability = min(delivery_for(tone or base, scene).stability for _, tone in lines)
         for sentence, tone in lines:
             current = tone or base
             if current != active and tags < 5:
-                parts.append(DELIVERY[current].tag or "[calm]")
+                parts.append(delivery_for(current, scene).tag or "[calm]")
                 active = current
                 tags += 1
             parts.append(sentence)
@@ -171,7 +200,7 @@ def elevenlabs_performance(narration, scene, model, *, excerpt=False, before="",
 
     performance = []
     for index, (tone, text) in enumerate(groups):
-        payload = {"text": text, "voice_settings": multilingual_settings(base, tone)}
+        payload = {"text": text, "voice_settings": multilingual_settings(base, tone, scene)}
         if model == ELEVEN_FLASH:
             payload["voice_settings"].pop("style")
         previous = groups[index - 1][1] if index else before
@@ -180,5 +209,8 @@ def elevenlabs_performance(narration, scene, model, *, excerpt=False, before="",
             payload["previous_text"] = " ".join(previous.split()[-24:])
         if following and model != ELEVEN_FLASH:
             payload["next_text"] = " ".join(following.split()[:24])
-        performance.append((payload, sentence_pause(text) if index + 1 < len(groups) else 0))
+        pause = sentence_pause(text) if index + 1 < len(groups) else 0
+        if pause and tone == COLD_OPEN_TONE:
+            pause = max(pause, HOOK_PAUSE_MS)  # Let the hook land before the story continues.
+        performance.append((payload, pause))
     return performance

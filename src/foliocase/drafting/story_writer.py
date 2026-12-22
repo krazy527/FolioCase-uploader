@@ -80,6 +80,50 @@ def selected_concept(submission):
     return result
 
 
+PART_TEXT_LIMITS = {"title": 100, "arc_question": 200, "final_payoff": 300}
+PLANNED_PART_LIMITS = {"title": 100, "summary": 500, "plants": 300, "ends_on": 200}
+
+
+def part_plan(value):
+    """The creator-approved plan for one part of an auto-split story, or None. Invalid plans raise."""
+    if value is None:
+        return None
+    plan = value.get("plan") if isinstance(value, dict) else None
+    parts = plan.get("parts") if isinstance(plan, dict) else None
+    count, number = (value.get("of"), value.get("part")) if isinstance(value, dict) else (None, None)
+    if (type(count) is not int or count not in (2, 3) or type(number) is not int or not 1 <= number <= count
+            or not isinstance(parts, list) or len(parts) != count):
+        raise ValueError("Check the story's part plan: 2 or 3 parts and this part's number")
+    clean = {key: normalized(plan.get(key)) for key in PART_TEXT_LIMITS}
+    rows = []
+    for index, row in enumerate(parts, 1):
+        entry = {key: normalized((row or {}).get(key)) for key in PLANNED_PART_LIMITS} if isinstance(row, dict) else {}
+        if not all(entry.get(key) for key in ("title", "summary", "ends_on")):
+            raise ValueError(f"Part {index} of the plan needs a title, summary and ending")
+        rows.append({"part": index, **{key: entry[key][:limit] for key, limit in PLANNED_PART_LIMITS.items()}})
+    if not all(clean.values()):
+        raise ValueError("The part plan needs a title, the big question and the final payoff")
+    return {"part": number, "of": count, **{key: clean[key][:limit] for key, limit in PART_TEXT_LIMITS.items()},
+            "parts": rows}
+
+
+def part_prompt(plan):
+    """Writer guidance for one part: the whole arc, this part's beats and how it must end."""
+    if not plan:
+        return ""
+    this = plan["parts"][plan["part"] - 1]
+    last = plan["part"] == plan["of"]
+    ending = (f"End this part on the final payoff: {plan['final_payoff']}" if last else
+              f"End this part on this cliffhanger without answering the big question: {this['ends_on']}")
+    return ("\nThis is part " + f"{plan['part']} of {plan['of']} of the planned story “{plan['title']}”. "
+            f"The big question across all parts: {plan['arc_question']}. The whole plan, as data: "
+            + json.dumps(plan["parts"], ensure_ascii=False)
+            + f"\nWrite only part {plan['part']}: {this['summary']} "
+            + (f"Plant these for later parts: {this['plants']}. " if this["plants"] else "")
+            + "This episode must still work alone: give it its own smaller question and answer it (the Story Bible "
+            "mystery is this part's question), and introduce the cast so a new viewer can follow. " + ending)
+
+
 def base_prompt(profile, concept, series=None):
     text = "\n" + writing_brief(profile) + cast_prompt(series, profile)
     if concept:

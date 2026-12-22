@@ -63,6 +63,9 @@ The production workflows install FFmpeg on `ubuntu-latest`. The 18 December docu
 | Custom sound cues | `audio/custom_sfx.py`, `audio/scene_sfx.py` | `test_custom_sfx.py`, web regressions |
 | Series world, links and Shorts playlist | `channel/series.py`, `publishing/series_playlist.py`, `web/lib/series.ts` | `test_series.py`, `test_series_world.py`, web regressions |
 | Adapted Short voices | `audio/speech_tracks.py` | `test_short_voices.py` |
+| Queue content files and migration | `channel/queue_submissions.py`, `web/lib/queue-submissions.ts` | `test_queue_submissions.py`, web regressions |
+| Auto-split parts | `drafting/story_writer.py`, `web/lib/part-plan.ts` | `test_part_plan.py`, web regressions |
+| Thumbnails, effect levels and hook delivery | `publishing/thumbnail_styles.py`, `audio/media_mix.py`, `audio/narration_delivery.py` | `test_thumbnail_styles.py`, `test_production_plan.py`, `test_hook_delivery.py` |
 | Media toolchain guard and avatar placement | `video/media_tools.py`, `video/render_shared.py` | `test_media_tools_guard.py`, `test_avatar_placement.py` |
 | Lessons and analytics | `editorial/editorial_lessons.py`, `publishing/youtube_analytics.py`, `pipeline/m3_autonomous_loop.py` | `test_p3_workflows.py`, `test_story_analytics.py` |
 | Artwork and continuity | `artwork/visual_direction.py`, `artwork/visual_pool.py`, `artwork/image_similarity.py` | `test_visual_pool.py`, `test_visual_pacing.py`, `test_story_fiction.py` |

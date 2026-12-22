@@ -14,10 +14,10 @@ from foliocase.audio.soundtrack import HORROR_PIANO
 from foliocase.audio.speech_audio import PCM_RATE
 
 
-CINEMATIC_SFX_VERSION = 3
+CINEMATIC_SFX_VERSION = 4
 # Cached effects peak around -20 dBFS. Apply the lift here so existing WAVs
 # and new recordings use the same gain, before the creator's percentage.
-SFX_GAIN = 2.4
+SFX_GAIN = 3.6  # Effects sit about 6-8 dB under the narration: heard clearly, never over the words.
 LONG_EFFECT_BUDGETS = ((0, 0), (8 * 60, 35), (12 * 60, 55), (13 * 60, 80))
 
 
@@ -116,7 +116,7 @@ def music_filter(label, volume):
 def ducked_music(voice_input, music_label, duration, effects=(), quiet_windows=()):
     # Reduce the bed around effects and quiet reveals without changing the narration gain.
     extra_duck = ""
-    reductions = [(effect[1], effect[2], .30) for effect in effects] + list(quiet_windows)
+    reductions = [(effect[1], effect[2], .45) for effect in effects] + list(quiet_windows)
     if reductions:
         envelopes = [
             f"{depth:.2f}*min(1,min(max(0,(t-({start - .22:.3f}))/.22),"
@@ -132,9 +132,9 @@ def ducked_music(voice_input, music_label, duration, effects=(), quiet_windows=(
         stems = "".join(f"[sfx{idx}]" for idx in range(len(effects)))
         sfx_bus = (
             f"{stems}amix=inputs={len(effects)}:duration=longest:normalize=0[effect_bus];"
-            "[effect_bus][effect_key]sidechaincompress=threshold=0.10:ratio=2:"
+            "[effect_bus][effect_key]sidechaincompress=threshold=0.20:ratio=1.5:"
             "attack=12:release=120:detection=rms,"
-            "alimiter=limit=0.32:level=false:latency=true[effects_under_voice];"
+            "alimiter=limit=0.55:level=false:latency=true[effects_under_voice];"
         )
         audio_inputs += "[effects_under_voice]"
     return (
@@ -289,7 +289,7 @@ def sound_effect_inputs(effects, first_input):
         fade = min(.45, length / 3)
         filters.append(
             f"[{first_input + idx}:a]aresample={PCM_RATE},aformat=channel_layouts=stereo,"
-            f"highpass=f=55,lowpass=f=5500,volume={volume:.4f},"
+            f"highpass=f=55,lowpass=f=10000,volume={volume:.4f},"
             f"atrim=duration={length:.3f},afade=t=in:d=0.005,"
             f"afade=t=out:st={length - fade:.3f}:d={fade:.3f},adelay={round(start * 1000)}:all=1[sfx{idx}]"
         )

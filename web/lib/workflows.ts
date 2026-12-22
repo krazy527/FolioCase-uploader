@@ -32,6 +32,7 @@ export const workflows = {
   },
   "m3_autonomous_loop.yml": { label: "M3 · Analytics & queue", inputs: {} },
   "m0_init.yml": { label: "M0 · Initialize Drive", inputs: {} },
+  "queue_migration.yml": { label: "Queue · Move content out of books.json", inputs: { mode: ["check", "move"] } },
   "editorial_pilots.yml": {
     label: "Editorial pilots",
     inputs: {

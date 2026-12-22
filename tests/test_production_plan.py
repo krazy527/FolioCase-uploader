@@ -9,7 +9,7 @@ import pytest
 from foliocase.audio.authored_cues import authored_cues
 from foliocase.audio.elevenlabs_voice import elevenlabs_audio_tracks
 from foliocase.audio.pronunciation import caption_words, voice_text
-from foliocase.audio.media_mix import ducked_music, select_cinematic_effects, sound_effect_inputs
+from foliocase.audio.media_mix import SFX_GAIN, ducked_music, select_cinematic_effects, sound_effect_inputs
 from foliocase.audio.speech_tracks import hf_audio_tracks, narration_cache_filename
 from foliocase.audio.scene_sfx_synth import RECIPES, synthesize_effect
 from foliocase.audio.speech_audio import PCM_RATE
@@ -109,7 +109,7 @@ def test_repeated_word_provider_timing_and_quiet_lock():
     assert repaired["duration_seconds"] == .25
     assert repaired["requested_end_seconds"] == 11.9
     effects = select_cinematic_effects([repaired], {"glass_clink": ("clink.wav", .45)})
-    assert "volume=1.2000" in sound_effect_inputs(effects, 2)[1][0]
+    assert f"volume={SFX_GAIN / 2:.4f}" in sound_effect_inputs(effects, 2)[1][0]
     cue["gain_percent"] = 0
     assert "muted" in result()["reason"]
     cue["gain_percent"] = 100
@@ -148,6 +148,7 @@ def test_effects_remain_audible_under_voice_and_respect_manual_gain(tmp_path):
         return (sum((samples[i] - muted[i]) ** 2 for i in range(start, end)) / (end - start)) ** .5
 
     full = effect_rms(100)
-    assert .02 < full < .06
+    # About 8 dB under the narration: clearly audible, still below the words.
+    assert .045 < full < .08
     assert effect_rms(50) == pytest.approx(full / 2, rel=.01)
     assert max(map(abs, render(100, voice=1.1, layers=3))) <= .85

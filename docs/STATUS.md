@@ -86,7 +86,7 @@ Completed items keep their evidence; unchecked items are live acceptance.
 ### Stability (P0)
 
 - **Background music.** Inventory against the 42-track catalog, cross-category ranking (a local preview verified three chapter cues, credits and crossfades), actual sources in metadata, receipts kept on Short resume. Three Actions renders selected library tracks by filename. ☐ Verify the live Drive inventory and listen to one production preview including the music credit.
-- **Captions.** SRT saved before upload and recoverable with `retry_captions_episode`; local tests cover attachment and recovery on the same ID. ☐ Reauthorize with `youtube.force-ssl` and replace `GOOGLE_YT_REFRESH_TOKEN`. ☐ Verify the Hindi `Hinglish` track in Studio, including timing around the intro and chapter changes.
+- **Captions.** SRT saved before upload and recoverable with `retry_captions_episode`; local tests cover attachment and recovery on the same ID. ✅ Reauthorized with `youtube.force-ssl` and replaced `GOOGLE_YT_REFRESH_TOKEN` (creator confirmed 22 December 2026). ✅ The Hindi `Hinglish` track verified in Studio.
 - **Drive queries and dependencies.** Apostrophes and backslashes escaped with pagination and exact matches (tests cover *The Emperor's Army*, *In The Bushes Creepin'* and a backslash); lightweight jobs install without Torch or Parler with a pinned Parler revision; a live lightweight M1 job passed. ☐ A credentialed Drive edge-case fixture. ☐ A credentialed local Indic Parler synthesis.
 - **Evidence and real-person artwork.** Serious unverified claims are blockers in every mode with bounded repair and holds; documentary artwork stays anonymous across scenes, Shorts, thumbnails and refreshes. ☐ Check a documented preview for a resolved claim, a supported claim that remains, matching artwork and the next draft proceeding when one stays held.
 - **Cloudflare.** Diagnostics separated, Klein 4B and 9B routes with fallbacks, blank props and simple hands, single-asset refresh. The `samples` run on 14 December ([49363612416](https://github.com/krazy527/FolioCase-uploader/actions/runs/49363612416)) cleared the gate in about a second and produced all five images on the first attempt (reference counts 0, 1, 1, 1, 1); the [artifact](https://github.com/krazy527/FolioCase-uploader/actions/runs/49363612416/artifacts/16793884390) preserved face, coat and archive layout with blank surfaces. ☐ The second linked scene repeats the first pose and does not clearly show the folder slide; confirm action changes on the next buffered episode (`ep_book_006_p1` is already archived).
@@ -98,8 +98,8 @@ Completed items keep their evidence; unchecked items are live acceptance.
 - **Expressive narration and mix.** Shared delivery cues, Multilingual v2 beat settings with context, v3 tags, Flash baseline; gentler compression, measured mixes, voice metadata and optional approval after fallback. ☐ Audition the same passage on Flash, Multilingual v2 and v3 at matched loudness (question, reveal, confrontation, return to calm).
 - **Effects.** 18 then 55 catalog entries (53 reproducible local effects), anchored sparse placement with use or skip reasons, stale cue removal. ☐ Listen to a documentary preview with a mid-scene reveal, a silent scene and a chapter change, and check effects, music and cuts agree with the beat times.
 - **Claim tracing.** Scene-by-scene sources and anchors, gap detection, original-example checks, rechecks of edited scenes. ☐ Inspect the first live documented and concept-led reports.
-- **Titles and thumbnails.** Three alternatives with hook and payoff excerpts, mobile thumbnail in the preview, chosen pair recorded, first-week CTR saved by M3. ☐ Review the alternatives and the 160 px thumbnail on a phone and verify the chosen pair reaches the upload.
-- **Shorts bridge.** Follow-up question answered in the Long, long-first schedule with both IDs and Studio links. ☐ Set **Related Video** on a live release and confirm the Short's own payoff and the answer in the Long.
+- **Titles and thumbnails.** Three alternatives with hook and payoff excerpts, mobile thumbnail in the preview, chosen pair recorded, first-week CTR saved by M3. Since 22 December 2026 the thumbnail uses one of twelve layouts (rotating away from the last three uploads, or pinned in Channel settings) with one short line in the video's language instead of the title, channel tagline and category. ☐ Review the alternatives and the 160 px thumbnail on a phone and verify the chosen pair reaches the upload.
+- **Shorts bridge.** Follow-up question answered in the Long, long-first schedule with both IDs and Studio links. ✅ **Related Video** set on a live release (creator confirmed 22 December 2026). Series and, optionally, all Shorts now also carry a full-episode link.
 
 ### Production tooling (P2)
 
@@ -116,7 +116,7 @@ Completed items keep their evidence; unchecked items are live acceptance.
 - **Cinematic storytelling.** 90/10 treatment, सूत्रधार narrator, grounded delivery, viewer hooks, micro-hooks, performance cues, multi-voice cast, foley and accents, mood changes, multi-shot beats and the episode contract; the live Meera audition plays `"[breathless] अब कैसे मैनेज करूँ इतने पैसे? [hold] कहाँ से लाऊँ?!"` with a measured 380 ms hold and a verified three-shot sequence. ☐ Listen to the grounded reading. ☐ Audition the production cast. ☐ Measure production cost and failure recovery (missing actor, unsupported tag, ambiguous timing, missing effect, partial retry). ☐ Ask a fresh listener to retell the problem and outcome and identify speaker changes.
 - **Editorial feedback loop.** Seeded rules, observations per launch window, promotion review at 15 public Longs. ☐ Confirm the first credentialed M3 observation and M1's use of approved rules.
 - **Categories and cadence.** Seven canonical categories with legacy aliases; daily polling with elapsed spacing and optional local slots; month-boundary tests. ☐ Check the next credentialed month-boundary schedule and playlist.
-- **Editorial pilots.** Workflow ready. ☐ Run `book_idea`, then `original_mystery`, each with a comparison report and a repeat, revise or retire decision. Folklore, “what if?”, documentary and viewer-choice episodes stay deferred until then.
+- **Editorial pilots.** Workflow ready. ✅ `original_mystery` checked by the creator (22 December 2026). ☐ Run `book_idea` with its comparison report and a repeat, revise or retire decision. Folklore, “what if?”, documentary and viewer-choice episodes stay deferred until then.
 
 ## Live evidence
 
@@ -149,20 +149,6 @@ The regenerated `बारह टिफ़िन` Long measured 1:47.72 with the
 | Review | Timestamped scorecards in local and production previews. |
 
 Listening feedback on the sixth episode estimated the result at about 10-15% of the intended experience (20-30% for some elements). ☐ Evaluate a credentialed production preview on phone speakers and headphones against the scorecard.
-
-## Open editorial notes
-
-`ep_book_008_p1`, *The Psychology of Money* (Meera draft, 14 scenes, four chapters, 8-minute target). Saved repairs in Scenes 1 and 10 removed unsupported attribution to Morgan Housel; five minor findings remained in report mode.
-
-| Where | Recommended edit |
-| --- | --- |
-| Upload descriptions | Identify Meera as an original fictional example on line one of each `youtube_description*` field, for example “इस मौलिक काल्पनिक कहानी में दर्ज़ी मीरा को कल दुकान का किराया देना है।” |
-| Scenes 5-6 | Scene 5 shows the rent depends on the unpaid order; Scene 6 keeps the ledger's new information and moves to whether it arrives in time, setting up the delay in Scene 7. |
-| Scenes 9-10 | Scene 9 tests whether the order would cover rent if on time; Scene 10 keeps the seam check, shifts from the transfer she cannot control to the decision she can change, and trims repeated payment history. |
-| Scene 11 | Keep the rewind and late payment; show the alternate choice through action: “वो किराये का पैसा अलग खाते में रखती है, ताकि कल वहीं से दे सके।” |
-| Scene 14 | Keep the receipt and key callback and close on the answer: “किराये का पैसा पहले अलग रखती तो मीरा को आज शेयर नहीं बेचने पड़ते।” |
-
-Scene 8 is the strongest beat. The handoffs at 3→4, 6→7 and 10→11 were clear. Keep the link to Housel's theme at the level of analysis. If previewed, inspect the Scene 8 deadline-to-price-drop sequence and the 10→11 rewind for cut timing, the tension-to-reflection turn and caption and Short excerpt matches.
 
 ## Incident history
 

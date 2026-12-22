@@ -125,6 +125,20 @@ def claim_checks(script):
     return claims
 
 
+def part_questions(plan):
+    """For an auto-split story: did this part follow its plan and end as planned?"""
+    if not plan:
+        return []
+    this = plan["parts"][plan["part"] - 1]
+    last = plan["part"] == plan["of"]
+    rows = [("Does this part cover its planned events?", this["summary"]),
+            ("Does it plant what later parts need?", this["plants"] or None),
+            ("Does it end on the final payoff?" if last else "Does it end on the planned cliffhanger without answering the big question?",
+             plan["final_payoff"] if last else this["ends_on"])]
+    return [{"question": f"Part {plan['part']} of {plan['of']}: {question}", "evidence": evidence, "decision": None,
+             "observation": ""} for question, evidence in rows if evidence is not None or "plant" not in question]
+
+
 def review_story(script, recent=(), *, profile=None):
     """Return the editor-facing story review for a draft carrying a Story Bible."""
     bible = script["story_bible"]
@@ -147,7 +161,8 @@ def review_story(script, recent=(), *, profile=None):
     report = {
         "version": REVIEW_VERSION,
         "status": "blocked" if "blocker" in severities else "revise" if "revision" in severities else "pass",
-        "findings": findings, "similarity": similarity, "questions": question_evidence(profile, bible),
+        "findings": findings, "similarity": similarity,
+        "questions": question_evidence(profile, bible) + part_questions(script.get("part_plan")),
     }
     claims = claim_checks(script)
     if claims:

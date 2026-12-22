@@ -7,6 +7,7 @@ from foliocase.drafting.format_draft import format_draft
 from foliocase.drafting.production_plan import PLAN_FILE, attach_plan, verify_plan
 from foliocase.editorial.buffer_editorial import apply_editorial_review, prepare_title_packaging
 from foliocase.channel.series import episode_series
+from foliocase.channel.queue_submissions import hydrate as hydrate_submission
 from foliocase.artwork.cast_gate import (
     CAST_DECISION_FILE, cast_approval_enabled, cast_approved, cast_review, portrait_rows, retakes,
 )
@@ -67,6 +68,8 @@ def main(refresh_episode=None, *, review_mode="report", selection_only=False, re
     episode_id = f"ep_{book['id']}_p{part_num}"
     cost.bind(episode_id)
     print(f"Selected: {episode_id} — {book['title']} ({book['category']})")
+    # Episode content may live in state/submissions; older entries keep it inline.
+    book = hydrate_submission(service, state_id, book)
     if selection_only:
         print(f"Episode angle: {selection_notes['angle']}", flush=True)
         return

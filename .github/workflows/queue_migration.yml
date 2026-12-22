@@ -1,0 +1,50 @@
+name: Queue · Move episode content out of books.json
+
+# One-time maintenance: moves each queue entry's full episode content (scenes, Story Bible, directions, brief)
+# into state/submissions/<entry id>.json and leaves a light entry with a checksum in books.json.
+# "check" only reports. "move" first saves state/books.backup-<time>.json, verifies every file, and keeps any
+# entry that fails inline. Safe to run again; already moved entries are skipped.
+
+env:
+  FOLIOCASE_DRIVE_ROOT_ID: ${{ vars.FOLIOCASE_DRIVE_ROOT_ID }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'check reports what would move; move writes the files and slims books.json.'
+        type: choice
+        options: [check, move]
+        default: check
+
+concurrency:
+  # Same group as M1, M2 and M3, so no other job writes books.json meanwhile.
+  group: foliocase-render-upload
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  migrate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Move queue content
+        env:
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          GOOGLE_DRIVE_REFRESH_TOKEN: ${{ secrets.GOOGLE_DRIVE_REFRESH_TOKEN }}
+          MODE: ${{ inputs.mode }}
+        run: |
+          if [ "$MODE" = "move" ]; then
+            PYTHONPATH=src python -m foliocase.channel.queue_submissions --migrate
+          else
+            PYTHONPATH=src python -m foliocase.channel.queue_submissions --migrate --dry-run
+          fi

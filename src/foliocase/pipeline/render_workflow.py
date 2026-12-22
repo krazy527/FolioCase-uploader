@@ -8,6 +8,7 @@ from pathlib import Path
 import tempfile
 
 from foliocase.publishing.series_playlist import add_to_series_playlist, link_short_to_long, with_series_links
+from foliocase.publishing.thumbnail_styles import recent_styles
 from foliocase.artwork.image_similarity import frame_similarity, look_consistency
 from foliocase.drafting import cinematic
 from foliocase.channel.channel_profile import authored_episode, needs_preview, publication_mode, upload_profile, verify_youtube_channel
@@ -45,6 +46,15 @@ from foliocase.audio.speech_tracks import episode_voice_config
 from foliocase.video.visual_pacing import AUDIO_FIRST_VERSION, STORYBOARD_FILE
 from foliocase.audio.voice_catalog import CATALOG_PATH
 from foliocase.publishing.youtube_captions import CAPTIONS_FILE
+
+
+def uploaded_thumbnail_styles(drive, state_id):
+    """Layouts of recent uploads, so the next thumbnail looks different. History is optional here."""
+    try:
+        return recent_styles(read_json(drive, "history.json", state_id))
+    except Exception as error:  # A missing or unreadable history only means no rotation hint.
+        print(f"[Warn] Recent thumbnail styles unavailable ({type(error).__name__}).", flush=True)
+        return []
 
 
 def main():
@@ -206,8 +216,9 @@ def main():
             thumbnail_base = os.path.join(work_dir, thumbnail_name)
             download_file(drive, files_map[thumbnail_name], thumbnail_base)
             thumbnail = os.path.join(work_dir, "thumbnail.jpg")
-            build_noir_thumbnail(thumbnail_base, thumbnail, episode["book_title"], episode["category"],
-                                 script.get("thumbnail_hook"), **({"brand": brand} if profile else {}))
+            thumbnail_style = build_noir_thumbnail(
+                thumbnail_base, thumbnail, episode["book_title"], episode["category"], script.get("thumbnail_hook"),
+                brand=brand, episode=episode, recent=uploaded_thumbnail_styles(drive, state_id))
             title, description = long_upload_metadata(episode, brand, chapter_lines, title_credit=title_credit)
             long_metadata = {"title": title, "description": description,
                              "tags": episode_tags(episode), "music_credit": long_music_credit, **upload_settings}
@@ -226,6 +237,7 @@ def main():
                                       STORYBOARD_FILE: str(storyboard_path)})
                 preview_metadata["long"] = long_metadata
                 preview_metadata["packaging"] = preview_packaging(drive, ep_folder_id, episode, brand, title, title_credit)
+                preview_metadata["thumbnail_style"] = thumbnail_style
                 preview_metadata["sound_effects"] = sound_effects
                 preview_metadata["cinematic_sfx_version"] = CINEMATIC_SFX_VERSION
                 if runtime:
@@ -244,6 +256,7 @@ def main():
                            short_delay_hours=policy(brand)[2].total_seconds() / 3600)
                 receipt["packaging"] = {
                     "title": title, "title_id": "default", "thumbnail_md5": review.file_digest(thumbnail),
+                    "thumbnail_style": thumbnail_style,
                     "thumbnail_status": "pending",
                 }
                 if runtime:

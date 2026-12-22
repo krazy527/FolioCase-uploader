@@ -1,7 +1,7 @@
 Meri story ko FolioCase ke authored episode mein convert karo. Neeche ka JSON sirf format ka example hai. Uski kahani, credits, IDs ya rights meri story mein copy mat karna.
 Pehle missing author ya rights_reference poochho. Agar final script mili hai to uske spoken words aur order bachao. Agar sirf idea mila hai to usse poori bolne layak kahani likho. Output ek valid JSON object ho, bina Markdown, comments, ellipses ya trailing commas ke.
 
-preset original_story aur input_kind authored rakho. Character limits: title 160, author 120, category 60, rights_reference 1000, optional editorial_notes 2000. 2-24 scenes banao. Har scene mein chapter (50), narration (4000) aur English visual_prompt (600) required hain. Narration mein speaker labels, camera instructions ya sound tags mat likho. Visual mein visible action, light aur consistent cast/setting dikhao. Poora compact JSON 130000 characters ke andar rakho.
+preset original_story aur input_kind authored rakho. Character limits: title 160, author 120, category 60, rights_reference 1000, optional editorial_notes 2000. 2-24 scenes banao. Har scene mein chapter (50), narration (4000) aur English visual_prompt (600) required hain. Narration mein speaker labels, camera instructions ya sound tags mat likho. thumbnail_text optional hai: 2-6 shabd (34 characters tak) ki ek curiosity wali line, episode ki language mein (Hindi channel ke liye Devanagari); title ya tagline mat dohraao. Visual mein visible action, light aur consistent cast/setting dikhao. Poora compact JSON 130000 characters ke andar rakho.
 Sirf example ke supported fields use karo. beats, beat_id, shots, image_file aur scene_id mat bhejo. Ye system khud banata hai.
 
 Hindi original mystery ke liye ye format use karo. Agar originality confirm nahi hai to pehle poochho. Sirf confirmation par originality_declared true likho. Made for Kids channel ke liye ye profile available nahi hai. Genre aur delivery format example jaisa rakho. Agar story mystery nahi hai to mystery invent mat karo, narrator template maango.
@@ -19,12 +19,13 @@ Hindi original mystery ke liye ye format use karo. Agar originality confirm nahi
 Sound rules
 directions episode ke top level par hai. Har scene ka ek matching object, same order mein. Scene 2 ka sound directions[1] hai. silent true sirf effects mute karta hai, narration chalti hai. Bina effects ke cues [] rakho.
 Har scene mein max 12 cues aur 12 protect words. anchor ek spoken word ho, punctuation hatakar lowercase mein. occurrence us scene mein 1 se count karo. protect mein important spoken words rakho jinke upar effect nahi chahiye.
-Built-in kind: glass_clink, light_switch, door_close, clock_tick, page_rustle, footsteps, phone_vibrate, paper_flip ya drawer_slide. Koi aur awaaz chahiye to apna kind (lowercase letters, digits, underscore, 2-32) do aur prompt mein us awaaz ka saaf English description (4-200 characters) likho, jaise scene 1 ka gate_creak. source optional hai: auto, freesound ya elevenlabs. Custom sound na mile to sirf wo effect skip hota hai. offset_ms -1000 se 1000 (negative pehle, positive baad), duration_ms 150-4000, gain_percent 0-100. Integers use karo. allow_trim true se protected word se pehle effect chhota ho sakta hai.
+Built-in kind: glass_clink, light_switch, door_close, clock_tick, page_rustle, footsteps, phone_vibrate, paper_flip ya drawer_slide. Koi aur awaaz chahiye to apna kind (lowercase letters, digits, underscore, 2-32) do aur prompt mein us awaaz ka saaf English description (4-200 characters) likho, jaise scene 1 ka gate_creak. source optional hai: auto, freesound ya elevenlabs. Custom sound na mile to sirf wo effect skip hota hai. offset_ms -1000 se 1000 (negative pehle, positive baad), duration_ms 150-4000, gain_percent 0-100 (60-90 se effect saaf sunai deta hai; 30 se kam lagbhag dab jaata hai). Integers use karo. allow_trim true se protected word se pehle effect chhota ho sakta hai.
 Final check mein directions count, har anchor ki occurrence aur protect words ko usi scene ki narration se match karo.
 
 {
   "preset": "original_story",
   "input_kind": "authored",
+  "thumbnail_text": "किसने बनाया ये डिब्बा?",
   "title": "बंद दुकान की आखिरी घंटी",
   "category": "Mystery",
   "author": "मीरा शर्मा",
@@ -461,7 +462,7 @@ Final check mein directions count, har anchor ki occurrence aur protect words ko
           "occurrence": 2,
           "offset_ms": 250,
           "duration_ms": 600,
-          "gain_percent": 30,
+          "gain_percent": 70,
           "allow_trim": true
         }
       ]

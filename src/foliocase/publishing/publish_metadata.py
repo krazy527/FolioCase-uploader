@@ -14,6 +14,7 @@ from foliocase.services.drive_utils import read_json
 from foliocase.drafting.episode_opening import DEVANAGARI_LETTER
 from foliocase.editorial.episode_packaging import TITLE_PACKAGING_FILE, current_title_variants, title_key, title_review_input
 from foliocase.drafting.short_story import short_call_to_action
+from foliocase.publishing.thumbnail_styles import choose_style, render_thumbnail, thumbnail_text
 from foliocase.video.render_settings import FONT_BOLD_PATH
 
 
@@ -49,38 +50,21 @@ def fit_thumbnail_text(draw, text, width, max_lines, max_size, min_size):
     return "\n".join(trimmed), font
 
 
-def build_noir_thumbnail(base_path, out_path, book_title, category, thumbnail_hook=None, *, brand=None):
-    with Image.open(base_path) as source:
-        img = ImageOps.fit(source.convert("RGB"), (1280, 720), Image.Resampling.LANCZOS)
+def build_noir_thumbnail(base_path, out_path, book_title, category, thumbnail_hook=None, *, brand=None, episode=None,
+                         recent=()):
+    """Render the episode thumbnail: one short line in the episode's language on a rotating layout.
 
-    # Darken the headline area and fade into the focal subject on the right.
-    shade = Image.new("L", (img.width, 1))
-    shade.putdata([round(228 * (1 - min(1, max(0, (x - 330) / 550))) ** 1.5) for x in range(img.width)])
-    background, accent, cream = video_colors(brand or {}, background="#08090e", accent="#ec4c58")
-    img = Image.composite(Image.new("RGB", img.size, background), img, shade.resize(img.size))
-    draw = ImageDraw.Draw(img)
-
-    crimson = accent if brand else "#a31d37"
-    channel = (brand or {}).get("channel_name", "FolioCase").upper()
-    label = channel if thumbnail_hook or not category else f"{channel}  /  {category.upper()}"
-    label, label_font = fit_thumbnail_text(draw, label, 475, max_lines=1, max_size=28, min_size=20)
-    draw.rectangle((80, 150, 117, 155), fill=accent)
-    draw.text((132, 154), label, font=label_font, fill=cream, anchor="lm")
-
-    hook = normalize_thumbnail_hook(thumbnail_hook)
-    hook, hook_font = fit_thumbnail_text(draw, hook, 490, max_lines=2, max_size=86, min_size=48)
-    left, top, right, bottom = draw.multiline_textbbox((0, 0), hook, font=hook_font, spacing=3)
-    x, y = 80, 219
-    padding_x, padding_y = 25, 20
-    badge_width = right - left + 2 * padding_x
-    badge_height = bottom - top + 2 * padding_y
-    draw.rounded_rectangle((x, y, x + badge_width, y + badge_height), radius=10, fill=crimson)
-    draw.multiline_text((x + padding_x - left, y + padding_y - top), hook, font=hook_font, fill=cream, spacing=3)
-
-    title, title_font = fit_thumbnail_text(draw, book_title, 470, max_lines=3, max_size=48, min_size=26)
-    _, title_top, _, _ = draw.multiline_textbbox((0, 0), title, font=title_font, spacing=6)
-    draw.multiline_text((x, y + badge_height + 32 - title_top), title, font=title_font, fill=cream, spacing=6)
-    img.save(out_path, format="JPEG", quality=91, optimize=True)
+    The full title and tagline stay off the image (they are already in the YouTube title). Returns the layout used.
+    """
+    brand = brand or {}
+    episode = episode or {"episode_id": book_title, "script": {"thumbnail_hook": thumbnail_hook}}
+    if thumbnail_hook and not (episode.get("script") or {}).get("thumbnail_hook"):
+        episode = {**episode, "script": {**(episode.get("script") or {}), "thumbnail_hook": thumbnail_hook}}
+    text = thumbnail_text(episode, brand)
+    pinned = (brand.get("content") or {}).get("thumbnail_style", "auto")
+    style = choose_style(episode.get("episode_id", book_title), pinned=pinned, recent=recent)
+    return render_thumbnail(base_path, out_path, text, style=style, brand=brand,
+                            channel=brand.get("channel_name") or "FolioCase")
 
 
 def get_or_create_playlist(youtube, title, *, channel_name="FolioCase"):

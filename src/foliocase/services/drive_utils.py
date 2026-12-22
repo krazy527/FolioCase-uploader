@@ -215,7 +215,7 @@ def move_folder(service, folder_id, old_parent_id, new_parent_id):
     ).execute(), recover=check_move)
 
 
-def read_json(service, filename, parent_id):
+def read_bytes(service, filename, parent_id):
     query = (
         f"name = '{escape_drive_query_literal(filename)}' and "
         f"'{escape_drive_query_literal(parent_id)}' in parents and trashed = false"
@@ -224,8 +224,11 @@ def read_json(service, filename, parent_id):
     files = res.get("files", [])
     if not files:
         raise FileNotFoundError(f"{filename} not found in parent folder {parent_id}")
-    raw = drive_call(lambda: service.files().get_media(fileId=files[0]["id"]).execute())
-    return json.loads(raw.decode("utf-8"))
+    return drive_call(lambda: service.files().get_media(fileId=files[0]["id"]).execute())
+
+
+def read_json(service, filename, parent_id):
+    return json.loads(read_bytes(service, filename, parent_id).decode("utf-8"))
 
 
 def upsert_bytes(service, filename, raw_bytes, mimetype, parent_id):

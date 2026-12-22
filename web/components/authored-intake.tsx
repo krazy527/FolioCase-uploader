@@ -9,6 +9,7 @@ import { CueEditor } from "@/components/cue-editor";
 import type { PresetList } from "@/lib/creative-presets";
 import { emptyDirection, validDirections } from "@/lib/production-plan";
 import { StoryConcepts } from "@/components/story-concepts";
+import { PartPlanner } from "@/components/part-planner";
 import { StoryProfileFields } from "@/components/story-profile-fields";
 import { defaultStoryProfile } from "@/lib/story-profile";
 import { parseEpisode } from "@/lib/episode-import";
@@ -120,6 +121,10 @@ export function AuthoredIntake({ onSave }: { onSave: () => Promise<void> }) {
     if (busy || reading) return;
     if (!imported && !fromBrief && draft.directions && !validDirections(draft.directions, draft.scenes)) {
       setResult({ error: "A selected word changed. Update the sound or protected word before saving." });
+      return;
+    }
+    if (!imported && fromBrief && draft.parts && !draft.part_plan) {
+      setResult({ error: `Plan the ${draft.parts} parts, or choose One episode, before queueing.` });
       return;
     }
     const modeProblem = imported ? "" : creativeModeProblem(creativeMode, { ...draft, story_profile: story });
@@ -265,6 +270,9 @@ export function AuthoredIntake({ onSave }: { onSave: () => Promise<void> }) {
           <label className="field-label">Intentional refrain or series line · optional<textarea rows={2} value={draft.refrain || ""}
             maxLength={300} onChange={(e) => field("refrain", e.target.value)} /></label>
         </div>
+        <label className="field-label">Thumbnail text · optional<input maxLength={34} value={draft.thumbnail_text || ""}
+          placeholder={hindi ? "किसने लिखी ये चिट्ठियाँ?" : "WHO SENT THE LETTERS?"} onChange={(e) => field("thumbnail_text", e.target.value)} />
+          <small>Two to six words in the {hindi ? "Hindi" : "channel"} language. The episode title is not printed on the thumbnail.</small></label>
       </div>
       {draft.preset === "original_story" && <div className="subtle-panel">
         <h3>Story profile</h3>
@@ -276,6 +284,9 @@ export function AuthoredIntake({ onSave }: { onSave: () => Promise<void> }) {
           onChange={(profile) => setEdit({ ...draft, story_profile: profile })} />}
         {story && fromBrief && <StoryConcepts title={draft.title} brief={draft.brief || ""} profile={story}
           selected={draft.selected_concept} onSelect={(concept) => setEdit({ ...draft, selected_concept: concept })} />}
+        {story && fromBrief && <PartPlanner title={draft.title} brief={draft.brief || ""} profile={story}
+          parts={draft.parts ?? 1} plan={draft.part_plan}
+          onChange={(parts, plan) => setEdit({ ...draft, parts: parts > 1 ? parts : undefined, part_plan: plan })} />}
         {story && !fromBrief && <div className="form-panel">
           <div className="panel-heading"><h3>Story Bible · optional</h3>
             <div className="segmented" role="group" aria-label="Story Bible input">
@@ -355,7 +366,7 @@ export function AuthoredIntake({ onSave }: { onSave: () => Promise<void> }) {
           <span className="muted small">2–24 scenes</span></div>
       </div>}
       <div className="form-actions">
-        <button className="button primary" disabled={busy}>{busy ? "Saving…" : "Add episode to queue"}</button>
+        <button className="button primary" disabled={busy}>{busy ? "Saving…" : fromBrief && draft.parts ? `Add ${draft.parts} parts to queue` : "Add episode to queue"}</button>
         <button type="button" className="button secondary" disabled={busy || !edit} onClick={() => {
           setEdit(method === "brief" ? { ...newDraft(draft.preset), input_kind: "brief" } : null);
           setStoryJson("");
