@@ -25,6 +25,10 @@ SERIES_FILE = "series.json"
 CHARACTERS_FOLDER = "characters"
 SERIES_VERSION = 1
 IDENTITY_FIELDS = ("name", "age_band", "appearance_lock", "wardrobe_rules", "voice")
+LOCATION_FIELDS = ("name", "visual_anchor", "rules")
+MAX_SERIES_LOCATIONS = 24
+MAX_SERIES_RULES = 8
+RECAP_EPISODES = 3
 
 
 def appearance_sha256(appearance):
@@ -71,17 +75,63 @@ def locked_cast(series):
     return {row["id"]: row for row in (series or {}).get("cast", [])}
 
 
-def cast_prompt(series, profile):
-    """Writer guidance listing the recurring characters whose identity is locked."""
-    cast = list(locked_cast(series).values())
-    if not cast:
+def series_snapshot(series):
+    """What the writer may see, pinned in the writing checkpoint so a retry keeps the same prompt."""
+    episodes = {key: {field: row[field] for field in ("episode_number", "title", "summary", "resolution") if field in row}
+                for key, row in (series.get("episodes") or {}).items() if row.get("summary")}
+    return {"series_id": series["series_id"], "title": series["title"], "cast": series.get("cast", []),
+            **({"locations": series["locations"]} if series.get("locations") else {}),
+            **({"continuity_rules": series["continuity_rules"]} if series.get("continuity_rules") else {}),
+            **({"episodes": episodes} if episodes else {})}
+
+
+def previous_episodes(series, number, limit=RECAP_EPISODES):
+    """Summaries of the released episodes before this one, oldest first."""
+    if not isinstance(number, int) or number <= 1:
+        return []
+    rows = [row for row in ((series or {}).get("episodes") or {}).values()
+            if isinstance(row.get("episode_number"), int) and row["episode_number"] < number and row.get("summary")]
+    return sorted(rows, key=lambda row: row["episode_number"])[-limit:]
+
+
+def recap_prompt(series, profile):
+    """Previously-on guidance for a later episode, so it continues the story without retelling it."""
+    earlier = previous_episodes(series, profile.get("episode_number"))
+    if not earlier:
         return ""
-    number = profile.get("episode_number")
-    episode = f"Episode {number} of" if number else "An episode of"
-    rows = [{key: row[key] for key in ("id", *IDENTITY_FIELDS, "role") if key in row} for row in cast]
-    return (f"\n{episode} the series {series['title']}. Reuse these recurring characters with the same id, name, "
-            "age, appearance, wardrobe and voice; give them new goals and arcs for this episode only when the story "
-            "needs them: " + json.dumps(rows, ensure_ascii=False, sort_keys=True))
+    lines = [f"Episode {row['episode_number']}: {row['summary']}" + (f" Resolved: {row['resolution']}" if row.get("resolution") else "")
+             for row in earlier]
+    return ("\nPreviously in this series (for continuity only): " + " | ".join(lines)
+            + " Continue from these events without contradicting them. Do not retell them in full: at most two short "
+            "recap sentences early in the narration, written so a first-time viewer can still follow. Never present an "
+            "earlier reveal as new.")
+
+
+def world_prompt(series):
+    """Recurring places and series-wide continuity rules the writer must keep."""
+    locations = (series or {}).get("locations") or []
+    rules = (series or {}).get("continuity_rules") or []
+    text = ""
+    if locations:
+        text += ("\nRecurring series locations. When the story returns to one, reuse its id, name, visual anchor and "
+                 "rules exactly: " + json.dumps(locations, ensure_ascii=False, sort_keys=True))
+    if rules:
+        text += "\nSeries continuity rules that every episode keeps: " + json.dumps(rules, ensure_ascii=False)
+    return text
+
+
+def cast_prompt(series, profile):
+    """Writer guidance: locked recurring cast, recurring places and rules, and a recap of earlier episodes."""
+    cast = list(locked_cast(series).values())
+    text = ""
+    if cast:
+        number = profile.get("episode_number")
+        episode = f"Episode {number} of" if number else "An episode of"
+        rows = [{key: row[key] for key in ("id", *IDENTITY_FIELDS, "role") if key in row} for row in cast]
+        text = (f"\n{episode} the series {series['title']}. Reuse these recurring characters with the same id, name, "
+                "age, appearance, wardrobe and voice; give them new goals and arcs for this episode only when the story "
+                "needs them: " + json.dumps(rows, ensure_ascii=False, sort_keys=True))
+    return text + world_prompt(series) + recap_prompt(series, profile)
 
 
 def lock_bible(bible, series, profile):
@@ -101,7 +151,13 @@ def lock_bible(bible, series, profile):
         characters.append(row)
     if sum("voice" in row for row in characters) > 5:
         raise ValueError("The series cast and this episode give voices to more than five speaking characters")
-    return {**bible, "characters": characters, "series_id": profile["series_id"],
+    places = {row["id"]: row for row in (series or {}).get("locations") or []}
+    world = {**bible["world"], "locations": [
+        {**row, **{key: deepcopy(places[row["id"]][key]) for key in LOCATION_FIELDS if key in places[row["id"]]}}
+        if row["id"] in places else row for row in bible["world"]["locations"]]}
+    rules = list(dict.fromkeys([*((series or {}).get("continuity_rules") or []), *bible.get("continuity_rules", [])]))
+    return {**bible, "characters": characters, "world": world, "continuity_rules": rules[:MAX_SERIES_RULES],
+            "series_id": profile["series_id"],
             **({"episode_number": profile["episode_number"]} if profile.get("episode_number") else {})}
 
 
@@ -138,6 +194,16 @@ def episode_series(drive, entry, episode_id):
     return series
 
 
+def episode_summary(episode):
+    """A short record for later recaps: title, premise and, for a mystery, how it was resolved."""
+    script = episode.get("script") or {}
+    bible = script.get("story_bible") or {}
+    reveal = ((bible.get("mystery") or {}).get("reveal") or {}).get("explanation")
+    title = script.get("youtube_title") or episode.get("book_title")
+    return {key: " ".join(str(value).split())[:limit] for key, value, limit in (
+        ("title", title, 160), ("summary", bible.get("premise"), 400), ("resolution", reveal, 300)) if value}
+
+
 def register_release(series, episode, portraits):
     """Record a released episode, add new cast identities and canonical portraits. Existing entries win."""
     script = episode["script"]
@@ -149,6 +215,14 @@ def register_release(series, episode, portraits):
     for row in script.get("story_bible", {}).get("characters", []):
         if row["id"] not in known:
             data["cast"].append({key: deepcopy(row[key]) for key in ("id", "role", *IDENTITY_FIELDS) if key in row})
+    bible = script.get("story_bible", {})
+    known_places = {row["id"] for row in data.setdefault("locations", [])}
+    for row in (bible.get("world") or {}).get("locations", []):
+        if row["id"] not in known_places and len(data["locations"]) < MAX_SERIES_LOCATIONS:
+            data["locations"].append({key: deepcopy(row[key]) for key in ("id", *LOCATION_FIELDS) if key in row})
+    if not data.get("continuity_rules") and bible.get("continuity_rules"):
+        # The first release seeds the series rules; the editor curates them afterwards.
+        data["continuity_rules"] = list(bible["continuity_rules"])[:MAX_SERIES_RULES]
     appearances = {row["id"]: row["appearance"] for row in script.get("characters", [])}
     for char_id, entry in portraits.items():
         if char_id not in data["characters"] and char_id in appearances:
@@ -157,8 +231,9 @@ def register_release(series, episode, portraits):
     receipt = episode.get("youtube_upload") or {}
     number = profile.get("episode_number")
     key = str(number) if number else episode["episode_id"]
+    summary = episode_summary(episode)
     data["episodes"][key] = {**data["episodes"].get(key, {}), "episode_id": episode["episode_id"],
-                             **({"episode_number": number} if number else {}),
+                             **({"episode_number": number} if number else {}), **summary,
                              **{field: receipt[field] for field in ("youtube_video_id", "short_video_id") if receipt.get(field)},
                              "released_at": data["episodes"].get(key, {}).get("released_at")
                              or datetime.now(timezone.utc).isoformat(timespec="seconds")}
@@ -256,4 +331,14 @@ def series_wait_reason(drive, entry, queue):
     pending = sorted(n for n, row in earlier if not promoted(series, {"episode_number": n}, ""))
     if pending:
         return f"Waiting for Episode {pending[0]} of {series_id} to be promoted to the series record (M3 retries)."
+    if unapproved := unapproved_portraits(series):
+        return (f"Waiting for the {series_id} portraits of {', '.join(unapproved)} to be approved or replaced in the "
+                "portal's Series page.")
     return None
+
+
+def unapproved_portraits(series):
+    """Characters whose canonical portrait still needs the editor, when the series asks for approval."""
+    if not (series or {}).get("require_portrait_approval"):
+        return []
+    return sorted(char_id for char_id, entry in (series.get("characters") or {}).items() if not entry.get("approved"))

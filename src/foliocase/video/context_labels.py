@@ -17,7 +17,7 @@ from foliocase.artwork.scene_direction import anchor_offset
 from foliocase.video.visual_pacing import spoken_tokens
 
 
-CONTEXT_LABEL_VERSION = 2
+CONTEXT_LABEL_VERSION = 3
 CONTEXT_LABEL_GUIDANCE = """
 Add context_labels to a scene when a small on-screen note would help viewers locate an event or
 follow a jump in time or place. Each item has anchor (3-9 consecutive words copied uniquely from
@@ -343,7 +343,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         if corner == "watermark":
             top = 23
         elif corner == "speaker_right":
-            top = 597 if short else 235
+            # Just above the portrait: Short 655 px from the top, Long on the bottom edge at 414 px.
+            top = 597 if short else 343
         else:
             top = (178 if short else 76) if corner.startswith("top") else (980 if short else 560)
         pos = rf"\an7\pos({left},{top})"

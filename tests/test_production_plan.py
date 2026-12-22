@@ -17,6 +17,7 @@ from foliocase.audio.speech_tracks import narration_tracks
 from foliocase.drafting.production_plan import EFFECTS, attach_plan, build_plan, scene_anchors, verify_plan
 from foliocase.publishing import production_review
 from foliocase.video.visual_pacing import measure_speech
+from media_support import requires_media
 
 
 def example():
@@ -54,7 +55,7 @@ def test_plan_is_opt_in_and_does_not_change_voice_inputs():
 
 
 @pytest.mark.parametrize("field,value", [("occurrence", 3), ("occurrence", True), ("anchor", "सुना"),
-                                         ("duration_ms", 50), ("kind", "unknown"), ("offset_ms", 1001)])
+                                         ("duration_ms", 50), ("duration_ms", 4001), ("offset_ms", 1001)])
 def test_reject_invalid_direction(field, value):
     episode, _, cue = example()
     cue[field] = value
@@ -121,7 +122,7 @@ def test_repeated_word_provider_timing_and_quiet_lock():
     assert "missing" in result()["reason"]
 
 
-@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="FFmpeg is required")
+@requires_media
 def test_effects_remain_audible_under_voice_and_respect_manual_gain(tmp_path):
     path = tmp_path / "door.wav"
     duration = synthesize_effect("door_close", path)

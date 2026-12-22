@@ -37,8 +37,30 @@ export const defaults = {
     pronunciation_dictionary: [] as DictionaryEntry[],
     // Mixed Hindi fiction defaults. Intake copies them into each episode's story profile.
     story_genre: "", story_tone: "grounded_cinematic", story_audience: "general_hindi_adult",
+    // Fiction: hold scene art until the editor approves each episode's character portraits.
+    cast_approval: false,
+    // Add “full episode” with the Long's link to every Short (series Shorts always get it).
+    link_short_to_long: false,
+    // Auto writes from a brief; Guided asks for a concept and portrait approval; Manual takes only final narration.
+    creative_mode: "auto" as CreativeMode,
   },
 };
+
+export const creativeModes = {
+  auto: "Auto · M1 writes from a brief and follows the release policy",
+  guided: "Guided · pick a concept, approve the story and the portraits",
+  manual: "Manual · supply the final narration and sound direction",
+} as const;
+export type CreativeMode = keyof typeof creativeModes;
+
+/** What the creative mode asks of a new queue entry. Release approval rules are separate and never relaxed. */
+export function creativeModeProblem(mode: unknown, draft: { input_kind?: string; story_profile?: unknown; selected_concept?: unknown }) {
+  if (mode === "manual" && draft.input_kind === "brief") return "Manual mode takes final narration. Switch to Write final narration, or change the mode in Channel settings.";
+  if (mode === "guided" && draft.input_kind === "brief" && draft.story_profile && !draft.selected_concept) {
+    return "Guided mode: propose story concepts and pick one before queueing this brief.";
+  }
+  return "";
+}
 
 export function record(value: unknown): JsonObject {
   return value && typeof value === "object" && !Array.isArray(value) ? value as JsonObject : {};
@@ -170,6 +192,9 @@ export function mergeProfile(previous: unknown, input: unknown): JsonObject {
   if (!storyDefaultsValid(content)) {
     throw new InvalidProfile("Choose an enabled default genre, a supported tone and a general audience.");
   }
+  if (typeof content.cast_approval !== "boolean") throw new InvalidProfile("Choose whether portraits need approval.");
+  if (typeof content.link_short_to_long !== "boolean") throw new InvalidProfile("Choose whether Shorts link to their Long.");
+  if (!Object.hasOwn(creativeModes, String(content.creative_mode))) throw new InvalidProfile("Choose Auto, Guided or Manual creative mode.");
   if (typeof content.image_headroom_percent !== "number" || ![0, 10, 15, 20].includes(content.image_headroom_percent)) {
     throw new InvalidProfile("Choose a valid image headroom percentage.");
   }

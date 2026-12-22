@@ -49,3 +49,69 @@ def frame_similarity(directory, shots):
     for pair in pairs:
         pair["scene_ids"] = sorted({scene for asset in pair["assets"] for scene in scenes[asset] if scene is not None})
     return {"compared_assets": len(scenes), "threshold_bits": NEAR_DUPLICATE_BITS, "near_duplicates": pairs}
+
+
+# Look consistency: a recurring character's wardrobe and colouring should stay close between frames that show
+# only that character. A colour-palette distance cannot recognise faces, so it only asks a human to look.
+LOOK_BINS = 4  # per channel, 64 colour bins
+LOOK_MIN_FRAMES = 3
+LOOK_DISTANCE = .5  # half of the palette moved to other colours
+
+
+def palette(path):
+    """Normalised 64-bin colour histogram of the central region, where the subject usually stands."""
+    with Image.open(path) as picture:
+        width, height = picture.size
+        centre = picture.convert("RGB").crop((width // 4, height // 6, width * 3 // 4, height * 5 // 6)).resize((48, 48))
+    counts = [0] * LOOK_BINS ** 3
+    step = 256 // LOOK_BINS
+    for red, green, blue in centre.getdata():
+        counts[(red // step) * LOOK_BINS ** 2 + (green // step) * LOOK_BINS + blue // step] += 1
+    total = sum(counts) or 1
+    return [count / total for count in counts]
+
+
+def _distance(left, right):
+    return sum(abs(a - b) for a, b in zip(left, right)) / 2
+
+
+def single_character_assets(shots, scenes):
+    """Artwork assets that show exactly one character, from the visual pool frame or the scene's cast."""
+    frames = {item["visual_id"]: item.get("character_ids") or []
+              for scene in scenes for item in scene.get("visual_pool") or [] if item.get("visual_id")}
+    cast = {scene.get("scene_id"): scene.get("character_ids") or [] for scene in scenes}
+    assets = {}
+    for shot in shots:
+        asset = shot.get("asset")
+        if not isinstance(asset, str) or Path(asset).name != asset or shot.get("visual_type", "artwork") != "artwork":
+            continue
+        people = frames.get(shot.get("visual_id"), cast.get(shot.get("scene_id"), []))
+        if len(people) == 1:
+            entry = assets.setdefault(asset, {"character_id": people[0], "scene_ids": set()})
+            entry["scene_ids"].add(shot.get("scene_id"))
+    return assets
+
+
+def look_consistency(directory, shots, scenes):
+    """Frames whose colouring departs from the character's other frames. Uncertain by design: a human decides."""
+    groups = {}
+    for asset, entry in single_character_assets(shots, scenes).items():
+        try:
+            groups.setdefault(entry["character_id"], []).append((asset, entry["scene_ids"], palette(Path(directory, asset))))
+        except (OSError, ValueError):
+            continue
+    checks = []
+    checked = 0
+    for character, rows in sorted(groups.items()):
+        if len(rows) < LOOK_MIN_FRAMES:
+            continue
+        checked += 1
+        for asset, scene_ids, own in rows:
+            others = [values for name, _, values in rows if name != asset]
+            mean = [sum(column) / len(others) for column in zip(*others)]
+            distance = _distance(own, mean)
+            if distance >= LOOK_DISTANCE:
+                checks.append({"character_id": character, "asset": asset, "distance": round(distance, 3),
+                               "scene_ids": sorted(scene for scene in scene_ids if scene is not None)})
+    return {"checked_characters": checked, "threshold": LOOK_DISTANCE, "look_checks": checks,
+            "method": "colour palette of single-character frames; faces are not compared"}

@@ -12,6 +12,7 @@ from googleapiclient.errors import HttpError
 from foliocase.video.caption_timing import measured_sentence_start, speech_sentences
 from foliocase.services.drive_utils import download_file, get_or_create_folder, list_files_in_folder, read_json, upsert_bytes, upsert_json
 from foliocase.artwork.scene_direction import scene_tension
+from foliocase.audio import custom_sfx
 from foliocase.audio.scene_sfx_synth import RECIPES, synthesize_effect
 
 
@@ -279,8 +280,31 @@ def trim_recording(recording, raw_path, path):
     return start
 
 
+def normalize_sound(raw_path, path, seconds):
+    """Trim leading silence, cap the length and level a downloaded or generated custom sound."""
+    start = max(0, leading_silence(raw_path, -47) - .05)
+    filters = f"atrim=start={start:.3f}:duration={min(8.0, seconds + 1.5):.2f},asetpts=PTS-STARTPTS"
+    log = audio_info(raw_path, f"{filters},volumedetect")
+    peak = re.search(r"max_volume: (-?[\d.]+) dB", log)
+    if not peak or float(peak[1]) < -62:
+        raise ValueError("No usable sound after trimming")
+    gain = min(18, -18 - float(peak[1]))
+    subprocess.run(
+        ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i", str(raw_path),
+         "-map", "0:a:0", "-af", f"{filters},highpass=f=45,volume={gain:.2f}dB,afade=t=out:start_time={max(0, seconds - .05):.2f}:duration=0.25",
+         "-ac", "1", "-ar", "24000", "-c:a", "pcm_s16le", str(path)],
+        timeout=30, check=True,
+    )
+    return start
+
+
+def sound_key(kind, prompt=None):
+    """Provenance key: the kind for built-in sounds, kind and description for custom ones."""
+    return f"{kind}|{prompt}" if prompt else kind
+
+
 class SceneSoundCache:
-    def __init__(self, drive, state_id, work_dir):
+    def __init__(self, drive, state_id, work_dir, *, allow_paid=False):
         self.drive = drive
         self.state_id = state_id
         self.work_dir = Path(work_dir)
@@ -288,23 +312,84 @@ class SceneSoundCache:
         self.files = None if drive is not None else {}
         self.local = {}
         self.provenance = {}
+        self.allow_paid = allow_paid
 
     def get(self, kind):
         if kind not in self.local:
             self.local[kind] = self._load(kind)
         return self.local[kind]
 
-    def _load(self, kind):
-        recording = RECORDINGS.get(kind)
-        name = f"{kind}_v{CACHE_REVISION}"
-        path = self.work_dir / f"{name}.wav"
-        if recording and self.files is None:
+    def get_custom(self, kind, *, prompt, duration_ms=None, source="auto"):
+        """Resolve a described sound: Drive cache, built-in sound, Freesound CC0, then paid ElevenLabs."""
+        key = sound_key(kind, prompt)
+        if key not in self.local:
+            self.local[key] = self._load_custom(kind, prompt, custom_sfx.target_seconds(duration_ms), source)
+        return self.local[key]
+
+    def _drive_files(self):
+        if self.files is None:
             try:
                 self.folder = get_or_create_folder(self.drive, "sfx_library", self.state_id)
                 self.files = list_files_in_folder(self.drive, self.folder)
             except CACHE_ERRORS as error:
                 print(f"[Warn] SFX Drive cache unavailable ({type(error).__name__}).")
                 self.files = {}
+        return self.files
+
+    def _load_custom(self, kind, prompt, seconds, source):
+        key = sound_key(kind, prompt)
+        if source == "auto" and (kind in RECIPES or kind in RECORDINGS):
+            loaded = self.get(kind)
+            if loaded:
+                self.provenance[key] = self.provenance.get(kind, {})
+                return loaded
+        name = custom_sfx.cache_name(kind, prompt, seconds)
+        path = self.work_dir / f"{name}.wav"
+        files = self._drive_files()
+        if files and path.name in files and f"{name}.json" in files:
+            try:
+                download_file(self.drive, files[path.name], str(path))
+                length = audio_length(path)
+                if .15 <= length <= 10.1:
+                    self.provenance[key] = read_json(self.drive, f"{name}.json", self.folder)
+                    return str(path), length
+            except CACHE_ERRORS as error:
+                print(f"[Warn] Cached custom sound {kind} unavailable ({type(error).__name__}).")
+        reasons = []
+        for provider in custom_sfx.providers(source, allow_paid=self.allow_paid):
+            raw_path = path.with_suffix(".source")
+            try:
+                data, provenance = custom_sfx.fetch(provider, prompt, seconds)
+                raw_path.write_bytes(data)
+                start = normalize_sound(raw_path, path, seconds)
+                length = audio_length(path)
+                if not .15 <= length <= 10.1:
+                    raise ValueError("Invalid trimmed duration")
+            except (*custom_sfx.PROVIDER_ERRORS, *CACHE_ERRORS) as error:
+                reasons.append(f"{provider}: {error}")
+                continue
+            provenance = {**provenance, "kind": kind, "prompt": prompt, "category": "custom",
+                          "clip_start_seconds": round(start, 3), "duration_seconds": round(length, 3)}
+            self.provenance[key] = provenance
+            if self.folder:
+                try:
+                    upsert_bytes(self.drive, path.name, path.read_bytes(), "audio/wav", self.folder)
+                    upsert_json(self.drive, f"{name}.json", provenance, self.folder)
+                except CACHE_ERRORS as error:
+                    print(f"[Warn] Custom sound {kind} could not be saved to Drive ({type(error).__name__}).")
+            return str(path), length
+        if not reasons:
+            reasons.append("paid generation is off for this run" if source == "elevenlabs" else "no provider configured")
+        print(f"[Warn] Custom sound {kind} skipped ({'; '.join(reasons)}).", flush=True)
+        self.provenance[key] = {"kind": kind, "prompt": prompt, "skipped": "; ".join(reasons)[:300]}
+        return None
+
+    def _load(self, kind):
+        recording = RECORDINGS.get(kind)
+        name = f"{kind}_v{CACHE_REVISION}"
+        path = self.work_dir / f"{name}.wav"
+        if recording:
+            self._drive_files()
         if recording and self.files and path.name in self.files and f"{name}.json" in self.files:
             try:
                 download_file(self.drive, self.files[path.name], str(path))

@@ -160,3 +160,10 @@ export async function downloadFile(fileId: string, range?: { start: number; end:
   if (range && response.status !== 206) throw new Error("Google Drive did not honor the media byte range");
   return { body: Buffer.from(await response.arrayBuffer()), type: response.headers.get("content-type") || "application/octet-stream" };
 }
+
+export async function renameFile(fileId: string, name: string) {
+  const response = await driveFetch(`/files/${encodeURIComponent(fileId)}?fields=id,name`, {
+    method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }),
+  });
+  return response.json() as Promise<DriveFile>;
+}

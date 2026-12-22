@@ -248,6 +248,9 @@ def asset_rights(music, effects):
         if isinstance(row, dict) and row.get("status") == "used":
             origin = row.get("provenance") or {}
             entry = {"kind": row.get("kind"), **{key: origin.get(key) for key in ("source", "license", "credit")}}
+            if row.get("prompt"):
+                # Custom sounds show what was asked for and who supplied it, so the reviewer can check the fit.
+                entry.update(prompt=row["prompt"], provider=origin.get("provider"))
             rows.setdefault((entry["kind"], entry["source"]), entry)
     music = music or {}
     missing = [row["kind"] for row in rows.values() if not row["license"] or not row["source"]]

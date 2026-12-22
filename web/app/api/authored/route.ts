@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { apiError, requireUser } from "@/lib/api-auth";
 import { authoredQueueEntry } from "@/lib/authored-queue";
-import { record } from "@/lib/channel-profile";
+import { creativeModeProblem, record } from "@/lib/channel-profile";
 import { readPresets } from "@/lib/creative-presets";
 import { readChannel } from "@/lib/channel-store";
 import { getNamedJson, putFile } from "@/lib/drive";
@@ -31,6 +31,8 @@ export async function POST(request: Request) {
       snapshot = selected;
     }
     const language = record(record(saved.data).content).youtube_language || "hi";
+    const modeProblem = creativeModeProblem(record(record(saved.data).content).creative_mode, record(draft));
+    if (modeProblem) return NextResponse.json({ error: modeProblem }, { status: 400 });
     const item = authoredQueueEntry(draft, `authored_${randomUUID().replaceAll("-", "")}`, kids, String(language));
     if (!item) return NextResponse.json({ error: "Check the format, credit, rights and brief or 2-24 scenes. Explainers need source material. Children’s stories require Made for Kids." }, { status: 400 });
     if (snapshot?.genre && record(record(item.content_submission).story_profile).genre !== snapshot.genre) {

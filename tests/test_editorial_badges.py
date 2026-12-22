@@ -14,6 +14,7 @@ from foliocase.video.editorial_badges import EditorialCue, artwork_transitions, 
 from test_context_labels import scene
 from test_visual_pacing import aligned_text, create_brand, create_voice
 from foliocase.video.visual_pacing import STORYBOARD_FILE, measure_speech
+from media_support import requires_media
 
 
 LEDGER = {"id": "ledger", "reference": "Ledger Office, Exhibit B — https://example.com/ledger",
@@ -120,7 +121,7 @@ class EditorialBadgeTests(unittest.TestCase):
                                          {"kind": "stat", "corner": "top_right", "source_id": "a"}))
 
 
-@unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg required")
+@requires_media
 class EncodedEditorialBadgesTests(unittest.TestCase):
     def test_wide_and_short_encode_badges_on_artwork(self):
         with TemporaryDirectory() as directory:

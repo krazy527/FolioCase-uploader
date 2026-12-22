@@ -8,7 +8,7 @@ import tempfile
 from googleapiclient.http import MediaFileUpload
 
 from foliocase.channel.series import promote_release
-from foliocase.publishing.series_playlist import add_to_series_playlist
+from foliocase.publishing.series_playlist import add_to_series_playlist, link_short_to_long, with_series_links
 from foliocase.audio.media_mix import CINEMATIC_SFX_VERSION
 from foliocase.drafting import cinematic
 from foliocase.channel.categories import category_label
@@ -212,12 +212,13 @@ def release_preview(drive, inputs, preview, *, review_folder=None):
         if not receipt.get("youtube_video_id"):
             publish_at = timestamp(next_long_slot(brand, read_json(drive, "history.json", state_id), now))
             upsert_bytes(drive, CAPTIONS_FILE, Path(paths[CAPTIONS_FILE]).read_bytes(), "application/x-subrip", episode_folder)
-            video_id = upload_video(youtube, paths["episode.mp4"], publish_at=publish_at, **preview["metadata"]["long"])
+            profile = episode.get("content_profile")
+            video_id = upload_video(youtube, paths["episode.mp4"], publish_at=publish_at,
+                                    **with_series_links(preview["metadata"]["long"], drive, profile, receipt, "long"))
             receipt.update(youtube_video_id=video_id, publish_at=publish_at, captions={"status": "pending"},
                            short_delay_hours=policy(brand)[2].total_seconds() / 3600)
             upsert_json(drive, "episode.json", episode, episode_folder)
             print(f"Uploaded approved long video {video_id}. Scheduled for {publish_at}.", flush=True)
-            profile = episode.get("content_profile")
             add_long_video_details(youtube, receipt, paths["thumbnail.jpg"], paths[CAPTIONS_FILE], episode["category"],
                                    **({"profile": profile} if profile else {}))
             add_to_series_playlist(youtube, drive, receipt, profile, episode["episode_id"])
@@ -225,12 +226,15 @@ def release_preview(drive, inputs, preview, *, review_folder=None):
 
         short_publish_at = timestamp(short_slot(brand, receipt["publish_at"], datetime.now(timezone.utc),
                                                  delay_hours=receipt.get("short_delay_hours")))
-        short_id = upload_video(youtube, paths["short.mp4"], publish_at=short_publish_at, **preview["metadata"]["short"])
+        short_id = upload_video(youtube, paths["short.mp4"], publish_at=short_publish_at,
+                                **with_series_links(preview["metadata"]["short"], drive, episode.get("content_profile"),
+                                                    receipt, "short", link_short=link_short_to_long(brand)))
         if "short" in music_mix:
             receipt.setdefault("background_music_mix", {})["short"] = music_mix["short"]
         if "short" in voice:
             record_narration(receipt, "short", voice["short"], levels.get("short"))
         receipt.update(short_video_id=short_id, short_publish_at=short_publish_at, short_status="uploaded")
+        add_to_series_playlist(youtube, drive, receipt, episode.get("content_profile"), episode["episode_id"], cut="short")
         episode["status"] = "uploaded"
         upsert_json(drive, "episode.json", episode, episode_folder)
         announce_short_release(receipt)

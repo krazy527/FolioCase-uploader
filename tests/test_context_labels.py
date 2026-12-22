@@ -13,6 +13,7 @@ from foliocase.pipeline import m2_render_upload as m2
 from foliocase.video.documentary_cards import SHORT_STORYBOARD_FILE
 from test_visual_pacing import aligned_text, create_brand, create_voice
 from foliocase.video.visual_pacing import STORYBOARD_FILE, measure_speech
+from media_support import requires_media
 
 
 def scene(text, **extra):
@@ -82,7 +83,7 @@ class ContextLabelTests(unittest.TestCase):
                 self.assertAlmostEqual(audio.getnframes() / audio.getframerate(), .43, places=2)
 
 
-@unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg required")
+@requires_media
 class EncodedLabelTests(unittest.TestCase):
     def test_animated_corner_label_survives_wide_and_vertical_render(self):
         with TemporaryDirectory() as directory:

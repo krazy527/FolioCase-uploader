@@ -23,6 +23,7 @@ from foliocase.video.documentary_cards import SHORT_STORYBOARD_FILE
 from foliocase.video.narrator_avatar import NarratorAvatar, avatar_frames
 from test_visual_pacing import create_brand, create_voice
 from foliocase.video.visual_pacing import STORYBOARD_FILE, SpeechTiming, measure_speech, plan_visual_shots, shot_target
+from media_support import requires_media
 
 
 def meera_episode():
@@ -494,7 +495,7 @@ class CinematicContractTests(unittest.TestCase):
         self.assertEqual(save.call_args.args[2]["scene_id"], 2)
 
 
-@unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg and FFprobe required")
+@requires_media
 class CinematicRenderTests(unittest.TestCase):
     def test_encoded_long_and_vertical_share_performance_and_cues(self):
         episode = meera_episode()

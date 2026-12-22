@@ -4,6 +4,7 @@ from collections import Counter
 from hashlib import sha256
 import re
 
+from foliocase.audio.custom_sfx import CUE_DURATION_MS, custom_fields
 from foliocase.channel.channel_profile import AUTHORED_PRESETS
 from foliocase.audio.pronunciation import voice_text
 from foliocase.video.visual_pacing import spoken_tokens
@@ -43,15 +44,21 @@ def validate_direction(scene, direction):
     if any(not isinstance(word, str) or word not in tokens for word in protected):
         raise ValueError("Select protected words from the saved narration")
     for cue in cues:
-        if (not isinstance(cue, dict) or set(cue) - {"gain_percent", "allow_trim"} != {
+        if (not isinstance(cue, dict) or set(cue) - {"gain_percent", "allow_trim", "prompt", "source"} != {
                 "kind", "anchor", "occurrence", "offset_ms", "duration_ms"}
                 or type(cue.get("gain_percent", 100)) is not int or not 0 <= cue.get("gain_percent", 100) <= 100
                 or type(cue.get("allow_trim", False)) is not bool
-                or not isinstance(cue["kind"], str) or cue["kind"] not in EFFECTS
                 or type(cue["occurrence"]) is not int or not 1 <= cue["occurrence"] <= tokens.count(cue["anchor"])
                 or type(cue["offset_ms"]) is not int or not -1000 <= cue["offset_ms"] <= 1000
-                or type(cue["duration_ms"]) is not int or not 150 <= cue["duration_ms"] <= 3000):
+                or type(cue["duration_ms"]) is not int
+                or not CUE_DURATION_MS[0] <= cue["duration_ms"] <= CUE_DURATION_MS[1]):
             raise ValueError(f"Invalid sound or missing spoken anchor in scene {scene['scene_id']}")
+        try:
+            fields = custom_fields(cue, builtin=EFFECTS)
+        except ValueError as error:
+            raise ValueError(f"{error} (scene {scene['scene_id']})") from None
+        if cue.get("prompt") is not None and cue["prompt"] != fields["prompt"]:
+            raise ValueError(f"Save the sound description for {cue['kind']} without extra spaces (scene {scene['scene_id']})")
 
 
 def build_plan(episode, directions, *, revision=1):

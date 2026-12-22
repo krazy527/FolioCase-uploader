@@ -4,7 +4,15 @@ import { useState } from "react";
 
 import { enabledGenres, label, storyCatalog, storyTextLimits, type StoryProfile, type StoryText } from "@/lib/story-profile";
 
-type Props = { profile: StoryProfile; lockedGenre?: string; onChange: (profile: StoryProfile) => void };
+type Props = { profile: StoryProfile; lockedGenre?: string; onChange: (profile: StoryProfile) => void;
+  /** The channel defaults this episode started from, to show overrides and offer a reset. */
+  inherited?: StoryProfile;
+  /** Save this episode's value as the channel default. */
+  onMakeDefault?: (field: InheritedField, value: string) => Promise<void>;
+};
+
+export type InheritedField = "genre" | "tone" | "audience_profile";
+const inheritedLabels: Record<InheritedField, string> = { genre: "Genre", tone: "Tone", audience_profile: "Audience" };
 
 const textLabels: Record<StoryText, string> = {
   premise: "Premise or creator prompt", setting: "Setting", period: "Time period", region: "Region",
@@ -22,13 +30,28 @@ function Choice({ name, value, options, optional, onChange }: {
 }
 
 /** Genre, tone, audience and creative boundaries for one original-fiction episode. */
-export function StoryProfileFields({ profile, lockedGenre, onChange }: Props) {
+export function StoryProfileFields({ profile, lockedGenre, onChange, inherited, onMakeDefault }: Props) {
+  const [saving, setSaving] = useState("");
   const set = (patch: Partial<StoryProfile>) => onChange({ ...profile, ...patch });
   const [recurring, setRecurring] = useState((profile.recurring_character_ids || []).join(", "));
   const genre = storyCatalog.genres[profile.genre];
   const target = profile.delivery.duration_mode === "target";
   const filled = (Object.keys(storyTextLimits) as StoryText[]).filter((key) => profile[key]).length;
+  const overrides = inherited ? (Object.keys(inheritedLabels) as InheritedField[])
+    .filter((key) => profile[key] !== inherited[key] && !(key === "genre" && lockedGenre)) : [];
   return <div className="form-panel">
+    {inherited && <div className="chip-row" aria-label="Where these settings come from">
+      {overrides.length ? overrides.map((key) => <span className="chip accent" key={key}>
+        {inheritedLabels[key]} · this episode ({label(String(profile[key]))})
+        <button type="button" className="text-link" onClick={() => set(key === "genre"
+          ? { genre: inherited.genre, subgenre: undefined } : { [key]: inherited[key] })}>
+          Reset to channel default ({label(String(inherited[key]))})</button>
+        {onMakeDefault && <button type="button" className="text-link" disabled={!!saving} onClick={async () => {
+          setSaving(key);
+          try { await onMakeDefault(key, String(profile[key])); } finally { setSaving(""); }
+        }}>{saving === key ? "Saving…" : "Make channel default"}</button>}
+      </span>) : <span className="chip">Genre, tone and audience follow the channel defaults</span>}
+    </div>}
     <div className="field-grid three">
       <label className="field-label">Genre<select value={profile.genre} disabled={!!lockedGenre}
         onChange={(e) => set({ genre: e.target.value, subgenre: undefined })}>

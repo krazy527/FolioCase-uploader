@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireUser } from "@/lib/api-auth";
 import { cleanConcepts, conceptInstructions, conceptRequest, conceptSchema } from "@/lib/story-concepts";
+import { closestEpisode, historyNote, recentStory, type RecentStory } from "@/lib/concept-distinctness";
+import { channelFolders } from "@/lib/channel-store";
+import { findFolder, getNamedJson, listFiles } from "@/lib/drive";
 
 export const runtime = "nodejs";
 export const maxDuration = 30;
@@ -47,6 +50,29 @@ function cleanAngles(result: unknown): EpisodeAngle[] {
   return cleaned;
 }
 
+const RECENT_STORIES = 10;
+
+/** Premises of the newest buffered and archived episodes. History is a hint: a Drive failure never blocks ideas. */
+async function recentStories(): Promise<RecentStory[]> {
+  try {
+    const { root } = await channelFolders();
+    const folders = [];
+    for (const name of ["buffer", "archive"]) {
+      const parent = await findFolder(name, root);
+      if (parent) folders.push(...await listFiles(parent.id, true));
+    }
+    const newest = folders.sort((a, b) => (b.modifiedTime || "").localeCompare(a.modifiedTime || "")).slice(0, RECENT_STORIES);
+    const rows = await Promise.all(newest.map(async (folder) => {
+      const saved = await getNamedJson(folder.id, "episode.json").catch(() => null);
+      return saved ? recentStory(folder.name, saved.data) : null;
+    }));
+    return rows.filter((row): row is RecentStory => !!row);
+  } catch (error) {
+    console.error("[mission-control] recent stories unavailable", error instanceof Error ? error.message : error);
+    return [];
+  }
+}
+
 export async function POST(request: NextRequest) {
   const auth = await requireUser();
   if (auth.response) return auth.response;
@@ -62,8 +88,10 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Set GEMINI_IDEATION_API_KEY to a Gemini Free Tier project key to generate ideas." },
         { status: 503 });
     }
-    return generate(key, conceptInstructions, conceptSchema, payload,
-      (result) => ({ concepts: cleanConcepts(result) }));
+    const recent = await recentStories();
+    return generate(key, conceptInstructions + historyNote(recent), conceptSchema, payload,
+      (result) => ({ concepts: cleanConcepts(result).map((concept) => ({ ...concept,
+        history_match: closestEpisode(concept.premise ?? "", recent) })), compared: recent.length }));
   }
   const limits = { title: 200, author: 160, category: 100, brief: 1500 };
   const fields = Object.entries(limits);

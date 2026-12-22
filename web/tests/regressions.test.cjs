@@ -40,6 +40,7 @@ function harness(relative, apiData, extraMocks = {}, exportName = 'default', pro
     '@/components/actions-history': { ActionsHistory: 'actions-history' },
     '@/components/authored-intake': { AuthoredIntake: 'authored-intake' },
     '@/components/lesson-editor': { LessonEditor: 'lesson-editor' },
+    '@/components/run-estimate-panel': { RunEstimatePanel: 'run-estimate-panel' },
     ...extraMocks,
   })[exportName];
   function render() { cursor = 0; return page(props); }
@@ -134,6 +135,7 @@ test('import retries after a queue failure and clears JSON only on success', asy
       },
     },
     '@/components/cue-editor': {}, '@/components/story-concepts': {}, '@/components/story-profile-fields': {},
+    '@/components/story-bible-editor': { StoryBibleEditor: 'story-bible-editor', cleanBible: (bible) => bible, emptyBible: () => ({}) },
   }, 'AuthoredIntake', { onSave: async () => { refreshed++; } });
   const paste = () => nodes(render(), n => n.props.placeholder?.startsWith('Paste your complete'))[0].props;
   const submit = () => nodes(render(), n => n.props.children === 'Import and add to queue')[0].props;
@@ -438,6 +440,8 @@ test('applying a repair closes the modal and stages it until the toolbar save', 
     'next/image': { __esModule: true, default: 'image' },
     '@/components/scene-repair-dialog': { SceneRepairDialog: 'scene-repair' },
     '@/components/story-review-panel': { StoryReviewPanel: 'story-review-panel' },
+    '@/components/cast-review-panel': { CastReviewPanel: 'cast-review-panel' },
+    '@/components/episode-history-panel': { EpisodeHistoryPanel: 'episode-history-panel' },
     '@/components/ui': {
       Loading: 'loading', Notice: 'notice', PageHeader: 'header', StatusPill: 'status',
       useTabs: (items, fallback) => ({ active: fallback || items[0].id, select() {}, prefix: 'review' }),
@@ -494,6 +498,7 @@ test('authored directions keep repeated Hindi words distinct and reject missing 
 
 test('buffer saves only direction edits to a locked plan and refuses stale or released changes', async () => {
   const writes = [];
+  const history = [];
   const stored = { production_plan: { schema_version: 1, revision: 1, input_kind: 'authored',
     locks: ['spoken_text'], directions: [{ cues: [], protect: ['रानी'], silent: false }] },
     script: { scenes: [{ scene_id: 1, narration: 'रानी।', visual_prompt: 'Kitchen' }] } };
@@ -504,7 +509,8 @@ test('buffer saves only direction edits to a locked plan and refuses stale or re
       folioCaseRoot: async () => 'root', findFolder: async (name) => ({ id: name }),
       listFiles: async (_, folder) => folder ? [{ id: 'episode' }] : [{ id: 'file', name: 'episode.json' }],
       getJson: async () => stored, getNamedJson: async () => ({ data: stored }),
-      putFile: async (_, name, value) => { writes.push([name, JSON.parse(value)]); },
+      ensureFolder: async () => 'episode_history',
+      putFile: async (folder, name, value) => { (folder === 'episode_history' ? history : writes).push([name, JSON.parse(value)]); },
     },
   });
   const { NextRequest } = require('next/server');
@@ -549,7 +555,8 @@ test('final scene save preserves beat speakers and cues, invalidates review, and
       folioCaseRoot: async () => 'root', findFolder: async (name) => ({ id: name }),
       listFiles: async (_, folder) => folder ? [{ id: 'episode' }] : [{ id: 'file', name: 'episode.json' }],
       getJson: async () => stored, getNamedJson: async () => ({ data: stored }),
-      putFile: async (_, __, value) => { writes.push(JSON.parse(value)); },
+      ensureFolder: async () => 'episode_history',
+      putFile: async (folder, __, value) => { if (folder !== 'episode_history') writes.push(JSON.parse(value)); },
     },
   });
   const { NextRequest } = require('next/server');
@@ -1501,7 +1508,7 @@ test('story catalog and channel defaults match the Python catalog', () => {
   const { storyCatalog } = load('lib/story-profile.ts');
   const { storyDefaultOptions } = load('lib/channel-profile.ts');
   for (const key of ['channel_identity', 'tones', 'moods', 'audience_profiles', 'visual_styles', 'ending_types',
-    'intensities', 'duration_modes']) assert.deepEqual(storyCatalog[key], python[key], key);
+    'intensities', 'duration_modes', 'age_bands', 'character_roles']) assert.deepEqual(storyCatalog[key], python[key], key);
   assert.deepEqual(Object.fromEntries(Object.entries(python.genres).map(([key, { checks, ...genre }]) => [key, genre])),
     storyCatalog.genres);
   assert.deepEqual(storyDefaultOptions.genres, Object.keys(python.genres).filter((key) => python.genres[key].enabled));
@@ -1670,4 +1677,215 @@ test('content queue keeps intake, books and lessons in separate tabs', () => {
   assert.deepEqual(panels, ['queue', 'episode', 'book', 'lessons']);
   const chips = h.nodes(tree, (n) => n.props?.className?.startsWith?.('chip')).map((n) => [].concat(n.props.children).join(''));
   assert.ok(chips.includes('night-bus · E2'));
+});
+
+test('custom sound cues need a plain English description and a safe name', () => {
+  const { validDirections } = load('lib/production-plan.ts');
+  const scenes = [{ narration: 'उसने दो तालियाँ बजाईं।' }];
+  const words = { anchor: 'तालियाँ', occurrence: 1, offset_ms: 0, duration_ms: 900 };
+  const ok = (cue) => validDirections([{ silent: false, protect: [], cues: [{ ...words, ...cue }] }], scenes);
+  assert.equal(ok({ kind: 'glass_clink' }), true);
+  assert.equal(ok({ kind: 'hand_claps', prompt: 'Two crisp hand claps in a stone courtyard' }), true);
+  assert.equal(ok({ kind: 'temple_bell', prompt: 'A distant brass temple bell', source: 'freesound', duration_ms: 4000 }), true);
+  assert.equal(ok({ kind: 'hand_claps' }), false);
+  assert.equal(ok({ kind: 'Hand-Claps', prompt: 'Two crisp hand claps' }), false);
+  assert.equal(ok({ kind: 'hand_claps', prompt: 'दो ताली' }), false);
+  assert.equal(ok({ kind: 'hand_claps', prompt: 'Two  claps ' }), false);
+  assert.equal(ok({ kind: 'hand_claps', prompt: 'Two claps', source: 'spotify' }), false);
+  assert.equal(ok({ kind: 'glass_clink', source: 'elevenlabs' }), false);
+  assert.equal(ok({ kind: 'glass_clink', duration_ms: 4001 }), false);
+});
+
+test('series editor approves, retires and edits portraits and world rules safely', () => {
+  const { applySeriesChange, validPortrait, validRecord } = load('lib/series.ts');
+  const record = { schema_version: 1, series_id: 'night_bus', title: 'Night Bus', episodes: {},
+    cast: [{ id: 'meera', name: 'Meera', appearance_lock: 'Round glasses', wardrobe_rules: ['Grey shawl'] }],
+    characters: { meera: { file_id: 'file-meera', image_file: 'series/night_bus/characters/meera.jpg' } } };
+  assert.equal(validRecord(record, 'night_bus'), true);
+  assert.equal(validRecord(record, 'other'), false);
+  const approved = applySeriesChange(record, { action: 'approvePortrait', character_id: 'meera' }, 'NOW');
+  assert.deepEqual(approved.record.characters.meera, { ...record.characters.meera, approved: true, approved_at: 'NOW' });
+  assert.equal(record.characters.meera.approved, undefined);
+  const reset = applySeriesChange(record, { action: 'resetPortrait', character_id: 'meera' });
+  assert.deepEqual(reset.record.characters, {});
+  assert.equal(reset.retire, 'file-meera');
+  assert.match(applySeriesChange(record, { action: 'approvePortrait', character_id: 'kabir' }).error, /no saved portrait/);
+
+  const renamed = applySeriesChange(record, { action: 'saveCharacter', character_id: 'meera', name: ' Meera  Rao ',
+    appearance_lock: 'Round glasses', wardrobe_rules: ['Grey shawl'] });
+  assert.equal(renamed.record.cast[0].name, 'Meera Rao');
+  assert.equal(renamed.retire, undefined);
+  assert.ok(renamed.record.characters.meera);
+  const newLook = applySeriesChange(record, { action: 'saveCharacter', character_id: 'meera', name: 'Meera',
+    appearance_lock: 'Short hair, no glasses', wardrobe_rules: ['Grey shawl'] });
+  assert.equal(newLook.retire, 'file-meera');
+  assert.deepEqual(newLook.record.characters, {});
+
+  const world = { action: 'saveWorld', title: 'Night Bus', shorts_playlist: true, require_portrait_approval: true,
+    continuity_rules: ['The bus is always route 18', '', 'The bus is always route 18'],
+    locations: [{ id: 'depot', name: 'Depot', visual_anchor: 'Rusty gate under sodium light', rules: ['Always raining', ''] }] };
+  const saved = applySeriesChange(record, world);
+  assert.deepEqual(saved.record.continuity_rules, ['The bus is always route 18']);
+  assert.deepEqual(saved.record.locations, [{ id: 'depot', name: 'Depot', visual_anchor: 'Rusty gate under sodium light', rules: ['Always raining'] }]);
+  assert.equal(saved.record.shorts_playlist, true);
+  assert.match(applySeriesChange(record, { ...world, locations: [world.locations[0], world.locations[0]] }).error, /location/);
+  assert.match(applySeriesChange(record, { ...world, continuity_rules: Array(9).fill('x') }).error, /continuity rules/);
+  assert.match(applySeriesChange(record, { ...world, title: '' }).error, /title/);
+
+  assert.equal(validPortrait(Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1])), true);
+  assert.equal(validPortrait(Buffer.from('\x89PNG\r\n')), false);
+  assert.equal(validPortrait(Buffer.alloc(4 * 1024 * 1024 + 1, 0xff)), false);
+});
+
+test('portal Story Bible check passes the example and explains broken references', () => {
+  const { bibleProblems } = load('lib/story-bible-check.ts');
+  const { example } = load('lib/episode-examples.ts');
+  const scenes = example.scenes;
+  assert.deepEqual(bibleProblems(example.story_bible, scenes, scenes, { mystery: true }), []);
+  const broken = JSON.parse(JSON.stringify(example));
+  broken.story_bible.characters[0].role = 'hero';
+  broken.story_bible.characters.push({ ...broken.story_bible.characters[1] });
+  broken.scenes[0].location_id = 'moon';
+  broken.scenes[1].character_ids = ['ghost'];
+  broken.story_bible.mystery.clues[0].evidence = 'शब्द जो कहानी में नहीं है';
+  const problems = bibleProblems(broken.story_bible, broken.scenes, broken.scenes, { mystery: true });
+  assert.ok(problems.some((row) => /Choose a role for/.test(row)), problems.join('\n'));
+  assert.ok(problems.some((row) => /used twice/.test(row)));
+  assert.ok(problems.some((row) => /Scene 1: choose a location/.test(row)));
+  assert.ok(problems.some((row) => /Scene 2: ghost is not among/.test(row)));
+  assert.ok(problems.some((row) => /quoted exactly/.test(row)));
+  assert.ok(problems.some((row) => /protagonist/.test(row)));
+});
+
+test('guided Story Bible starts empty, explains what is missing and cleans blank rows', () => {
+  const { emptyBible, cleanBible } = load('components/story-bible-editor.tsx');
+  const { bibleProblems } = load('lib/story-bible-check.ts');
+  const scenes = [{ narration: 'मीरा ने पीली चिट्ठी खोली।' }, { narration: 'कबीर हँसा। स्याही वही थी।' }];
+  const start = emptyBible(true, 2);
+  assert.equal(start.mystery.reveal.scene_id, 2);
+  assert.ok(bibleProblems(start, scenes, [], { mystery: true }).some((row) => /premise/.test(row)));
+  const filled = cleanBible({ ...start, premise: 'Letters predict tomorrow.', continuity_rules: ['Yellow envelopes', ' ', ''],
+    world: { summary: 'A small town.', locations: [{ id: 'home', name: 'Home', visual_anchor: 'Green gate', rules: [''] }] },
+    characters: [{ id: 'meera', name: 'Meera', role: 'protagonist', age_band: 'adult', appearance_lock: 'Round glasses', wardrobe_rules: ['', 'Grey shawl'] },
+      { id: 'kabir', name: 'Kabir', role: 'ally', age_band: 'young_adult', appearance_lock: 'Curly hair' }],
+    mystery: { central_question: 'Who writes the letters?', stakes: 'Meera may lose her brother.', payoff: 'Kabir confesses.',
+      clues: [{ id: 'ink', kind: 'clue', description: 'Same ink', planted_scene_id: 1, evidence: 'पीली चिट्ठी' },
+        { id: 'laugh', kind: 'clue', description: 'He laughs', planted_scene_id: 1 }],
+      reveal: { scene_id: 2, explanation: 'Kabir wrote them.', clue_ids: ['ink', 'laugh'] } } });
+  assert.deepEqual(filled.continuity_rules, ['Yellow envelopes']);
+  assert.deepEqual(filled.world.locations[0], { id: 'home', name: 'Home', visual_anchor: 'Green gate' });
+  assert.deepEqual(filled.characters[0].wardrobe_rules, ['Grey shawl']);
+  assert.equal('wardrobe_rules' in filled.characters[1], false);
+  const links = [{ location_id: 'home', character_ids: ['meera'] }, { location_id: 'home', character_ids: ['meera', 'kabir'] }];
+  assert.deepEqual(bibleProblems(filled, scenes, links, { mystery: true }), []);
+  assert.ok(bibleProblems(filled, scenes, [{ location_id: 'home' }, {}], { mystery: true }).includes('Scene 2: choose a location from the Story Bible.'));
+});
+
+test('story approval requires a decision for each real-world statement and keeps question answers', () => {
+  const { storyDecision } = load('lib/story-approval.ts');
+  const episode = { status: 'awaiting_visuals', story_review: { status: 'pass', review_sha256: 'abc', similarity: [],
+    questions: [{ question: 'Is the reveal fair?' }, { question: 'Is the stake clear?' }],
+    claims: [{ key: 's1-x', scene_id: 1, sentence: '1947 में…', marker: '1947' }] } };
+  const base = { review_sha256: 'abc', similarity_decisions: {} };
+  assert.match(storyDecision(episode, base, 'editor').error, /real-world/);
+  assert.match(storyDecision(episode, { ...base, claim_decisions: { 's1-x': { decision: 'verified', source: ' ' } } }, 'e').error, /real-world/);
+  assert.match(storyDecision(episode, { ...base, claim_decisions: { 's1-x': { decision: 'remove' } } }, 'e').error, /real-world/);
+  assert.match(storyDecision(episode, { ...base, claim_decisions: { 's1-x': { decision: 'fictional' }, other: { decision: 'fictional' } } }, 'e').error, /real-world/);
+  const ok = storyDecision(episode, { ...base, claim_decisions: { 's1-x': { decision: 'verified', source: ' Census 1951 ' } },
+    question_decisions: { 0: { answer: 'yes' }, 1: { answer: 'no', note: ' Raise the stake ' } } }, 'editor');
+  assert.deepEqual(ok.decision.claim_decisions, { 's1-x': { decision: 'verified', source: 'Census 1951' } });
+  assert.deepEqual(ok.decision.question_decisions, { 0: { answer: 'yes' }, 1: { answer: 'no', note: 'Raise the stake' } });
+  assert.match(storyDecision(episode, { ...base, claim_decisions: { 's1-x': { decision: 'fictional' } },
+    question_decisions: { 5: { answer: 'yes' } } }, 'e').error, /question/);
+  const legacy = { ...episode, story_review: { ...episode.story_review, claims: undefined } };
+  assert.equal(storyDecision(legacy, base, 'e').decision.claim_decisions, undefined);
+});
+
+test('cast decisions approve the exact portraits or request a bounded retake', () => {
+  const { castDecision } = load('lib/cast-approval.ts');
+  const episode = { status: 'awaiting_visuals', cast_review: { fingerprint: 'fp1', retakes: { meera: 1 },
+    portraits: [{ character_id: 'meera', name: 'Meera', image_file: 'character_references/ref_meera.jpg' }] } };
+  assert.match(castDecision(episode, { action: 'approveCast', fingerprint: 'old' }, 'e').error, /changed/);
+  assert.deepEqual(castDecision(episode, { action: 'approveCast', fingerprint: 'fp1' }, 'editor', 'NOW').decision,
+    { approved: true, fingerprint: 'fp1', retakes: { meera: 1 }, approved_at: 'NOW', approved_by: 'editor' });
+  assert.deepEqual(castDecision(episode, { action: 'retakePortrait', character_id: 'meera' }, 'editor', 'NOW').decision,
+    { approved: false, retakes: { meera: 2 }, requested_at: 'NOW', requested_by: 'editor' });
+  assert.match(castDecision(episode, { action: 'retakePortrait', character_id: 'ghost' }, 'e').error, /portrait/);
+  const maxed = { ...episode, cast_review: { ...episode.cast_review, retakes: { meera: 9 } } };
+  assert.match(castDecision(maxed, { action: 'retakePortrait', character_id: 'meera' }, 'e').error, /retakes/);
+  assert.match(castDecision({ ...episode, status: 'buffered' }, { action: 'approveCast', fingerprint: 'fp1' }, 'e').error, /no longer/);
+});
+
+test('concept distinctness compares premises with recent channel episodes', () => {
+  const { premiseSimilarity, closestEpisode, recentStory, historyNote, stem } = load('lib/concept-distinctness.ts');
+  const old = 'एक औरत को ऐसी चिट्ठियाँ मिलती हैं जो अगले दिन की घटनाएँ बताती हैं, और आख़िरी चिट्ठी उसकी अपनी लिखावट में है।';
+  const reworded = 'अगले दिन की घटनाएँ बताने वाली चिट्ठियाँ एक औरत तक पहुँचती हैं; आख़िरी चिट्ठी में उसकी अपनी लिखावट है।';
+  const other = 'एक लड़का गाँव की दौड़ जीतने के लिए आवारा कुत्ते को सिखाता है।';
+  assert.equal(stem('चिट्ठियाँ'), stem('चिट्ठी'));
+  assert.ok(premiseSimilarity(old, reworded) >= 0.55, String(premiseSimilarity(old, reworded)));
+  assert.ok(premiseSimilarity(old, other) < 0.3);
+  const recent = [recentStory('ep_old_p1', { book_title: 'आखिरी चिट्ठी', script: { story_bible: { premise: old } } }),
+    recentStory('ep_dog_p1', { script: { youtube_title: 'दौड़', format_outline: { promise: other } } })];
+  assert.equal(recentStory('ep_none', { script: {} }), null);
+  const match = closestEpisode(reworded, recent);
+  assert.deepEqual([match.episode_id, match.title], ['ep_old_p1', 'आखिरी चिट्ठी']);
+  assert.equal(closestEpisode('एक बिल्कुल अलग समुद्री डाकू की कहानी जहाँ खज़ाना खो जाता है', recent), null);
+  assert.match(historyNote(recent), /avoid repeating/);
+  assert.equal(historyNote([]), '');
+});
+
+test('creative mode shapes new queue entries but never relaxes release approval', () => {
+  const { creativeModeProblem, mergeProfile, defaults: defaultProfile } = load('lib/channel-profile.ts');
+  assert.equal(creativeModeProblem('auto', { input_kind: 'brief', story_profile: {} }), '');
+  assert.match(creativeModeProblem('guided', { input_kind: 'brief', story_profile: {} }), /pick one/);
+  assert.equal(creativeModeProblem('guided', { input_kind: 'brief', story_profile: {}, selected_concept: {} }), '');
+  assert.equal(creativeModeProblem('guided', { input_kind: 'authored', story_profile: {} }), '');
+  assert.match(creativeModeProblem('manual', { input_kind: 'brief' }), /final narration/);
+  assert.equal(creativeModeProblem('manual', { input_kind: 'authored' }), '');
+  if (defaultProfile) {
+    const profile = JSON.parse(JSON.stringify(defaultProfile));
+    profile.content.creative_mode = 'reckless';
+    assert.throws(() => mergeProfile({}, profile), /creative mode/);
+  }
+});
+
+test('script history snapshots restore narration and sound plans only onto the same scenes', () => {
+  const { historyName, historyPattern, historySnapshot, restoredEpisode } = load('lib/episode-history.ts');
+  const name = historyName(new Date('2026-12-22T10:11:12.345Z'));
+  assert.equal(name, '20261222T101112Z.json');
+  assert.ok(historyPattern.test(name));
+  const old = { creator_edit_id: 'e1', script: { scenes: [{ scene_id: 1, narration: 'पुरानी', visual_prompt: 'Old', beats: ['x'] }] },
+    production_plan: { revision: 1, directions: [{ cues: [], protect: [], silent: true }] } };
+  const snapshot = historySnapshot(old);
+  assert.deepEqual(snapshot.scenes, old.script.scenes);
+  const current = { status: 'awaiting_visuals', script: { title: 't', scenes: [{ scene_id: 1, narration: 'नई', visual_prompt: 'New', beats: ['y'] }] },
+    production_plan: { revision: 3, directions: [{ cues: [], protect: [], silent: false }] } };
+  const restored = restoredEpisode(current, snapshot);
+  assert.equal(restored.script.scenes[0].narration, 'पुरानी');
+  assert.deepEqual(restored.script.scenes[0].beats, ['y']);
+  assert.equal(restored.production_plan.revision, 3);
+  assert.equal(restored.production_plan.directions[0].silent, true);
+  assert.equal(restored.status, 'awaiting_visuals');
+  assert.equal(restoredEpisode({ script: { scenes: [{ scene_id: 2 }] } }, snapshot), null);
+});
+
+test('run estimate counts fresh work, subtracts cached files and applies a bounded reserve', () => {
+  const { runEstimate, imageBudget } = load('lib/run-estimate.ts');
+  const episode = { script: {
+    scenes: [{ scene_id: 1, narration: 'abcd', image_file: 'scene_001.jpg' },
+      { scene_id: 2, narration: 'efgh', visual_pool: [{ visual_id: 'a' }, { visual_id: 'b', image_file: 'pool_b.jpg' }],
+        beats: [{ sfx_triggers: [{ kind: 'gate', prompt: 'An old gate' }, { kind: 'door_close' }] }] }],
+    characters: [{ id: 'meera' }, { id: 'kabir', series_portrait: { file_id: 'x' } }, { id: 'raghu', reference: { image_file: 'r.jpg' } }],
+    short_story: [{ narration: 'xy' }] },
+    production_plan: { directions: [{ cues: [{ kind: 'bell', prompt: 'A temple bell' }] }] } };
+  const brand = { content: { max_long_images: 'auto', image_headroom_percent: 20 } };
+  assert.equal(imageBudget(brand.content, 2), 12);
+  const row = runEstimate(episode, brand, ['scene_001.jpg', 'pool_b.jpg', 'episode.json'], 20);
+  assert.deepEqual([row.plannedFrames, row.cachedFrames, row.freshFrames], [3, 2, 1]);
+  assert.equal(row.portraits, 1);
+  assert.equal(row.narrationCharacters, 10);
+  assert.equal(row.customSounds, 2);
+  assert.deepEqual(row.withReserve, { frames: 2, portraits: 2, narrationCharacters: 12 });
+  assert.equal(runEstimate(episode, brand, [], 50).reservePercent, 0);
+  assert.equal(runEstimate(episode, { content: { max_long_images: 1, image_headroom_percent: 0 } }, [], 0).freshFrames, 1);
 });

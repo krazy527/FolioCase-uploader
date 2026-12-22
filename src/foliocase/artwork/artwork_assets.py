@@ -34,7 +34,7 @@ from foliocase.artwork.visual_pool import allocated_frames, image_limit, ordered
 
 def upload_visuals(service, folder_id, script, brand, episode_id, *, category="", prefix="", resume=False,
                    include_short=True, scene_id=None, asset=None, defer_long=False, long_only=False, extra_art=None,
-                   skip_scene_ids=(), base_intents=None):
+                   skip_scene_ids=(), base_intents=None, portraits_only=False, portrait_retakes=None):
     if asset is not None and asset not in REFRESH_ASSETS:
         raise ValueError(f"Unknown image refresh target {asset!r}.")
     if scene_id is not None and asset is not None:
@@ -253,7 +253,8 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, category=""
                 "One subject, front-facing with a neutral expression, hair and clothing fully visible, "
                 "plain background, no lettering."
             )
-            seed = seed_base + 300 + index
+            # A requested retake moves to a new seed, so the next run draws a different portrait.
+            seed = seed_base + 300 + index + 1000 * (portrait_retakes or {}).get(char_id, 0)
             # Keep the same portrait on a retry or a visual refresh with an unchanged description.
             identity = hashlib.sha256(f"{FLUX_MODEL}\n{prompt}\n{scene_style}\n{seed}".encode()).hexdigest()[:10]
             basename = f"ref_{char_id}_{identity}"
@@ -290,6 +291,8 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, category=""
             }
         print(f"Character references saved: {len(needed_cast)} ({generated_portraits} new portraits, "
               f"{reused_portraits} series portraits reused).")
+    if portraits_only:
+        return
 
     def save_scene(visual, filename, seed, width, height, *, previous_frame=None):
         prompt = anonymous_art_prompt(visual) if anonymous(visual) else scene_image_prompt(visual, bible, characters)

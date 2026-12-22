@@ -21,6 +21,7 @@ from foliocase.audio.speech_pipeline import run_indic_worker
 from foliocase.audio.speech_providers import log_provider_failure
 from foliocase.audio.soundtrack import MUSIC_OVERRIDE_ENV, music_override, validate_music_choice
 from foliocase.audio.voice_prefetch import HF_VOICE_SHARDS, build_hf_voice_shard
+from foliocase.video.media_tools import require_media_tools
 
 
 def cli():
@@ -64,6 +65,7 @@ def cli():
                 args.hf_voice_shard is not None or args.hf_voice_episode:
             parser.error("Trial rendering has its own voice and preview path.")
         from foliocase.trials.trial_pipeline import render_trial
+        require_media_tools()
         render_trial(args.trial_episode.strip(), args.trial_art, args.trial_scene)
         raise SystemExit(0)
     if args.trial_episode or args.trial_art != "reuse" or args.trial_scene is not None:
@@ -104,6 +106,7 @@ def cli():
     elif args.review_preflight:
         review_preflight(args.approve_preview.strip())
     else:
+        require_media_tools()
         main()
 
 

@@ -15,6 +15,7 @@ from foliocase.pipeline import m2_render_upload as m2
 from foliocase.channel.brand_copy import DEFAULT_SHORT_CTA
 from foliocase.drafting.short_story import short_call_to_action, validated_short_bridge, validated_short_story
 from test_visual_pacing import create_voice
+from media_support import requires_media
 
 
 def bridge_script():
@@ -79,7 +80,7 @@ class ShortBridgeTests(unittest.TestCase):
         self.assertIn("/video/short-id/edit", summary)
         self.assertIn("after verifying", summary.lower())
 
-    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg and FFprobe required")
+    @requires_media
     def test_render_keeps_payoff_before_the_spoken_and_captioned_question(self):
         script = bridge_script()
         spoken = []

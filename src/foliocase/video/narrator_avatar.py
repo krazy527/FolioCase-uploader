@@ -20,7 +20,7 @@ from foliocase import REPO_ROOT
 
 
 ASSETS = REPO_ROOT / "assets" / "narrator_preview"
-AVATAR_EDIT_VERSION = 4
+AVATAR_EDIT_VERSION = 5
 FRAME_RATE = 25
 SAMPLE_RATE = 22050
 AVATAR_SIZE = (320, 316)

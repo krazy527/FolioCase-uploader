@@ -516,3 +516,14 @@ button.text-link:hover { text-decoration: underline; }
 .form-panel :where(ul, ol), .subtle-panel :where(ul, ol) { color: #c3ccc5; font-size: 12px; }
 .form-panel blockquote { font-size: 11px; }
 .form-panel p.muted, .subtle-panel p.muted { font-size: 12px; }
+
+.series-character { display: grid; grid-template-columns: 160px minmax(0, 1fr); gap: 14px; align-items: start; }
+.series-portrait { aspect-ratio: 4 / 5; }
+.series-portrait img { width: 100%; height: 100%; object-fit: cover; }
+label.button > input[type="file"] { display: none; }
+@media (max-width: 760px) { .series-character { grid-template-columns: 1fr; } }
+
+.cast-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; }
+.cast-grid .subtle-panel { gap: 8px; }
+
+.stat-row { display: flex; flex-wrap: wrap; gap: 6px; }

@@ -3,7 +3,7 @@
 import { useState, type FormEvent } from "react";
 import Link from "next/link";
 import { type AuthoredDraft, type AuthoredScene } from "@/lib/authored-queue";
-import { presets, type ChannelProfile } from "@/lib/channel-profile";
+import { creativeModeProblem, presets, type ChannelProfile } from "@/lib/channel-profile";
 import { Notice, postJson, useApi } from "@/components/ui";
 import { CueEditor } from "@/components/cue-editor";
 import type { PresetList } from "@/lib/creative-presets";
@@ -13,6 +13,10 @@ import { StoryProfileFields } from "@/components/story-profile-fields";
 import { defaultStoryProfile } from "@/lib/story-profile";
 import { parseEpisode } from "@/lib/episode-import";
 import { episodeTemplate, example, soundExample } from "@/lib/episode-examples";
+import { bibleProblems } from "@/lib/story-bible-check";
+import { cleanBible, emptyBible, StoryBibleEditor, type BibleDraft, type SceneLinks } from "@/components/story-bible-editor";
+
+const mysteryGenre = (genre?: string) => genre === "mystery_thriller_suspense";
 
 const newScene = (): AuthoredScene => ({ chapter: "", narration: "", visual_prompt: "" });
 const newDraft = (preset: string): AuthoredDraft => ({ preset, title: "", author: "", category: "",
@@ -31,6 +35,8 @@ export function AuthoredIntake({ onSave }: { onSave: () => Promise<void> }) {
   const [copied, setCopied] = useState("");
   const [template, setTemplate] = useState<"cinematic" | "sound" | null>(null);
   const [method, setMethod] = useState<"import" | "manual" | "brief">("import");
+  const [bibleMode, setBibleMode] = useState<"guided" | "json">("guided");
+  const [guided, setGuided] = useState<{ bible: BibleDraft; links: SceneLinks[] } | null>(null);
   const hindi = /^hi(-|$)/i.test(channel.data?.profile.content.youtube_language || "hi");
   const mode = template ?? (channel.data?.profile.content.made_for_kids || !hindi ? "sound" : "cinematic");
   const { json, prompt, filename } = episodeTemplate(mode);
@@ -40,6 +46,10 @@ export function AuthoredIntake({ onSave }: { onSave: () => Promise<void> }) {
     try { preview = parseEpisode(source, channel.data?.profile.content.made_for_kids === true, channel.data?.profile.content.youtube_language); }
     catch (error) { problem = error instanceof Error ? error.message : "Invalid episode."; }
   }
+  const imported = preview?.draft as { story_bible?: unknown; scenes?: unknown; story_profile?: { genre?: string } } | undefined;
+  const importScenes = Array.isArray(imported?.scenes) ? imported.scenes as Record<string, unknown>[] : [];
+  const importProblems = imported?.story_bible ? bibleProblems(imported.story_bible, importScenes, importScenes,
+    { mystery: mysteryGenre(imported.story_profile?.genre) }) : [];
   async function readEpisode(file: File) {
     setReading(true);
     setResult(undefined);
@@ -55,7 +65,8 @@ export function AuthoredIntake({ onSave }: { onSave: () => Promise<void> }) {
   }
   const draft = edit ?? newDraft(fallback && fallback !== "book_narration" ? fallback : "original_story");
   const fromBrief = draft.input_kind === "brief";
-  const briefAllowed = /^(hi|en)(-|$)/i.test(channel.data?.profile.content.youtube_language || "hi");
+  const creativeMode = channel.data?.profile.content.creative_mode ?? "auto";
+  const briefAllowed = /^(hi|en)(-|$)/i.test(channel.data?.profile.content.youtube_language || "hi") && creativeMode !== "manual";
   function choose(next: "import" | "manual" | "brief") {
     setMethod(next);
     setResult(undefined);
@@ -65,12 +76,40 @@ export function AuthoredIntake({ onSave }: { onSave: () => Promise<void> }) {
   const content = (channel.data?.profile?.content || {}) as Record<string, unknown>;
   const story = draft.preset === "original_story" ? draft.story_profile : undefined;
   function storyPackage() {
-    if (fromBrief || !story || !storyJson.trim()) return { scenes: draft.scenes };
+    if (fromBrief || !story) return { scenes: draft.scenes };
+    if (bibleMode === "guided") {
+      if (!guided) return { scenes: draft.scenes };
+      return { story_bible: cleanBible(guided.bible), scenes: draft.scenes.map((scene, i) => ({ ...scene, ...guided.links[i] })) };
+    }
+    if (!storyJson.trim()) return { scenes: draft.scenes };
     const parsed = JSON.parse(storyJson) as { story_bible?: Record<string, unknown>; scenes?: Record<string, unknown>[] };
     if (!parsed.story_bible || !Array.isArray(parsed.scenes) || parsed.scenes.length !== draft.scenes.length) {
       throw new Error("Story JSON needs story_bible and one scenes entry per authored scene.");
     }
     return { story_bible: parsed.story_bible, scenes: draft.scenes.map((scene, i) => ({ ...scene, ...parsed.scenes?.[i] })) };
+  }
+  let manualProblems: string[] = [];
+  if (!fromBrief && story && (bibleMode === "guided" ? guided : storyJson.trim())) {
+    try {
+      const pack = storyPackage();
+      manualProblems = pack.story_bible ? bibleProblems(pack.story_bible, pack.scenes, pack.scenes as unknown as Record<string, unknown>[],
+        { mystery: mysteryGenre(story.genre) }) : [];
+    } catch (error) { manualProblems = [error instanceof Error ? error.message : "Check the Story Bible JSON."]; }
+  }
+  async function makeChannelDefault(field: "genre" | "tone" | "audience_profile", value: string) {
+    const saved = channel.data as { profile?: ChannelProfile; revision?: string } | undefined;
+    if (!saved?.profile || !saved.revision) return;
+    const key = { genre: "story_genre", tone: "story_tone", audience_profile: "story_audience" }[field];
+    try {
+      const response = await fetch("/api/channel", { method: "PUT", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ revision: saved.revision, profile: { ...saved.profile, content: { ...saved.profile.content, [key]: value } } }) });
+      const reply = await response.json();
+      if (!response.ok) throw new Error(reply.error || "Could not update the channel default.");
+      await channel.refresh();
+      window.dispatchEvent(new Event("channel-profile-updated"));
+    } catch (error) {
+      setResult({ error: error instanceof Error ? error.message : "Could not update the channel default." });
+    }
   }
   const field = (name: keyof Omit<AuthoredDraft, "scenes" | "directions">, value: string) => setEdit({ ...draft, [name]: value });
   function updateScene(index: number, key: keyof AuthoredScene, value: string | boolean) {
@@ -81,6 +120,15 @@ export function AuthoredIntake({ onSave }: { onSave: () => Promise<void> }) {
     if (busy || reading) return;
     if (!imported && !fromBrief && draft.directions && !validDirections(draft.directions, draft.scenes)) {
       setResult({ error: "A selected word changed. Update the sound or protected word before saving." });
+      return;
+    }
+    const modeProblem = imported ? "" : creativeModeProblem(creativeMode, { ...draft, story_profile: story });
+    if (modeProblem) {
+      setResult({ error: modeProblem });
+      return;
+    }
+    if (!imported && manualProblems.length) {
+      setResult({ error: `Fix the Story Bible first: ${manualProblems[0]}` });
       return;
     }
     setBusy(true);
@@ -94,6 +142,7 @@ export function AuthoredIntake({ onSave }: { onSave: () => Promise<void> }) {
       else {
         setEdit(null);
         setStoryJson("");
+        setGuided(null);
       }
       try { await onSave(); }
       catch { setResult({ id: reply.episodeId, error: "Queue refresh failed. Reload to see the saved episode." }); }
@@ -111,7 +160,8 @@ export function AuthoredIntake({ onSave }: { onSave: () => Promise<void> }) {
       <button type="button" aria-pressed={method === "import"} onClick={() => choose("import")}>Import JSON</button>
       <button type="button" aria-pressed={method === "manual"} onClick={() => choose("manual")}>Write final narration</button>
       <button type="button" aria-pressed={method === "brief"} disabled={!briefAllowed} onClick={() => choose("brief")}
-        title={briefAllowed ? undefined : "Brief writing supports Hindi and English channels"}>Writing brief</button>
+        title={briefAllowed ? undefined : creativeMode === "manual" ? "Manual creative mode takes final narration"
+          : "Brief writing supports Hindi and English channels"}>Writing brief</button>
     </div>
     {result?.error && <Notice tone="error">{result.error}</Notice>}
     {result?.id && <Notice tone="success">{result.id} was queued. <Link href={`/commands?m1_episode=${encodeURIComponent(result.id)}`}>Select for M1 →</Link></Notice>}
@@ -173,11 +223,13 @@ export function AuthoredIntake({ onSave }: { onSave: () => Promise<void> }) {
           placeholder="Paste your complete episode here" onChange={(e) => { setSource(e.target.value); setResult(undefined); }} /></label>
         {problem && <Notice tone="error">{problem}</Notice>}
         {preview && <p><strong>{preview.title}</strong> · {preview.count} scenes ready to import</p>}
-        {!!preview?.draft.story_bible && <Notice>
-          M1 checks Story Bible references and clues. Hindi character voices, visual pools and manual sound cues can work together. Use single-spaced narration without line breaks or cue tags.
-        </Notice>}
+        {!!preview?.draft.story_bible && (importProblems.length ? <div className="finding blocker" role="status">
+          <b>Fix the Story Bible before importing · {importProblems.length}</b>
+          <ul>{importProblems.slice(0, 12).map((row) => <li key={row}>{row}</li>)}</ul></div>
+          : <Notice>Story Bible references and clues look consistent. M1 checks them again before artwork. Hindi character voices,
+            visual pools and manual sound cues can work together.</Notice>)}
         <div className="form-actions">
-          <button type="button" className="button primary" disabled={!preview || busy || reading}
+          <button type="button" className="button primary" disabled={!preview || busy || reading || importProblems.length > 0}
             onClick={() => preview && void save(undefined, preview.draft)}>{reading ? "Reading…" : busy ? "Saving…" : "Import and add to queue"}</button>
         </div>
       </div>
@@ -220,14 +272,37 @@ export function AuthoredIntake({ onSave }: { onSave: () => Promise<void> }) {
           onChange={(e) => setEdit({ ...draft, story_profile: e.target.checked ? defaultStoryProfile(content) : undefined,
             selected_concept: undefined })} /> Use a genre story profile with a Story Bible, character voices and story review</label>
         {story && <StoryProfileFields profile={story} lockedGenre={custom?.genre}
+          inherited={defaultStoryProfile(content)} onMakeDefault={makeChannelDefault}
           onChange={(profile) => setEdit({ ...draft, story_profile: profile })} />}
         {story && fromBrief && <StoryConcepts title={draft.title} brief={draft.brief || ""} profile={story}
           selected={draft.selected_concept} onSelect={(concept) => setEdit({ ...draft, selected_concept: concept })} />}
-        {story && !fromBrief && <label className="field-label">Story Bible and scene story metadata · JSON, optional
-          <textarea rows={6} value={storyJson} onChange={(e) => setStoryJson(e.target.value)}
-            placeholder={'{"story_bible": {...}, "scenes": [{"location_id": "home", "character_ids": ["meera"]}, ...]}'} />
-          <small>One scenes entry per scene. Your spoken text stays locked. M1 checks every ID and clue before writing artwork.</small>
-        </label>}
+        {story && !fromBrief && <div className="form-panel">
+          <div className="panel-heading"><h3>Story Bible · optional</h3>
+            <div className="segmented" role="group" aria-label="Story Bible input">
+              <button type="button" aria-pressed={bibleMode === "guided"} onClick={() => setBibleMode("guided")}>Guided editor</button>
+              <button type="button" aria-pressed={bibleMode === "json"} onClick={() => setBibleMode("json")}>Paste JSON</button>
+            </div></div>
+          {bibleMode === "guided" ? guided
+            ? <>
+              <StoryBibleEditor bible={guided.bible} links={guided.links} sceneCount={draft.scenes.length}
+                mystery={mysteryGenre(story.genre)} problems={manualProblems}
+                onChange={(bible, links) => setGuided({ bible, links })} />
+              <div className="form-actions"><button type="button" className="button secondary compact"
+                onClick={() => window.confirm("Remove this Story Bible?") && setGuided(null)}>Remove Story Bible</button></div>
+            </>
+            : <div className="form-actions"><button type="button" className="button secondary"
+                onClick={() => setGuided({ bible: emptyBible(mysteryGenre(story.genre), draft.scenes.length), links: [] })}>
+                Start a Story Bible</button>
+              <span className="muted small">Locks characters, places and clues so artwork and voices stay consistent.</span></div>
+            : <label className="field-label">Story Bible and scene story metadata · JSON
+              <textarea rows={6} value={storyJson} onChange={(e) => setStoryJson(e.target.value)}
+                placeholder={'{"story_bible": {...}, "scenes": [{"location_id": "home", "character_ids": ["meera"]}, ...]}'} />
+              <small>One scenes entry per scene. Your spoken text stays locked.</small>
+              {storyJson.trim() && (manualProblems.length
+                ? <div className="finding blocker"><b>Fix before queueing</b><ul>{manualProblems.slice(0, 12).map((row) => <li key={row}>{row}</li>)}</ul></div>
+                : <span className="muted small">References and clues look consistent.</span>)}
+            </label>}
+        </div>}
       </div>}
       {draft.preset === "explainer" && <div className="subtle-panel">
         <h3>Source</h3>

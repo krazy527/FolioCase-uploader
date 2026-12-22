@@ -208,6 +208,7 @@ jobs:
           FOLIOCASE_REFRESH_ASSET: ${{ inputs.refresh_asset || 'all' }}
           FOLIOCASE_REVIEW_REQUIRED: ${{ vars.FOLIOCASE_REVIEW_REQUIRED }}
           FOLIOCASE_PRESENTATION_PROFILE: ${{ vars.FOLIOCASE_PRESENTATION_PROFILE }}
+          FOLIOCASE_PLOT_EMBEDDINGS: ${{ vars.FOLIOCASE_PLOT_EMBEDDINGS }}
           FOLIOCASE_EDITORIAL_REVIEW: ${{ inputs.editorial_review || vars.FOLIOCASE_EDITORIAL_REVIEW || 'report' }}
           FOLIOCASE_SELECTION_ONLY: ${{ inputs.selection_only && 'true' || 'false' }}
         run: |

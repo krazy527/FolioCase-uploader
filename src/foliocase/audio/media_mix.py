@@ -9,7 +9,7 @@ from foliocase.audio.background_music import CatalogTrack, MusicProfile, music_r
 from foliocase.channel.categories import category_key
 from foliocase.drafting import cinematic
 from foliocase.video.media_tools import ffmpeg
-from foliocase.audio.scene_sfx import AMBIENCE
+from foliocase.audio.scene_sfx import AMBIENCE, sound_key
 from foliocase.audio.soundtrack import HORROR_PIANO
 from foliocase.audio.speech_audio import PCM_RATE
 
@@ -248,9 +248,9 @@ def select_cinematic_effects(rows, cache, *, limit=12, occupied=(), horror_score
             kind == group and start < b + .35 and end > a - .35 for a, b, kind in used
         ):
             reason = "another effect already occupies this layer"
-        loaded = cache.get(kind) if cache and reason is None else None
+        loaded = load_effect(cache, kind, row) if cache and reason is None else None
         if not loaded:
-            row.update(status="skipped", reason=reason or "sound asset unavailable")
+            row.update(status="skipped", reason=reason or custom_skip_reason(cache, kind, row) or "sound asset unavailable")
             continue
         path, available = loaded
         length = min(available, row["duration_seconds"])
@@ -260,8 +260,24 @@ def select_cinematic_effects(rows, cache, *, limit=12, occupied=(), horror_score
         if kind != row["kind"]:
             row.update(original_kind=row["kind"], kind=kind)
         row.update(status="used", asset=Path(path).name, duration_seconds=round(length, 6),
-                   end_seconds=round(start + length, 6), provenance=getattr(cache, "provenance", {}).get(kind, {}))
+                   end_seconds=round(start + length, 6),
+                   provenance=getattr(cache, "provenance", {}).get(sound_key(kind, row.get("prompt")), {}))
     return effects
+
+
+def load_effect(cache, kind, row):
+    """Built-in cues load by kind; a described cue goes through the custom-sound waterfall."""
+    if row.get("prompt") and hasattr(cache, "get_custom"):
+        return cache.get_custom(kind, prompt=row["prompt"], source=row.get("source", "auto"),
+                                duration_ms=round(row["duration_seconds"] * 1000))
+    return cache.get(kind)
+
+
+def custom_skip_reason(cache, kind, row):
+    if not row.get("prompt"):
+        return None
+    skipped = getattr(cache, "provenance", {}).get(sound_key(kind, row["prompt"]), {}).get("skipped")
+    return f"custom sound unavailable ({skipped})" if skipped else None
 
 
 def sound_effect_inputs(effects, first_input):

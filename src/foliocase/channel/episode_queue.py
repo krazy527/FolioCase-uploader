@@ -14,6 +14,7 @@ from foliocase.editorial.editorial_review import (
 )
 from foliocase.channel import episode_selection as selection
 from foliocase.channel.series import series_wait_reason
+from foliocase.artwork.cast_gate import CAST_DECISION_FILE, cast_approved, retakes
 from foliocase.editorial.story_review import DECISION_FILE as STORY_DECISION_FILE, story_waiting
 
 
@@ -324,10 +325,23 @@ def story_hold_is_waiting(service, folder_id):
     if not package.get("story_review"):
         return None
     if not story_waiting(package, optional_drive_json(service, STORY_DECISION_FILE, folder_id)):
-        return None
+        return cast_hold_reason(service, folder_id, package)
     if package["story_review"].get("status") == "blocked":
         return "The story review has blocking findings. Resubmit the episode."
     return "Waiting for story approval in Buffer. The saved draft is retained."
+
+
+def cast_hold_reason(service, folder_id, package):
+    """Portraits drawn and waiting for the editor; a retake request lets M1 redraw them."""
+    review = package.get("cast_review")
+    if package.get("status") != "awaiting_visuals" or not review or review.get("approved"):
+        return None
+    decision = optional_drive_json(service, CAST_DECISION_FILE, folder_id) or None
+    if retakes(decision) != (review.get("retakes") or {}) and not (decision or {}).get("approved"):
+        return None  # A new retake request: M1 should redraw now.
+    if cast_approved(review.get("portraits", []), decision):
+        return None
+    return "Waiting for cast approval in Buffer → Cast. The portraits are saved."
 
 
 def available_pending_episodes(service, buffer_id, books_data, history, archived=()):

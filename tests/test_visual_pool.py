@@ -21,6 +21,7 @@ from foliocase.video.documentary_cards import SHORT_STORYBOARD_FILE
 from foliocase.video.render_shared import pool_artwork
 from foliocase.video.visual_pacing import STORYBOARD_FILE, measure_speech, plan_visual_shots, spoken_tokens
 from test_visual_pacing import create_brand, create_voice
+from media_support import requires_media
 
 
 def cafe():
@@ -180,7 +181,7 @@ def test_pool_trial_and_preview_identity(tmp_path):
         assert all((tmp_path / item["image_file"]).is_file() for item in scene["visual_pool"])
 
 
-@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="Needs FFmpeg")
+@requires_media
 @pytest.mark.parametrize("missing_insert", [False, True])
 def test_pool_encoded_cafe_dialogue(tmp_path, missing_insert):
     script, scene = cafe()

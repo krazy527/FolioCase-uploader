@@ -53,6 +53,8 @@ characters, no twist), connection (optional natural link to the full story) and 
 English vertical visual_prompt, character_ids}] in the order hook, context, conflict, optional turn, payoff. Each beat
 is 4-40 spoken words, 30-110 in total, and may adapt the scene's lines while keeping its facts, names and character
 intent. The hook needs no earlier scene to make sense, the context names who and where, and the payoff ends the Short.
+To let a character speak in the Short, copy one of that scene's dialogue lines exactly, inside its quotation marks;
+the character's voice reads it and the narrator reads the rest.
 """.strip()
 
 

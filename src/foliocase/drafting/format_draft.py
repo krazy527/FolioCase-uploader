@@ -11,6 +11,7 @@ from foliocase.drafting.authored_draft import authored_draft
 from foliocase.drafting.draft_models import OPENAI_OUTLINE_MODEL
 from foliocase.drafting.draft_progress import ScriptProgress
 from foliocase.drafting.short_story import compose_brief_short
+from foliocase.channel.series import series_snapshot
 from foliocase.drafting import story_writer
 from foliocase.editorial.editorial_review import source_excerpts
 from foliocase.editorial.editorial_lessons import approved_rules, load_lessons
@@ -61,7 +62,7 @@ def _write(entry, brand, preset, sources, service, folder_id, trial, recent, sta
     progress = ScriptProgress(service, folder_id, trial=trial)
     if story and story.get("series_id") and "series_cast" not in progress.state:
         # Pin the recurring cast at the first writing pass so a later release cannot change a retry's prompt.
-        progress.state["series_cast"] = {key: series[key] for key in ("series_id", "title", "cast")} if series else None
+        progress.state["series_cast"] = series_snapshot(series) if series else None
         progress.save()
     cast = progress.state.get("series_cast") if story else None
     if story:

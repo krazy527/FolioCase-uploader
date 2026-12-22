@@ -51,10 +51,12 @@ See [testing](docs/TESTING.md) for fonts, FFmpeg requirements and the full comma
 | --- | --- | --- |
 | Actions secrets | `OPENAI_API_KEY`, `GEMINI_API_KEY` | Production writing and review fallbacks. |
 | Actions secrets | ElevenLabs key, `ELEVENLABS_CAST_VOICE_IDS` | Narration and character casting. |
+| Actions secrets | Optional `FREESOUND_API_KEY` | Free CC0 recordings for custom sound cues (paid ElevenLabs sound generation uses the ElevenLabs key). |
 | Actions secrets | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, `POLLINATIONS_API_KEY` | Artwork and fallback. |
 | Actions secrets | `GOOGLE_YT_REFRESH_TOKEN` (with `youtube.force-ssl`), optional `GOOGLE_YT_ANALYTICS_REFRESH_TOKEN` | Upload, captions and analytics. |
 | Actions secrets | `NVIDIA_API_KEY`, `GEMINI_TRIAL_API_KEY`, optional `NVIDIA_REVIEW_API_KEY` | Trial writing and the optional second review. |
 | Actions variables | `FOLIOCASE_REVIEW_REQUIRED`, `FOLIOCASE_REVIEW_ON_VOICE_FALLBACK`, `FOLIOCASE_EDITORIAL_REVIEW` | Approval and review policy. |
+| Actions variables | Optional `FOLIOCASE_PLOT_EMBEDDINGS=gemini` | Adds Gemini embeddings to story similarity in M1 (uses `GEMINI_API_KEY`). |
 | Actions variables | `FOLIOCASE_ELEVENLABS_MODEL`, `FOLIOCASE_PRESENTATION_PROFILE`, `FOLIOCASE_NARRATOR_AVATAR`, `NVIDIA_TRIAL_TEXT_MODEL`, `NVIDIA_REVIEW_ENDPOINT`, `NVIDIA_REVIEW_MODEL`, `FOLIOCASE_DRIVE_ROOT_ID` | Voice mode, cinematic default, avatar, Trial and review models, Drive root. |
 | Portal environment | `GEMINI_IDEATION_API_KEY` and the variables in the [portal guide](web/README.md#environment-variables) | Ideas, story concepts, scene repair and portal access. |
 | Drive `state/brand.json` | Channel settings saved by the portal | Identity, voice, content, release mode, cadence, image budget, dictionary, fiction defaults. |

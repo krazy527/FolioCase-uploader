@@ -6,7 +6,7 @@ import { AppShell } from "@/components/app-shell";
 import { ChannelDictionary } from "@/components/channel-dictionary";
 import { PresetEditor } from "@/components/preset-editor";
 import { Loading, Notice, PageHeader, TabList, TabPanel, useApi, useTabs } from "@/components/ui";
-import { presets, releaseModes, type ChannelProfile } from "@/lib/channel-profile";
+import { creativeModes, presets, releaseModes, type ChannelProfile } from "@/lib/channel-profile";
 import { enabledGenres, label, storyCatalog } from "@/lib/story-profile";
 
 type ChannelData = { profile: ChannelProfile; revision: string };
@@ -107,6 +107,10 @@ export default function ChannelPage() {
         <TabPanel id="content" tabs={tabs}><div className="portal-grid">
           <section className="panel form-panel">
             <div className="panel-heading"><div><h2>Content defaults</h2><p>Add final narration or a writing brief from the queue. Factual explainers also need a source excerpt.</p></div></div>
+            <label className="field-label">Creative mode<select value={profile.content.creative_mode}
+              onChange={(e) => update("content", { ...profile.content, creative_mode: e.target.value as typeof profile.content.creative_mode })}>
+              {Object.entries(creativeModes).map(([key, title]) => <option key={key} value={key}>{title}</option>)}
+            </select><small>Publishing approval stays as set in Publishing; no mode skips a required review.</small></label>
             <label className="field-label">Default format<select value={profile.content.preset} onChange={(e) => update("content", { ...profile.content, preset: e.target.value, made_for_kids: e.target.value === "kids_story" || profile.content.made_for_kids })}>
               {Object.entries(presets).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
             </select></label>
@@ -121,6 +125,10 @@ export default function ChannelPage() {
               <label className="field-label">YouTube category ID<input required value={profile.content.youtube_category_id} inputMode="numeric" onChange={(e) => update("content", { ...profile.content, youtube_category_id: e.target.value })} /></label>
             </div>
             <label className="field-label">Expected YouTube channel ID<input value={profile.content.expected_youtube_channel_id} placeholder="UC…" onChange={(e) => update("content", { ...profile.content, expected_youtube_channel_id: e.target.value.trim() })} /></label>
+            <label className="check-field"><input type="checkbox" checked={profile.content.link_short_to_long}
+              onChange={(e) => update("content", { ...profile.content, link_short_to_long: e.target.checked })} />
+              Add the full episode’s link to every Short’s description</label>
+            <p className="muted small">Series Shorts always link to their Long, and a later series Long links to the previous episode.</p>
           </section>
         </div></TabPanel>
         <TabPanel id="fiction" tabs={tabs}>
@@ -141,6 +149,11 @@ export default function ChannelPage() {
                 {storyCatalog.audience_profiles.map((row) => <option key={row} value={row}>{label(row)}</option>)}
               </select></label>
             </div>
+            <label className="check-field"><input type="checkbox" checked={profile.content.cast_approval}
+              onChange={(e) => update("content", { ...profile.content, cast_approval: e.target.checked })} />
+              Approve character portraits in Buffer → Cast before M1 draws scene art</label>
+            <p className="muted small">M1 first draws only the portraits and waits. A retake draws a new portrait for one character.
+              Series portraits approved in an earlier episode are reused without asking again.</p>
           </section>
         </TabPanel>
         <TabPanel id="images" tabs={tabs}><div className="portal-grid">

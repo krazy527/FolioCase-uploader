@@ -66,3 +66,35 @@ def measure_mix(path):
 
 def ffmpeg(*args, cwd=None):
     subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *args], cwd=cwd, check=True)
+
+
+# alimiter latency, -fps_mode, showfreqs rate and the sidechain ducking graphs need FFmpeg 6 or newer.
+MINIMUM_FFMPEG = (6, 0)
+
+
+def tool_version(tool):
+    """Return (major, minor) for a release build, None for a development build, or False when the tool is missing."""
+    try:
+        first = subprocess.run([tool, "-version"], capture_output=True, text=True, timeout=20, check=True).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    match = re.match(rf"{re.escape(Path(tool).name)} version n?(\d+)\.(\d+)", first.strip())
+    return (int(match.group(1)), int(match.group(2))) if match else None
+
+
+def unsupported_media_tools():
+    """Explain why rendering cannot run here, or return None when FFmpeg and FFprobe are usable."""
+    missing = [tool for tool in ("ffmpeg", "ffprobe") if tool_version(tool) is False]
+    if missing:
+        return f"{' and '.join(missing)} not found. Install FFmpeg {MINIMUM_FFMPEG[0]} or newer, including ffprobe."
+    version = tool_version("ffmpeg")
+    if version and version < MINIMUM_FFMPEG:
+        return (f"FFmpeg {version[0]}.{version[1]} is too old; rendering needs FFmpeg {MINIMUM_FFMPEG[0]}.0 or newer "
+                "(see docs/TESTING.md#ffmpeg).")
+    return None
+
+
+def require_media_tools():
+    problem = unsupported_media_tools()
+    if problem:
+        raise SystemExit(f"[Error] {problem}")

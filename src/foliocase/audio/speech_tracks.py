@@ -142,8 +142,56 @@ def performance_tracks(script, include_outro=True):
     tracks.extend([[]] * (1 + include_outro))
     by_id = {scene["scene_id"]: scene for scene in scenes}
     tracks.extend(track(by_id[beat["scene_id"]], beat["narration"], opening=index == 0)
+                  or adapted_performance(script, by_id[beat["scene_id"]], beat["narration"], index)
                   for index, beat in enumerate(validated_short_story(script)))
     return tracks
+
+
+QUOTES = "“”\"'‘’"
+
+
+def adapted_performance(script, scene, narration, index):
+    """Voice the scene's exact dialogue lines inside an adapted Short beat; the narrator reads everything else.
+
+    Returns [] (plain narrator) when the beat quotes no dialogue line, so older Shorts render as before.
+    """
+    if not cinematic.enabled(script):
+        return []
+    lines = []
+    for beat in cinematic.scene_beats(script, scene):
+        spoken = beat["text"].strip(QUOTES + " ")
+        if beat["speaker"] != "narrator" and len(spoken.split()) >= 2:
+            lines.append((spoken, beat))
+    text = " ".join(narration.split())
+    matches = []
+    for spoken, beat in lines:
+        at = text.find(spoken)
+        if at >= 0 and text.count(spoken) == 1 and not any(at < end and at + len(spoken) > start for start, end, _ in matches):
+            matches.append((at, at + len(spoken), beat))
+    if not matches:
+        return []
+    def narrator(words, number):
+        return {"beat_id": f"short{index + 1}_n{number}", "speaker": "narrator", "text": words, "performance_tags": [],
+                "purpose": "story", "mood": None, "pause_after_ms": 0, "inline_cues": [], "sfx_triggers": [],
+                "skipped_sfx": []}
+    beats, cursor = [], 0
+    for number, (start, end, beat) in enumerate(sorted(matches, key=lambda row: row[0]), 1):
+        # Opening and closing quotation marks stay with the spoken line, so the joined text is unchanged.
+        while start > cursor and text[start - 1] in QUOTES:
+            start -= 1
+        while end < len(text) and text[end] in QUOTES:
+            end += 1
+        if before := text[cursor:start].strip():
+            beats.append(narrator(before, number))
+        beats.append({**beat, "beat_id": f"short{index + 1}_{beat['beat_id']}", "text": text[start:end].strip(),
+                      "inline_cues": [], "sfx_triggers": [], "skipped_sfx": []})
+        cursor = end
+    if after := text[cursor:].strip():
+        if beats and not any(char.isalnum() for char in after):
+            beats[-1] = {**beats[-1], "text": beats[-1]["text"] + after}  # trailing danda or full stop
+        else:
+            beats.append(narrator(after, len(matches) + 1))
+    return beats if " ".join(beat["text"] for beat in beats).replace(" ।", "।") == text.replace(" ।", "।") else []
 
 
 def performance_units(beats):

@@ -44,6 +44,17 @@
           "duration_ms": 700,
           "gain_percent": 35,
           "allow_trim": true
+        },
+        {
+          "kind": "gate_creak",
+          "prompt": "An old iron garden gate creaking slowly",
+          "source": "auto",
+          "anchor": "थम",
+          "occurrence": 1,
+          "offset_ms": 250,
+          "duration_ms": 900,
+          "gain_percent": 30,
+          "allow_trim": true
         }
       ]
     },

@@ -245,7 +245,7 @@ def test_m3_backfills_only_series_longs_not_yet_in_their_playlist():
          "series_playlist": {"status": "failed"}},
     ]}
     with patch.object(series_playlist, "add_to_series_playlist",
-                      side_effect=lambda _y, _d, entry, *_: entry.update(series_playlist={"status": "added"})
+                      side_effect=lambda _y, _d, entry, *_, **__: entry.update(series_playlist={"status": "added"})
                       or entry["series_playlist"]) as add:
         assert series_playlist.backfill_series_playlists(Mock(), None, history) == 1
     assert add.call_count == 1 and add.call_args.args[2]["episode_id"] == "ep_two_p1"

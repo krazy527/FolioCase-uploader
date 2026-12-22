@@ -70,9 +70,9 @@ def voice_waveform(width, height, fps):
 def render_with_narrator(inputs, graph, outputs, *, avatar_track=None, avatar_input, short=False, effects="", cwd,
                          dialogue_avatar=False):
     if avatar_track:
+        # The Long portrait rests on the bottom edge in every mode; the Short keeps it above captions and the
+        # Shorts interface. dialogue_avatar is still accepted from callers but no longer lifts the portrait.
         x, y = ("W-w-74", "H-h-405") if short else ("W-w-22", "H-h")
-        if dialogue_avatar and not short:
-            y = "H-h-108"
         with_avatar = (
             f"{graph};[base][{avatar_input}:v]overlay=x={x}:y={y}:format=auto:eof_action=pass,"
             f"format=yuv420p{effects}[video]"

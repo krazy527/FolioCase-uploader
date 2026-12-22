@@ -9,6 +9,9 @@ import { CueEditor } from "@/components/cue-editor";
 import { PronunciationEditor } from "@/components/pronunciation-editor";
 import { DraftReview, hasDraftReview, type DraftReviewData } from "@/components/draft-review";
 import { StoryReviewPanel, type StoryEpisode } from "@/components/story-review-panel";
+import { CastReviewPanel } from "@/components/cast-review-panel";
+import { EpisodeHistoryPanel } from "@/components/episode-history-panel";
+import type { CastReview } from "@/lib/cast-approval";
 import type { ProductionPlan } from "@/lib/production-plan";
 import { Loading, Notice, PageHeader, postJson, StatusPill, TabList, TabPanel, useApi, useTabs } from "@/components/ui";
 import { alignedSceneBeats, narrationText, type Scene, type SceneFinding } from "@/lib/scene-repair";
@@ -27,6 +30,7 @@ type EpisodePayload = DraftReviewData & {
 type EpisodeResponse = { episodes?: EpisodeFolder[] } | {
   folder: EpisodeFolder; files: FileRef[]; episode: EpisodePayload; review: Record<string, unknown> | null; progress: Record<string, unknown> | null;
   editRevision?: string;
+  castFiles?: Record<string, string>;
   advisory?: { status: string; model: string; summary?: string; suggestions?: {
     scene_id: number | null; category: string; priority: string; observation: string; suggested_change: string;
   }[] } | null;
@@ -39,6 +43,13 @@ function mediaFor(files: FileRef[], scene: Scene, kind: "image" | "audio") {
     return declared || files.find((file) => new RegExp(`scene[_-]0*${sceneId}(?:[_-][a-z0-9]+)?\\.(jpg|jpeg|png)$`, "i").test(file.name));
   }
   return files.find((file) => /eleven_voice_.*\.flac$/i.test(file.name) && new RegExp(`eleven_voice_0*${sceneId}(?:[_-]|\\.)`, "i").test(file.name));
+}
+
+/** A creator-requested rewrite of one unlocked scene. The repair dialog shows the result before anything changes. */
+function variationFinding(sceneId: number): SceneFinding {
+  return { key: `variation-${sceneId}-${Date.now()}`, label: "New variation",
+    issue: "Write a fresh variation of this scene: the same events, facts, names, dialogue intent and approximate length, " +
+      "with different wording and rhythm.", suggestion: "Keep it consistent with the previous and next scenes." };
 }
 
 export default function BufferPage() {
@@ -84,11 +95,15 @@ export default function BufferPage() {
   const story = data?.episode as StoryEpisode | undefined;
   const storyReady = !!(story?.story_review && story.script?.story_bible);
   const awaitingStory = storyReady && story?.status === "awaiting_visuals";
+  const cast = data?.episode.cast_review as CastReview | undefined;
+  const awaitingCast = !!cast && !cast.approved && data?.episode.status === "awaiting_visuals";
   const episodeTabs = data ? [
     { id: "scenes", label: "Scenes", badge: scenes.length },
     ...(storyReady ? [{ id: "story", label: "Story review", badge: story?.story_review?.findings.length ?? 0 }] : []),
+    ...(cast ? [{ id: "cast", label: "Cast", badge: cast.portraits.length }] : []),
     ...(hasDraftReview(data.episode) ? [{ id: "writing", label: "Writing decisions", badge: data.episode.variation_review?.length ?? 0 }] : []),
     ...(data.advisory ? [{ id: "advisory", label: "Second review", badge: data.advisory.suggestions?.length ?? 0 }] : []),
+    { id: "history", label: "History" },
   ] : [];
   const tabs = useTabs(episodeTabs, "scenes", "review");
 
@@ -184,6 +199,8 @@ export default function BufferPage() {
             {review && <div className="review-summary panel"><span className="review-icon">✦</span><div><b>Editorial review · {String(review.status || "available")}</b><p>{String(review.summary || "Review findings are attached to relevant scenes below.")}</p></div><StatusPill status={String(review.status || "unknown")} /></div>}
             {awaitingStory && tabs.active !== "story" && <Notice>The story is waiting for approval before artwork is generated.{" "}
               <button type="button" className="text-link" onClick={() => tabs.select("story")}>Open story review →</button></Notice>}
+            {awaitingCast && tabs.active !== "cast" && <Notice>Character portraits are waiting for approval before scene art.{" "}
+              <button type="button" className="text-link" onClick={() => tabs.select("cast")}>Open cast →</button></Notice>}
             {checkpoint?.claim_hold === true && <Notice tone="error">This draft needs a completed evidence review. Resolve the flagged claim or let the pending provider retry run.</Notice>}
             {duration?.status === "needs_review" && <Notice tone="error">
               {duration.reason || "This episode needs a runtime review."}{typeof measuredSeconds === "number" && ` Measured ${(measuredSeconds / 60).toFixed(1)} minutes.`} The episode is eligible again after narration, voice settings or brand clips change.
@@ -193,6 +210,16 @@ export default function BufferPage() {
               <StoryReviewPanel key={data.folder.id} episode={data.episode as StoryEpisode} folderId={data.folder.id}
                 onSaved={selected.refresh} />
             </TabPanel>
+            <TabPanel id="cast" tabs={tabs}>{cast && <CastReviewPanel review={cast} status={String(data.episode.status ?? "")}
+              files={data.castFiles ?? {}} folderId={data.folder.id} onSaved={selected.refresh} />}</TabPanel>
+            <TabPanel id="history" tabs={tabs}>{tabs.active === "history" && <EpisodeHistoryPanel folderId={data.folder.id}
+              current={data.episode} onLoad={(episode, label) => {
+                selected.setData({ ...data, episode: episode as EpisodePayload });
+                setDirty(true);
+                setFailed(false);
+                setMessage(`Loaded the version saved before ${label}. Review the scenes, then choose Save edits to make it current.`);
+                tabs.select("scenes");
+              }} />}</TabPanel>
             <TabPanel id="writing" tabs={tabs}><DraftReview episode={data.episode} /></TabPanel>
             <TabPanel id="advisory" tabs={tabs}>{data.advisory && <section className="panel form-panel">
               <div className="section-heading"><div><h2>Second review</h2><p className="muted small">{data.advisory.model}</p></div><StatusPill status={data.advisory.status} /></div>
@@ -216,7 +243,11 @@ export default function BufferPage() {
               const image = mediaFor(data.files, scene, "image");
               const audio = mediaFor(data.files, scene, "audio");
               return <article className={`scene-card ${sceneIssues.some((item) => item.severity === "blocker") ? "has-blocker" : ""}`} key={scene.scene_id}>
-                <div className="scene-top"><span className="scene-number">SCENE {String(scene.scene_id).padStart(2, "0")}</span><b>{String(scene.chapter || "Untitled chapter")}</b><span className="scene-spacer" /><button className="button compact secondary" disabled={saving || dirty} onClick={() => void action({ action: "refreshScene", scene: scene.scene_id }, `Scene ${scene.scene_id} image refresh dispatched.`)}>↻ Refresh image</button></div>
+                <div className="scene-top"><span className="scene-number">SCENE {String(scene.scene_id).padStart(2, "0")}</span><b>{String(scene.chapter || "Untitled chapter")}</b><span className="scene-spacer" />
+                  {!plan && scene.narration?.trim() && <button className="button compact secondary" disabled={saving}
+                    title="Ask Gemini for a fresh telling of this scene with the same facts and characters. You review it before it applies."
+                    onClick={() => setRepair({ scene, finding: variationFinding(scene.scene_id) })}>✦ New variation</button>}
+                  <button className="button compact secondary" disabled={saving || dirty} onClick={() => void action({ action: "refreshScene", scene: scene.scene_id }, `Scene ${scene.scene_id} image refresh dispatched.`)}>↻ Refresh image</button></div>
                 {sceneIssues.map((issue, itemIndex) => <div className={`finding ${issue.severity === "blocker" ? "blocker" : ""}`} key={`${issue.id || itemIndex}`}>
                   <b>{String(issue.severity || "finding")} · {String(issue.kind || "editorial")}</b><span>{String(issue.issue || issue.summary || "Editorial finding")}</span>{typeof issue.suggested_fix === "string" && <small>Suggested: {issue.suggested_fix}</small>}
                   {issue.scene_id === scene.scene_id && repairButton(scene, {

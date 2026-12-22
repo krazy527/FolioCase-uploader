@@ -9,6 +9,9 @@ import { validDirections, validPronunciations } from "@/lib/production-plan";
 import { approveLesson } from "@/lib/lesson-approval";
 import { readPresets } from "@/lib/creative-presets";
 import { sameOrigin } from "@/lib/request-origin";
+import { castDecision, castDecisionFile } from "@/lib/cast-approval";
+import { runEstimate } from "@/lib/run-estimate";
+import { historyFolder, historyLimit, historyName, historyPattern, historySnapshot } from "@/lib/episode-history";
 import { storyDecision, storyDecisionFile } from "@/lib/story-approval";
 
 export const runtime = "nodejs";
@@ -57,9 +60,12 @@ export async function GET(request: NextRequest) {
         find("editorial_suggestions.json") ? getJson(find("editorial_suggestions.json")!.id) : Promise.resolve(null),
         find("script_progress.json") ? getJson(find("script_progress.json")!.id) : Promise.resolve(null),
       ]);
+      const castFolder = (episode as { cast_review?: unknown })?.cast_review ? await findFolder("character_references", id) : undefined;
+      const castFiles = castFolder ? Object.fromEntries((await listFiles(castFolder.id, false)).map((file) => [file.name, file.id])) : undefined;
       return NextResponse.json({
         folder: episodeFolders.find((folder) => folder.id === id),
         files: contents,
+        ...(castFiles ? { castFiles } : {}),
         episode,
         review,
         advisory,
@@ -68,6 +74,31 @@ export async function GET(request: NextRequest) {
         editRevision: sceneEditRevision((episode as { script?: { scenes?: unknown } })?.script?.scenes,
           (episode as { production_plan?: unknown })?.production_plan),
       });
+    }
+    if (action === "estimate") {
+      const id = request.nextUrl.searchParams.get("id");
+      if (!id || !buffer || !(await listFiles(buffer, true)).some((folder) => folder.id === id)) {
+        return NextResponse.json({ error: "Episode not found" }, { status: 404 });
+      }
+      const [files, brand] = await Promise.all([listFiles(id, false), getNamedJson(state, "brand.json")]);
+      const episodeFile = files.find((file) => file.name === "episode.json");
+      if (!episodeFile) return NextResponse.json({ error: "episode.json not found" }, { status: 404 });
+      const reserve = Number(request.nextUrl.searchParams.get("reserve") || 0);
+      return NextResponse.json({ estimate: runEstimate(await getJson(episodeFile.id), brand?.data, files.map((file) => file.name), reserve) });
+    }
+    if (action === "episodeHistory") {
+      const id = request.nextUrl.searchParams.get("id");
+      const version = request.nextUrl.searchParams.get("version");
+      if (!id || !buffer || !(await listFiles(buffer, true)).some((folder) => folder.id === id)) {
+        return NextResponse.json({ error: "Episode not found" }, { status: 404 });
+      }
+      const folder = await findFolder(historyFolder, id);
+      const versions = folder ? (await listFiles(folder.id, false)).filter((file) => historyPattern.test(file.name))
+        .sort((a, b) => b.name.localeCompare(a.name)).slice(0, historyLimit) : [];
+      if (!version) return NextResponse.json({ versions: versions.map(({ id: fileId, name }) => ({ id: fileId, name })) });
+      const chosen = versions.find((file) => file.id === version);
+      if (!chosen) return NextResponse.json({ error: "Version not found" }, { status: 404 });
+      return NextResponse.json({ snapshot: await getJson(chosen.id) });
     }
     if (action === "queue") {
       const [books, lessons, observations] = await Promise.all([
@@ -103,7 +134,7 @@ export async function POST(request: NextRequest) {
     const action = body.action as string;
     const { buffer, state } = await folders();
     if (action === "saveEpisode" || action === "approveEpisode" || action === "refreshScene" || action === "requestAdvisoryReview" ||
-        action === "approveStory") {
+        action === "approveStory" || action === "approveCast" || action === "retakePortrait") {
       const id = body.id;
       if (typeof id !== "string" || !buffer || !(await listFiles(buffer, true)).some((folder) => folder.id === id)) {
         return NextResponse.json({ error: "Episode not found" }, { status: 404 });
@@ -114,6 +145,14 @@ export async function POST(request: NextRequest) {
         const result = storyDecision(saved?.data, body, auth.session.user.name);
         if (!result.decision) return NextResponse.json({ error: result.error }, { status: 409 });
         await putFile(id, storyDecisionFile, JSON.stringify(result.decision, null, 2), "application/json");
+        return NextResponse.json({ ok: true });
+      }
+      if (action === "approveCast" || action === "retakePortrait") {
+        if (!sameOrigin(request) || !auth.session.user?.name) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+        const saved = await getNamedJson(id, "episode.json");
+        const result = castDecision(saved?.data, body, auth.session.user.name);
+        if (!result.decision) return NextResponse.json({ error: result.error }, { status: 409 });
+        await putFile(id, castDecisionFile, JSON.stringify(result.decision, null, 2), "application/json");
         return NextResponse.json({ ok: true });
       }
       if (action === "requestAdvisoryReview") {
@@ -198,6 +237,9 @@ export async function POST(request: NextRequest) {
           updated.creator_edit_id = createHash("sha256").update(JSON.stringify([
             updated.script.scenes, nextPlan, stored.data.creator_edit_id,
           ])).digest("hex");
+          // Keep the version being replaced, so the editor can compare or restore it from Buffer → History.
+          const history = await ensureFolder(historyFolder, id);
+          await putFile(history, historyName(new Date()), JSON.stringify(historySnapshot(stored.data), null, 2), "application/json");
           await putFile(id, "episode.json", JSON.stringify(updated, null, 2), "application/json", stored.id);
         }
         if (plan) {

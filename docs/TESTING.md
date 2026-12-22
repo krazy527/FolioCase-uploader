@@ -28,11 +28,11 @@ The adaptive replay writes `output/trials/adaptive/<sample>/{original,replay}/` 
 
 Web tests compile the real TypeScript with mocked service boundaries and never dispatch workflows, edit Drive files or rotate secrets. Python and portal parity tests pin shared values (story catalog, lesson fingerprints).
 
-There is no CI test workflow yet; the repository workflows run the pipeline only. Run the full suites, including the encoded media tests, on a machine with a current FFmpeg before merging.
+The **Tests** workflow (`.github/workflows/tests.yml`) runs on every push and pull request: the Python suite with FFmpeg, fonts and eSpeak NG from apt on `ubuntu-latest` (so the encoded media tests run), both launchers, and the portal's tests, typecheck, lint and build. Locally, run the same suites before merging.
 
 ## FFmpeg
 
-Eight encoded render tests fail on FFmpeg 4.4 (Ubuntu 22.04's default) because the renderer uses newer features:
+The renderer needs FFmpeg 6.0 or newer. `media_tools.unsupported_media_tools()` checks the installed version: M2 production, Drive Preview and Trial renders stop before any work with a readable `[Error]`, and the nine encoded media tests are skipped with the same reason (`pytest -rs` lists them). FFmpeg 4.4 (Ubuntu 22.04's default) lacks:
 
 | Feature | Used for | On FFmpeg 4.4 |
 | --- | --- | --- |
@@ -40,7 +40,7 @@ Eight encoded render tests fail on FFmpeg 4.4 (Ubuntu 22.04's default) because t
 | `-fps_mode` | Pooled Long encode | Option missing (4.4 has `-vsync`) |
 | `showfreqs` `rate` | Audio bars on clips | Option missing |
 | `sidechaincompress` in the ducking graphs | Music ducking | Formats cannot be negotiated |
-| FFprobe frame `pts_time` | Timeline test | Reported as `pkt_pts_time` |
+| FFprobe frame `pts_time` | Timeline test | Reported as `pkt_pts_time`; the test reads either field |
 
 The production workflows install FFmpeg on `ubuntu-latest`. The 18 December documentation recheck passed 284 tests with a bundled FFmpeg 7.0.2 build and adaptive media checks enabled. Install FFmpeg 6.x or newer, including `ffprobe`. See [local verification](STATUS.md#local-verification).
 
@@ -57,7 +57,13 @@ The production workflows install FFmpeg on `ubuntu-latest`. The 18 December docu
 | Authored packaging and Story Bible | `drafting/authored_draft.py`, `drafting/story_bible.py`, `drafting/story_package.py` | `test_channel_portal.py`, `test_story_fiction.py` |
 | Book outline, script and length | `drafting/draft_generation.py`, `drafting/episode_length.py` | `test_episode_length.py`, `test_short_bridge.py`, `test_example_name_reuse.py` |
 | Editorial review and claims | `editorial/editorial_review.py`, `editorial/claim_trace.py` | `test_claim_trace.py`, `test_editorial_suggestions.py`, `test_p0_production.py` |
-| Story review, similarity and gate | `editorial/story_review.py`, `editorial/variation.py` | `test_story_fiction.py`, `test_variation.py` |
+| Story review, similarity and gate | `editorial/story_review.py`, `editorial/variation.py`, `editorial/plot_similarity.py` | `test_story_fiction.py`, `test_variation.py`, `test_plot_similarity.py`, `test_story_claims.py` |
+| Portal Story Bible editor and checks | `web/components/story-bible-editor.tsx`, `web/lib/story-bible-check.ts` | web regressions, `test_story_bible_portal.py` |
+| Cast approval and look checks | `artwork/cast_gate.py`, `artwork/image_similarity.py` | `test_cast_gate.py`, `test_look_consistency.py`, web regressions |
+| Custom sound cues | `audio/custom_sfx.py`, `audio/scene_sfx.py` | `test_custom_sfx.py`, web regressions |
+| Series world, links and Shorts playlist | `channel/series.py`, `publishing/series_playlist.py`, `web/lib/series.ts` | `test_series.py`, `test_series_world.py`, web regressions |
+| Adapted Short voices | `audio/speech_tracks.py` | `test_short_voices.py` |
+| Media toolchain guard and avatar placement | `video/media_tools.py`, `video/render_shared.py` | `test_media_tools_guard.py`, `test_avatar_placement.py` |
 | Lessons and analytics | `editorial/editorial_lessons.py`, `publishing/youtube_analytics.py`, `pipeline/m3_autonomous_loop.py` | `test_p3_workflows.py`, `test_story_analytics.py` |
 | Artwork and continuity | `artwork/visual_direction.py`, `artwork/visual_pool.py`, `artwork/image_similarity.py` | `test_visual_pool.py`, `test_visual_pacing.py`, `test_story_fiction.py` |
 | Voice, cast and pronunciation | `audio/speech_tracks.py`, `audio/voice_catalog.py`, `audio/pronunciation.py` | `test_cinematic.py`, `test_format_draft.py`, `test_production_plan.py` |

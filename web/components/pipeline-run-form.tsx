@@ -3,6 +3,7 @@
 import { useState, type FormEvent } from "react";
 import Link from "next/link";
 import { Notice, postJson, useApi } from "@/components/ui";
+import { RunEstimatePanel } from "@/components/run-estimate-panel";
 
 type Stage = "m1" | "m2";
 type Choice = { id: string; episode: string; title: string };
@@ -144,6 +145,7 @@ export function PipelineRunForm({ stage, initialEpisode = "" }: { stage: Stage; 
         ...items.map((item) => [item.episode, item.title === item.episode ? item.episode : `${item.title} · ${item.episode}`]),
       ]} onChange={(value) => { setEpisodeId(value); setTarget(""); setApproval(""); }} />}
     {listing.error && section !== "audition" && <Notice tone="error">{listing.error}</Notice>}
+    {section === "buffer" && selected?.id && ["prod", "preview", "refresh"].includes(task) && <RunEstimatePanel folderId={selected.id} />}
     {task === "selected" && <p className="muted small">M1 will process only this pending episode now. Imported narration stays as written. Check Buffer for story approval before artwork.</p>}
     {task === "selected" && !listing.loading && !listing.error && !selected && (episodeId || !items.length) &&
       <Notice>{episodeId ? "This episode is no longer pending. Check Buffer or choose another episode." : "No pending episodes. Add one in Queue."}</Notice>}

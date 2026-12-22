@@ -19,7 +19,7 @@ Hindi original mystery ke liye ye format use karo. Agar originality confirm nahi
 Sound rules
 directions episode ke top level par hai. Har scene ka ek matching object, same order mein. Scene 2 ka sound directions[1] hai. silent true sirf effects mute karta hai, narration chalti hai. Bina effects ke cues [] rakho.
 Har scene mein max 12 cues aur 12 protect words. anchor ek spoken word ho, punctuation hatakar lowercase mein. occurrence us scene mein 1 se count karo. protect mein important spoken words rakho jinke upar effect nahi chahiye.
-kind sirf glass_clink, light_switch, door_close, clock_tick, page_rustle, footsteps, phone_vibrate, paper_flip ya drawer_slide. offset_ms -1000 se 1000 (negative pehle, positive baad), duration_ms 150-3000, gain_percent 0-100. Integers use karo. allow_trim true se protected word se pehle effect chhota ho sakta hai.
+Built-in kind: glass_clink, light_switch, door_close, clock_tick, page_rustle, footsteps, phone_vibrate, paper_flip ya drawer_slide. Koi aur awaaz chahiye to apna kind (lowercase letters, digits, underscore, 2-32) do aur prompt mein us awaaz ka saaf English description (4-200 characters) likho, jaise scene 1 ka gate_creak. source optional hai: auto, freesound ya elevenlabs. Custom sound na mile to sirf wo effect skip hota hai. offset_ms -1000 se 1000 (negative pehle, positive baad), duration_ms 150-4000, gain_percent 0-100. Integers use karo. allow_trim true se protected word se pehle effect chhota ho sakta hai.
 Final check mein directions count, har anchor ki occurrence aur protect words ko usi scene ki narration se match karo.
 
 {

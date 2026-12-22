@@ -54,10 +54,10 @@ The pilot concept is illustrative and must be rewritten and originality-checked:
 ### Phases B-H · remaining follow-ups
 
 - **B.** Enable the next genre only after its writer instructions, review questions, sample stories, scene-direction guidance and acceptance fixture exist ([genre rollout](CREATIVE_GUIDE.md#genre-rollout)).
-- **C.** A friendlier portal editor for authored Story Bibles (today a JSON field) and portal-side reference checks before M1.
-- **D.** Semantic (paraphrase-aware) plot comparison; separate hard blockers for real-world false claims; reviewer UI for per-question decisions.
-- **E.** A character reference approval step before recurring scene art; automatic detection of continuity failures where possible, with uncertain cases sent to a human; perceptual comparison of faces and wardrobe rather than whole frames.
-- **F.** Measured pilots of adapted Shorts; character voices in adapted lines; optional, natural Short-to-Long linking.
+- **C.** Done 22 December 2026: a guided Story Bible editor in the portal (JSON paste stays as an option) and portal-side reference, clue and voice checks before an episode is queued.
+- **D.** Done: paraphrase-aware plot comparison (stems, order-free bag and character trigrams; optional Gemini embeddings with `FOLIOCASE_PLOT_EMBEDDINGS=gemini`); a separate real-world statement gate in story review; per-question answers saved with the approval. *Next:* tune thresholds on real channel history.
+- **E.** Done: optional portrait approval before scene art (Buffer → Cast, with retakes) and a colour-palette look check for single-character frames that sends departures to a human. *Next:* face comparison needs a face model and its own evaluation; not started.
+- **F.** Done: character voices for exact quoted dialogue in adapted Short beats, and an optional full-episode link in every Short. *Next:* measured pilots of adapted Shorts.
 - **G.** Confirm narrator and character voice continuity across Long, Short and pickups with the production provider; recheck Hindi pronunciation with it; report played cue evidence; pass phone, headphone, muted and full-playback reviews with no unresolved audio, caption, asset or rights blocker.
 - **H.** Returning viewers when an API source exists; a real editor inspecting an observation, approving or rejecting it, seeing which drafts it affects and revoking it without changing past approvals; recommendations stay advisory until enough public data exists.
 
@@ -69,8 +69,9 @@ Produce a small batch of genuinely different mystery and thriller stories; human
 
 1. Run the Phase A private pilot and record which stages were live and which used fixtures or fallbacks.
 2. Complete phone and headphone listening and real-provider QA before publishing.
-3. Add a CI test workflow and an FFmpeg version guard (see [infrastructure](#infrastructure)).
-4. Then use M3's scoped lessons with real comparable data.
+3. Use M3's scoped lessons with real comparable data.
+
+CI and the FFmpeg guard were added on 22 December 2026 (see [infrastructure](#infrastructure)).
 
 Do not spend the next cycle adding generic SFX, hook templates or image count; the highest-value work is proving that characters, plot logic and genre direction survive into a real rendered episode.
 
@@ -79,7 +80,7 @@ Do not spend the next cycle adding generic SFX, hook templates or image count; t
 **Content queue → Brief → Story options → Story direction → Preview → Fix or approve → Release.** Saved channel defaults fill non-essential fields; ask only for information that blocks a safe or coherent draft.
 
 - **Brief.** Required: working title or idea, premise, genre and optional subgenre, audience, spoken and script language, tone and mood, length or `story_decides`, output, must-include and avoid lists, rights and originality declaration with sources if any. Optional: setting, period and region, main character, series and recurring characters, ending type (resolved, bittersweet, ambiguous, fair twist, intentional series cliffhanger), boundaries and intensity, exact lines to preserve. Long-only or Short-only output waits until release receipts and retries support it.
-- **Story options.** Two or three concepts that differ in conflict, choice, point of view or reveal, each with premise, protagonist and goal, conflict and stakes, distinctness from recent episodes, emotional direction, opening question, payoff and risks. The chosen concept is saved so retries keep it. *Next:* show distinctness against actual channel history at concept time.
+- **Story options.** Two or three concepts that differ in conflict, choice, point of view or reveal, each with premise, protagonist and goal, conflict and stakes, distinctness from recent episodes, emotional direction, opening question, payoff and risks. The chosen concept is saved so retries keep it. Concepts are generated with the ten newest buffered and archived premises as data and each shows its closest recent episode.
 - **Outline, script and story review** as in the [creative guide](CREATIVE_GUIDE.md#original-fiction), reviewed before any paid image or voice generation.
 - **Production, Long and Short, preview and approval** as in [operations](OPERATIONS.md#original-fiction); the approved version is the exact version released.
 
@@ -128,7 +129,8 @@ Creative mode and publishing permission stay separate; Auto never skips required
 - Proposed `state/creative_history.json`: channel-scoped compact summaries by episode ID, rebuildable from the archive, with active drafts read separately.
 - Proposed plan fields beyond today's authored plan: `promise`, per-beat `intent`, `shot`, `music` and `protect_words`, plus `narrator` locks. Staged writes verify revision, source hash and asset checksums before switching the active reference; a second editor saving the same revision gets a diff and reload.
 - **Resource reserves:** writing revisions, narration retakes, SFX and render time get separate estimates with an optional 10-20% reserve where the creator allows. Show base, reserve, estimated fresh requests and cache hits before a run, with paid requests separate. Retries carry allowance forward without re-adding reserve; headroom never exceeds the creator's spend limit, provider quota or Trial policy. When a reserve runs out, offer a saved take, a fallback or deferral, and record actual use and skipped work.
-- **Variation follow-ups:** rendered audio similarity; full manual shot locking; restoring previous drafts; **New variation** for one unlocked part; a single targeted auto-repair pass before showing the best take and a remaining note.
+- **Variation follow-ups:** restoring previous drafts (Buffer → History) and **New variation** for one unlocked scene are done. *Next:* rendered audio similarity; full manual shot locking; a single targeted auto-repair pass before showing the best take and a remaining note.
+- **Done 22 December 2026:** Auto, Guided and Manual creative modes in Channel settings (Guided requires a concept for fiction briefs and turns on portrait approval; Manual takes only final narration); story-profile fields show which values override the channel defaults with **Reset to channel default** and **Make channel default**; a pre-run estimate in the Workflow runner with an optional 10-20% reserve.
 - **Rollout:** per-preset opt-in; run new planners read-only first; then Trial, Drive Preview, creator sign-off and limited production. Old drafts resume on their original plan. Rollback disables new planning while preserving receipts, checkpoints and approved assets.
 
 The adaptive delivery estimated 50-84 active hours over 14 steps in seven phases (baseline 3-4, plan and cue editor 7-11, format writing 8-14, variation 5-9, performance and cut 12-20, portal and release 9-15, lessons and isolation 6-11), or 13-21 five-hour sessions. Use it as a reference for future estimates; live provider access, listening, publishing and analytics windows are extra elapsed time.
@@ -183,20 +185,17 @@ Episode-targeted Actions resolve the requested episode before voice or image wor
 
 ## Infrastructure
 
-- **CI test workflow:** run the Python suite (with fonts and FFmpeg from apt on `ubuntu-latest`) and `npm --prefix web test`, typecheck, lint and build on every push and pull request, so the encoded media tests run with the production FFmpeg.
-- **FFmpeg version guard:** skip encoded media tests with a clear message on unsupported FFmpeg, and fail M2 early with a readable error.
+- **CI test workflow:** done (`.github/workflows/tests.yml`): the Python suite with FFmpeg, fonts and eSpeak NG from apt on `ubuntu-latest`, both launchers, and the portal's tests, typecheck, lint and build on every push and pull request.
+- **FFmpeg version guard:** done: encoded media tests skip with the reason on FFmpeg older than 6.0, and M2 stops early with a readable error.
 - Record the private fiction pilot results in [status](STATUS.md#original-fiction) and update the deployment checklist with the observed credentials and provider requirements.
 
 ## Series follow-ups
 
-- A portal view of `series.json` with each character's canonical portrait, and an explicit approve or replace action instead of first-release promotion.
-- An optional Shorts playlist per series and a Short-to-Long link based on the episode registry.
-- A series Bible editor that carries locations and continuity rules between episodes, not only characters.
-- Previous-episode recap guidance for the writer when `episode_number` is above 1.
+Done 22 December 2026: the portal **Series** page (cast and portraits with approve, replace and retire; world and rules; episodes), an optional portrait-approval hold for later episodes, an optional Shorts playlist, Short-to-Long and previous-episode links, recurring locations and continuity rules carried between episodes, and a previously-on recap for later episodes. *Next:* a live series release to confirm playlists and links in Studio.
 
 ## Sound follow-ups
 
-The [dynamic on-demand SFX specification](dynamic-sfx-spec.md) describes the planned custom sound-effect cues, their schema, validation and example updates.
+The [dynamic on-demand SFX specification](dynamic-sfx-spec.md) is implemented: described custom cues resolve from the Drive cache, built-in sounds, Freesound CC0 and paid ElevenLabs generation. *Next:* listen to a preview with custom sounds and confirm the licences in the asset list.
 
 ## Deferred
 

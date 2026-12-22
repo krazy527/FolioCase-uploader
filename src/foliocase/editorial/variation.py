@@ -4,6 +4,7 @@ from difflib import SequenceMatcher
 from hashlib import sha256
 import json
 
+from foliocase.editorial.plot_similarity import plot_similarity
 from foliocase.video.caption_timing import speech_sentences
 from foliocase.video.visual_pacing import spoken_tokens
 
@@ -114,9 +115,9 @@ def compare_story(script, recent, *, series_id=""):
         shared_cast = sorted(names & {row.get("name") for row in (old_script.get("story_bible") or {}).get("characters", [])}
                              - {None})
         for field, value in current.items():
-            score = _similarity(value, old.get(field, ""))
+            score, method = plot_similarity(value, old.get(field, ""))
             if score >= PLOT_THRESHOLD:
-                flags.append({"key": f"{field}:{prior['episode_id']}", "field": field,
+                flags.append({"key": f"{field}:{prior['episode_id']}", "field": field, "method": method,
                               "previous_episode": prior["episode_id"], "current": value[:300],
                               "previous": old[field][:300], "similarity": score,
                               "series_exception_available": same_series, "decision": None})

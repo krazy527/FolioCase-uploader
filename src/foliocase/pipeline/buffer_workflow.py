@@ -7,6 +7,9 @@ from foliocase.drafting.format_draft import format_draft
 from foliocase.drafting.production_plan import PLAN_FILE, attach_plan, verify_plan
 from foliocase.editorial.buffer_editorial import apply_editorial_review, prepare_title_packaging
 from foliocase.channel.series import episode_series
+from foliocase.artwork.cast_gate import (
+    CAST_DECISION_FILE, cast_approval_enabled, cast_approved, cast_review, portrait_rows, retakes,
+)
 from foliocase.editorial.story_review import review_story, story_gate
 from foliocase.editorial.variation import compare_script, recent_episodes
 from foliocase.channel.channel_profile import authored_episode, branded_copy, episode_content
@@ -24,6 +27,13 @@ from foliocase.channel import episode_selection as selection
 from foliocase.publishing.publishing_schedule import scheduled_slot_due
 from foliocase.artwork.visual_direction import normalize_visual_bible, visual_character_entries
 from foliocase.video.visual_pacing import AUDIO_FIRST_VERSION
+
+
+def optional_cast_decision(service, folder_id):
+    try:
+        return read_json(service, CAST_DECISION_FILE, folder_id)
+    except FileNotFoundError:
+        return None
 
 
 def main(refresh_episode=None, *, review_mode="report", selection_only=False, refresh_scene=None, refresh_asset=None,
@@ -132,9 +142,21 @@ def main(refresh_episode=None, *, review_mode="report", selection_only=False, re
             package["documentary_sources"] = source_excerpts(book)
             prepare_title_packaging(service, ep_folder_id, package, brand)
         prefix = "" if package["script"].get("visual_asset_cache") == 1 else package.get("visual_file_prefix", "")
+        art = {"category": package.get("category", ""), "prefix": prefix}
+        if cast_approval_enabled(brand, package["script"]):
+            decision = optional_cast_decision(service, ep_folder_id)
+            art["portrait_retakes"] = retakes(decision)
+            upload_visuals(service, ep_folder_id, package["script"], brand, episode_id, portraits_only=True, **art)
+            rows = portrait_rows(package["script"])
+            if not cast_approved(rows, decision):
+                package["cast_review"] = cast_review(rows, decision)
+                upsert_json(service, "episode.json", package, ep_folder_id)
+                print(f"Waiting for cast approval of {episode_id} in Buffer → Cast before scene art "
+                      f"({len(rows)} portraits).", flush=True)
+                return
+            package["cast_review"] = {**cast_review(rows, decision), "approved": True}
         upload_visuals(service, ep_folder_id, package["script"], brand, episode_id,
-                       category=package.get("category", ""), prefix=prefix,
-                       resume=resume_visuals, defer_long=package.get("audio_first_visuals") == AUDIO_FIRST_VERSION)
+                       resume=resume_visuals, defer_long=package.get("audio_first_visuals") == AUDIO_FIRST_VERSION, **art)
         package["status"] = "buffered"
         upsert_json(service, "episode.json", package, ep_folder_id)
 

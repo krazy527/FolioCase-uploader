@@ -7,8 +7,8 @@ import os
 from pathlib import Path
 import tempfile
 
-from foliocase.publishing.series_playlist import add_to_series_playlist
-from foliocase.artwork.image_similarity import frame_similarity
+from foliocase.publishing.series_playlist import add_to_series_playlist, link_short_to_long, with_series_links
+from foliocase.artwork.image_similarity import frame_similarity, look_consistency
 from foliocase.drafting import cinematic
 from foliocase.channel.channel_profile import authored_episode, needs_preview, publication_mode, upload_profile, verify_youtube_channel
 from foliocase.video.documentary_cards import SHORT_STORYBOARD_FILE
@@ -35,6 +35,7 @@ from foliocase.video.render_long import render_long_video
 from foliocase.pipeline.render_queue import brand_clip_versions, duration_fingerprint, m2_input, preview_only
 from foliocase.video.render_shared import drive_card_cache, select_narrator_avatar
 from foliocase.video.render_short import build_vertical_short
+from foliocase.audio.custom_sfx import paid_sounds_allowed
 from foliocase.audio.scene_sfx import SceneSoundCache
 from foliocase.audio.soundtrack import music_override, requested_music
 from foliocase.audio.speech_cache import cached_voice_timing
@@ -172,7 +173,7 @@ def main():
             try:
                 final_mp4, srt_path, chapter_lines, long_music_credit = render_long_video(
                     render_episode, audio_paths, work_dir, intro_path, tracks, outro_path=outro_path, narrator=narrator,
-                    sound_cache=SceneSoundCache(drive, state_id, work_dir), outro_voice=outro_voice, brand_ranges=brand_ranges,
+                    sound_cache=SceneSoundCache(drive, state_id, work_dir, allow_paid=paid_sounds_allowed()), outro_voice=outro_voice, brand_ranges=brand_ranges,
                     music_report=music_mix["long"], sfx_report=sound_effects, duration_report=runtime,
                     voice_timing=voice_timing, card_cache=card_cache,
                     resolve_visuals=lambda plans: resolve_long_art(
@@ -237,7 +238,8 @@ def main():
                 pinned = verify_youtube_channel(youtube, brand, receipt.get("youtube_channel_id"))
                 if pinned:
                     receipt["youtube_channel_id"] = pinned
-                video_id = upload_video(youtube, final_mp4, publish_at=publish_at, **long_metadata)
+                video_id = upload_video(youtube, final_mp4, publish_at=publish_at,
+                                        **with_series_links(long_metadata, drive, profile, receipt, "long"))
                 receipt.update(youtube_video_id=video_id, publish_at=publish_at, captions={"status": "pending"},
                            short_delay_hours=policy(brand)[2].total_seconds() / 3600)
                 receipt["packaging"] = {
@@ -268,7 +270,7 @@ def main():
             final_short = build_vertical_short(
                 render_episode, files_map, drive, audio_paths, cta_path, work_dir, bgm, narrator=narrator,
                 story_audio_paths=short_story_audio, card_cache=card_cache,
-                **({"sound_cache": SceneSoundCache(drive, state_id, work_dir), "voice_timing": voice_timing}
+                **({"sound_cache": SceneSoundCache(drive, state_id, work_dir, allow_paid=paid_sounds_allowed()), "voice_timing": voice_timing}
                    if cinematic.enabled(script) or render_episode.get("production_plan") else {}),
             )
             short_storyboard = Path(work_dir, SHORT_STORYBOARD_FILE)
@@ -308,7 +310,10 @@ def main():
                     preview_metadata["story_scorecard"] = review.story_scorecard(script, long_board, short_board)
                     if script.get("story_bible"):
                         # Reviewer signal for repeated-looking frames; never blocks the preview.
-                        preview_metadata["visual_similarity"] = frame_similarity(work_dir, long_board.get("shots", []))
+                        preview_metadata["visual_similarity"] = {
+                            **frame_similarity(work_dir, long_board.get("shots", [])),
+                            "look": look_consistency(work_dir, long_board.get("shots", []), script["scenes"]),
+                        }
                 if episode.get("audio_first_visuals") == AUDIO_FIRST_VERSION:
                     # The render may have added referenced base artwork to Drive.
                     source = review.preview_source(drive, ep_folder_id, state_id, episode, brand)
@@ -316,7 +321,9 @@ def main():
                 return
             short_publish_at = timestamp(short_slot(brand, receipt["publish_at"], datetime.now(timezone.utc),
                                                  delay_hours=receipt.get("short_delay_hours")))
-            short_id = upload_video(youtube, final_short, publish_at=short_publish_at, **short_metadata)
+            short_id = upload_video(youtube, final_short, publish_at=short_publish_at,
+                                    **with_series_links(short_metadata, drive, profile, receipt, "short",
+                                                        link_short=link_short_to_long(brand)))
         except Exception as error:
             if source:
                 raise
@@ -324,6 +331,7 @@ def main():
             receipt.update(short_video_id=None, short_publish_at=None, short_status="failed")
         else:
             receipt.update(short_video_id=short_id, short_publish_at=short_publish_at, short_status="uploaded")
+            add_to_series_playlist(youtube, drive, receipt, profile, episode["episode_id"], cut="short")
             receipt.setdefault("background_music_mix", {})["short"] = music_mix["short"]
             record_narration(receipt, "short", voice_details, levels["short"])
         episode["status"] = "uploaded"

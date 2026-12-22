@@ -101,6 +101,7 @@ export function RenderReview({ data, section, onComparisonChange }: {
   const questions = Object.values(record(record(preview.metadata).story_scorecard || preview.story_scorecard))
     .map(record).filter((row) => typeof row.question === "string");
   const similarFrames = record(record(preview.metadata).visual_similarity).near_duplicates;
+  const lookChecks = record(record(record(preview.metadata).visual_similarity).look).look_checks;
   const missingRights = record(record(preview.metadata).asset_rights).missing;
   const comparison = useApi<Render>(variant ? url + "&variant=" + encodeURIComponent(variant) : "");
   return <>
@@ -118,6 +119,13 @@ export function RenderReview({ data, section, onComparisonChange }: {
       <ul>{similarFrames.map(record).map((pair, i) => <li key={i}>Scenes {Array.isArray(pair.scene_ids) ? pair.scene_ids.join(", ") : "?"}
         · {Array.isArray(pair.assets) ? pair.assets.join(" / ") : ""} · {String(pair.distance_bits)} of 64 bits differ</li>)}</ul>
       <p className="muted">A perceptual hash flags frames that look alike. Check whether the repeat is intended.</p>
+    </details>}
+    {Array.isArray(lookChecks) && lookChecks.length > 0 && <details>
+      <summary>Check a character’s look · {lookChecks.length}</summary>
+      <ul>{lookChecks.map(record).map((row, i) => <li key={i}>{String(row.character_id)} · scenes {Array.isArray(row.scene_ids) ? row.scene_ids.join(", ") : "?"}
+        · {String(row.asset)} · palette distance {String(row.distance)}</li>)}</ul>
+      <p className="muted">These frames show one character in colours unlike their other frames, which can mean a wardrobe or
+        face change. It is a colour signal only and cannot recognise faces, so look before approving.</p>
     </details>}
     {Array.isArray(missingRights) && missingRights.length > 0 &&
       <p role="alert">Check licence or source before release: {missingRights.map(String).join(", ")}</p>}

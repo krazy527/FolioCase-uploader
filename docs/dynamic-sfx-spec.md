@@ -1,5 +1,7 @@
 # Dynamic On-Demand Custom SFX Specification (FolioCase)
 
+**Status: implemented** (22 December 2026) in `audio/custom_sfx.py`, `audio/scene_sfx.py`, `drafting/production_plan.py`, `drafting/cinematic.py` and the portal cue editor; tests in `tests/test_custom_sfx.py`. Operator notes: [custom sounds](OPERATIONS.md#custom-sounds-described-in-words). Deviations: the cache stays in `state/sfx_library/`, sounds are stored as 24 kHz mono WAV like the built-in effects and levelled by peak, and paid generation is allowed only when `FOLIOCASE_M2_MODE` is not `trial` and the paid key is present.
+
 Target repo: `krazy527/FolioCase-uploader` (base commit `592b9a2`)
 
 ## Goal

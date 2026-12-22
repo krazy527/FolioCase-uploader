@@ -1,6 +1,8 @@
 "use client";
 
-import { effects, spokenWords, type Cue, type Direction } from "@/lib/production-plan";
+import { cleanSoundPrompt, cueDurationMs, effects, soundSources, spokenWords, type Cue, type Direction } from "@/lib/production-plan";
+
+const CUSTOM = "__custom__";
 
 type Props = { narration: string; direction: Direction; onChange: (value: Direction) => void };
 
@@ -27,11 +29,30 @@ export function CueEditor({ narration, direction, onChange }: Props) {
       {word}{!choices.includes(word) && " (missing)"} ×</button>)}</div>
     {cues.map((cue, i) => {
       const selected = words.findIndex((word) => word.anchor === cue.anchor && word.occurrence === cue.occurrence);
+      const custom = !Object.hasOwn(effects, cue.kind);
       return <div key={i} className="portal-fields">
-        <label className="field-label">Effect {i + 1}<select value={cue.kind}
-          onChange={(event) => update(i, { kind: event.target.value as Cue["kind"] })}>
+        <label className="field-label">Effect {i + 1}<select value={custom ? CUSTOM : cue.kind}
+          onChange={(event) => update(i, event.target.value === CUSTOM
+            ? { kind: "custom_sound", prompt: "", source: "auto" }
+            : { kind: event.target.value, prompt: undefined, source: undefined })}>
           {Object.entries(effects).map(([key, title]) => <option key={key} value={key}>{title}</option>)}
+          <option value={CUSTOM}>Custom sound · describe it</option>
         </select></label>
+        {custom && <>
+          <label className="field-label">Sound name<input required pattern="[a-z][a-z0-9_]{1,31}" maxLength={32}
+            value={cue.kind} placeholder="hand_claps"
+            onChange={(event) => update(i, { kind: event.target.value.toLowerCase().replace(/[^a-z0-9_]/g, "_") })} />
+            <small>Lowercase letters, digits and underscores.</small></label>
+          <label className="field-label">Describe the sound in English<input required minLength={4} maxLength={200}
+            value={cue.prompt ?? ""} placeholder="Two crisp hand claps echoing in a stone courtyard"
+            onChange={(event) => update(i, { prompt: event.target.value })}
+            onBlur={() => update(i, { prompt: cleanSoundPrompt(cue.prompt) ?? cue.prompt })} />
+            <small>Freesound CC0 recordings are tried first. ElevenLabs is used only in paid production runs.</small></label>
+          <label className="field-label">Source<select value={cue.source ?? "auto"}
+            onChange={(event) => update(i, { source: event.target.value as Cue["source"] })}>
+            {Object.entries(soundSources).map(([key, title]) => <option key={key} value={key}>{title}</option>)}
+          </select></label>
+        </>}
         <label className="field-label">On this word<select required value={selected < 0 ? "" : selected}
           onChange={(event) => update(i, words[Number(event.target.value)])}>
           <option disabled value="">Reselect the missing word</option>
@@ -39,7 +60,7 @@ export function CueEditor({ narration, direction, onChange }: Props) {
         </select></label>
         <label className="field-label">Timing · {cue.offset_ms} ms<input type="range" min={-1000} max={1000} step={50}
           value={cue.offset_ms} onChange={(event) => update(i, { offset_ms: Number(event.target.value) })} /></label>
-        <label className="field-label">Length · {cue.duration_ms} ms<input type="range" min={150} max={3000} step={50}
+        <label className="field-label">Length · {cue.duration_ms} ms<input type="range" min={cueDurationMs.min} max={cueDurationMs.max} step={50}
           value={cue.duration_ms} onChange={(event) => update(i, { duration_ms: Number(event.target.value) })} /></label>
         <label className="field-label">Effect level · {cue.gain_percent === 0 ? "muted" : (cue.gain_percent ?? 100) + "%"}
           <input type="range" min={0} max={100} step={5} value={cue.gain_percent ?? 100}

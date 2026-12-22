@@ -15,6 +15,7 @@ const links = [
   { href: "/buffer", label: "Buffer studio", glyph: "▤" },
   { href: "/commands", label: "Workflow runner", glyph: "▷" },
   { href: "/queue", label: "Content queue", glyph: "≡" },
+  { href: "/series", label: "Series", glyph: "❖" },
   { href: "/assets", label: "Asset library", glyph: "♫" },
   { href: "/channel", label: "Channel settings", glyph: "⚙" },
   { href: "/settings", label: "Actions credentials", glyph: "⌘" },

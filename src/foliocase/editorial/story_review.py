@@ -6,6 +6,7 @@ signals for the editor. Nothing here grades quality automatically; the editor de
 
 from hashlib import sha256
 import json
+import re
 
 from foliocase.channel.story_profile import review_questions, uses_mystery_checks
 from foliocase.drafting.story_bible import continuity_findings, phrase_hits
@@ -15,6 +16,17 @@ from foliocase.services.drive_utils import read_json
 REVIEW_VERSION = 1
 DECISION_FILE = "story_decision.json"
 SIMILARITY_DECISIONS = {"distinct", "intentional_series"}
+CLAIM_DECISIONS = {"fictional", "verified"}
+QUESTION_ANSWERS = {"yes", "no", "unsure"}
+MAX_CLAIMS = 12
+# Sentences that read as statements about the real world: dates, statistics, attributions, "true story" framing.
+CLAIM_MARKERS = re.compile(
+    r"(?<!\d)(1[6-9]\d\d|20\d\d)(?!\d)|\d+(?:\.\d+)?\s*(?:%|प्रतिशत|percent)"
+    r"|\d[\d,.]*\s*(?:करोड़|लाख|million|billion|crore|lakh)"
+    r"|according to|research (?:shows|found)|studies show|scientists|a study|true story|based on real"
+    r"|के अनुसार|शोध|अध्ययन|वैज्ञानिक|सच्ची घटना|असली घटना|हकीकत में|सरकार ने|रिपोर्ट के", re.IGNORECASE)
+# Split on Hindi and English sentence ends, but keep decimals such as 40.5% inside their sentence.
+SENTENCE = re.compile(r"[^।!?]+?(?:[।!?]|\.(?=\s|$)|$)")
 
 
 def _finding(severity, kind, issue, **data):
@@ -95,6 +107,24 @@ def question_evidence(profile, bible):
             for index, question in enumerate(review_questions(profile))]
 
 
+def claim_checks(script):
+    """Sentences that may state real-world facts. Fiction can still mislead, so each needs an editor decision."""
+    claims, seen = [], set()
+    for scene in script.get("scenes", []):
+        for sentence in SENTENCE.findall(" ".join(scene.get("narration", "").split())):
+            sentence = sentence.strip()
+            marker = CLAIM_MARKERS.search(sentence)
+            if not marker or sentence in seen:
+                continue
+            seen.add(sentence)
+            key = f"s{scene['scene_id']}-{sha256(sentence.encode('utf-8')).hexdigest()[:12]}"
+            claims.append({"key": key, "scene_id": scene["scene_id"], "sentence": sentence[:300],
+                           "marker": marker.group(0)[:40]})
+            if len(claims) == MAX_CLAIMS:
+                return claims
+    return claims
+
+
 def review_story(script, recent=(), *, profile=None):
     """Return the editor-facing story review for a draft carrying a Story Bible."""
     bible = script["story_bible"]
@@ -119,9 +149,13 @@ def review_story(script, recent=(), *, profile=None):
         "status": "blocked" if "blocker" in severities else "revise" if "revision" in severities else "pass",
         "findings": findings, "similarity": similarity, "questions": question_evidence(profile, bible),
     }
-    report["review_sha256"] = sha256(json.dumps(
-        [report["findings"], report["similarity"], bible, [scene["narration"] for scene in script["scenes"]]],
-        ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+    claims = claim_checks(script)
+    if claims:
+        report["claims"] = claims
+    fingerprint = [report["findings"], report["similarity"], bible, [scene["narration"] for scene in script["scenes"]]]
+    if claims:
+        fingerprint.append(claims)
+    report["review_sha256"] = sha256(json.dumps(fingerprint, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
     return report
 
 
@@ -142,6 +176,14 @@ def valid_decision(review, decision):
     for flag in review.get("similarity", []):
         choice = choices.get(flag["key"])
         if choice not in SIMILARITY_DECISIONS or (choice == "intentional_series" and not flag["series_exception_available"]):
+            return False
+    claims = decision.get("claim_decisions") or {}
+    for claim in review.get("claims", []):
+        # A real-world claim is a hard gate: fictional framing or a verified source, never left undecided.
+        choice = claims.get(claim["key"]) if isinstance(claims, dict) else None
+        if not isinstance(choice, dict) or choice.get("decision") not in CLAIM_DECISIONS:
+            return False
+        if choice["decision"] == "verified" and not (isinstance(choice.get("source"), str) and choice["source"].strip()):
             return False
     return True
 
@@ -164,6 +206,6 @@ def story_gate(service, folder_id, package):
     if valid_decision(review, decision):
         return True
     reason = ("Resolve the blocking story findings and resubmit the episode." if review["status"] == "blocked"
-              else "Approve the story and decide each similarity flag in Buffer → Writing decisions.")
+              else "Approve the story in Buffer → Story review: decide each similarity flag and real-world statement.")
     print(f"Story review for {package['episode_id']} is {review['status']}. {reason}", flush=True)
     return False

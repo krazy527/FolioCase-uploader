@@ -102,6 +102,7 @@ jobs:
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
           GOOGLE_DRIVE_REFRESH_TOKEN: ${{ secrets.GOOGLE_DRIVE_REFRESH_TOKEN }}
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          FREESOUND_API_KEY: ${{ secrets.FREESOUND_API_KEY }}
           RUN_MODE: ${{ inputs.mode }}
           TRIAL_EPISODE: ${{ inputs.trial_episode }}
           TRIAL_SCENE: ${{ inputs.trial_scene }}
@@ -378,4 +379,7 @@ jobs:
           FOLIOCASE_HF_VOICE_RESULT: ${{ needs.hf-voice.result }}
           FOLIOCASE_INDIC_TIMEOUT_SECONDS: ${{ vars.FOLIOCASE_INDIC_TIMEOUT_SECONDS || '1500' }}
           FOLIOCASE_REVIEW_REQUIRED: ${{ vars.FOLIOCASE_REVIEW_REQUIRED }}
+          # Custom sound cues: free CC0 recordings first, paid ElevenLabs sound generation last (capped per run).
+          FREESOUND_API_KEY: ${{ secrets.FREESOUND_API_KEY }}
+          ELEVENLABS_PAID_API_KEY: ${{ secrets.ELEVENLABS_PAID_API_KEY }}
         run: python src/m2_render_upload.py

@@ -5,6 +5,7 @@ import re
 
 from foliocase.drafting.episode_opening import EXPLICIT_EXAMPLE_CUE, story_disclosure
 from foliocase.audio.scene_sfx import ACCENTS as SOUND_ACCENTS, ACTION_EFFECTS, AMBIENCE
+from foliocase.audio.custom_sfx import custom_fields
 from foliocase.audio.narration_delivery import COLD_OPEN_TONE
 from foliocase.artwork.scene_direction import EMOTION_PHASES, SHOT_FRAMING
 from foliocase.artwork.visual_pool import validate_pools
@@ -189,6 +190,17 @@ def safe_cast(*records):
     return cast
 
 
+def described_sound(cue, allowed):
+    """Custom kinds need a plain English description; built-in kinds may add one to request a specific sound."""
+    if cue.get("prompt") is None:
+        return {}
+    try:
+        return custom_fields({"kind": cue.get("kind"), "prompt": cue.get("prompt"), "source": cue.get("source", "auto")},
+                             builtin=allowed)
+    except ValueError:
+        return {}
+
+
 def scene_beats(script, scene, excerpt=None):
     """Use the reviewed transcript as authority after each editorial edit or Short cut."""
     if not enabled(script):
@@ -249,12 +261,15 @@ def scene_beats(script, scene, excerpt=None):
                     from foliocase.audio.scene_sfx_synth import THAAP_RECIPES
                     allowed = allowed | THAAP_RECIPES.keys()
                 kind, anchor = choice(cue.get("kind"), allowed), text(cue.get("anchor"))
+                described = described_sound(cue, allowed)
+                if described:
+                    kind = cue["kind"]
                 duration = cue.get("duration_seconds")
                 if not kind or not phrase_span(words, anchor):
                     row["skipped_sfx"].append({"kind": cue.get("kind"), "anchor": anchor,
                                                "reason": "unsupported effect or spoken anchor changed"})
                 else:
-                    row["sfx_triggers"].append({"kind": kind, "anchor": anchor,
+                    row["sfx_triggers"].append({"kind": kind, "anchor": anchor, **described,
                         "offset_ms": bounded_int(cue.get("offset_ms"), 0, -450, 700),
                         "priority": choice(cue.get("priority"), {"reveal", "action", "ambience"},
                                            "reveal" if kind in ACCENTS else "ambience" if kind in AMBIENCE else "action"),

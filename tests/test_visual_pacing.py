@@ -23,6 +23,7 @@ from foliocase.artwork.scene_direction import clean_scene_direction
 from foliocase.video.visual_pacing import (
     STORYBOARD_FILE, VisualShot, additional_art, measure_speech, plan_visual_shots, provider_words, spoken_tokens,
 )
+from media_support import requires_media
 
 
 LINES = [
@@ -287,7 +288,7 @@ def create_brand(path, color, seconds):
               "-pix_fmt", "yuv420p", "-c:a", "aac", str(path))
 
 
-@unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg and FFprobe required")
+@requires_media
 class RenderedTimelineTests(unittest.TestCase):
     def test_render_has_continuous_opening_sting_and_aligned_captions_and_chapters(self):
         with TemporaryDirectory() as directory:
@@ -328,9 +329,10 @@ class RenderedTimelineTests(unittest.TestCase):
             timeline = json.loads((root / STORYBOARD_FILE).read_text())
             encoded = json.loads(subprocess.check_output([
                 "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_frames",
-                "-show_entries", "frame=pts_time", "-of", "json", video,
+                "-show_entries", "frame=pts_time,pkt_pts_time", "-of", "json", video,
             ], text=True))
-            picture_times = [float(frame["pts_time"]) for frame in encoded["frames"]]
+            # FFprobe before 5.0 names the field pkt_pts_time.
+            picture_times = [float(frame.get("pts_time", frame.get("pkt_pts_time"))) for frame in encoded["frames"]]
             self.assertTrue(all(start < end for start, end in zip(picture_times, picture_times[1:])))
             shots = timeline["shots"]
             self.assertEqual([event["type"] for event in timeline["brand"]],

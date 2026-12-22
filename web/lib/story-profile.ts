@@ -23,6 +23,8 @@ export const storyCatalog = {
   ending_types: ["resolved", "bittersweet", "ambiguous", "fair_twist", "series_cliffhanger"],
   intensities: ["low", "moderate", "high"],
   duration_modes: ["story_decides", "target"],
+  age_bands: ["child", "teen", "young_adult", "adult", "middle_aged", "older_adult"],
+  character_roles: ["protagonist", "antagonist", "ally", "suspect", "witness", "mentor", "supporting"],
 };
 
 export const storyTextLimits = { setting: 200, period: 80, region: 80, main_character: 300, must_include: 600,

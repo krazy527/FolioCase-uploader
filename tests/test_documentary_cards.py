@@ -20,6 +20,7 @@ from foliocase.video.caption_timing import speech_sentences
 from foliocase.editorial.editorial_review import source_excerpts
 from test_visual_pacing import create_brand, create_voice
 from foliocase.video.visual_pacing import STORYBOARD_FILE, VisualShot, measure_speech, plan_visual_shots
+from media_support import requires_media
 
 
 SOURCES = [
@@ -253,7 +254,7 @@ class LayoutAndCacheTests(unittest.TestCase):
             self.assertEqual(download.call_count, 2)
 
 
-@unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg and FFprobe required")
+@requires_media
 class EncodedCardsTests(unittest.TestCase):
     def test_long_and_short_show_native_cards_on_measured_beats(self):
         with TemporaryDirectory() as folder:
