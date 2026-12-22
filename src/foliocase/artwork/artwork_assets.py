@@ -14,6 +14,7 @@ from uuid import uuid4
 
 from googleapiclient.errors import HttpError
 
+from foliocase.video.shot_locks import locked_scene_ids
 from foliocase.artwork.artwork_providers import (
     ASSET_STYLE, CLOUDFLARE_FALLBACK_MODEL, CLOUDFLARE_FLUX_MODEL, CLOUDFLARE_PREVIOUS_FRAME_REF,
     CLOUDFLARE_THUMBNAIL_MODEL, FLUX_MODEL, REFRESH_ASSETS, VISUAL_PROVIDER_ERRORS,
@@ -476,10 +477,16 @@ def refresh_buffered_visuals(service, buffer_id, episode_id, brand, *, scene_id=
         raise ValueError(f"{episode_id} must be buffered and awaiting upload to replace its visuals.")
     cost.bind(episode_id, service, folder_id)
     script = package["script"]
+    locked = locked_scene_ids(package)
+    if scene_id is not None and scene_id in locked:
+        raise ValueError(f"Scene {scene_id} of {episode_id} has locked shots. Unlock it in Buffer before refreshing its art.")
+    if locked and scene_id is None and asset in (None, "all"):
+        print(f"Keeping the artwork of locked scenes {', '.join(map(str, locked))}.", flush=True)
     # Write the replacement assets under unused names before switching the episode to them.
     prefix = f"refresh_{uuid4().hex[:12]}_"
     upload_visuals(service, folder_id, script, brand, episode_id, category=package.get("category", ""),
-                   prefix=prefix, scene_id=scene_id, asset=asset)
+                   prefix=prefix, scene_id=scene_id, asset=asset,
+                   **({"skip_scene_ids": tuple(locked)} if locked and scene_id is None else {}))
     upsert_json(service, "episode.json", package, folder_id)
     detail = f"scene {scene_id}" if scene_id is not None else asset or "visuals"
     print(f"Refreshed {episode_id} {detail} using the existing script.")

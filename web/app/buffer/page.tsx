@@ -11,10 +11,11 @@ import { DraftReview, hasDraftReview, type DraftReviewData } from "@/components/
 import { StoryReviewPanel, type StoryEpisode } from "@/components/story-review-panel";
 import { CastReviewPanel } from "@/components/cast-review-panel";
 import { EpisodeHistoryPanel } from "@/components/episode-history-panel";
+import { AutoRepairPanel, type RepairTarget } from "@/components/auto-repair-panel";
 import type { CastReview } from "@/lib/cast-approval";
 import type { ProductionPlan } from "@/lib/production-plan";
 import { Loading, Notice, PageHeader, postJson, StatusPill, TabList, TabPanel, useApi, useTabs } from "@/components/ui";
-import { alignedSceneBeats, narrationText, type Scene, type SceneFinding } from "@/lib/scene-repair";
+import { narrationText, sceneWithSegments, type Scene, type SceneFinding } from "@/lib/scene-repair";
 import { formatDate } from "@/lib/format-date";
 
 type EpisodeFolder = { id: string; name: string; modifiedTime?: string };
@@ -96,6 +97,8 @@ export default function BufferPage() {
   const storyReady = !!(story?.story_review && story.script?.story_bible);
   const awaitingStory = storyReady && story?.status === "awaiting_visuals";
   const cast = data?.episode.cast_review as CastReview | undefined;
+  const locks = (data?.episode.shot_locks ?? {}) as Record<string, unknown>;
+  const lockedCount = Object.keys(locks).length;
   const awaitingCast = !!cast && !cast.approved && data?.episode.status === "awaiting_visuals";
   const episodeTabs = data ? [
     { id: "scenes", label: "Scenes", badge: scenes.length },
@@ -115,14 +118,41 @@ export default function BufferPage() {
       setMessage("This scene changed while the repair was open. Open the finding again to use the latest text.");
       return;
     }
-    const beats = alignedSceneBeats(repair.scene);
-    const edited = { ...repair.scene, narration: segments.join(" "),
-      ...(beats.length ? { beats: beats.map((beat, index) => ({ ...beat, text: segments[index] })) } : {}) };
+    const edited = sceneWithSegments(repair.scene, segments);
     const updated = scenes.map((scene) => scene === repair.scene ? edited : scene);
     selected.setData({ ...data, episode: { ...data.episode, script: { ...data.episode.script, scenes: updated } } });
     setApplied((keys) => [...keys, repair.finding.key]);
     setDirty(true);
     setRepair(null);
+  }
+
+  const repairContext = data ? {
+    title: typeof data.episode.book_title === "string" ? data.episode.book_title : undefined,
+    author: typeof data.episode.author === "string" ? data.episode.author : undefined,
+    openingMode: data.episode.script?.opening_mode, spine: data.episode.script?.story_spine,
+  } : {};
+  // Scene findings an automatic pass can try: editable narration, a stated issue and a quote that still matches.
+  const repairTargets: RepairTarget[] = plan ? [] : issues.flatMap((issue, itemIndex) => {
+    const scene = scenes.find((row) => row.scene_id === issue.scene_id);
+    const text = String(issue.issue || issue.summary || "");
+    const quotedLine = typeof (issue.claim_trace as { spoken?: unknown } | undefined)?.spoken === "string"
+      ? (issue.claim_trace as { spoken: string }).spoken : undefined;
+    if (!scene?.narration?.trim() || !text || (quotedLine && !narrationText(scene.narration).includes(narrationText(quotedLine)))) return [];
+    return [{ scene, finding: { key: `auto-${scene.scene_id}-${itemIndex}`, label: `${issue.severity || "Finding"} · ${issue.kind || "editorial"}`,
+      issue: text, suggestion: typeof issue.suggested_fix === "string" ? issue.suggested_fix : "", quotedLine } }];
+  });
+
+  function applyAutoRepairs(repairs: { scene: Scene; segments: string[]; key: string }[]) {
+    if (!data || !repairs.length) return;
+    const updated = scenes.map((scene) => {
+      const repair = repairs.find((row) => row.scene.scene_id === scene.scene_id);
+      return repair ? sceneWithSegments(scene, repair.segments) : scene;
+    });
+    selected.setData({ ...data, episode: { ...data.episode, script: { ...data.episode.script, scenes: updated } } });
+    setApplied((keys) => [...keys, ...repairs.map((row) => row.key)]);
+    setDirty(true);
+    setFailed(false);
+    setMessage(`Staged repairs in ${repairs.length} scene${repairs.length === 1 ? "" : "s"}. Review them, choose Save edits, then request a recheck.`);
   }
 
   function repairButton(scene: Scene | undefined, finding: SceneFinding) {
@@ -157,7 +187,7 @@ export default function BufferPage() {
     try {
       await postJson("/api/drive", { id: data.folder.id, episodeName: data.folder.name, ...payload });
       setMessage(success);
-      if (payload.action === "approveEpisode") void selected.refresh();
+      if (payload.action === "approveEpisode" || payload.action === "setShotLocks") void selected.refresh();
     } catch (error) { setFailed(true); setMessage(error instanceof Error ? error.message : "Action failed"); }
     finally { setSaving(false); }
   }
@@ -190,6 +220,11 @@ export default function BufferPage() {
                 {!dirty && <Link className="button secondary" href={`/episodes?episode=${encodeURIComponent(data.folder.id)}&tab=preview`}>Review render preview</Link>}
                 {dirty && <button className="button secondary" disabled={saving} onClick={() => { setDirty(false); setApplied([]); void selected.refresh(); }}>Discard edits</button>}
                 <button className="button secondary" disabled={saving} onClick={() => void save()}>Save edits</button>
+                <button className="button secondary" disabled={saving || dirty}
+                  title="Keep every scene's cuts, framing and artwork exactly as in the last preview"
+                  onClick={() => void action({ action: "setShotLocks", scene_ids: "all", locked: lockedCount < scenes.length },
+                    lockedCount < scenes.length ? "All shots locked. Re-renders keep the previewed cuts and artwork." : "All shots unlocked.")}>
+                  {lockedCount < scenes.length ? `🔒 Lock all shots${lockedCount ? ` (${lockedCount}/${scenes.length})` : ""}` : "Unlock all shots"}</button>
                 {(!data.episode.content_profile?.preset || data.episode.content_profile.preset === "book_narration") &&
                   <button className="button secondary" disabled={saving || dirty} onClick={() => void action({ action: "requestAdvisoryReview" }, "Advisory review dispatched. Reopen this episode after M1 finishes.")}>Request second review</button>}
                 {checkpoint?.status === "held" && checkpoint.claim_hold !== true &&
@@ -235,6 +270,8 @@ export default function BufferPage() {
               {!data.advisory.suggestions?.length && <div className="empty-state">No suggestions in this review.</div>}
             </section>}</TabPanel>
             <TabPanel id="scenes" tabs={tabs} className="scene-stack">
+            {repairTargets.length > 0 && <AutoRepairPanel targets={repairTargets} scenes={scenes} sources={data.episode.documentary_sources}
+              episode={repairContext} disabled={saving || dirty} onApply={applyAutoRepairs} />}
             {episodeIssues.map((issue, index) => <div className={`finding ${issue.severity === "blocker" ? "blocker" : ""}`} key={index}>
               <b>Whole episode · {String(issue.severity)} · {String(issue.kind)}</b><span>{String(issue.issue)}</span><small>{String(issue.suggested_fix)}</small>
             </div>)}
@@ -244,10 +281,18 @@ export default function BufferPage() {
               const audio = mediaFor(data.files, scene, "audio");
               return <article className={`scene-card ${sceneIssues.some((item) => item.severity === "blocker") ? "has-blocker" : ""}`} key={scene.scene_id}>
                 <div className="scene-top"><span className="scene-number">SCENE {String(scene.scene_id).padStart(2, "0")}</span><b>{String(scene.chapter || "Untitled chapter")}</b><span className="scene-spacer" />
+                  <button className={`button compact ${locks[String(scene.scene_id)] ? "primary" : "secondary"}`} disabled={saving || dirty}
+                    aria-pressed={!!locks[String(scene.scene_id)]}
+                    title={locks[String(scene.scene_id)] ? "Shots locked: re-renders keep these cuts and this artwork" : "Lock this scene's previewed shots"}
+                    onClick={() => void action({ action: "setShotLocks", scene_ids: [scene.scene_id], locked: !locks[String(scene.scene_id)] },
+                      locks[String(scene.scene_id)] ? `Scene ${scene.scene_id} unlocked.` : `Scene ${scene.scene_id} shots locked.`)}>
+                    {locks[String(scene.scene_id)] ? "🔒 Locked" : "🔓 Lock shots"}</button>
                   {!plan && scene.narration?.trim() && <button className="button compact secondary" disabled={saving}
                     title="Ask Gemini for a fresh telling of this scene with the same facts and characters. You review it before it applies."
                     onClick={() => setRepair({ scene, finding: variationFinding(scene.scene_id) })}>✦ New variation</button>}
-                  <button className="button compact secondary" disabled={saving || dirty} onClick={() => void action({ action: "refreshScene", scene: scene.scene_id }, `Scene ${scene.scene_id} image refresh dispatched.`)}>↻ Refresh image</button></div>
+                  <button className="button compact secondary" disabled={saving || dirty || !!locks[String(scene.scene_id)]}
+                    title={locks[String(scene.scene_id)] ? "Unlock the scene to refresh its artwork" : undefined}
+                    onClick={() => void action({ action: "refreshScene", scene: scene.scene_id }, `Scene ${scene.scene_id} image refresh dispatched.`)}>↻ Refresh image</button></div>
                 {sceneIssues.map((issue, itemIndex) => <div className={`finding ${issue.severity === "blocker" ? "blocker" : ""}`} key={`${issue.id || itemIndex}`}>
                   <b>{String(issue.severity || "finding")} · {String(issue.kind || "editorial")}</b><span>{String(issue.issue || issue.summary || "Editorial finding")}</span>{typeof issue.suggested_fix === "string" && <small>Suggested: {issue.suggested_fix}</small>}
                   {issue.scene_id === scene.scene_id && repairButton(scene, {

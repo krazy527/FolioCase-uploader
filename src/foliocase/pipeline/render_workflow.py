@@ -8,7 +8,9 @@ from pathlib import Path
 import tempfile
 
 from foliocase.publishing.series_playlist import add_to_series_playlist, link_short_to_long, with_series_links
+from foliocase.publishing.audio_similarity import audio_repeats, audio_signature, recent_signatures
 from foliocase.publishing.thumbnail_styles import recent_styles
+from foliocase.video.shot_locks import SHOT_PLAN_FILE, auto_lock
 from foliocase.artwork.image_similarity import frame_similarity, look_consistency
 from foliocase.drafting import cinematic
 from foliocase.channel.channel_profile import authored_episode, needs_preview, publication_mode, upload_profile, verify_youtube_channel
@@ -48,13 +50,18 @@ from foliocase.audio.voice_catalog import CATALOG_PATH
 from foliocase.publishing.youtube_captions import CAPTIONS_FILE
 
 
-def uploaded_thumbnail_styles(drive, state_id):
-    """Layouts of recent uploads, so the next thumbnail looks different. History is optional here."""
+def optional_history(drive, state_id):
+    """history.json for advisory comparisons; a missing or unreadable file only means no hints."""
     try:
-        return recent_styles(read_json(drive, "history.json", state_id))
-    except Exception as error:  # A missing or unreadable history only means no rotation hint.
-        print(f"[Warn] Recent thumbnail styles unavailable ({type(error).__name__}).", flush=True)
-        return []
+        return read_json(drive, "history.json", state_id)
+    except Exception as error:
+        print(f"[Warn] Upload history unavailable for comparisons ({type(error).__name__}).", flush=True)
+        return {}
+
+
+def uploaded_thumbnail_styles(drive, state_id):
+    """Layouts of recent uploads, so the next thumbnail looks different."""
+    return recent_styles(optional_history(drive, state_id))
 
 
 def main():
@@ -208,6 +215,15 @@ def main():
                 return
             storyboard_path = Path(work_dir, STORYBOARD_FILE)
             upsert_bytes(drive, STORYBOARD_FILE, storyboard_path.read_bytes(), "application/json", ep_folder_id)
+            plan_path = Path(work_dir, SHOT_PLAN_FILE)
+            if plan_path.is_file():
+                # The portal locks scenes from this file; M2 reuses locked plans on later renders.
+                upsert_bytes(drive, SHOT_PLAN_FILE, plan_path.read_bytes(), "application/json", ep_folder_id)
+                if source and not episode.get("shot_locks") and \
+                        (brand.get("content") or {}).get("lock_shots_after_preview") is True:
+                    episode["shot_locks"] = auto_lock(episode, json.loads(plan_path.read_text(encoding="utf-8")))
+                    print(f"Locked the shots of {len(episode['shot_locks'])} scenes after the first preview.", flush=True)
+                    upsert_json(drive, "episode.json", episode, ep_folder_id)
             if episode.pop("duration_review", None):
                 upsert_json(drive, "episode.json", episode, ep_folder_id)
             levels["long"] = measure_mix(final_mp4)
@@ -238,6 +254,10 @@ def main():
                 preview_metadata["long"] = long_metadata
                 preview_metadata["packaging"] = preview_packaging(drive, ep_folder_id, episode, brand, title, title_credit)
                 preview_metadata["thumbnail_style"] = thumbnail_style
+                preview_metadata["audio_signature"] = audio_signature(music_mix["long"], sound_effects)
+                preview_metadata["audio_repeats"] = audio_repeats(
+                    preview_metadata["audio_signature"],
+                    recent_signatures(optional_history(drive, state_id), episode["episode_id"]))
                 preview_metadata["sound_effects"] = sound_effects
                 preview_metadata["cinematic_sfx_version"] = CINEMATIC_SFX_VERSION
                 if runtime:
@@ -264,6 +284,7 @@ def main():
                 receipt["background_music"] = primary_music
                 receipt.setdefault("background_music_mix", {})["long"] = music_mix["long"]
                 receipt["sound_effects"] = sound_effects
+                receipt["audio_signature"] = audio_signature(music_mix["long"], sound_effects)
                 record_narration(receipt, "long", voice_details, levels["long"])
                 if cast_voices:
                     receipt["cinematic_cast_voices"] = cast_voices

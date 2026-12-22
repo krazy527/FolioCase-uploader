@@ -443,6 +443,7 @@ test('applying a repair closes the modal and stages it until the toolbar save', 
     '@/components/story-review-panel': { StoryReviewPanel: 'story-review-panel' },
     '@/components/cast-review-panel': { CastReviewPanel: 'cast-review-panel' },
     '@/components/episode-history-panel': { EpisodeHistoryPanel: 'episode-history-panel' },
+    '@/components/auto-repair-panel': { AutoRepairPanel: 'auto-repair-panel' },
     '@/components/ui': {
       Loading: 'loading', Notice: 'notice', PageHeader: 'header', StatusPill: 'status',
       useTabs: (items, fallback) => ({ active: fallback || items[0].id, select() {}, prefix: 'review' }),
@@ -1965,4 +1966,57 @@ test('new queue entries keep their content in a checked submission file, not in 
   assert.deepEqual(files.get(name).data.scenes.map((row) => row.narration), ['पहला दृश्य।', 'दूसरा दृश्य।']);
   assert.equal(entry.submission_ref.sha256, createHash('sha256').update(raw.get(name)).digest('hex'));
   assert.deepEqual(entry.submission_ref.keys, ['scenes']);
+});
+
+test('shot locks copy the previewed plan per scene or for the whole episode', () => {
+  const { updateShotLocks } = load('lib/shot-locks.ts');
+  const episode = { script: { scenes: [{ scene_id: 1 }, { scene_id: 2 }] }, shot_locks: {} };
+  const plan = { 1: { version: 1, frames: 200, shots: [{ number: 1 }] }, 2: { version: 1, frames: 90, shots: [{ number: 1 }] } };
+  const one = updateShotLocks(episode, plan, [2], true, 'editor', 'NOW');
+  assert.deepEqual(Object.keys(one.locks), ['2']);
+  assert.equal(one.locks['2'].frames, 90);
+  assert.equal(one.locks['2'].locked_by, 'editor');
+  const all = updateShotLocks({ ...episode, shot_locks: one.locks }, plan, 'all', true, 'editor');
+  assert.deepEqual(Object.keys(all.locks).sort(), ['1', '2']);
+  assert.deepEqual(updateShotLocks({ ...episode, shot_locks: all.locks }, null, [1], false, 'editor').locks, { 2: all.locks['2'] });
+  assert.match(updateShotLocks(episode, null, 'all', true, 'e').error, /Drive Preview first/);
+  assert.match(updateShotLocks(episode, plan, [7], true, 'e').error, /scenes from this episode/);
+  assert.match(updateShotLocks({ ...episode, youtube_upload: { youtube_video_id: 'v' } }, plan, 'all', true, 'e').error, /uploaded/);
+});
+
+test('auto-repair offers every repairable scene finding and stages chosen repairs without saving', () => {
+  const scene = { scene_id: 2, narration: 'फोन बजा। क्या हुआ?', visual_prompt: 'Phone' };
+  const folder = { id: 'episode', name: 'ep_book_010_p1' };
+  let current = { folder, files: [], episode: { script: { scenes: [scene, { scene_id: 3, narration: 'अंत।', visual_prompt: 'End' }] } },
+    editRevision: 'original',
+    review: { issues: [{ scene_id: 2, issue: 'Original example not labeled', suggested_fix: 'Label it' },
+      { scene_id: 3, issue: 'Quote gone', claim_trace: { spoken: 'यह लाइन अब नहीं है' } }, { scene_id: null, issue: 'Whole episode' }] } };
+  const writes = [];
+  const h = harness('app/buffer/page.tsx', null, {
+    '@/components/cue-editor': { CueEditor: 'cue-editor' },
+    '@/components/pronunciation-editor': { PronunciationEditor: 'pronunciation-editor' },
+    '@/components/draft-review': { DraftReview: 'draft-review', hasDraftReview: () => false },
+    'next/image': { __esModule: true, default: 'image' },
+    '@/components/scene-repair-dialog': { SceneRepairDialog: 'scene-repair' },
+    '@/components/story-review-panel': { StoryReviewPanel: 'story-review-panel' },
+    '@/components/cast-review-panel': { CastReviewPanel: 'cast-review-panel' },
+    '@/components/episode-history-panel': { EpisodeHistoryPanel: 'episode-history-panel' },
+    '@/components/auto-repair-panel': { AutoRepairPanel: 'auto-repair-panel' },
+    '@/components/ui': {
+      Loading: 'loading', Notice: 'notice', PageHeader: 'header', StatusPill: 'status',
+      useTabs: (items, fallback) => ({ active: fallback || items[0].id, select() {}, prefix: 'review' }),
+      TabList: 'tab-list', TabPanel: 'tab-panel',
+      useApi: (url) => ({ data: url.includes('action=buffer') ? { episodes: [folder] } : current,
+        setData: (value) => { current = value; }, refresh: async () => {} }),
+      postJson: async (_, payload) => { writes.push(payload); },
+    },
+  });
+  h.nodes(h.render(), (node) => node.type === 'button' && node.props.className?.includes('episode-item'))[0].props.onClick();
+  const panel = h.nodes(h.render(), (node) => node.type === 'auto-repair-panel')[0];
+  assert.deepEqual(panel.props.targets.map((row) => row.scene.scene_id), [2]);
+  assert.equal(panel.props.targets[0].finding.suggestion, 'Label it');
+  panel.props.onApply([{ scene, segments: ['एक काल्पनिक मिसाल: फोन बजा। क्या हुआ?'], key: 'auto-2-0' }]);
+  assert.equal(current.episode.script.scenes[0].narration, 'एक काल्पनिक मिसाल: फोन बजा। क्या हुआ?');
+  assert.equal(current.episode.script.scenes[1].narration, 'अंत।');
+  assert.equal(writes.length, 0);
 });

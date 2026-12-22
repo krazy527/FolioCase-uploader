@@ -11,6 +11,7 @@ import { readPresets } from "@/lib/creative-presets";
 import { sameOrigin } from "@/lib/request-origin";
 import { castDecision, castDecisionFile } from "@/lib/cast-approval";
 import { runEstimate } from "@/lib/run-estimate";
+import { shotPlanFile, updateShotLocks } from "@/lib/shot-locks";
 import { historyFolder, historyLimit, historyName, historyPattern, historySnapshot } from "@/lib/episode-history";
 import { storyDecision, storyDecisionFile } from "@/lib/story-approval";
 
@@ -134,7 +135,7 @@ export async function POST(request: NextRequest) {
     const action = body.action as string;
     const { buffer, state } = await folders();
     if (action === "saveEpisode" || action === "approveEpisode" || action === "refreshScene" || action === "requestAdvisoryReview" ||
-        action === "approveStory" || action === "approveCast" || action === "retakePortrait") {
+        action === "approveStory" || action === "approveCast" || action === "retakePortrait" || action === "setShotLocks") {
       const id = body.id;
       if (typeof id !== "string" || !buffer || !(await listFiles(buffer, true)).some((folder) => folder.id === id)) {
         return NextResponse.json({ error: "Episode not found" }, { status: 404 });
@@ -146,6 +147,19 @@ export async function POST(request: NextRequest) {
         if (!result.decision) return NextResponse.json({ error: result.error }, { status: 409 });
         await putFile(id, storyDecisionFile, JSON.stringify(result.decision, null, 2), "application/json");
         return NextResponse.json({ ok: true });
+      }
+      if (action === "setShotLocks") {
+        if (!sameOrigin(request) || !auth.session.user?.name) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+        const stored = await getNamedJson(id, "episode.json");
+        if (!stored) return NextResponse.json({ error: "episode.json not found" }, { status: 404 });
+        const sceneIds = body.scene_ids === "all" ? "all" : Array.isArray(body.scene_ids) && body.scene_ids.every(Number.isSafeInteger)
+          ? body.scene_ids as number[] : null;
+        if (!sceneIds || typeof body.locked !== "boolean") return NextResponse.json({ error: "Choose scenes and lock or unlock." }, { status: 400 });
+        const plan = body.locked ? await getNamedJson(id, shotPlanFile) : null;
+        const result = updateShotLocks(stored.data, plan?.data, sceneIds, body.locked, auth.session.user.name);
+        if (!result.locks) return NextResponse.json({ error: result.error }, { status: 409 });
+        await putFile(id, "episode.json", JSON.stringify({ ...stored.data, shot_locks: result.locks }, null, 2), "application/json", stored.id);
+        return NextResponse.json({ ok: true, locked: Object.keys(result.locks).length });
       }
       if (action === "approveCast" || action === "retakePortrait") {
         if (!sameOrigin(request) || !auth.session.user?.name) return NextResponse.json({ error: "Forbidden" }, { status: 403 });

@@ -81,3 +81,32 @@ export function savedSceneBeats(stored: Scene, edited: Scene) {
       before.some((beat, index) => beat.beat_id !== after[index].beat_id)) return stored.beats;
   return before.map((beat, index) => ({ ...beat, text: after[index].text }));
 }
+
+
+/** The speech segments a repair works on: one per aligned beat, or the whole narration. */
+export function repairSegments(scene: Scene) {
+  const beats = alignedSceneBeats(scene);
+  return beats.length ? beats.map(({ speaker, text }) => ({ speaker: speaker || "narrator", text }))
+    : [{ text: scene.narration || "" }];
+}
+
+/** The /api/scene-repair request for one finding; shared by the repair dialog and the auto-repair pass. */
+export function repairRequest(scene: Scene, finding: SceneFinding, context: { previous?: string; next?: string;
+  sources?: unknown; episode: RepairContext; instruction?: string }) {
+  const beats = alignedSceneBeats(scene);
+  return {
+    sceneId: scene.scene_id, chapter: scene.chapter, issue: finding.issue.slice(0, 2_000),
+    quotedLine: finding.quotedLine, episode: context.episode, visualBasis: scene.visual_basis,
+    hookSentenceCount: scene.hook_sentence_count,
+    protectedLines: [...beats.filter((beat) => beat.purpose === "qualification").map((beat) => beat.text), scene.visual_anchor],
+    suggestedFix: finding.suggestion, instruction: context.instruction ?? "", segments: repairSegments(scene),
+    previous: context.previous?.slice(-450), next: context.next?.slice(0, 450), sources: context.sources,
+  };
+}
+
+/** A scene with repaired segments applied to its narration and aligned beats. */
+export function sceneWithSegments(scene: Scene, segments: string[]): Scene {
+  const beats = alignedSceneBeats(scene);
+  return { ...scene, narration: segments.join(" "),
+    ...(beats.length ? { beats: beats.map((beat, index) => ({ ...beat, text: segments[index] })) } : {}) };
+}

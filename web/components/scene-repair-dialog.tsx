@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { alignedSceneBeats, narrationText, NARRATION_LIMIT, REPAIR_INSTRUCTION_LIMIT,
+import { narrationText, NARRATION_LIMIT, REPAIR_INSTRUCTION_LIMIT, repairRequest, repairSegments,
   type RepairContext, type Scene, type SceneFinding, type SceneRepair } from "@/lib/scene-repair";
 
 type Props = {
@@ -22,10 +22,7 @@ export function SceneRepairDialog({ scene, finding, previous, next, sources, epi
   const [proposal, setProposal] = useState<SceneRepair | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const beats = alignedSceneBeats(scene);
-  const original = beats.length
-    ? beats.map(({ speaker, text }) => ({ speaker: speaker || "narrator", text }))
-    : [{ text: scene.narration || "" }];
+  const original = repairSegments(scene);
 
   useEffect(() => {
     const element = dialog.current;
@@ -46,13 +43,7 @@ export function SceneRepairDialog({ scene, finding, previous, next, sources, epi
       const response = await fetch("/api/scene-repair", {
         method: "POST", signal: controller.signal,
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          sceneId: scene.scene_id, chapter: scene.chapter, issue: finding.issue.slice(0, 2_000),
-          quotedLine: finding.quotedLine, episode, visualBasis: scene.visual_basis, hookSentenceCount: scene.hook_sentence_count,
-          protectedLines: [...beats.filter((beat) => beat.purpose === "qualification").map((beat) => beat.text), scene.visual_anchor],
-          suggestedFix: finding.suggestion, instruction, segments: original,
-          previous: previous?.slice(-450), next: next?.slice(0, 450), sources,
-        }),
+        body: JSON.stringify(repairRequest(scene, finding, { previous, next, sources, episode, instruction })),
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || `Request failed (${response.status})`);

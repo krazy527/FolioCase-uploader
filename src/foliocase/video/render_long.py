@@ -28,6 +28,7 @@ from foliocase.audio.media_mix import assemble_long_video, long_cinematic_effect
 from foliocase.video.media_tools import ffmpeg, format_chapter_time, format_srt_time, media_duration
 from foliocase.video.render_clips import render_brand_clip, render_scene_clip
 from foliocase.video.render_opening import planned_hook, split_hook_clip, voice_brand_outro
+from foliocase.video.shot_locks import SHOT_PLAN_FILE, locked_plan, plan_record
 from foliocase.video.render_settings import FRAME_RATE, OPENING_STING_SECONDS, OUTRO_VOICE_DELAY, PAGE_TURN_SECONDS, SCENE_PAD
 from foliocase.video.render_shared import (
     avatar_shots, dialogue_edit, episode_card_sources, is_character_turn, pool_artwork, scene_artwork, voice_pauses,
@@ -138,6 +139,7 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
     card_assets = {}
     stat_cards = {}
     shot_plans = []
+    plan_records, lock_report = {}, {}
     for index, (scene, timing, count) in enumerate(zip(scenes, timings, frames, strict=True)):
         options = {"opening": index == 0, "bumper_cut": bumper[0] if index == 0 and bumper else None}
         if beats_by_scene[index] or scene.get("visual_pool"):
@@ -148,6 +150,17 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
             card = None
         if len(card_assets) >= MAX_LONG_CARDS:
             card = None
+        locked, lock_status = locked_plan(episode, scene["scene_id"], count)
+        if lock_status:
+            lock_report[str(scene["scene_id"])] = lock_status
+        if locked:
+            shot_plans.append(locked)
+            plan_records[str(scene["scene_id"])] = plan_record(scene["scene_id"], count, locked)
+            if card and any(shot.card for shot in locked):
+                asset = card_cache.materialize(card.data, "wide")
+                if asset:
+                    card_assets[scene["scene_id"]] = asset
+            continue
         shot_plan = plan_visual_shots(scene, timing, count, FRAME_RATE, card=card, **options)
         if card and any(shot.card for shot in shot_plan):
             asset = card_cache.materialize(card.data, "wide")
@@ -156,6 +169,8 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
             else:
                 shot_plan = plan_visual_shots(scene, timing, count, FRAME_RATE, **options)
         shot_plans.append(shot_plan)
+        plan_records[str(scene["scene_id"])] = plan_record(scene["scene_id"], count, shot_plan)
+    Path(work_dir, SHOT_PLAN_FILE).write_text(json.dumps(plan_records, ensure_ascii=False, indent=2), encoding="utf-8")
     alternate_assets = resolve_visuals(shot_plans) if resolve_visuals else {}
     base_assets = {}
     art_fallbacks = {}
@@ -472,6 +487,7 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
         "sentences": timed_sentences, "words": timed_words, "chapters": chapter_events,
         "brand": brand_events, "captions_file": CAPTIONS_FILE,
         "music": music_report, "quiet_music": quiet_windows, "sound_effects": sound_plan, "context_labels": context_labels,
+        **({"shot_locks": lock_report} if lock_report else {}),
         **({"performance_schema_version": cinematic.VERSION, "performance": timed_performance,
             "speaker_labels": speaker_labels, "avatar_scene_ids": avatar_scene_ids,
             "cinematic_summary": cinematic_render_summary(timed_performance, timed_shots),

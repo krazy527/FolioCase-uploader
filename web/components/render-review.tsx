@@ -102,6 +102,7 @@ export function RenderReview({ data, section, onComparisonChange }: {
     .map(record).filter((row) => typeof row.question === "string");
   const similarFrames = record(record(preview.metadata).visual_similarity).near_duplicates;
   const lookChecks = record(record(record(preview.metadata).visual_similarity).look).look_checks;
+  const audioRepeats = record(preview.metadata).audio_repeats;
   const missingRights = record(record(preview.metadata).asset_rights).missing;
   const comparison = useApi<Render>(variant ? url + "&variant=" + encodeURIComponent(variant) : "");
   return <>
@@ -126,6 +127,12 @@ export function RenderReview({ data, section, onComparisonChange }: {
         · {String(row.asset)} · palette distance {String(row.distance)}</li>)}</ul>
       <p className="muted">These frames show one character in colours unlike their other frames, which can mean a wardrobe or
         face change. It is a colour signal only and cannot recognise faces, so look before approving.</p>
+    </details>}
+    {Array.isArray(audioRepeats) && audioRepeats.length > 0 && <details>
+      <summary>Sounds like recent episodes · {audioRepeats.length}</summary>
+      <ul>{audioRepeats.map(record).map((row, i) => <li key={i}>{String(row.detail)}</li>)}</ul>
+      <p className="muted">Compares the music and effects heard with the newest uploads. Change the music choice or effects
+        if the channel is starting to sound the same; it never blocks a release.</p>
     </details>}
     {Array.isArray(missingRights) && missingRights.length > 0 &&
       <p role="alert">Check licence or source before release: {missingRights.map(String).join(", ")}</p>}

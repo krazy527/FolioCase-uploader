@@ -196,6 +196,8 @@ def release_preview(drive, inputs, preview, *, review_folder=None):
                 "thumbnail_status": "pending",
             }
             receipt["background_music"] = preview["metadata"].get("background_music")
+            if preview["metadata"].get("audio_signature"):
+                receipt["audio_signature"] = preview["metadata"]["audio_signature"]
             if "sound_effects" in preview["metadata"]:
                 receipt["sound_effects"] = preview["metadata"]["sound_effects"]
             if "duration" in preview["metadata"]:

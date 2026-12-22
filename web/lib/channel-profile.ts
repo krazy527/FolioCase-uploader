@@ -45,6 +45,8 @@ export const defaults = {
     creative_mode: "auto" as CreativeMode,
     // "auto" rotates the thumbnail layout per episode; any key of thumbnailStyles pins one layout.
     thumbnail_style: "auto",
+    // Lock every scene's shots once the first Drive Preview exists, so later renders keep them.
+    lock_shots_after_preview: false,
   },
 };
 
@@ -205,6 +207,7 @@ export function mergeProfile(previous: unknown, input: unknown): JsonObject {
   if (typeof content.cast_approval !== "boolean") throw new InvalidProfile("Choose whether portraits need approval.");
   if (typeof content.link_short_to_long !== "boolean") throw new InvalidProfile("Choose whether Shorts link to their Long.");
   if (!Object.hasOwn(creativeModes, String(content.creative_mode))) throw new InvalidProfile("Choose Auto, Guided or Manual creative mode.");
+  if (typeof content.lock_shots_after_preview !== "boolean") throw new InvalidProfile("Choose whether to lock shots after the first preview.");
   if (content.thumbnail_style !== "auto" && !Object.hasOwn(thumbnailStyles, String(content.thumbnail_style))) {
     throw new InvalidProfile("Choose a thumbnail layout.");
   }

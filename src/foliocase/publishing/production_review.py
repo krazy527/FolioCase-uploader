@@ -112,7 +112,8 @@ def preview_source(drive, episode_folder, state_id, episode, brand, *, voice_req
         "version": REVIEW_VERSION,
         **({"opening": "continuous_sting"} if script.get("story_first") else {}),
         "episode": {key: value for key, value in episode.items()
-                    if key not in ("status", "youtube_upload", "duration_review", "background_music_choice")},
+                    # Shot locks pin what the preview already shows; changing them alone needs no new review.
+                    if key not in ("status", "youtube_upload", "duration_review", "background_music_choice", "shot_locks")},
         **({"background_music_choice": music} if music else {}),
         "brand": {key: value for key, value in brand.items() if key not in {"portal", "content"}},
         "requested_voice": voice_request or requested_voice(),

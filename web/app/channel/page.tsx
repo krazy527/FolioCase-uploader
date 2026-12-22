@@ -130,6 +130,10 @@ export default function ChannelPage() {
               {Object.entries(thumbnailStyles).map(([key, title]) => <option key={key} value={key}>{title}</option>)}
             </select><small>The thumbnail shows one short line in the video’s language (Hindi for Hindi videos), not the full title.</small></label>
             <label className="field-label">Expected YouTube channel ID<input value={profile.content.expected_youtube_channel_id} placeholder="UC…" onChange={(e) => update("content", { ...profile.content, expected_youtube_channel_id: e.target.value.trim() })} /></label>
+            <label className="check-field"><input type="checkbox" checked={profile.content.lock_shots_after_preview}
+              onChange={(e) => update("content", { ...profile.content, lock_shots_after_preview: e.target.checked })} />
+              Lock every scene’s shots after the first Drive Preview</label>
+            <p className="muted small">Later renders and artwork refreshes keep the previewed cuts and images. Unlock a scene in Buffer to change it.</p>
             <label className="check-field"><input type="checkbox" checked={profile.content.link_short_to_long}
               onChange={(e) => update("content", { ...profile.content, link_short_to_long: e.target.checked })} />
               Add the full episode’s link to every Short’s description</label>

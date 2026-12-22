@@ -63,6 +63,7 @@ The production workflows install FFmpeg on `ubuntu-latest`. The 18 December docu
 | Custom sound cues | `audio/custom_sfx.py`, `audio/scene_sfx.py` | `test_custom_sfx.py`, web regressions |
 | Series world, links and Shorts playlist | `channel/series.py`, `publishing/series_playlist.py`, `web/lib/series.ts` | `test_series.py`, `test_series_world.py`, web regressions |
 | Adapted Short voices | `audio/speech_tracks.py` | `test_short_voices.py` |
+| Shot locks, audio repeats and auto-repair | `video/shot_locks.py`, `publishing/audio_similarity.py`, `web/components/auto-repair-panel.tsx` | `test_shot_locks.py`, `test_audio_similarity.py`, web regressions |
 | Queue content files and migration | `channel/queue_submissions.py`, `web/lib/queue-submissions.ts` | `test_queue_submissions.py`, web regressions |
 | Auto-split parts | `drafting/story_writer.py`, `web/lib/part-plan.ts` | `test_part_plan.py`, web regressions |
 | Thumbnails, effect levels and hook delivery | `publishing/thumbnail_styles.py`, `audio/media_mix.py`, `audio/narration_delivery.py` | `test_thumbnail_styles.py`, `test_production_plan.py`, `test_hook_delivery.py` |
