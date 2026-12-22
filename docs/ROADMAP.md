@@ -67,6 +67,8 @@ Produce a small batch of genuinely different mystery and thriller stories; human
 
 ### Immediate next tasks
 
+Follow the [quality plan](QUALITY_PLAN.md): a two-to-three-week feature freeze while three to five pilot episodes are produced, benchmarked and tuned.
+
 1. Run the Phase A private pilot and record which stages were live and which used fixtures or fallbacks.
 2. Complete phone and headphone listening and real-provider QA before publishing.
 3. Use M3's scoped lessons with real comparable data.

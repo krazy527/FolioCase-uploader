@@ -71,9 +71,10 @@ See [testing](docs/TESTING.md) for fonts, FFmpeg requirements and the full comma
 | [Creative guide](docs/CREATIVE_GUIDE.md) | Editorial standards: hooks, narration, dialogue, picture, sound, fiction genres, packaging and originality. |
 | [Testing](docs/TESTING.md) | Environment, commands, FFmpeg, test map, release gates and acceptance checklists. |
 | [Status](docs/STATUS.md) | What is implemented, the evidence, pending live acceptance and incident history. |
+| [Quality plan](docs/QUALITY_PLAN.md) | Honest review of quality versus features, the pilot and benchmarking plan, and detailed levers for script, voice, picture and sound. |
 | [Roadmap](docs/ROADMAP.md) | Future plans: the fiction pilot, audience learning, creator controls, multiple channels, portal and infrastructure. |
 | [Portal guide](web/README.md) | Deploying and configuring the portal and its provider reports. |
 | [JSON import examples](docs/episode-example.json) | A complete authored fiction episode, a [sound-only variant](docs/episode-sound-example.json) and their AI prompts ([fiction](docs/story-ai-prompt.txt), [sound](docs/story-sound-ai-prompt.txt)). |
-| [Dynamic SFX spec](docs/dynamic-sfx-spec.md) | Planned on-demand custom sound effects. |
+| [Dynamic SFX spec](docs/dynamic-sfx-spec.md) | On-demand custom sound effects (implemented). |
 
 Current state: the book pipeline runs in production; the adaptive formats and the original fiction workflow are implemented and locally tested, with live provider, listening and pilot acceptance still open. See [status](docs/STATUS.md).
