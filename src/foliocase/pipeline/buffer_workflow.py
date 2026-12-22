@@ -6,6 +6,7 @@ from foliocase.artwork.artwork_assets import refresh_buffered_visuals, upload_vi
 from foliocase.drafting.format_draft import format_draft
 from foliocase.drafting.production_plan import PLAN_FILE, attach_plan, verify_plan
 from foliocase.editorial.buffer_editorial import apply_editorial_review, prepare_title_packaging
+from foliocase.channel.series import episode_series
 from foliocase.editorial.story_review import review_story, story_gate
 from foliocase.editorial.variation import compare_script, recent_episodes
 from foliocase.channel.channel_profile import authored_episode, branded_copy, episode_content
@@ -85,7 +86,9 @@ def main(refresh_episode=None, *, review_mode="report", selection_only=False, re
         upsert_json(service, selection.SELECTION_FILE, selection_notes, ep_folder_id)
         sources = []
         if book.get("content_submission") is not None:
-            script, profile, sources = format_draft(book, brand, service, ep_folder_id, recent=recent, state_id=state_id)
+            series = episode_series(service, book, episode_id)
+            script, profile, sources = format_draft(book, brand, service, ep_folder_id, recent=recent, state_id=state_id,
+                                                    series=series)
         else:
             book = prepare_book_context(service, state_id, book)
             profile = episode_content(brand)

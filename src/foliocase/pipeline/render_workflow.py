@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import tempfile
 
+from foliocase.publishing.series_playlist import add_to_series_playlist
 from foliocase.artwork.image_similarity import frame_similarity
 from foliocase.drafting import cinematic
 from foliocase.channel.channel_profile import authored_episode, needs_preview, publication_mode, upload_profile, verify_youtube_channel
@@ -255,6 +256,7 @@ def main():
                 print(f"Uploaded long video {video_id}. Scheduled for {publish_at}.")
                 add_long_video_details(youtube, receipt, thumbnail, srt_path, episode["category"],
                                        **({"profile": profile} if profile else {}))
+                add_to_series_playlist(youtube, drive, receipt, profile, episode["episode_id"])
                 upsert_json(drive, "episode.json", episode, ep_folder_id)
 
         else:

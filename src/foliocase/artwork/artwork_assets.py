@@ -231,9 +231,23 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, category=""
         ref_folder = get_or_create_folder(service, "character_references", folder_id)
         files = list_files_in_folder(service, ref_folder)
         generated_portraits = 0
+        reused_portraits = 0
         for index, character in needed_cast:
             char_id = character["id"]
             appearance = character["appearance"]
+            series_portrait = character.get("series_portrait") or {}
+            if series_portrait.get("file_id"):
+                # A recurring series character keeps the canonical portrait from its first released episode.
+                reused_portraits += 1
+                cost.cache_hit("art")
+                if cloudflare_available:
+                    try:
+                        portrait_images[char_id] = cloudflare_image_reference(service, series_portrait["file_id"])
+                    except (HttpError, OSError, ValueError, http.client.HTTPException) as error:
+                        print(f"[Warn] Series portrait unavailable for {char_id} ({type(error).__name__}). "
+                              "Using text.", flush=True)
+                character["reference"] = {"image_file": series_portrait["image_file"], "series": True}
+                continue
             prompt = (
                 f"Head-and-shoulders character reference portrait of {appearance.rstrip('. ')}. "
                 "One subject, front-facing with a neutral expression, hair and clothing fully visible, "
@@ -274,7 +288,8 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, category=""
                 "image_file": f"character_references/{image_name}",
                 "details_file": f"character_references/{details_name}",
             }
-        print(f"Character references saved: {len(needed_cast)} ({generated_portraits} new portraits).")
+        print(f"Character references saved: {len(needed_cast)} ({generated_portraits} new portraits, "
+              f"{reused_portraits} series portraits reused).")
 
     def save_scene(visual, filename, seed, width, height, *, previous_frame=None):
         prompt = anonymous_art_prompt(visual) if anonymous(visual) else scene_image_prompt(visual, bible, characters)

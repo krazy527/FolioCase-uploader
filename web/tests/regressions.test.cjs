@@ -1610,3 +1610,41 @@ test('genre-scoped lesson approval matches the Python fingerprint and keeps form
   assert.equal(wide.approval.sha256, approveLesson({ ...lesson, genre: undefined }, 'Editor').approval.sha256);
   assert.equal(approveLesson({ ...lesson, genre: 'unknown' }, 'Editor'), null);
 });
+
+test('series episodes need a series ID and the intake rejects a repeated episode number', async () => {
+  const { storyProfile } = load('lib/story-profile.ts');
+  const series = { ...pilot.profile, series_id: 'atharahwaan_musafir', episode_number: 2, series_title: ' अठारहवाँ  मुसाफ़िर ',
+    recurring_character_ids: ['meera'] };
+  const valid = storyProfile(series, 'original_story', false);
+  assert.equal(valid.episode_number, 2);
+  assert.equal(valid.series_title, 'अठारहवाँ मुसाफ़िर');
+  for (const change of [{ episode_number: 0 }, { episode_number: 2.5 }, { series_title: 'x'.repeat(101) },
+    { series_id: '', recurring_character_ids: [] }]) {
+    assert.equal(storyProfile({ ...series, ...change }, 'original_story', false), null, JSON.stringify(change));
+  }
+  const files = new Map([['A/state/brand.json', { data: { content: { youtube_language: 'hi' } } }],
+    ['A/state/books.json', { data: { queue: [] } }]]);
+  const intake = load('app/api/authored/route.ts', { '@/lib/api-auth': routeAuth, '@/lib/drive': {
+    folioCaseRoot: async () => 'A', findFolder: async (name, parent) => ({ id: parent + '/' + name }),
+    getNamedJson: async (folder, name) => files.get(folder + '/' + name),
+    putFile: async (folder, name, value) => files.set(folder + '/' + name, { id: name, data: JSON.parse(value) }) } });
+  const add = (profile) => intake.POST(portalRequest('/api/authored', { ...storyIntake, story_profile: profile }));
+  assert.equal((await add(series)).status, 201);
+  assert.equal((await add(series)).status, 409);
+  assert.equal((await add({ ...series, episode_number: 3 })).status, 201);
+  assert.equal(files.get('A/state/books.json').data.queue.length, 2);
+});
+
+test('imported JSON can name its series at the top level or in the Story Bible', () => {
+  const { authoredQueueEntry } = load('lib/authored-queue.ts');
+  const top = authoredQueueEntry({ ...storyIntake, story_profile: pilot.profile, series_id: 'atharahwaan_musafir',
+    episode_number: 3 }, 'a', false);
+  assert.equal(top.content_submission.story_profile.series_id, 'atharahwaan_musafir');
+  assert.equal(top.content_submission.story_profile.episode_number, 3);
+  const scene = { chapter: 'One', narration: 'पहली पंक्ति', visual_prompt: 'A green door', location_id: 'home' };
+  const authored = { ...storyIntake, input_kind: 'authored', brief: undefined, story_profile: pilot.profile, scenes: [scene, scene],
+    story_bible: { ...pilot.outline.story_bible, series_id: 'atharahwaan_musafir', episode_number: 4 } };
+  assert.equal(authoredQueueEntry(authored, 'a', false).content_submission.story_profile.episode_number, 4);
+  assert.equal(authoredQueueEntry({ ...authored, episode_number: 5 }, 'a', false), null);
+  assert.equal(authoredQueueEntry({ ...storyIntake, series_id: 'atharahwaan_musafir' }, 'a', false), null);
+});

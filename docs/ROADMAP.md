@@ -187,6 +187,17 @@ Episode-targeted Actions resolve the requested episode before voice or image wor
 - **FFmpeg version guard:** skip encoded media tests with a clear message on unsupported FFmpeg, and fail M2 early with a readable error.
 - Record the private fiction pilot results in [status](STATUS.md#original-fiction) and update the deployment checklist with the observed credentials and provider requirements.
 
+## Series follow-ups
+
+- A portal view of `series.json` with each character's canonical portrait, and an explicit approve or replace action instead of first-release promotion.
+- An optional Shorts playlist per series and a Short-to-Long link based on the episode registry.
+- A series Bible editor that carries locations and continuity rules between episodes, not only characters.
+- Previous-episode recap guidance for the writer when `episode_number` is above 1.
+
+## Sound follow-ups
+
+The [dynamic on-demand SFX specification](dynamic-sfx-spec.md) describes the planned custom sound-effect cues, their schema, validation and example updates.
+
 ## Deferred
 
 - Folklore, “what if?” stories, documentaries and viewer-choice episodes until both editorial pilots have results.

@@ -113,10 +113,20 @@ def validate_story_profile(profile, *, preset, made_for_kids=False):
             or any(not isinstance(item, str) or not ID.fullmatch(item) for item in recurring)
             or len(set(recurring)) != len(recurring)):
         raise ValueError("List up to five distinct recurring character IDs")
-    if (recurring or result["ending_type"] == "series_cliffhanger") and not series:
-        raise ValueError("Recurring characters and series cliffhangers need a series ID")
+    number = profile.get("episode_number")
+    if number is not None and (type(number) is not int or not 1 <= number <= 999):
+        raise ValueError("Use a series episode number from 1 to 999")
+    title = profile.get("series_title", "")
+    if not isinstance(title, str) or len(title) > 100:
+        raise ValueError("Keep the series title within 100 characters")
+    if (recurring or result["ending_type"] == "series_cliffhanger" or number is not None or title.strip()) and not series:
+        raise ValueError("Recurring characters, episode numbers, series titles and cliffhangers need a series ID")
     if series:
         result["series_id"] = series
+    if number is not None:
+        result["episode_number"] = number
+    if title.strip():
+        result["series_title"] = " ".join(title.split())
     if recurring:
         result["recurring_character_ids"] = recurring
     for key, limit in TEXT_LIMITS.items():
@@ -158,7 +168,8 @@ def writing_brief(profile):
     else:
         notes.append("Let the story decide its length. Never add a scene only to reach a runtime.")
     details = {key: profile[key] for key in ("genre", "subgenre", "tone", "mood", "audience_profile", "intensity",
-                                             "ending_type", "series_id", "recurring_character_ids", *TEXT_LIMITS)
+                                             "ending_type", "series_id", "series_title", "episode_number",
+                                             "recurring_character_ids", *TEXT_LIMITS)
                if profile.get(key)}
     return (" ".join(filter(None, notes)) + "\nStory profile, treated as creator direction: "
             + json.dumps(details, ensure_ascii=False, sort_keys=True))
@@ -180,6 +191,7 @@ def content_scope(profile):
              "audience_profile": profile["audience_profile"], "visual_style": profile["visual_style"]}
     if profile.get("subgenre"):
         scope["subgenre"] = profile["subgenre"]
-    if profile.get("series_id"):
-        scope["series_id"] = profile["series_id"]
+    for key in ("series_id", "episode_number", "series_title"):
+        if profile.get(key):
+            scope[key] = profile[key]
     return scope

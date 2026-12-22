@@ -1,5 +1,7 @@
 import json
 from datetime import datetime, timedelta, timezone
+from foliocase.channel.series import backfill_series_promotions
+from foliocase.publishing.series_playlist import backfill_series_playlists
 from foliocase.channel.categories import CATEGORY_LABELS, category_key, category_label
 from foliocase.channel.episode_selection import category_audience
 from foliocase.editorial.editorial_lessons import save_observations
@@ -186,12 +188,24 @@ def main():
 
     # 1. Sync YouTube performance metrics
     if history_data.get("uploaded"):
+        verified = None
         try:
             youtube = get_youtube_service()
             verify_youtube_channel(youtube, brand)
+            verified = youtube
             sync_youtube_statistics(youtube, history_data)
         except Exception as error:
             log_youtube_sync_failure("YouTube basic statistics", error)
+        if verified is not None:
+            # Only a client verified against the expected channel may write playlists.
+            # Series Longs whose playlist insert failed, or that predate series playlists, are added here.
+            if added := backfill_series_playlists(verified, drive, history_data):
+                print(f"Series playlists: added {added} earlier episodes.", flush=True)
+        try:
+            if promoted := backfill_series_promotions(drive, archive_id, history_data):
+                print(f"Series records: promoted {promoted} released episodes.", flush=True)
+        except Exception as error:
+            log_youtube_sync_failure("Series portrait promotion", error)
         try:
             sync_optional_youtube_analytics(history_data)
         except Exception as error:

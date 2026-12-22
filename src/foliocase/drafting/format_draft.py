@@ -32,7 +32,7 @@ def _rows(result, count=None):
     return rows
 
 
-def _write(entry, brand, preset, sources, service, folder_id, trial, recent, state_id, story=None):
+def _write(entry, brand, preset, sources, service, folder_id, trial, recent, state_id, story=None, series=None):
     submission = entry["content_submission"]
     brief = _required(submission.get("brief"), "an episode brief", 3000)
     if type(submission.get("standalone_short", False)) is not bool:
@@ -58,9 +58,14 @@ def _write(entry, brand, preset, sources, service, folder_id, trial, recent, sta
     if snapshot:
         prompt += (f"\nFormat: {snapshot['name']}. Follow this structure within the audience and evidence rules: "
                    f"{snapshot['writing']}\nReview question: {snapshot['review']}")
-    if story:
-        prompt += story_writer.base_prompt(story, story_writer.selected_concept(submission))
     progress = ScriptProgress(service, folder_id, trial=trial)
+    if story and story.get("series_id") and "series_cast" not in progress.state:
+        # Pin the recurring cast at the first writing pass so a later release cannot change a retry's prompt.
+        progress.state["series_cast"] = {key: series[key] for key in ("series_id", "title", "cast")} if series else None
+        progress.save()
+    cast = progress.state.get("series_cast") if story else None
+    if story:
+        prompt += story_writer.base_prompt(story, story_writer.selected_concept(submission), cast)
     if "format_rules" not in progress.state:
         lessons = load_lessons(service, state_id) if state_id and "format_outline" not in progress.state["passes"] else {}
         scope = snapshot["id"] if snapshot else preset
@@ -139,10 +144,10 @@ def _write(entry, brand, preset, sources, service, folder_id, trial, recent, sta
         preference = "primary"
     scenes[0]["narration"], decision = choose_opening(progress, result, recent, refrain, preference)
     short = result.get("short_plan") if story else result.get("short_story")
-    return scenes, outline, decision, [rule["id"] for rule in progress.state["format_rules"]], short, result
+    return scenes, outline, decision, [rule["id"] for rule in progress.state["format_rules"]], short, result, cast
 
 
-def format_draft(entry, brand, service, folder_id, *, trial=False, recent=(), state_id=None):
+def format_draft(entry, brand, service, folder_id, *, trial=False, recent=(), state_id=None, series=None):
     preset, kind = resolve_format(entry, brand)
     story = story_profile(entry, brand, preset)
     dictionary = channel_dictionary(channel_content(brand), episode_content(brand, preset)["youtube_language"])
@@ -155,15 +160,16 @@ def format_draft(entry, brand, service, folder_id, *, trial=False, recent=(), st
     if kind == "authored" and "story_bible" in submission and not story:
         raise ValueError("A Story Bible needs a genre story profile")
     if kind == "brief":
-        submission["scenes"], outline, decision, rules, short, written = _write(
-            entry, brand, preset, sources, service, folder_id, trial, recent, state_id, story)
+        submission["scenes"], outline, decision, rules, short, written, cast = _write(
+            entry, brand, preset, sources, service, folder_id, trial, recent, state_id, story, series)
     script, profile = authored_draft({**entry, "content_submission": submission}, brand)
     # The voice catalog casts Hindi character voices only; other languages keep every line with the narrator.
     hindi = profile["youtube_language"].split("-")[0].lower() == "hi"
     if story and outline:
-        script = story_writer.finish(script, outline, written, story, dialogue_voices=hindi)
+        script = story_writer.finish(script, outline, written, story, dialogue_voices=hindi, series=cast,
+                                     portraits=series)
     elif story and "story_bible" in submission:
-        script = story_writer.authored_story(script, submission, story, dialogue_voices=hindi)
+        script = story_writer.authored_story(script, submission, story, dialogue_voices=hindi, series=series)
     if story:
         script["story_profile"] = story
         profile.update(content_scope(story))

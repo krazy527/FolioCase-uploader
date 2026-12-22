@@ -93,6 +93,31 @@ Enter a recurring setting once and reuse it from the scene dropdown (up to six p
 
 Authored fiction may supply `story_bible` and per-scene metadata as JSON in the intake, with one `scenes` entry per scene. The spoken text stays exactly as submitted. With a genre profile alone, M1 keeps the authored narration and profile and proceeds to artwork without the Story Bible review. Character voices need Hindi, single-paragraph narration and unlocked sound directions. Where those conditions are unmet, all lines use the narrator and the draft records `dialogue_voice_note`. Dialogue joined directly to narrator words stays with the narrator and is listed in `unvoiced_line_ids`.
 
+### Import a finished Hindi story from JSON
+
+Open **Import JSON → Hindi mystery**. Start with the [complete episode](episode-example.json) or copy the [AI prompt](story-ai-prompt.txt); the narrator-and-effects variant is [episode-sound-example.json](episode-sound-example.json) with [its prompt](story-sound-ai-prompt.txt). The prompts are generated from `web/lib/episode-examples.ts`, and a portal test keeps the files in step. One authored submission can carry a Story Bible, character dialogue, reusable frames and manual effects.
+
+1. Include `story_profile` and `story_bible` for an original Hindi mystery. Give each speaker a voice. Use single spaces and keep stage instructions and line breaks out of the narration.
+2. Copy each spoken line exactly once from its scene into `dialogue_turns`; M1 derives the speaker beats. Leave out `beats`, `beat_id`, `shots`, `scene_id` and image filenames.
+3. For multiple frames, define `visual_pool` on that scene with episode-wide unique IDs, a role, framing, visible character IDs and a prompt; speaker frames name the visible character as `speaker`. Place each `shot_plan` anchor inside one speaker turn and reference a frame from that scene. Scenes without a pool use shot prompts.
+4. To direct effects, add an episode-level `directions` array in scene order, including quiet scenes. Each cue selects a spoken word and its occurrence. With manual effects the cast still reads its own lines.
+5. For a series episode, set `series_id`, `episode_number`, optional `series_title` and `recurring_character_ids` in `story_profile`. A top-level `series_id` or `episode_number`, or the same fields in `story_bible`, are copied into the profile; conflicting values are rejected.
+
+In the example's scene 2, five shots reference four frames: `s2_shop → s2_dev → s2_ira → s2_dev → s2_drawer`. The second “देव” starts the drawer sentence and the effect is requested 250 ms after that word. The renderer can skip an effect when timing is unavailable or protected speech would overlap; image budgets and minimum holds can also change the final cuts.
+
+### Series
+
+A series keeps recurring characters identical across episodes and collects the Longs in one playlist.
+
+1. In the story profile set **Series ID** (lowercase, digits and underscores, for example `atharahwaan_musafir`), **Episode number** (1–999), an optional **Series title** for the playlist (for example “अठारहवाँ मुसाफ़िर”) and the **Recurring character IDs** (up to five). The portal rejects a second queued entry with the same series and episode number; M1 rejects a number already registered to another released episode.
+2. **Episode 1** is written normally. Its Story Bible must include the recurring characters. When its approved Long and Short are released, M2 copies each character's portrait to `series/<series_id>/characters/<character_id>.jpg` and records the cast, portraits, episode and video IDs in `series/<series_id>/series.json`.
+3. **Later episodes** wait in M1 until every earlier queued episode of the series is released and promoted; the selection report and a targeted M1 run show the reason, and M1 moves on to other entries meanwhile. Then they read that record. The writer receives the locked cast; after writing, the recurring characters' name, age band, appearance lock, wardrobe and voice are overwritten from the series, while goals and arcs can change. The cast is pinned in the writing checkpoint, so a retry keeps its prompt even if another episode is released meanwhile. Artwork reuses the canonical portrait as the identity reference instead of generating a new one; scene images are still generated, so continuity is much stronger but not pixel-identical. New characters get their own portraits and join the series when their episode is released. Existing portraits and cast entries are never overwritten.
+4. **Playlist.** After each Long upload, M2 adds it to the playlist `<channel> — <series title>` (created public if missing), positioned after earlier episodes. Shorts stay out of it. The upload receipt records `series_playlist`; a failure is logged and M3 retries it on its next run, which also adds earlier series Longs. Before inserting, M2 and M3 check whether the video is already in the playlist, so a lost receipt never causes a duplicate. If Studio sorts the playlist automatically, M2 appends instead. M3 writes playlists only after the credential is verified against the expected channel.
+5. If portrait promotion fails at release, M3 promotes the episode from its archive folder on its next run; later episodes keep waiting until it succeeds.
+6. Trials read the series cast and portraits but never write to the series folder.
+
+To change a recurring character's identity, edit its `cast` entry in `series.json` and remove its entry under `characters`. A portrait whose appearance no longer matches the cast is not reused, and the next released episode supplies a new one. Approve Episode 1 carefully, because its portraits become the series reference.
+
 ## Book episodes
 
 ### Choosing the next episode

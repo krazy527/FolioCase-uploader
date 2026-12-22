@@ -10,6 +10,7 @@ FolioCase produces Hindi YouTube Long videos and standalone Shorts. It writes or
 | Authored episode | Final narration in a format (original story, poetry, children’s story, explainer, custom) | Keeps the words exactly, optionally locks them and adds directed sound cues, then produces both cuts. |
 | Writing brief | A brief in Hindi or English, optional creator preset | Writes an outline and script with an alternate opening, variation checks and optional standalone Short. Explainers need exact source excerpts. |
 | Original fiction | A brief or authored story with a genre profile (Mystery / Thriller / Suspense first) | Writes a Story Bible and dialogue from a brief or uses supplied story metadata with authored text. Reviews clues and plot similarity before the editor approves artwork. |
+| Series | Fiction episodes sharing a `series_id` and `episode_number` | Locks recurring characters' identity and voice, reuses their portraits from the first released episode, and adds each Long to a series playlist in episode order. |
 
 All paths share the same renderer, review package, approval and release rules.
 
@@ -69,7 +70,8 @@ See [testing](docs/TESTING.md) for fonts, FFmpeg requirements and the full comma
 | [Testing](docs/TESTING.md) | Environment, commands, FFmpeg, test map, release gates and acceptance checklists. |
 | [Status](docs/STATUS.md) | What is implemented, the evidence, pending live acceptance and incident history. |
 | [Roadmap](docs/ROADMAP.md) | Future plans: the fiction pilot, audience learning, creator controls, multiple channels, portal and infrastructure. |
-| [Storytelling progress](docs/STORYTELLING_PROGRESS.md) | Fiction phase status, creator decisions, local render evidence and the private pilot resume point. |
 | [Portal guide](web/README.md) | Deploying and configuring the portal and its provider reports. |
+| [JSON import examples](docs/episode-example.json) | A complete authored fiction episode, a [sound-only variant](docs/episode-sound-example.json) and their AI prompts ([fiction](docs/story-ai-prompt.txt), [sound](docs/story-sound-ai-prompt.txt)). |
+| [Dynamic SFX spec](docs/dynamic-sfx-spec.md) | Planned on-demand custom sound effects. |
 
 Current state: the book pipeline runs in production; the adaptive formats and the original fiction workflow are implemented and locally tested, with live provider, listening and pilot acceptance still open. See [status](docs/STATUS.md).

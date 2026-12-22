@@ -13,6 +13,7 @@ from foliocase.editorial.editorial_review import (
     source_excerpts,
 )
 from foliocase.channel import episode_selection as selection
+from foliocase.channel.series import series_wait_reason
 from foliocase.editorial.story_review import DECISION_FILE as STORY_DECISION_FILE, story_waiting
 
 
@@ -340,6 +341,11 @@ def available_pending_episodes(service, buffer_id, books_data, history, archived
                              "reason": "Waiting on an editorial hold. The saved draft is retained."})
             del by_episode[episode_id]
         elif reason := story_hold_is_waiting(service, existing[episode_id]):
+            excluded.append({"book_id": book["id"], "title": book["title"], "episode_id": episode_id, "reason": reason})
+            del by_episode[episode_id]
+    queue = books_data.get("queue", [])
+    for episode_id, book in list(by_episode.items()):
+        if reason := series_wait_reason(service, book, queue):
             excluded.append({"book_id": book["id"], "title": book["title"], "episode_id": episode_id, "reason": reason})
             del by_episode[episode_id]
     return by_episode, existing, excluded

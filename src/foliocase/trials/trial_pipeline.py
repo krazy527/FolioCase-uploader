@@ -12,6 +12,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 from googleapiclient.errors import HttpError
 
+from foliocase.channel.series import episode_series
 from foliocase.audio.media_mix import CINEMATIC_SFX_VERSION
 from foliocase.publishing import production_review as review
 from foliocase.services import cost_receipt as cost
@@ -135,8 +136,9 @@ def prepare_trial(episode_id="", *, reuse_only=False):
                 buffer = find_folder(drive, "buffer", root)
                 buffered = recent_buffer_records(drive, buffer) if buffer else []
                 recent = list(recent_episodes(history, archived, buffered, episode_id))
+                # Trials read the series cast and portraits but never write to the series folder.
                 script, profile, sources = format_draft(book, brand, drive, folder, trial=True, recent=recent,
-                                                         state_id=state)
+                                                         state_id=state, series=episode_series(drive, book, episode_id))
             elif not cached_catalog(book) and not any(row["excerpt"] for row in source_excerpts(book)):
                 try:
                     book = {**book, "catalog_context": lookup_catalog(book)}

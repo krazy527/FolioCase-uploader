@@ -10,6 +10,7 @@ export type AuthoredDraft = { preset: string; title: string; author: string; cat
   creative_preset_id?: string; creative_preset_version?: number;
   standalone_short?: boolean;
   story_profile?: StoryProfile; selected_concept?: StoryConcept; story_bible?: Record<string, unknown>;
+  series_id?: string; episode_number?: number;
   rights_reference: string; editorial_notes: string; scenes: AuthoredScene[]; directions?: Direction[] };
 
 export function authoredQueueEntry(input: unknown, id: string, madeForKids: boolean, language = "hi") {
@@ -30,7 +31,19 @@ export function authoredQueueEntry(input: unknown, id: string, madeForKids: bool
   const refrain = field(draft.refrain, 300);
   if (draft.refrain && !refrain) return null;
   if (preset === "explainer" && (!reference || !excerpt)) return null;
-  const story = draft.story_profile === undefined ? undefined : storyProfile(draft.story_profile, preset, madeForKids);
+  // An imported JSON may name its series at the top level or in the Story Bible; both must agree with the profile.
+  const hints = record(draft.story_bible);
+  if ((["series_id", "episode_number"] as const).some((key) =>
+    draft[key] !== undefined && hints[key] !== undefined && draft[key] !== hints[key])) return null;
+  const seriesHint = { series_id: draft.series_id ?? hints.series_id, episode_number: draft.episode_number ?? hints.episode_number };
+  const profileInput = record(draft.story_profile);
+  for (const [key, value] of Object.entries(seriesHint)) {
+    if (value === undefined) continue;
+    if (draft.story_profile === undefined || (profileInput[key] !== undefined && profileInput[key] !== value)) return null;
+  }
+  const merged = draft.story_profile === undefined ? undefined : { ...profileInput,
+    ...Object.fromEntries(Object.entries(seriesHint).filter(([, value]) => value !== undefined)) };
+  const story = merged === undefined ? undefined : storyProfile(merged, preset, madeForKids);
   if (story === null || ((draft.selected_concept !== undefined || draft.story_bible !== undefined) && !story)) return null;
   const storyFields = story ? { story_profile: story } : {};
   const base = { id, title, author, category, status: "pending", parts_total: 1, parts_done: 0,

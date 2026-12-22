@@ -31,6 +31,7 @@ export type StoryText = keyof typeof storyTextLimits;
 export type StoryProfile = {
   schema_version: 1; genre: string; subgenre?: string; tone: string; mood: string; audience_profile: string;
   visual_style: string; intensity: string; ending_type?: string; series_id?: string; recurring_character_ids?: string[];
+  episode_number?: number; series_title?: string;
   delivery: { long: true; short: true; duration_mode: string; target_minutes?: number };
   originality_declared: boolean;
 } & Partial<Record<StoryText, string>>;
@@ -71,6 +72,12 @@ export function storyProfile(input: unknown, preset: string, madeForKids: boolea
   if (typeof series !== "string" || (series && !id.test(series)) || !Array.isArray(recurring) || recurring.length > 5 ||
       recurring.some((item) => typeof item !== "string" || !id.test(item)) || new Set(recurring).size !== recurring.length ||
       ((recurring.length || raw.ending_type === "series_cliffhanger") && !series)) return null;
+  // Same rules as Python: an episode number and a series title belong to a series ID.
+  const number = raw.episode_number;
+  const seriesTitle = raw.series_title ?? "";
+  if ((number !== undefined && (!Number.isInteger(number) || Number(number) < 1 || Number(number) > 999)) ||
+      typeof seriesTitle !== "string" || seriesTitle.length > 100 ||
+      ((number !== undefined || seriesTitle.trim()) && !series)) return null;
   const profile: StoryProfile = { schema_version: 1, genre: String(raw.genre), tone: String(raw.tone), mood: String(raw.mood),
     audience_profile: String(raw.audience_profile), visual_style: String(raw.visual_style), intensity: String(raw.intensity),
     delivery: { long: true, short: true, duration_mode: String(delivery.duration_mode),
@@ -78,7 +85,9 @@ export function storyProfile(input: unknown, preset: string, madeForKids: boolea
     originality_declared: true,
     ...(raw.subgenre ? { subgenre: String(raw.subgenre) } : {}),
     ...(raw.ending_type ? { ending_type: String(raw.ending_type) } : {}),
-    ...(series ? { series_id: series } : {}), ...(recurring.length ? { recurring_character_ids: recurring as string[] } : {}) };
+    ...(series ? { series_id: series } : {}), ...(recurring.length ? { recurring_character_ids: recurring as string[] } : {}),
+    ...(number !== undefined ? { episode_number: Number(number) } : {}),
+    ...(seriesTitle.trim() ? { series_title: seriesTitle.trim().replace(/\s+/g, " ") } : {}) };
   for (const [key, limit] of Object.entries(storyTextLimits)) {
     const value = raw[key] ?? "";
     if (typeof value !== "string" || value.length > limit) return null;

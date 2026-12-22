@@ -6,6 +6,7 @@ Nothing here runs for entries without a story profile, so their prompts, checkpo
 import json
 import re
 
+from foliocase.channel.series import attach_portraits, cast_prompt, lock_bible
 from foliocase.channel.story_profile import uses_mystery_checks, writing_brief
 from foliocase.drafting.story_bible import bible_ids, phrase_hits, validate_bible, validate_scene
 from foliocase.drafting.story_package import apply_story, turn_span
@@ -77,8 +78,8 @@ def selected_concept(submission):
     return result
 
 
-def base_prompt(profile, concept):
-    text = "\n" + writing_brief(profile)
+def base_prompt(profile, concept, series=None):
+    text = "\n" + writing_brief(profile) + cast_prompt(series, profile)
     if concept:
         text += ("\nDevelop this creator-selected concept. Keep its premise and direction on every retry: "
                  + json.dumps(concept, ensure_ascii=False, sort_keys=True))
@@ -98,6 +99,8 @@ def check_outline(result, profile):
     bible = validate_bible(result.get("story_bible"), scene_count=len(result["scenes"]),
                            mystery=uses_mystery_checks(profile))
     ids = bible_ids(bible)
+    if missing := sorted(set(profile.get("recurring_character_ids", [])) - ids["characters"]):
+        raise ValueError("Include the recurring series characters in the Story Bible: " + ", ".join(missing))
     for row in result["scenes"]:
         if row.get("location_id") not in ids["locations"]:
             raise ValueError(f"Outline scene {row['scene_id']}: choose a location_id from the Story Bible")
@@ -149,27 +152,47 @@ def check_script(result, bible, profile):
     return bible
 
 
-def finish(script, outline, result, profile, *, dialogue_voices=True):
-    """Validate against the final selected narration and attach the Story Bible to the packaged script."""
-    bible = check_outline(outline, profile)
+def with_series(bible, profile, series):
+    """Lock recurring identities for series episodes. Standalone stories pass through unchanged."""
+    if not profile.get("series_id"):
+        return bible
+    if bible.get("series_id") not in (None, profile["series_id"]):
+        raise ValueError("The Story Bible names a different series from the episode's story profile")
+    if bible.get("episode_number") not in (None, profile.get("episode_number")):
+        raise ValueError("The Story Bible names a different episode number from the episode's story profile")
+    return lock_bible(bible, series, profile)
+
+
+def series_script(script, series):
+    return attach_portraits(script, series) if series else script
+
+
+def finish(script, outline, result, profile, *, dialogue_voices=True, series=None, portraits=None):
+    """Validate against the final selected narration and attach the Story Bible to the packaged script.
+
+    ``series`` is the cast snapshot saved with the writing checkpoint; ``portraits`` is the live series record.
+    """
+    bible = with_series(check_outline(outline, profile), profile, series)
     narration = {scene["scene_id"]: scene["narration"] for scene in script["scenes"]}
     bible = clue_evidence(result, bible, narration)
     metas = [validate_scene(row, bible, scene_id=row["scene_id"], narration=narration[row["scene_id"]])
              for row in result["scenes"]]
     questions = [row.get("next_question", "") for row in outline["scenes"]]
-    return apply_story(script, bible, metas, next_questions=questions, dialogue_voices=dialogue_voices)
+    packaged = apply_story(script, bible, metas, next_questions=questions, dialogue_voices=dialogue_voices)
+    return series_script(packaged, portraits)
 
 
-def authored_story(script, submission, profile, *, dialogue_voices=True):
+def authored_story(script, submission, profile, *, dialogue_voices=True, series=None):
     """Creator-supplied Bible and scene metadata. The narration stays exactly as submitted."""
     rows = submission["scenes"]
     if any(normalized(row.get("continuity")) for row in rows):
         raise ValueError("Use Story Bible locations instead of free-text recurring settings")
     bible = validate_bible(submission["story_bible"], scene_count=len(rows), mystery=uses_mystery_checks(profile))
+    bible = with_series(bible, profile, series)
     metas = [validate_scene(row, bible, scene_id=index, narration=normalized(row["narration"]))
              for index, row in enumerate(rows, 1)]
     # Manual effects are timed against the finished speech, independently of who speaks each line.
-    return apply_story(script, bible, metas, dialogue_voices=dialogue_voices)
+    return series_script(apply_story(script, bible, metas, dialogue_voices=dialogue_voices), series)
 
 
 def short_words(text, spoken):

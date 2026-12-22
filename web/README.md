@@ -16,7 +16,7 @@ For a separate channel, set `FOLIOCASE_DRIVE_ROOT_ID` to its existing Drive fold
 
 Workflow schedules stay in GitHub. The release mode in Drive controls whether M2 schedules eligible work, saves a preview for approval, or keeps previews private. Authored and Made for Kids episodes always require a reviewed preview. M2 revalidates the preview before uploading. A buffered script with an approved or uploaded release is locked in the editor.
 
-For roadmap, data ownership and rollout, see [Channel portal roadmap](../docs/CHANNEL_PORTAL_ROADMAP.md). GitHub run controls use the [Actions workflow runs API](https://docs.github.com/en/rest/actions/workflow-runs). Upload metadata uses the [YouTube videos resource](https://developers.google.com/youtube/data/reference/rest/v3/videos).
+For roadmap, data ownership and rollout, see [roadmap](../docs/ROADMAP.md#portal). GitHub run controls use the [Actions workflow runs API](https://docs.github.com/en/rest/actions/workflow-runs). Upload metadata uses the [YouTube videos resource](https://developers.google.com/youtube/data/reference/rest/v3/videos).
 
 ## Deploy to Vercel
 

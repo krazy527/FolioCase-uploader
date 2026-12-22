@@ -7,6 +7,8 @@ import tempfile
 
 from googleapiclient.http import MediaFileUpload
 
+from foliocase.channel.series import promote_release
+from foliocase.publishing.series_playlist import add_to_series_playlist
 from foliocase.audio.media_mix import CINEMATIC_SFX_VERSION
 from foliocase.drafting import cinematic
 from foliocase.channel.categories import category_label
@@ -143,6 +145,13 @@ def finalize_episode(drive, state_id, episode, folder_id, buffer_id, archive_id)
                     book["status"] = "buffered" if book["parts_done"] >= parts_total else "pending"
             upsert_json(drive, "books.json", books_data, state_id)
             break
+    try:
+        # Recurring characters get their canonical portraits only from a released, approved episode.
+        promote_release(drive, episode, folder_id)
+    except Exception as error:
+        print(f"[Warn] Series portraits were not promoted ({type(error).__name__}). M3 retries from the archive; "
+              "later series episodes wait for it.",
+              flush=True)
     move_folder(drive, folder_id, buffer_id, archive_id)
     print(f"Archived {episode['episode_id']} and updated Drive state.")
 
@@ -211,6 +220,7 @@ def release_preview(drive, inputs, preview, *, review_folder=None):
             profile = episode.get("content_profile")
             add_long_video_details(youtube, receipt, paths["thumbnail.jpg"], paths[CAPTIONS_FILE], episode["category"],
                                    **({"profile": profile} if profile else {}))
+            add_to_series_playlist(youtube, drive, receipt, profile, episode["episode_id"])
             upsert_json(drive, "episode.json", episode, episode_folder)
 
         short_publish_at = timestamp(short_slot(brand, receipt["publish_at"], datetime.now(timezone.utc),

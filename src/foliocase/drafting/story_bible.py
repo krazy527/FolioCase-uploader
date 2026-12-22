@@ -179,6 +179,11 @@ def validate_bible(raw, *, scene_count, mystery=False):
     series = raw.get("series_id")
     if isinstance(series, str) and ID.fullmatch(series):
         bible["series_id"] = series
+    number = raw.get("episode_number")
+    if number is not None:
+        if type(number) is not int or not 1 <= number <= 999:
+            raise ValueError("Story Bible: use an episode_number from 1 to 999")
+        bible["episode_number"] = number
     if mystery or raw.get("mystery") is not None:
         bible["mystery"] = _mystery(raw.get("mystery"), scene_count, ids)
     return bible

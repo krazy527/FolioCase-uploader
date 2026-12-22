@@ -63,6 +63,7 @@ The production workflows install FFmpeg on `ubuntu-latest`. The 18 December docu
 | Voice, cast and pronunciation | `audio/speech_tracks.py`, `audio/voice_catalog.py`, `audio/pronunciation.py` | `test_cinematic.py`, `test_format_draft.py`, `test_production_plan.py` |
 | Long, Short, cards and labels | `video/render_long.py`, `video/render_short.py` | `test_visual_pacing.py`, `test_documentary_cards.py`, `test_context_labels.py`, `test_editorial_badges.py`, `test_narrator_avatar.py` |
 | Preview, approval and release | `publishing/production_review.py`, `publishing/episode_release.py` | `test_episode_packaging.py`, `test_p0_production.py`, `test_production_qa.py`, `test_adaptive_preview.py` |
+| Series continuity and playlists | `channel/series.py`, `publishing/series_playlist.py`, `artwork/artwork_assets.py` | `test_series.py`, web regressions |
 | Trial and isolation | `trials/`, channel roots | `test_trial_mode.py`, `test_adaptive_isolation.py` |
 | Costs | `services/cost_receipt.py` | `test_cost_receipt.py` |
 | Portal | `web/` | `web/tests/regressions.test.cjs` |

@@ -44,6 +44,14 @@ export async function POST(request: Request) {
     const queue = books?.data?.queue;
     if (!Array.isArray(queue)) return NextResponse.json({ error: "Initialize the Drive queue first." }, { status: 409 });
     if (queue.length >= 500) return NextResponse.json({ error: "The queue is full." }, { status: 409 });
+    const story = record(record(item.content_submission).story_profile);
+    if (story.series_id && story.episode_number !== undefined && queue.some((row: unknown) => {
+      const other = record(record(record(row).content_submission).story_profile);
+      return other.series_id === story.series_id && other.episode_number === story.episode_number;
+    })) {
+      return NextResponse.json({ error: `Episode ${story.episode_number} of ${story.series_id} is already in the queue.` },
+        { status: 409 });
+    }
     await putFile(state, "books.json", JSON.stringify({ ...books?.data, queue: [...queue, item] }, null, 2), "application/json", books?.id);
     return NextResponse.json({ ok: true, episodeId: `ep_${item.id}_p1` }, { status: 201 });
   } catch (error) {

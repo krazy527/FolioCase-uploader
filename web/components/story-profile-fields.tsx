@@ -51,8 +51,25 @@ export function StoryProfileFields({ profile, lockedGenre, onChange }: Props) {
         onChange={(e) => set({ delivery: { ...profile.delivery, target_minutes: e.target.valueAsNumber } })} /></label>}
       <label className="field-label">Series ID · optional<input value={profile.series_id || ""} maxLength={32}
         pattern="[a-z][a-z0-9_]{0,31}" placeholder="aakhri_chitthi"
-        onChange={(e) => set({ series_id: e.target.value || undefined })} /></label>
+        onChange={(e) => set(e.target.value ? { series_id: e.target.value }
+          : { series_id: undefined, episode_number: undefined, series_title: undefined, recurring_character_ids: undefined })} /></label>
+      {profile.series_id && <>
+        <label className="field-label">Episode number<input type="number" min={1} max={999}
+          value={profile.episode_number ?? ""}
+          onChange={(e) => set({ episode_number: Number.isInteger(e.target.valueAsNumber) ? e.target.valueAsNumber : undefined })} /></label>
+        <label className="field-label">Series title · used for the YouTube playlist<input maxLength={100}
+          value={profile.series_title || ""} placeholder="अठारहवाँ मुसाफ़िर"
+          onChange={(e) => set({ series_title: e.target.value || undefined })} /></label>
+        <label className="field-label">Recurring character IDs · comma separated, up to five
+          <input value={(profile.recurring_character_ids || []).join(", ")} placeholder="arjun, maya"
+            onChange={(e) => {
+              const ids = e.target.value.split(",").map((item) => item.trim()).filter(Boolean);
+              set({ recurring_character_ids: ids.length ? ids : undefined });
+            }} /></label>
+      </>}
     </div>
+    {profile.series_id && <p className="muted">Recurring characters keep the name, appearance, wardrobe, voice and
+      portrait saved from the first released episode of this series. Each released Long joins the series playlist.</p>}
     {(Object.keys(storyTextLimits) as StoryText[]).map((key) => <label key={key} className="field-label">
       {textLabels[key]} · optional<textarea rows={key === "premise" ? 3 : 1} maxLength={storyTextLimits[key]}
         value={profile[key] || ""} onChange={(e) => set({ [key]: e.target.value || undefined })} /></label>)}
