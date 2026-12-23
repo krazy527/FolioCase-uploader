@@ -32,7 +32,7 @@ Viewers judge **story, voice, picture and sound**. Most engineering went into co
 | Script and hook | Writer prompts, hook rules, story review | No measured test that the first 15 seconds hold a listener; no human rewrite pass in the routine |
 | Voice performance | ElevenLabs with tone tags, mood-aware hook (new) | Voice and model not chosen by listening tests; pronunciation checked only by rules |
 | Picture | FLUX images, visual pools, portraits, look check | Style and face consistency not judged on real episodes; still images with cuts and zooms |
-| Sound and mix | Measured mix, ducking, effects raised by about 6 dB (new) | Loudness below the usual YouTube level (previews measured −16.5 to −19.5 LUFS); no phone-speaker listening routine |
+| Sound and mix | Measured mix, ducking, effects raised by about 6 dB, loudness mastering to −13.5 LUFS (new) | Mastering not yet heard on real previews (earlier previews measured −16.5 to −19.5 LUFS); no phone-speaker listening routine |
 
 ### 3. The format has a ceiling
 
@@ -125,7 +125,7 @@ Pick **two or three successful Hindi story channels** in the same genre. For eac
 
 #### 4d. Sound and mix
 
-- **Loudness:** YouTube plays most videos at about −14 LUFS. Our previews measured −16.5 to −19.5 LUFS, so they will sound quieter than other videos. Target −14 to −16 LUFS integrated with true peak at or below −1 dBTP; adjust the final limiter or make-up gain if pilots stay below −16.
+- **Loudness:** YouTube plays most videos at about −14 LUFS. Previews measured −16.5 to −19.5 LUFS before 23 December 2026, so they sounded quieter than other videos. M2 now masters every Long and Short to −13.5 LUFS integrated (accepted window −15 to −12) with true peak at or below −1 dBTP. Check `audio_mix` in the preview; a `limiter_loss_lu` above about 3 in the storyboard's `loudness_master` means the mix is peaky and worth a listen. YouTube turns anything louder than −14 down, so going above −13 gains nothing there.
 - **Effects:** fewer and clearer. A door, a phone or a footstep at the moment it is spoken beats a constant layer of ambience.
 - **Eyes-closed check:** play the Long with the screen off. Every sound the narration names (a laugh, a clap, a bell) must be heard, and the two to four sounds the story turns on need their own moment (`room`), not a layer under the words. Mark the single biggest one as the climax. Story review lists sounds that are named but never heard.
 - **Ending:** let the last line land. Fiction ends on a silent title card before the outro; keep it unless the story ends on a deliberate cut.

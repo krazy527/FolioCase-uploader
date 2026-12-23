@@ -69,6 +69,7 @@ The production workflows install FFmpeg on `ubuntu-latest`. The 18 December docu
 | Story sounds, climax, echo and ending card | `audio/story_sounds.py`, `audio/authored_cues.py`, `audio/media_mix.py`, `video/render_clips.py`, `editorial/story_review.py` | `test_story_sounds.py`, `test_visual_continuity.py`, `test_visual_pool.py`, web regressions |
 | Narrator acting tones and breathing | `audio/narration_delivery.py`, `audio/speech_providers.py`, `audio/speech_tracks.py` | `test_narrator_acting.py` |
 | Visual continuity, prompt review and image check | `artwork/visual_direction.py`, `artwork/visual_review.py`, `artwork/image_qa.py`, `artwork/artwork_assets.py` | `test_visual_continuity.py`, `test_story_fiction.py`, web regressions |
+| Loudness mastering | `audio/mastering.py`, `video/render_long.py`, `video/render_short.py` | `test_loudness_master.py`, `test_visual_pool.py`, `test_production_qa.py` |
 | Thumbnails, effect levels and hook delivery | `publishing/thumbnail_styles.py`, `audio/media_mix.py`, `audio/narration_delivery.py` | `test_thumbnail_styles.py`, `test_production_plan.py`, `test_hook_delivery.py` |
 | Media toolchain guard and avatar placement | `video/media_tools.py`, `video/render_shared.py` | `test_media_tools_guard.py`, `test_avatar_placement.py` |
 | Lessons and analytics | `editorial/editorial_lessons.py`, `publishing/youtube_analytics.py`, `pipeline/m3_autonomous_loop.py` | `test_p3_workflows.py`, `test_story_analytics.py` |
@@ -165,7 +166,7 @@ The automated preview adds format, creator-preset and genre questions, story con
 | Check | Automated evidence | Human playback |
 | --- | --- | --- |
 | Story or task | Promise, scene purpose, payoff and source links. | Can a first-time listener state the outcome, feeling or steps? |
-| Voice and mix | Intended and delivered speaker, joins, LUFS, true peak, loudness range, silence, skipped cues. | Quiet words clear on a phone; no harsh peaks or repetitive music on headphones. |
+| Voice and mix | Intended and delivered speaker, joins, LUFS (−15 to −12, mastered to −13.5), true peak (≤ −1 dBTP), loudness range, limiter loss, silence, skipped cues. | Quiet words clear on a phone; no harsh peaks, pumping or repetitive music on headphones. |
 | Picture | Decode, ordered timestamps, black intervals, duplicates, holds, provenance. | Did the action happen on screen; do first, middle and last feel like one world? |
 | Captions | Bounds, order, transcript alignment, protected words, overflow. | Readable Devanagari and names; no reveal shown before it is spoken. |
 | Publication | Title option, 160 px thumbnail, description, chapters, credits, audience, channel and both IDs. | Does the first scene deliver what the thumbnail promised; does the Short stand alone? |

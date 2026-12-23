@@ -16,6 +16,7 @@ from googleapiclient.errors import HttpError
 from PIL import Image, ImageDraw, ImageOps
 
 from foliocase.audio.background_music import CATALOG_PATH
+from foliocase.audio.mastering import LOUDNESS_WINDOW
 from foliocase.services.drive_utils import (
     download_file,
     find_folder,
@@ -151,7 +152,7 @@ def existing_preview(drive, episode_folder):
 
 
 TRUE_PEAK_CEILING = -1.0
-LOUDNESS_RANGE = (-20.0, -10.0)
+LOUDNESS_RANGE = LOUDNESS_WINDOW  # -15 to -12 LUFS; M2 masters each cut to -13.5
 
 
 def check_media(path, *, short=False, brand_ranges=(), min_long_seconds=480):
@@ -206,7 +207,7 @@ def _summary_value(summary, label, unit):
 
 
 def loudness_report(stderr):
-    """Encoded loudness and true peak from FFmpeg's EBU R128 summary. Reported for review, never auto-corrected."""
+    """Encoded loudness and true peak from FFmpeg's EBU R128 summary, measured after M2 mastered the cut."""
     summary = stderr.rsplit("Summary:", 1)[-1] if "Summary:" in stderr else ""
     integrated = _summary_value(summary, "I", "LUFS")
     peak = _summary_value(summary, "Peak", "dBFS")

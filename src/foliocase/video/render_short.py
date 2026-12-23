@@ -9,6 +9,7 @@ import subprocess
 from PIL import Image, ImageFilter, ImageOps
 from googleapiclient.errors import HttpError
 from foliocase.audio.authored_cues import authored_cues
+from foliocase.audio.mastering import master_cut
 from foliocase.audio.story_sounds import story_music_windows
 
 from foliocase.video.caption_timing import short_cut_points, timed_captions, wrap_caption
@@ -390,10 +391,12 @@ def build_vertical_short(episode, files_map, drive, audio_paths, cta_path, work_
                 avatar_input=3, short=True, cwd=work_dir,
             )
     final_short = str(work_dir / "final_short.mp4")
+    loudness_master = master_cut(final_short)
     rendered_duration = media_duration(final_short)
     (work_dir / SHORT_STORYBOARD_FILE).write_text(
         json.dumps({"episode_id": episode["episode_id"], "frames_per_second": SHORT_FRAME_RATE,
                     "duration_seconds": rendered_duration, "shots": storyboard, "context_labels": context_labels,
+                    "loudness_master": loudness_master,
                     **({"artwork_fallbacks": vertical_issues} if vertical_issues else {}),
                     **({"short_bridge": bridge} if bridge else {}),
                     **({"sound_effects": cinematic_sounds} if cinematic_sounds or cinematic.enabled(script) else {}),

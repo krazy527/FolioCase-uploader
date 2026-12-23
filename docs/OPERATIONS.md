@@ -350,6 +350,12 @@ A sound the story depends on should not play under the words. Give its cue `"roo
 
 Story sounds are chosen before other effects when the effect budget is tight.
 
+### Loudness
+
+After each Long and Short is assembled, M2 measures it (EBU R128) and applies one fixed gain and a true-peak limiter (oversampled 4×) so the cut lands on **−13.5 LUFS integrated, accepted between −15 and −12, with true peak at or below −1 dBTP**. A fixed gain keeps every relation in the mix (ducking, story-sound silences, the ending card); only the loudest peaks are limited. The gain is fitted on a decoded copy and applied once to the original, so the soundtrack is re-encoded once (AAC 192 kb/s), twice only when the encoder pushes a peak over the ceiling. A cut already within 0.5 LU of the target with a safe peak is left untouched, so a re-run changes nothing.
+
+The storyboard's `loudness_master` records the input and output loudness, true peak, gain, limiter ceiling and `limiter_loss_lu` (loudness the limiter took; above about 3 the mix is peaky and worth a listen). The gain is capped at 12 dB; a very quiet mix ends as `outside_target` and the preview's `loudness_outside_range` warning flags it. A failed measurement or encode keeps the cut as rendered. `FOLIOCASE_LOUDNESS_MASTER=off` turns mastering off. Trial renders are mastered too.
+
 ### Ending card
 
 A fiction episode with a story profile or Story Bible ends on five silent seconds: black for 1.8 seconds, then the story title fades in over black, before the channel outro and its spoken invitation. The music falls to near silence over the card. `"ending_card": false` at the top level of the JSON (or in the queue submission) turns it off. The storyboard's `brand` list records the card as `ending_card`.

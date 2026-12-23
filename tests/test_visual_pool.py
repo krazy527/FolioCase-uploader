@@ -241,3 +241,5 @@ def test_fiction_long_ends_on_a_silent_title_card_before_the_outro(tmp_path):
     assert card["end_seconds"] - card["start_seconds"] == pytest.approx(ENDING_CARD_SECONDS, abs=.05)
     assert [round(start, 3) for start, _, depth in board["quiet_music"] if depth > .9] == [round(card["start_seconds"], 3)]
     assert board["duration_seconds"] == pytest.approx(outro["end_seconds"], abs=.15)
+    # The finished cut is mastered to streaming loudness.
+    assert board["loudness_master"]["status"] in ("mastered", "within_target")

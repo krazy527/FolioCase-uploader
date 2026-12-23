@@ -9,6 +9,7 @@ from pathlib import Path
 import subprocess
 
 from foliocase.audio.authored_cues import authored_cues
+from foliocase.audio.mastering import master_cut
 from foliocase.audio.story_sounds import story_music_windows
 
 from PIL import Image
@@ -476,6 +477,8 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
             label.pop("sound", None)
         for row in mood_cues:
             row.update(status="skipped", reason="scene-aware mix failed")
+    # One fixed gain and a true-peak limiter bring the finished cut to streaming loudness.
+    loudness_master = master_cut(final_mp4)
     if cinematic_profile:
         mixed = sum(cue["status"] == "used" for cue in cinematic_sounds)
         print(f"Long cinematic SFX: {mixed} of {len(cinematic_sounds)} cues mixed "
@@ -505,6 +508,7 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
         "sentences": timed_sentences, "words": timed_words, "chapters": chapter_events,
         "brand": brand_events, "captions_file": CAPTIONS_FILE,
         "music": music_report, "quiet_music": quiet_windows, "sound_effects": sound_plan, "context_labels": context_labels,
+        "loudness_master": loudness_master,
         **({"shot_locks": lock_report} if lock_report else {}),
         **({"performance_schema_version": cinematic.VERSION, "performance": timed_performance,
             "speaker_labels": speaker_labels, "avatar_scene_ids": avatar_scene_ids,
