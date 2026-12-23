@@ -10,7 +10,7 @@ import re
 from foliocase.channel.brand_copy import DEFAULT_SHORT_CTA, OUTRO_NARRATION, ending_invitation
 from foliocase.video.caption_timing import speech_sentences
 from foliocase.drafting import cinematic
-from foliocase.audio.story_sounds import apply_holds, apply_trigger_holds
+from foliocase.audio.story_sounds import apply_holds, apply_trigger_holds, excerpt_holds
 from foliocase.drafting.cinematic import short_story as validated_short_story
 from foliocase.drafting.episode_opening import hook_sentence_count
 from foliocase.audio.narration_delivery import DELIVERY, PAUSE_SCALE, pacing_tone, scene_delivery, sentence_delivery
@@ -82,6 +82,27 @@ def narration_tracks(scenes, *, include_outro=True, short_story=(), adaptive=Tru
         hints = [DELIVERY[tone].hint if tone else "" for _, tone in lines]
         tracks.append((voice_text(beat), base, DELIVERY[base].hint, hints if any(hints) else []))
     return tracks
+
+
+def narration_holds(scenes, *, include_outro=True, short_story=()):
+    """Story-sound holds for each track of ``narration_tracks``, in the same order.
+
+    Scene tracks carry their saved ``story_holds``; Short beats carry them remapped to the beat's words and
+    shortened; the call to action and the outro carry none. Kept apart from the tracks so that tracks, their
+    cache names and duration fingerprints stay exactly as they were for scenes without story sounds.
+    """
+    holds = [list(scene.get("story_holds") or ()) for scene in scenes]
+    holds.extend([[]] * (1 + include_outro))
+    by_id = {scene.get("scene_id"): scene for scene in scenes}
+    for beat in short_story:
+        scene = by_id.get(beat["scene_id"]) or {}
+        holds.append(excerpt_holds(scene.get("story_holds"), scene.get("narration", ""), beat["narration"]))
+    return holds
+
+
+def held_track(track, holds):
+    """The cache identity of a narration track: unchanged without holds, extended when the voice stops."""
+    return (*track, {"story_holds": holds}) if holds else tuple(track)
 
 
 def voice_track_slot(index, scene_count, include_outro):
@@ -156,11 +177,19 @@ def performance_tracks(script, include_outro=True):
         pin_pronunciations(beats, scene.get("voice_dictionary"), field="text")
         return beats
 
+    def short_track(scene, narration, index):
+        beats = (track(scene, narration, opening=index == 0)
+                 or adapted_performance(script, scene, narration, index))
+        if beats:
+            # The Short keeps its story sounds with a shorter hold.
+            apply_trigger_holds(beats, short=True)
+            apply_holds(beats, excerpt_holds(scene.get("story_holds"), scene["narration"], narration), narration)
+        return beats
+
     tracks = [track(scene, opening=index == 0) for index, scene in enumerate(scenes)]
     tracks.extend([[]] * (1 + include_outro))
     by_id = {scene["scene_id"]: scene for scene in scenes}
-    tracks.extend(track(by_id[beat["scene_id"]], beat["narration"], opening=index == 0)
-                  or adapted_performance(script, by_id[beat["scene_id"]], beat["narration"], index)
+    tracks.extend(short_track(by_id[beat["scene_id"]], beat["narration"], index)
                   for index, beat in enumerate(validated_short_story(script)))
     return tracks
 
@@ -382,6 +411,7 @@ def hf_audio_tracks(script, voice_cfg, *, include_outro=True):
     narrations = narration_tracks(scenes, include_outro=include_outro, short_story=story,
                                  short_cta=short_call_to_action(validated_short_bridge(script, story), script),
                               outro=ending_invitation(script))
+    holds = narration_holds(scenes, include_outro=include_outro, short_story=story)
     beats = performance_tracks(script, include_outro)
     resolved = voice_cfg.get("episode_indic_cast") or indic_cast_settings(cinematic.safe_cast(script.get("cast")), voice_cfg)
     tracks = {}
@@ -395,9 +425,12 @@ def hf_audio_tracks(script, voice_cfg, *, include_outro=True):
             inputs.extend([cinematic.VERSION, beats[index - 1]])
             if selection := indic_track_cast(resolved, beats[index - 1]):
                 inputs.append(selection)
+        elif holds[index - 1]:
+            inputs.append({"story_holds": holds[index - 1]})
         digest = hashlib.sha256(json.dumps(inputs, ensure_ascii=False).encode()).hexdigest()[:20]
         slot = voice_track_slot(index, len(scenes), include_outro)
         tracks[f"hf_voice_{slot:03d}_{digest}.flac"] = (
             narration, cue, chapter_style, line_styles, *([beats[index - 1]] if beats[index - 1] else []),
+            *([] if beats[index - 1] or not holds[index - 1] else [{"story_holds": holds[index - 1]}]),
         )
     return tracks

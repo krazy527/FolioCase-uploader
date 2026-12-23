@@ -116,7 +116,7 @@ def checker(answers, **options):
             raise answer
         return answer
 
-    return script, calls, image_qa.ImageChecker(script, PEOPLE, ask=ask, enabled=True, **options)
+    return script, calls, image_qa.ImageChecker(script, PEOPLE, ask=ask, **{"enabled": True, **options})
 
 
 FAIL = {"verdict": "fail", "problems": [{"kind": "photo_style", "detail": "photographic"},
@@ -145,13 +145,18 @@ def test_a_worse_retry_keeps_the_original_and_a_pass_needs_no_retry():
 def test_image_check_is_fail_soft_and_capped():
     script, calls, qa = checker([OSError("offline")])
     assert qa.review("a.jpg", b"first", "p", SHOT, lambda: pytest.fail("no retry")) == b"first"
-    assert "visual_qa" not in script
+    assert [(row["verdict"], row["action"]) for row in script["visual_qa"]] == [
+        ("unchecked", "not checked: check unavailable (OSError)")]
     script, calls, qa = checker([FAIL, FAIL], retries=0)
     assert qa.review("a.jpg", b"first", "p", SHOT, lambda: pytest.fail("no retry")) == b"first"
     assert script["visual_qa"][0]["action"] == "kept; retry budget reached"
-    _, calls, qa = checker([PASS], limit=1)
+    script, calls, qa = checker([PASS, PASS], limit=1)
     qa.review("a.jpg", b"1", "p", SHOT, lambda: b"")
     assert qa.review("b.jpg", b"2", "p", SHOT, lambda: b"") == b"2" and len(calls) == 1
+    assert script["visual_qa"][-1]["action"] == "not checked: run budget reached"
+    # The thumbnail and Short frames have their own budget, so a spent Long budget does not starve them.
+    qa.review("short_001.jpg", b"3", "p", {"asset": "short_1"}, lambda: b"")
+    assert len(calls) == 2 and script["visual_qa"][-1]["verdict"] == "pass"
 
 
 def test_image_check_runs_only_for_new_story_episodes_with_a_key(monkeypatch):
@@ -258,7 +263,7 @@ def test_new_story_artwork_checks_each_long_frame_with_the_continuity_prompt():
             assert checked_script is script and people["neel"]["age_band"] == "young_adult"
 
         def review(self, filename, picture, prompt, visual, regenerate):
-            reviews.append((filename, prompt, visual["scene_id"]))
+            reviews.append((filename, prompt, visual.get("scene_id"), visual.get("asset")))
             return regenerate()
 
     with patch.object(artwork_assets, "ImageChecker", Checker), \
@@ -271,8 +276,10 @@ def test_new_story_artwork_checks_each_long_frame_with_the_continuity_prompt():
             patch.object(artwork_assets, "upsert_bytes", return_value="new") as upload, \
             patch.object(artwork_assets, "upsert_json"):
         artwork_assets.upload_visuals(None, "folder", script, {}, "ep_story_p1", category="Fiction", include_short=False)
-    (filename, prompt, scene_id), = reviews  # the scene frame only: no portrait or thumbnail check
-    assert scene_id == 1 and filename.startswith("scene_001")
+    # The thumbnail and the scene frame are checked; portraits are approved by the editor instead.
+    assert [(scene_id, asset) for _, _, scene_id, asset in reviews] == [(None, "thumbnail"), (1, None)]
+    filename, prompt, _, _ = reviews[1]
+    assert filename.startswith("scene_001")
     assert "Exactly 1 named person in frame: neel (Neel, young adult)." in prompt and prompt.endswith(STYLE_LOCK)
     retry = generate.call_args_list[-1]
     assert retry.kwargs["seed"] == generate.call_args_list[-2].kwargs["seed"] + artwork_assets.QA_RETRY_SEED
@@ -283,7 +290,14 @@ def test_image_check_turns_itself_off_after_repeated_provider_failures():
     script, calls, qa = checker([OSError("down"), OSError("down"), PASS])
     for name in ("a.jpg", "b.jpg", "c.jpg"):
         assert qa.review(name, b"x", "p", SHOT, lambda: pytest.fail("no retry")) == b"x"
-    assert len(calls) == 2 and not qa.enabled and "visual_qa" not in script
+    assert len(calls) == 2 and not qa.enabled
+    assert [row["action"] for row in script["visual_qa"]] == [
+        "not checked: check unavailable (OSError)", "not checked: check unavailable (OSError)",
+        "not checked: checks off after repeated provider failures"]
+    _, calls, off = checker([], enabled=False)
+    script = off.script
+    off.review("d.jpg", b"x", "p", SHOT, lambda: b"")
+    assert "visual_qa" not in script and not calls
 
 
 def test_an_unavailable_review_is_asked_again_only_while_no_art_exists(monkeypatch):
@@ -297,3 +311,49 @@ def test_an_unavailable_review_is_asked_again_only_while_no_art_exists(monkeypat
     later["visual_review"] = {"version": 1, "status": "unavailable"}
     later["scenes"][1]["visual_pool"][0]["image_file"] = "scene_002_v01.jpg"
     assert not visual_review.review_pending(later)
+
+
+def test_thumbnail_and_short_frames_are_checked_with_their_own_labels():
+    from foliocase.artwork import artwork_assets
+
+    scene = {"scene_id": 1, "chapter": "Opening", "visual_prompt": "Neel claps in the courtyard",
+             "narration": "नील ने ताली बजाई।", "character_ids": ["neel"], "visual_basis": "fictional_scene"}
+    shorts = [{"visual_prompt": f"Vertical frame {index} of Neel", "character_ids": ["neel"],
+               "visual_basis": "fictional_scene"} for index in range(1, 4)]
+    script = {"opening_mode": "fiction", "thumbnail_prompt": "Neel's raised hands", "thumbnail_character_id": "neel",
+              "thumbnail_visual_basis": "fictional_scene", "scenes": [scene], "short_visuals": shorts,
+              "visual_continuity": 1,
+              "characters": [{"id": "neel", "name": "Neel", "age_band": "young_adult", "appearance": CHARACTERS["neel"]}]}
+    seen = []
+
+    class Checker:
+        def __init__(self, *_):
+            pass
+
+        def review(self, filename, picture, prompt, visual, regenerate):
+            seen.append((visual.get("asset"), filename))
+            return picture
+
+    with patch.object(artwork_assets, "ImageChecker", Checker), \
+            patch.object(artwork_assets, "cloudflare_account", return_value=("url", {})), \
+            patch.object(artwork_assets, "check_cloudflare_subscriptions"), \
+            patch.object(artwork_assets, "list_files_in_folder", return_value={}), \
+            patch.object(artwork_assets, "get_or_create_folder", return_value="portraits"), \
+            patch.object(artwork_assets, "fetch_cloudflare_flux_image", return_value=b"picture"), \
+            patch.object(artwork_assets, "cloudflare_image_reference", return_value=b"ref"), \
+            patch.object(artwork_assets, "upsert_bytes", return_value="new"), patch.object(artwork_assets, "upsert_json"):
+        artwork_assets.upload_visuals(None, "folder", script, {}, "ep_story_p1", category="Fiction")
+    assert [asset for asset, _ in seen] == ["thumbnail", None, "short_1", "short_2", "short_3"]
+    assert seen[0][1].startswith("thumbnail_base") and seen[2][1].startswith("short_001")
+
+
+def test_the_check_reads_a_thumbnail_as_key_art_and_a_short_as_a_vertical_frame():
+    thumbnail = image_qa.qa_prompt("A face in shadow", {"asset": "thumbnail", "narration": "ignored"}, [])
+    assert "thumbnail's key art" in thumbnail and "ignored" not in thumbnail
+    short = image_qa.qa_prompt("A face", {"asset": "short_2", "narration": "नील हँसा।"}, [])
+    assert "vertical frame" in short and "नील हँसा।" in short
+    assert "Narration" not in image_qa.qa_prompt("A face", {"asset": "short_1"}, [])
+    script, _, qa = checker([PASS])
+    qa.review("thumbnail_base.jpg", b"x", "p", {"asset": "thumbnail", "character_ids": ["neel"]}, lambda: b"")
+    assert script["visual_qa"] == [{"file": "thumbnail_base.jpg", "version": image_qa.QA_VERSION, "verdict": "pass",
+                                    "problems": [], "asset": "thumbnail"}]

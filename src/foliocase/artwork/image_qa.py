@@ -26,6 +26,8 @@ MAX_RETRIES = 8  # regenerated images per run
 QA_TIMEOUT = 20
 QA_BUDGET_SECONDS = 240  # all checks of one run together; the art step has an 18-minute window
 MAX_FAILURES = 2  # consecutive provider failures before the check turns itself off for the run
+# The thumbnail and the three Short frames, each with a possible retry, have their own budget.
+ASSET_CHECKS, ASSET_RETRIES, ASSET_BUDGET_SECONDS = 8, 4, 90
 PROBLEMS = {
     "photo_style": "looks like a photograph or photorealistic render instead of the episode's illustrated style",
     "modern_object": "shows an object that does not belong to the story's period or setting",
@@ -59,14 +61,28 @@ def qa_enabled(script):
     return script.get("visual_continuity") == 1 and bool(os.environ.get("GEMINI_API_KEY", "").strip())
 
 
+ASSET_NOTES = {
+    "thumbnail": ("This is the episode thumbnail's key art; the title text is added later, so the large dark empty "
+                  "area is intended. Judge style, people, period objects, anatomy and lettering, not the place."),
+    "short": "This is a vertical frame for the episode's Short; important faces and objects sit near the centre.",
+}
+
+
 def qa_prompt(prompt, visual, people, period=""):
     names = [f"{row['name']} ({row.get('age_band', 'age not stated').replace('_', ' ')})" for row in people]
+    asset = str(visual.get("asset") or "")
     lines = [
         "You check one illustration for a narrated Hindi story video before it is published.",
         "Compare the image with the shot below. Report only clear problems a viewer would notice.",
         f"Shot prompt: {prompt[:1800]}",
-        f"Narration this image illustrates: {str(visual.get('narration') or '')[:1200]}",
     ]
+    if asset == "thumbnail":
+        lines.append(ASSET_NOTES["thumbnail"])
+    else:
+        if asset.startswith("short_"):
+            lines.append(ASSET_NOTES["short"])
+        if visual.get("narration"):
+            lines.append(f"Narration this image illustrates: {str(visual['narration'])[:1200]}")
     if names:
         lines.append(f"Named people in frame ({len(names)}): {', '.join(names)}.")
     if period:
@@ -117,28 +133,51 @@ def ask_vision(prompt, image, *, models=GEMINI_MODELS, opener=urllib.request.url
     raise last or ValueError("no Gemini model available")
 
 
+class Budget:
+    """Calls, regenerations and seconds one group of images may spend on checks in a run."""
+
+    def __init__(self, calls, retries, seconds):
+        self.calls, self.retries, self.seconds = calls, retries, seconds
+        self.used = 0
+        self.deadline = None
+
+    def spent(self):
+        if self.deadline is None:
+            self.deadline = time.monotonic() + self.seconds
+        return self.used >= self.calls or time.monotonic() >= self.deadline
+
+
 class ImageChecker:
-    """Per-run image QA with a call cap and one regeneration per failed image."""
+    """Per-run image QA with one regeneration per failed image.
+
+    Long frames and the thumbnail and Short frames have separate budgets, so the thumbnail, drawn first, never
+    takes checks from the Long and the Short frames, drawn last, are not starved by it. A frame that could not
+    be checked is recorded as ``unchecked`` with the reason, so the Buffer shows it.
+    """
 
     def __init__(self, script, people, *, ask=ask_vision, enabled=None, limit=MAX_CHECKS, retries=MAX_RETRIES):
         self.script = script
         self.people = people
         self.ask = ask
         self.enabled = qa_enabled(script) if enabled is None else enabled
-        self.calls = 0
-        self.limit = limit
-        self.retries = retries
+        self.budgets = {"long": Budget(limit, retries, QA_BUDGET_SECONDS),
+                        "asset": Budget(ASSET_CHECKS, ASSET_RETRIES, ASSET_BUDGET_SECONDS)}
         self.failures = 0
-        self.deadline = None
+        self.off_reason = None  # set when repeated provider failures turn the check off mid-run
         visual_bible = script.get("visual_bible") if isinstance(script.get("visual_bible"), dict) else {}
         self.period = str(visual_bible.get("era_and_setting") or "")
 
+    def _budget(self, visual):
+        return self.budgets["asset" if isinstance(visual.get("asset"), str) else "long"]
+
     def _check(self, image, prompt, visual):
-        if self.deadline is None:
-            self.deadline = time.monotonic() + QA_BUDGET_SECONDS
-        if not self.enabled or self.calls >= self.limit or time.monotonic() >= self.deadline:
-            return None
-        self.calls += 1
+        """(verdict, None) or (None, why the image was not checked); why is None when checks are off."""
+        budget = self._budget(visual)
+        if not self.enabled:
+            return None, self.off_reason
+        if budget.spent():
+            return None, "run budget reached"
+        budget.used += 1
         people = [self.people[char_id] for char_id in dict.fromkeys(visual.get("character_ids") or [])
                   if isinstance(char_id, str) and char_id in self.people]
         try:
@@ -147,11 +186,12 @@ class ImageChecker:
             self.failures += 1
             if self.failures >= MAX_FAILURES:
                 self.enabled = False
+                self.off_reason = "checks off after repeated provider failures"
             print(f"[Warn] Image check unavailable ({type(error).__name__}). Using the image as generated"
                   f"{'; image checks are off for this run' if not self.enabled else ''}.", flush=True)
-            return None
+            return None, f"check unavailable ({type(error).__name__})"
         self.failures = 0
-        return verdict
+        return verdict, None
 
     def _record(self, row):
         rows = [existing for existing in self.script.get("visual_qa") or [] if existing.get("file") != row["file"]]
@@ -159,24 +199,29 @@ class ImageChecker:
 
     def review(self, filename, picture, prompt, visual, regenerate):
         """Return the picture to keep. ``regenerate()`` makes the one retry with a new seed."""
-        first = self._check(picture, prompt, visual)
-        if first is None:
-            return picture
-        row = {"file": filename, "version": QA_VERSION, "verdict": first["verdict"], "problems": first["problems"],
+        first, skipped = self._check(picture, prompt, visual)
+        row = {"file": filename, "version": QA_VERSION,
                **({"scene_id": visual["scene_id"]} if type(visual.get("scene_id")) is int else {}),
-               **({"visual_id": visual["visual_id"]} if isinstance(visual.get("visual_id"), str) else {})}
-        if first["verdict"] == "pass" or self.retries <= 0 or self.calls >= self.limit:
+               **({"visual_id": visual["visual_id"]} if isinstance(visual.get("visual_id"), str) else {}),
+               **({"asset": visual["asset"]} if isinstance(visual.get("asset"), str) else {})}
+        if first is None:
+            if skipped:
+                self._record({**row, "verdict": "unchecked", "problems": [], "action": f"not checked: {skipped}"})
+            return picture
+        row.update(verdict=first["verdict"], problems=first["problems"])
+        budget = self._budget(visual)
+        if first["verdict"] == "pass" or budget.retries <= 0 or budget.spent():
             if first["verdict"] == "fail":
                 row["action"] = "kept; retry budget reached"
             self._record(row)
             return picture
-        self.retries -= 1
+        budget.retries -= 1
         try:
             retry = regenerate()
         except (RuntimeError, *QA_ERRORS) as error:
             self._record({**row, "action": f"kept; retry failed ({type(error).__name__})"})
             return picture
-        second = self._check(retry, prompt, visual)
+        second, _ = self._check(retry, prompt, visual)
         better = second is not None and (second["verdict"] == "pass" or len(second["problems"]) < len(first["problems"]))
         self._record({**row, "action": "regenerated" if better else "kept original after retry",
                       **({"retry_verdict": second["verdict"], "retry_problems": second["problems"]} if second else {})})

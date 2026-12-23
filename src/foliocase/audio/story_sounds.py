@@ -18,12 +18,25 @@ STORY_DUCK, CLIMAX_DUCK = .92, .97
 MAX_HOLD_MS = 8000
 ATTACHED = set("\"'“”‘’«»()[]।॥!?,.;:…—-")
 MOMENTS = ("climax",)
+# A Short keeps its story sounds but cannot spend Long silences on them: one modest hold, no climax treatment.
+SHORT_MAX_HOLD_MS = 2000
+SHORT_SOUND_MARGIN_MS = 200
 
 
 def hold_ms(duration_ms, moment=None):
     """Silence the narrator leaves: lead-in, the sound itself, and time for it to land."""
     before, after = (CLIMAX_BEFORE_MS, CLIMAX_AFTER_MS) if moment == "climax" else (ROOM_BEFORE_MS, ROOM_AFTER_MS)
     return min(MAX_HOLD_MS, before + int(duration_ms) + after)
+
+
+def short_hold_ms(duration_ms):
+    """The hold a Short leaves for a story sound."""
+    return min(SHORT_MAX_HOLD_MS, hold_ms(duration_ms))
+
+
+def short_sound_seconds(duration_ms):
+    """How much of the sound fits inside a Short hold after the lead-in."""
+    return min(int(duration_ms), short_hold_ms(duration_ms) - ROOM_BEFORE_MS - SHORT_SOUND_MARGIN_MS) / 1000
 
 
 def lead_in(moment=None):
@@ -120,7 +133,7 @@ def music_window(start, duration, moment=None, *, scene_end=None):
     return max(0, start - before), before + duration + ROOM_AFTER_MS / 1000, STORY_DUCK
 
 
-def apply_trigger_holds(beats):
+def apply_trigger_holds(beats, *, short=False):
     """Cinematic ``sfx_triggers`` with priority ``story`` leave the same room after their anchor phrase."""
     for beat in beats:
         for cue in beat.get("sfx_triggers", []):
@@ -132,7 +145,8 @@ def apply_trigger_holds(beats):
             end = at + len(cue["anchor"])
             while end < len(beat["text"]) and beat["text"][end] in ATTACHED:
                 end += 1
-            hold = hold_ms(round(cue["duration_seconds"] * 1000), cue.get("moment"))
+            duration = round(cue["duration_seconds"] * 1000)
+            hold = short_hold_ms(duration) if short else hold_ms(duration, cue.get("moment"))
             if end >= len(beat["text"].rstrip()):
                 beat["pause_after_ms"] = max(beat.get("pause_after_ms", 0), hold)
             else:
@@ -145,3 +159,84 @@ def story_music_windows(rows):
     return [music_window(row["start_seconds"], row["duration_seconds"], row.get("moment"),
                          scene_end=row.get("scene_end_seconds"))
             for row in rows if row.get("status") == "used" and row.get("room")]
+
+
+def sentence_holds(sentences, holds):
+    """{sentence index: [(character end inside the sentence, hold ms), ...]} for holds counted across sentences."""
+    wanted = {(hold["anchor"], hold["occurrence"]): hold["hold_ms"] for hold in holds or ()}
+    counts, cuts = {}, {}
+    for index, sentence in enumerate(sentences):
+        for word, _, end in spoken_tokens(sentence):
+            counts[word] = counts.get(word, 0) + 1
+            ms = wanted.get((word, counts[word]))
+            if not ms:
+                continue
+            while end < len(sentence) and sentence[end] in ATTACHED:
+                end += 1
+            cuts.setdefault(index, []).append((end, ms))
+    return cuts
+
+
+def split_sentence(sentence, cuts):
+    """[(part, hold ms or 0)]: the sentence cut after each held anchor, the hold riding on its part."""
+    parts, left = [], 0
+    for end, ms in sorted(cuts):
+        if sentence[left:end].strip():
+            parts.append((sentence[left:end].strip(), ms))
+        left = end
+    if sentence[left:].strip():
+        parts.append((sentence[left:].strip(), 0))
+    return parts
+
+
+def hold_pieces(text, holds):
+    """The text split after every held anchor: [(piece, hold ms after it)], the last piece's hold possibly 0."""
+    from foliocase.video.caption_timing import speech_sentences
+
+    sentences = speech_sentences(text)
+    cuts = sentence_holds(sentences, holds)
+    pieces, current = [], []
+    for index, sentence in enumerate(sentences):
+        for part, ms in split_sentence(sentence, cuts.get(index, ())):
+            current.append(part)
+            if ms:
+                pieces.append((" ".join(current), ms))
+                current = []
+    if current:
+        pieces.append((" ".join(current), 0))
+    return pieces
+
+
+def _tokens(text):
+    return [word for word, *_ in spoken_tokens(text)]
+
+
+def excerpt_occurrence(anchor, occurrence, narration, excerpt):
+    """The anchor's occurrence counted inside ``excerpt``, or None when the excerpt does not carry it.
+
+    An exact excerpt maps by position. An adapted line keeps the sound only when the word is unambiguous: it
+    appears once in the scene and once in the excerpt.
+    """
+    words, part = _tokens(narration), _tokens(excerpt)
+    if not part:
+        return None
+    starts = [i for i in range(len(words) - len(part) + 1) if words[i:i + len(part)] == part]
+    if len(starts) == 1:
+        positions = [i for i, word in enumerate(words) if word == anchor]
+        if not 1 <= occurrence <= len(positions):
+            return None
+        at, start = positions[occurrence - 1], starts[0]
+        return part[:at - start + 1].count(anchor) if start <= at < start + len(part) else None
+    return 1 if occurrence == 1 and words.count(anchor) == 1 and part.count(anchor) == 1 else None
+
+
+def excerpt_holds(holds, narration, excerpt):
+    """A scene's story holds remapped to a Short excerpt, shortened to the Short hold and without a climax."""
+    mapped = []
+    for hold in holds or ():
+        occurrence = excerpt_occurrence(hold["anchor"], hold["occurrence"], narration, excerpt)
+        if occurrence:
+            duration = hold["hold_ms"] - (CLIMAX_BEFORE_MS + CLIMAX_AFTER_MS if hold.get("moment") == "climax"
+                                          else ROOM_BEFORE_MS + ROOM_AFTER_MS)
+            mapped.append({"anchor": hold["anchor"], "occurrence": occurrence, "hold_ms": short_hold_ms(duration)})
+    return mapped

@@ -1,4 +1,4 @@
-import { issueLabels, type SceneVisualChecks, type VisualIssue } from "@/lib/visual-checks";
+import { assetLabel, issueLabels, type SceneVisualChecks, type VisualIssue } from "@/lib/visual-checks";
 
 function IssueList({ items }: { items: VisualIssue[] }) {
   return <ul>{items.map((item, index) => <li key={index}><b>{issueLabels[item.kind] ?? item.kind}</b>{item.detail ? ` · ${item.detail}` : ""}</li>)}</ul>;
@@ -13,8 +13,9 @@ export function VisualChecks({ corrections, qa }: SceneVisualChecks) {
       <IssueList items={row.issues} />
       <details><summary>Writer’s original prompt</summary><small>{row.original}</small></details>
     </div>)}
-    {qa.map((row) => <div className={`finding ${row.verdict === "fail" && row.action !== "regenerated" ? "warning" : ""}`} key={row.file}>
-      <b>Image check · {row.verdict === "pass" ? "passed" : row.action === "regenerated" ? "regenerated once" : "flagged"}
+    {qa.map((row) => <div className={`finding ${row.verdict !== "pass" && row.action !== "regenerated" ? "warning" : ""}`} key={row.file}>
+      <b>{row.asset ? `${assetLabel(row.asset)} · image check` : "Image check"} · {row.verdict === "pass" ? "passed"
+        : row.verdict === "unchecked" ? "not checked" : row.action === "regenerated" ? "regenerated once" : "flagged"}
         {row.visual_id ? ` · ${row.visual_id}` : ""}</b>
       {row.problems.length > 0 && <IssueList items={row.problems} />}
       {row.action && row.action !== "regenerated" && <small>{row.action}</small>}

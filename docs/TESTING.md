@@ -66,10 +66,11 @@ The production workflows install FFmpeg on `ubuntu-latest`. The 18 December docu
 | Shot locks, audio repeats and auto-repair | `video/shot_locks.py`, `publishing/audio_similarity.py`, `web/components/auto-repair-panel.tsx` | `test_shot_locks.py`, `test_audio_similarity.py`, web regressions |
 | Queue content files and migration | `channel/queue_submissions.py`, `web/lib/queue-submissions.ts` | `test_queue_submissions.py`, web regressions |
 | Auto-split parts | `drafting/story_writer.py`, `web/lib/part-plan.ts` | `test_part_plan.py`, web regressions |
+| Story-sound holds in every narrator and the Short | `audio/story_sounds.py`, `audio/speech_providers.py`, `audio/speech_pipeline.py`, `audio/elevenlabs_voice.py`, `audio/authored_cues.py` | `test_story_sound_voices.py` |
 | Story sounds, climax, echo and ending card | `audio/story_sounds.py`, `audio/authored_cues.py`, `audio/media_mix.py`, `video/render_clips.py`, `editorial/story_review.py` | `test_story_sounds.py`, `test_visual_continuity.py`, `test_visual_pool.py`, web regressions |
 | Narrator acting tones and breathing | `audio/narration_delivery.py`, `audio/speech_providers.py`, `audio/speech_tracks.py` | `test_narrator_acting.py` |
 | Visual continuity, prompt review and image check | `artwork/visual_direction.py`, `artwork/visual_review.py`, `artwork/image_qa.py`, `artwork/artwork_assets.py` | `test_visual_continuity.py`, `test_story_fiction.py`, web regressions |
-| Loudness mastering | `audio/mastering.py`, `video/render_long.py`, `video/render_short.py` | `test_loudness_master.py`, `test_visual_pool.py`, `test_production_qa.py` |
+| Loudness mastering and preview audio warnings | `audio/mastering.py`, `video/render_long.py`, `video/render_short.py`, `publishing/production_review.py`, `web/lib/audio-level.ts` | `test_loudness_master.py`, `test_visual_pool.py`, `test_production_qa.py`, web regressions |
 | Thumbnails, effect levels and hook delivery | `publishing/thumbnail_styles.py`, `audio/media_mix.py`, `audio/narration_delivery.py` | `test_thumbnail_styles.py`, `test_production_plan.py`, `test_hook_delivery.py` |
 | Media toolchain guard and avatar placement | `video/media_tools.py`, `video/render_shared.py` | `test_media_tools_guard.py`, `test_avatar_placement.py` |
 | Lessons and analytics | `editorial/editorial_lessons.py`, `publishing/youtube_analytics.py`, `pipeline/m3_autonomous_loop.py` | `test_p3_workflows.py`, `test_story_analytics.py` |

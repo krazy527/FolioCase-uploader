@@ -216,10 +216,11 @@ def build_vertical_short(episode, files_map, drive, audio_paths, cta_path, work_
             beats = cinematic.scene_beats(script, scene, segment["text"])
             speech = measure_speech(segment["text"], duration, segment["pauses"], performance=performance,
                                     aligned_words=(voice_timing or {}).get(segment["audio"], ()), tempo=1 / scale)
-            if not standalone:
-                cinematic_sounds.extend(authored_cues(
-                    episode, scene["scene_id"], speech, lambda at: round(start_frame / SHORT_FRAME_RATE + at, 6),
-                ))
+            # A standalone beat keeps the scene's story sounds it speaks; the older hook Short reuses the Long's cues.
+            cinematic_sounds.extend(authored_cues(
+                episode, scene["scene_id"], speech, lambda at: round(start_frame / SHORT_FRAME_RATE + at, 6),
+                **({"excerpt": segment["text"], "beat": index + 1} if standalone else {}),
+            ))
             pooled = bool(scene.get("visual_pool"))
             hold = (1.8 if pooled else 1.65) * SHORT_FRAME_RATE
             if pooled:
@@ -249,7 +250,7 @@ def build_vertical_short(episode, files_map, drive, audio_paths, cta_path, work_
                     return round(offset + seconds, 6)
 
                 effects, moods = cinematic.timed_cues(beats, speech, performance, short_playback,
-                                                       scene_id=scene["scene_id"])
+                                                       scene_id=scene["scene_id"], short=standalone)
                 cinematic_sounds.extend(effects)
                 mood_cues.extend(moods)
                 performance_story.append(performance_report(scene, beats, performance, short_playback,

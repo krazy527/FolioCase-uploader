@@ -13,7 +13,7 @@ import { CastReviewPanel } from "@/components/cast-review-panel";
 import { EpisodeHistoryPanel } from "@/components/episode-history-panel";
 import { AutoRepairPanel, type RepairTarget } from "@/components/auto-repair-panel";
 import { VisualChecks } from "@/components/visual-checks";
-import { sceneVisualChecks } from "@/lib/visual-checks";
+import { assetVisualChecks, sceneVisualChecks } from "@/lib/visual-checks";
 import type { CastReview } from "@/lib/cast-approval";
 import type { ProductionPlan } from "@/lib/production-plan";
 import { Loading, Notice, PageHeader, postJson, StatusPill, TabList, TabPanel, useApi, useTabs } from "@/components/ui";
@@ -274,6 +274,7 @@ export default function BufferPage() {
             <TabPanel id="scenes" tabs={tabs} className="scene-stack">
             {repairTargets.length > 0 && <AutoRepairPanel targets={repairTargets} scenes={scenes} sources={data.episode.documentary_sources}
               episode={repairContext} disabled={saving || dirty} onApply={applyAutoRepairs} />}
+            <VisualChecks corrections={[]} qa={assetVisualChecks(data.episode.script)} />
             {episodeIssues.map((issue, index) => <div className={`finding ${issue.severity === "blocker" ? "blocker" : ""}`} key={index}>
               <b>Whole episode · {String(issue.severity)} · {String(issue.kind)}</b><span>{String(issue.issue)}</span><small>{String(issue.suggested_fix)}</small>
             </div>)}

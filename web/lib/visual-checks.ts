@@ -2,7 +2,8 @@ import { record } from "@/lib/channel-profile";
 
 export type VisualIssue = { kind: string; detail: string };
 export type VisualCorrection = { scene_id: number; visual_id?: string; issues: VisualIssue[]; original: string; corrected: string };
-export type VisualQaRow = { file: string; scene_id?: number; visual_id?: string; verdict: "pass" | "fail";
+export type VisualQaRow = { file: string; scene_id?: number; visual_id?: string; asset?: string;
+  verdict: "pass" | "fail" | "unchecked";
   problems: VisualIssue[]; action?: string; retry_verdict?: string; retry_problems?: VisualIssue[] };
 export type SceneVisualChecks = { corrections: VisualCorrection[]; qa: VisualQaRow[]; reviewStatus?: string };
 
@@ -19,13 +20,29 @@ export function sceneVisualChecks(script: unknown, sceneId: number): SceneVisual
     .filter((row) => row.scene_id === sceneId && typeof row.original === "string" && typeof row.corrected === "string")
     .map((row) => ({ scene_id: sceneId, ...(typeof row.visual_id === "string" ? { visual_id: row.visual_id } : {}),
       issues: issues(row.issues), original: String(row.original), corrected: String(row.corrected) }));
-  const qa = (Array.isArray(data.visual_qa) ? data.visual_qa : []).map(record)
-    .filter((row) => row.scene_id === sceneId && typeof row.file === "string" && (row.verdict === "pass" || row.verdict === "fail"))
-    .map((row) => ({ file: String(row.file), scene_id: sceneId, verdict: row.verdict as "pass" | "fail",
+  const qa = qaRows(data.visual_qa).filter((row) => !row.asset && row.scene_id === sceneId);
+  return { corrections, qa, ...(typeof review.status === "string" ? { reviewStatus: review.status } : {}) };
+}
+
+function qaRows(value: unknown): VisualQaRow[] {
+  return (Array.isArray(value) ? value : []).map(record)
+    .filter((row) => typeof row.file === "string" && ["pass", "fail", "unchecked"].includes(String(row.verdict)))
+    .map((row) => ({ file: String(row.file), verdict: row.verdict as VisualQaRow["verdict"],
+      ...(typeof row.scene_id === "number" ? { scene_id: row.scene_id } : {}),
       ...(typeof row.visual_id === "string" ? { visual_id: row.visual_id } : {}),
+      ...(typeof row.asset === "string" ? { asset: row.asset } : {}),
       problems: issues(row.problems), ...(typeof row.action === "string" ? { action: row.action } : {}),
       ...(typeof row.retry_verdict === "string" ? { retry_verdict: row.retry_verdict, retry_problems: issues(row.retry_problems) } : {}) }));
-  return { corrections, qa, ...(typeof review.status === "string" ? { reviewStatus: review.status } : {}) };
+}
+
+/** Image checks of the thumbnail and the Short frames, thumbnail first. */
+export function assetVisualChecks(script: unknown): VisualQaRow[] {
+  const order = (row: VisualQaRow) => row.asset === "thumbnail" ? "0" : String(row.asset);
+  return qaRows(record(script).visual_qa).filter((row) => row.asset).sort((a, b) => order(a).localeCompare(order(b)));
+}
+
+export function assetLabel(asset: string) {
+  return asset === "thumbnail" ? "Thumbnail" : /^short_\d+$/.test(asset) ? `Short image ${asset.slice(6)}` : asset;
 }
 
 export const issueLabels: Record<string, string> = {

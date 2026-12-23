@@ -90,8 +90,8 @@ def test_elevenlabs_requests_stop_for_the_hold(model):
     assert [payload["text"].split("]")[-1].strip() for payload, _ in performance] == [
         "नील ने दो बार ताली बजाई।", "फिर सब चुप हो गए।"]
     assert performance[0][1] == 1950 and performance[-1][1] == 0
-    # A Short excerpt never carries a Long hold.
-    assert len(elevenlabs_performance(NARRATION, scene, model, holds=holds, excerpt=True)) == 1
+    # A Short beat receives holds remapped to its own words and applies them like a scene.
+    assert len(elevenlabs_performance(NARRATION, scene, model, holds=holds, excerpt=True)) == 2
 
 
 def words_with_gap(gap):

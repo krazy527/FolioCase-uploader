@@ -15,7 +15,7 @@ from foliocase.channel.episode_queue import archive_records, episode_matches, li
 from foliocase.publishing import production_review as review
 from foliocase.publishing.publishing_schedule import scheduled_slot_due
 from foliocase.video.render_settings import FRAME_RATE, INTRO_DURATION, OPENING_STING_SECONDS, OUTRO_DURATION, SCENE_PAD
-from foliocase.audio.speech_tracks import narration_tracks
+from foliocase.audio.speech_tracks import narration_holds, narration_tracks
 
 
 def brand_clip_versions(drive, state_id):
@@ -27,7 +27,9 @@ def brand_clip_versions(drive, state_id):
 
 def duration_fingerprint(episode, brand, clips):
     script = episode["script"]
+    holds = narration_holds(script["scenes"])
     return review.digest([length_plan(script), narration_tracks(script["scenes"], outro=ending_invitation(script)), brand.get("voice", {}),
+                          *([{"story_holds": holds}] if any(holds) else []),
                           *([OPENING_STING_SECONDS] if script.get("story_first") else []),
                           review.requested_voice(), clips, INTRO_DURATION, OUTRO_DURATION, SCENE_PAD, FRAME_RATE])
 

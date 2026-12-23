@@ -115,7 +115,7 @@ def master_loudness(path):
                 gain = fit_gain(decoded, loudness, ceiling)
                 render(path, candidate, gain, ceiling)
                 out_loudness, out_peak = measure(candidate)
-                if out_peak <= TRUE_PEAK_CEILING or ceiling <= LOWEST_CEILING_DB:
+                if out_peak <= TRUE_PEAK_CEILING or ceiling <= LOWEST_CEILING_DB or renders == MAX_RENDERS:
                     break
                 # The encoder pushed a peak over the ceiling: lower the limiter by the overshoot and redo once.
                 ceiling = max(LOWEST_CEILING_DB, ceiling - (out_peak - TRUE_PEAK_CEILING) - .3)
@@ -133,6 +133,21 @@ def master_loudness(path):
     return {**report, "status": status, "gain_db": round(gain, 2), "limiter_ceiling_db": round(ceiling, 2),
             "limiter_loss_lu": round(limiter_loss, 2), "output_lufs": round(out_loudness, 2),
             "output_true_peak_dbtp": round(out_peak, 2), "encodes": renders}
+
+
+HEAVY_LIMITING_LU = 3.0  # the limiter took this much loudness: the mix is peaky and worth a listen
+MASTER_SUMMARY = ("status", "input_lufs", "output_lufs", "gain_db", "limiter_loss_lu", "reason")
+
+
+def mastering_warnings(report):
+    """Preview warnings from a mastering report: heavy limiting, or a cut left unmastered by a failure."""
+    report = report if isinstance(report, dict) else {}
+    warnings = []
+    if (report.get("limiter_loss_lu") or 0) > HEAVY_LIMITING_LU:
+        warnings.append("heavy_limiting")
+    if report.get("status") in {"failed", "unmeasured"}:
+        warnings.append("loudness_not_mastered")
+    return warnings
 
 
 def mastering_enabled():

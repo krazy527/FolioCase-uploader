@@ -6,7 +6,7 @@ import re
 from foliocase.drafting.episode_opening import EXPLICIT_EXAMPLE_CUE, story_disclosure
 from foliocase.audio.scene_sfx import ACCENTS as SOUND_ACCENTS, ACTION_EFFECTS, AMBIENCE
 from foliocase.audio.custom_sfx import custom_fields
-from foliocase.audio.story_sounds import hold_ms, room_start
+from foliocase.audio.story_sounds import hold_ms, room_start, short_hold_ms, short_sound_seconds
 from foliocase.audio.narration_delivery import COLD_OPEN_TONE
 from foliocase.artwork.scene_direction import EMOTION_PHASES, SHOT_FRAMING
 from foliocase.artwork.visual_pool import validate_pools
@@ -502,8 +502,11 @@ def shot_cues(scene, speech, beats, performance):
     return sorted(cuts, key=lambda cut: cut[0])
 
 
-def timed_cues(beats, speech, performance, playback_time, *, scene_id, limits=()):
-    """Place sound inside the edited scene segments so the bumper never inherits a cue."""
+def timed_cues(beats, speech, performance, playback_time, *, scene_id, limits=(), short=False):
+    """Place sound inside the edited scene segments so the bumper never inherits a cue.
+
+    In a Short a story sound waits for the Short's shorter hold, plays the part that fits and has no climax tail.
+    """
     effects, music = [], []
     mood_points = []
     for beat in beats:
@@ -529,17 +532,28 @@ def timed_cues(beats, speech, performance, playback_time, *, scene_id, limits=()
             left, right = next(((a, b) for a, b in zip(edges, edges[1:]) if a <= at < b),
                                (speech.duration, speech.duration))
             if effect.get("priority") == "story":
-                hold = hold_ms(round(effect["duration_seconds"] * 1000), effect.get("moment"))
-                gap = room_start(speech.pauses, at, hold, effect.get("moment"))
+                sound_ms = round(effect["duration_seconds"] * 1000)
+                moment = None if short else effect.get("moment")
+                hold = short_hold_ms(sound_ms) if short else hold_ms(sound_ms, moment)
+                gap = room_start(speech.pauses, at, hold, moment)
                 if gap is not None and gap + .15 < right:
+                    if short:
+                        row.pop("moment", None)
+                    plays = short_sound_seconds(sound_ms) if short else effect["duration_seconds"]
                     effects.append({**row, "status": "planned", "room": True, "alignment": alignment,
-                                    "duration_seconds": min(right - gap - .03, effect["duration_seconds"]),
+                                    "duration_seconds": min(right - gap - .03, plays),
                                     "start_seconds": playback_time(gap),
-                                    "scene_end_seconds": playback_time(right, ending=True)})
+                                    "scene_end_seconds": playback_time(right, ending=True),
+                                    **({"sound_ms": sound_ms} if short else {})})
                     continue
                 row["room_status"] = "no pause after the anchor in this voice; played over the narration"
+                if short:
+                    row.pop("moment", None)
+                    row["sound_ms"] = round(effect["duration_seconds"] * 1000)
             start = max(left + .04, at + effect["offset_ms"] / 1000)
-            length = min(right - start - .03, effect["duration_seconds"])
+            plays = (short_sound_seconds(round(effect["duration_seconds"] * 1000))
+                     if short and effect.get("priority") == "story" else effect["duration_seconds"])
+            length = min(right - start - .03, plays)
             if length < .15:
                 effects.append({**row, "status": "skipped", "reason": "too close to scene or bumper boundary"})
             else:

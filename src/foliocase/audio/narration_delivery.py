@@ -215,7 +215,8 @@ def elevenlabs_performance(narration, scene, model, *, excerpt=False, before="",
     base, lines = sentence_delivery(narration, scene, excerpt=excerpt, opening=opening)
     if not lines:
         raise ValueError("Narration is empty")
-    if holds and not excerpt:
+    if holds:
+        # Holds are given relative to this text: a Long scene's own, or a Short beat's remapped ones.
         return held_performance(base, lines, scene, model, holds, before=before, after=after)
     if model == ELEVEN_V3:
         parts = []

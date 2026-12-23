@@ -52,6 +52,11 @@ def trim_speech_edges(data, *, report_trim=False):
     return (*edges, leading_trim) if report_trim else edges
 
 
+# A pause this long after the last request is a story-sound hold on the scene's final word, so it is kept as
+# trailing silence. Ordinary final pauses (at most 700 ms) are still dropped, as before.
+TRAILING_HOLD_MS = 1000
+
+
 def write_joined_voice(path, chunks):
     offsets = []
     position = 0
@@ -83,6 +88,9 @@ def write_joined_voice(path, chunks):
             position += len(frames) // 2
             previous_pause = PCM_RATE * pause // 1000
             previous_trailing = trailing
+        if previous_pause >= PCM_RATE * TRAILING_HOLD_MS // 1000 and previous_pause > previous_trailing:
+            silence = previous_pause - previous_trailing
+            writer.writeframes(b"\0" * (2 * silence))
     return offsets
 
 

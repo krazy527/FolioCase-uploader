@@ -16,7 +16,7 @@ from googleapiclient.errors import HttpError
 from PIL import Image, ImageDraw, ImageOps
 
 from foliocase.audio.background_music import CATALOG_PATH
-from foliocase.audio.mastering import LOUDNESS_WINDOW
+from foliocase.audio.mastering import LOUDNESS_WINDOW, MASTER_SUMMARY, mastering_warnings
 from foliocase.services.drive_utils import (
     download_file,
     find_folder,
@@ -155,7 +155,8 @@ TRUE_PEAK_CEILING = -1.0
 LOUDNESS_RANGE = LOUDNESS_WINDOW  # -15 to -12 LUFS; M2 masters each cut to -13.5
 
 
-def check_media(path, *, short=False, brand_ranges=(), min_long_seconds=480):
+def check_media(path, *, short=False, brand_ranges=(), min_long_seconds=480, mastering=None):
+    """Decoded media checks for one cut. ``mastering`` is the cut's ``loudness_master`` storyboard report."""
     report = json.loads(subprocess.check_output([
         "ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type", "-of", "json", str(path),
     ], text=True, timeout=30))
@@ -184,8 +185,35 @@ def check_media(path, *, short=False, brand_ranges=(), min_long_seconds=480):
             if not any(start >= left - .5 and end <= right + .5 for left, right in brand_ranges)
         ]
 
-    return {"duration_seconds": round(duration, 2), "black_intervals_seconds": unexpected(black),
-            "silence_intervals_seconds": unexpected(silence), **measure_loudness(path)}
+    report = {"duration_seconds": round(duration, 2), "black_intervals_seconds": unexpected(black),
+              "silence_intervals_seconds": unexpected(silence), **measure_loudness(path)}
+    if isinstance(mastering, dict):
+        report["loudness_master"] = {key: mastering[key] for key in MASTER_SUMMARY if key in mastering}
+        report["audio_warnings"] = [*report["audio_warnings"], *mastering_warnings(mastering)]
+    return report
+
+
+AUDIO_WARNINGS = {
+    "loudness_outside_range": "Loudness is outside −15 to −12 LUFS",
+    "true_peak_above_ceiling": "True peak is above −1 dBTP",
+    "clipping_risk": "The audio may clip",
+    "loudness_unmeasured": "Loudness could not be measured",
+    "heavy_limiting": "The limiter took more than 3 LU: the mix is peaky, listen before approving",
+    "loudness_not_mastered": "Loudness mastering failed; the cut is at its mixed level",
+}
+
+
+def audio_summary(checks):
+    """One line for the run summary: loudness, true peak and any audio warning in plain words."""
+    level = checks.get("integrated_lufs")
+    peak = checks.get("true_peak_dbtp")
+    parts = [f"{level} LUFS" if level is not None else "loudness unmeasured",
+             f"peak {peak} dBTP" if peak is not None else "peak unmeasured"]
+    loss = (checks.get("loudness_master") or {}).get("limiter_loss_lu")
+    if loss is not None:
+        parts.append(f"limiter {loss} LU")
+    warnings = [AUDIO_WARNINGS.get(row, row) for row in checks.get("audio_warnings", ())]
+    return " · ".join(parts) + (f" · ⚠ {'; '.join(warnings)}" if warnings else "")
 
 
 def measure_loudness(path):
@@ -411,9 +439,10 @@ def announce_preview(folder, preview):
                 print(f"\n{runtime['profile']} · {target} · "
                       f"rendered {runtime['duration_seconds'] / 60:.2f} min · tempo {runtime['pace']:.3f}×", file=summary)
             for name, checks in preview["media_checks"].items():
+                audio = f" · {audio_summary(checks)}" if "audio_warnings" in checks else ""
                 print(f"\n- {name} · {checks['duration_seconds']} seconds · "
-                      f"black {checks['black_intervals_seconds']} · silence {checks['silence_intervals_seconds']}",
-                      file=summary)
+                      f"black {checks['black_intervals_seconds']} · silence {checks['silence_intervals_seconds']}"
+                      f"{audio}", file=summary)
 
 
 def download_preview_asset(drive, preview, name, directory):

@@ -53,7 +53,7 @@ from foliocase.video.render_short import build_vertical_short
 from foliocase.audio.scene_sfx import SceneSoundCache
 from foliocase.drafting.short_story import short_call_to_action, validated_short_bridge
 from foliocase.audio.speech_pipeline import synthesize_batch, synthesize_episode
-from foliocase.audio.speech_tracks import episode_voice_config, narration_tracks
+from foliocase.audio.speech_tracks import episode_voice_config, narration_holds, narration_tracks
 from foliocase.audio.voice_catalog import CATALOG_PATH
 from foliocase.video.context_labels import CONTEXT_LABEL_VERSION
 
@@ -411,7 +411,8 @@ def render_trial(episode_id="", art="reuse", scene_id=None):
                 voice_provider = "edge"
                 voice_tracks = narration_tracks(scenes, outro=ending_invitation(script), short_story=story,
                                                 short_cta=short_call_to_action(validated_short_bridge(script, story), script))
-                audio = asyncio.run(synthesize_batch(voice_tracks, voice_cfg, work_dir, "edge", cache=(drive, files, folder)))
+                audio = asyncio.run(synthesize_batch(voice_tracks, voice_cfg, work_dir, "edge", cache=(drive, files, folder),
+                                                     holds=narration_holds(scenes, short_story=story)))
             intro, outro, tracks = prepare_render_assets(drive, state, work_dir, brand, True, episode=episode)
             runtime, music, effects = {}, [], []
             sources = {}

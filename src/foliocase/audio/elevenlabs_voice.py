@@ -25,8 +25,10 @@ from foliocase.publishing import production_review as review
 from foliocase.drafting.short_story import short_call_to_action, validated_short_bridge
 from foliocase.audio.speech_audio import ELEVENLABS_FLASH_MASTER, ELEVENLABS_VOICE_MASTER, PCM_RATE
 from foliocase.audio.speech_tracks import (
-    REVIEW_VOICE_CACHE_VERSION, narration_tracks, performance_tracks, performance_units, voice_track_slot,
+    REVIEW_VOICE_CACHE_VERSION, narration_holds, narration_tracks, performance_tracks, performance_units,
+    voice_track_slot,
 )
+from foliocase.audio.story_sounds import hold_pieces
 from foliocase.video.visual_pacing import provider_words
 from foliocase.audio.voice_catalog import character_voice, default_narrator, registered_voice
 
@@ -177,12 +179,14 @@ def elevenlabs_audio_tracks(episode, voice_id, *, model=ELEVEN_FLASH, commercial
                                  outro=ending_invitation(script))
     narrations.extend((voice_text(beat), "curious" if index == 0 else "", "", [])
                       for index, beat in enumerate(short_beats))
+    holds = narration_holds(scenes, include_outro=include_outro, short_story=short_beats)
     short_count = len(short_beats)
     by_id = {scene.get("scene_id"): scene for scene in scenes}
     beat_tracks = performance_tracks(script, include_outro)
     cast_voices = cinematic_cast_voices(episode, voice_id) if cinematic.enabled(script) else {}
     tracks = {}
     for index, (narration, delivery, _, _) in enumerate(narrations, start=1):
+        track_holds = holds[index - 1]
         long_opening = index == 1
         short_opening = bool(short_count and index == len(narrations) - short_count + 1)
         opening = long_opening or short_opening
@@ -219,6 +223,11 @@ def elevenlabs_audio_tracks(episode, voice_id, *, model=ELEVEN_FLASH, commercial
             performance = [({"text": narration, "voice_settings": settings}, 0)]
             # Keep previously paid Flash tracks addressable by their original fingerprints.
             inputs = [model, voice_id, PCM_RATE, ELEVENLABS_FLASH_MASTER, narration, settings]
+            if track_holds:
+                # A story sound ends the request after its anchor; the hold is the pause before the next one.
+                performance = [({"text": piece, "voice_settings": settings}, ms)
+                               for piece, ms in hold_pieces(narration, track_holds)]
+                inputs.append({"story_holds": track_holds})
         else:
             excerpt = index > len(narrations) - short_count
             before = after = ""
@@ -235,8 +244,7 @@ def elevenlabs_audio_tracks(episode, voice_id, *, model=ELEVEN_FLASH, commercial
             else:
                 scene = {"chapter_delivery": "tender"}
             performance = elevenlabs_performance(narration, scene, model, excerpt=excerpt, before=before, after=after,
-                                                 opening=opening,
-                                                 holds=scene.get("story_holds") if index <= len(scenes) else None)
+                                                 opening=opening, holds=track_holds or None)
             master = ELEVENLABS_FLASH_MASTER if model == ELEVEN_FLASH else ELEVENLABS_VOICE_MASTER
             inputs = [model, voice_id, PCM_RATE, master, performance]
         if commercial:

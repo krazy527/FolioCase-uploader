@@ -86,7 +86,9 @@ async def build_hf_voice_shard(shard, *, episode_id=""):
             if os.environ.get("GITHUB_ACTIONS") == "true" and not os.environ.get("HF_TOKEN", "").strip():
                 raise RuntimeError("HF parallel synthesis requires the HF_TOKEN GitHub Actions secret.")
             wav_path = (Path(work_dir) / filename).with_suffix(".wav")
-            narration, cue, chapter_style, line_styles, *beats = tracks[filename]
+            narration, cue, chapter_style, line_styles, *extra = tracks[filename]
+            beats = [item for item in extra if isinstance(item, list)]
+            holds = next((item["story_holds"] for item in extra if isinstance(item, dict)), [])
             print(f"Generating {filename}.", flush=True)
             if beats:
                 rows = await synthesize_performance(beats[0], cinematic.safe_cast(episode["script"].get("cast")),
@@ -96,5 +98,6 @@ async def build_hf_voice_shard(shard, *, episode_id=""):
             else:
                 await synthesize_text(
                     narration, str(wav_path), voice_cfg, "indic", cue, chapter_style=chapter_style, line_styles=line_styles,
+                    holds=holds,
                 )
             save_voice_track(drive, folder_id, work_dir, filename, wav_path)

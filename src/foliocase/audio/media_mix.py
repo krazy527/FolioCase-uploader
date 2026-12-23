@@ -298,7 +298,7 @@ def load_effect(cache, kind, row):
     """Built-in cues load by kind; a described cue goes through the custom-sound waterfall."""
     if row.get("prompt") and hasattr(cache, "get_custom"):
         return cache.get_custom(kind, prompt=row["prompt"], source=row.get("source", "auto"),
-                                duration_ms=round(row["duration_seconds"] * 1000))
+                                duration_ms=row.get("sound_ms") or round(row["duration_seconds"] * 1000))
     return cache.get(kind)
 
 

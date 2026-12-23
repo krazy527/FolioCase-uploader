@@ -30,26 +30,30 @@ from foliocase.audio.speech_providers import (
     synthesize_text,
 )
 from foliocase.audio.speech_tracks import (
-    HF_AUDIO_CACHE_VERSION, REVIEW_VOICE_CACHE_VERSION, edge_cast_voice, hf_audio_tracks,
+    HF_AUDIO_CACHE_VERSION, REVIEW_VOICE_CACHE_VERSION, edge_cast_voice, held_track, hf_audio_tracks,
     indic_cast_settings, indic_narrator, indic_track_cast, narration_cache_filename, narration_pace,
-    narration_tracks, performance_path, performance_rows, performance_tracks, provider_voice_cache_key,
+    narration_holds, narration_tracks, performance_path, performance_rows, performance_tracks, provider_voice_cache_key,
     performance_units, read_performance, speech_voice_config, voice_track_slot,
 )
 
 
-async def synthesize_batch(narrations, voice_cfg, work_dir, provider, *, cache=None, cache_slots=None):
+async def synthesize_batch(narrations, voice_cfg, work_dir, provider, *, cache=None, cache_slots=None, holds=None):
+    """``holds``, aligned with ``narrations`` (see ``narration_holds``), makes the narrator stop for story sounds."""
     paths = []
     for idx, (narration, cue, chapter_style, line_styles) in enumerate(narrations, start=1):
         audio_path = os.path.join(work_dir, f"voice_{idx:03d}.wav")
+        track_holds = holds[idx - 1] if holds else []
         if cache:
             drive, files, folder_id = cache
             slot = cache_slots[idx - 1] if cache_slots else idx
-            filename = narration_cache_filename(provider, voice_cfg, (narration, cue, chapter_style, line_styles), slot)
+            filename = narration_cache_filename(
+                provider, voice_cfg, held_track((narration, cue, chapter_style, line_styles), track_holds), slot)
             if path := cached_narration(cache, filename, work_dir, provider):
                 paths.append(path)
                 continue
         await synthesize_text(
             narration, audio_path, voice_cfg, provider, cue, chapter_style=chapter_style, line_styles=line_styles,
+            holds=track_holds,
         )
         if cache:
             save_voice_track(drive, folder_id, work_dir, filename, audio_path)
@@ -113,6 +117,7 @@ async def synthesize_cinematic_batch(script, voice_cfg, work_dir, provider, *, c
     tracks = narration_tracks(script["scenes"], include_outro=include_outro, short_story=story,
                               short_cta=short_call_to_action(validated_short_bridge(script, story), script),
                               outro=ending_invitation(script))
+    holds = narration_holds(script["scenes"], include_outro=include_outro, short_story=story)
     cast = cinematic.safe_cast(script.get("cast"))
     paths = []
     for index, (track, beats) in enumerate(zip(tracks, performance_tracks(script, include_outro), strict=True), 1):
@@ -124,20 +129,25 @@ async def synthesize_cinematic_batch(script, voice_cfg, work_dir, provider, *, c
             # synthesize_batch uses voice_001.wav when its slot is uncached.
             folder = Path(work_dir, f"cinematic_{provider}_{slot:03d}")
             folder.mkdir(exist_ok=True)
-            audio, = await synthesize_batch([track], voice_cfg, folder, provider, cache=cache, cache_slots=[slot])
+            audio, = await synthesize_batch([track], voice_cfg, folder, provider, cache=cache, cache_slots=[slot],
+                                            holds=[holds[index - 1]])
         paths.append(audio)
     return paths
 
 
-def local_indic_episode(narrations, voice_cfg, work_dir, slots, cache, script=None, *, include_outro=True):
+def local_indic_episode(narrations, voice_cfg, work_dir, slots, cache, script=None, *, include_outro=True, holds=None):
     enabled = script and cinematic.enabled(script)
     beats = performance_tracks(script, include_outro) if enabled else [[] for _ in narrations]
+    # Performance tracks hold inside their beats; narrator-only tracks carry their holds separately.
+    holds = [[] if directions else track_holds
+             for directions, track_holds in zip(beats, holds or [[] for _ in narrations], strict=True)]
     cast = cinematic.safe_cast(script.get("cast")) if enabled else {}
     resolved = voice_cfg.get("episode_indic_cast") or indic_cast_settings(cast, voice_cfg)
     names = [narration_cache_filename("indic", voice_cfg, (
         *track, INDIC_MODEL, HF_AUDIO_CACHE_VERSION, *([cinematic.VERSION, directions] if directions else []),
         *([selection] if (selection := indic_track_cast(resolved, directions)) else []),
-    ), slot) for track, slot, directions in zip(narrations, slots, beats, strict=True)]
+        *([{"story_holds": track_holds}] if track_holds else []),
+    ), slot) for track, slot, directions, track_holds in zip(narrations, slots, beats, holds, strict=True)]
     paths = [cached_narration(cache, name, work_dir, "Indic Parler") if cache else None for name in names]
     if cache:
         for path, directions in zip(paths, beats, strict=True):
@@ -150,6 +160,8 @@ def local_indic_episode(narrations, voice_cfg, work_dir, slots, cache, script=No
                    "voice": {**voice_cfg, "episode_indic_cast": resolved}}
         if any(beats[index] for index in missing):
             payload.update(performances=[beats[index] for index in missing], cast=script.get("cast"))
+        if any(holds[index] for index in missing):
+            payload["holds"] = [holds[index] for index in missing]
         request_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
         timeout = int(os.environ.get("FOLIOCASE_INDIC_TIMEOUT_SECONDS", "1200"))
         subprocess.run([sys.executable, REPO_ROOT / "src" / "m2_render_upload.py", "--indic-worker", request_path],
@@ -166,8 +178,9 @@ def local_indic_episode(narrations, voice_cfg, work_dir, slots, cache, script=No
 
 
 async def run_indic_worker(payload, work_dir):
+    holds = payload.get("holds") or [[] for _ in payload["texts"]]
     if "performances" not in payload:
-        await synthesize_batch(payload["texts"], payload["voice"], work_dir, "indic")
+        await synthesize_batch(payload["texts"], payload["voice"], work_dir, "indic", holds=holds)
         return
     cast = cinematic.safe_cast(payload.get("cast"))
     for index, (track, beats) in enumerate(zip(payload["texts"], payload["performances"], strict=True), 1):
@@ -177,7 +190,7 @@ async def run_indic_worker(payload, work_dir):
         else:
             narration, tone, chapter, lines = track
             await synthesize_text(narration, str(target), payload["voice"], "indic", tone,
-                                  chapter_style=chapter, line_styles=lines)
+                                  chapter_style=chapter, line_styles=lines, holds=holds[index - 1])
         print(f"indic TTS {index}/{len(payload['texts'])}", flush=True)
 
 
@@ -187,6 +200,7 @@ def synthesize_episode(scenes, voice_cfg, work_dir, word_count, brand_clip_durat
     # Keep the same narrator for all scenes and the Short. Retry the entire episode on provider failure.
     narrations = narration_tracks(scenes, include_outro=include_outro, short_story=short_story, short_cta=short_cta,
                                   outro=ending_invitation(cinematic_script) if cinematic_script else outro)
+    holds = narration_holds(scenes, include_outro=include_outro, short_story=short_story)
     scene_count = len(scenes)
     slots = [voice_track_slot(index, scene_count, include_outro) for index in range(1, len(narrations) + 1)]
     missing_actions_token = os.environ.get("GITHUB_ACTIONS") == "true" and not os.environ.get("HF_TOKEN", "").strip()
@@ -195,7 +209,7 @@ def synthesize_episode(scenes, voice_cfg, work_dir, word_count, brand_clip_durat
     elif (preference == "hf-indic-parler" or try_local_indic) and not missing_actions_token:
         print(f"Starting local Indic Parler TTS ({INDIC_MODEL}).", flush=True)
         try:
-            paths = local_indic_episode(narrations, voice_cfg, work_dir, slots, cache,
+            paths = local_indic_episode(narrations, voice_cfg, work_dir, slots, cache, holds=holds,
                                         **({"script": cinematic_script, "include_outro": include_outro}
                                            if cinematic_script else {}))
             narration_pace([media_duration(path) for path in paths[:scene_count]], word_count, brand_clip_duration)
@@ -223,7 +237,7 @@ def synthesize_episode(scenes, voice_cfg, work_dir, word_count, brand_clip_durat
                                                                cache=cache, include_outro=include_outro))
             else:
                 paths = asyncio.run(synthesize_batch(narrations, voice_cfg, work_dir, provider,
-                                                     cache=cache, cache_slots=slots))
+                                                     cache=cache, cache_slots=slots, holds=holds))
             narration_pace([media_duration(path) for path in paths[:scene_count]], word_count, brand_clip_duration)
             print(f"Voice provider used: {name}.", flush=True)
             return paths, provider

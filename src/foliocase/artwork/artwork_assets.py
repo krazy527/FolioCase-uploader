@@ -160,8 +160,8 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, category=""
                 retry, retry_model = generate_picture(filename, prompt, seed + QA_RETRY_SEED, width, height, render_style,
                                                       thumbnail=thumbnail, references=references)
                 provider_counts[retry_model] += 1
-                if width == 1280:
-                    cost.new_long_art(limit)  # the retry is a new image too
+                if width == 1280 and not thumbnail:
+                    cost.new_long_art(limit)  # the retry is a new Long image too
                 return retry
             picture = checker.review(filename, picture, prompt, qa_visual, regenerate)
         file_id = upsert_bytes(service, filename, picture, "image/jpeg", target_folder)
@@ -313,7 +313,8 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, category=""
     if portraits_only:
         return
 
-    def save_scene(visual, filename, seed, width, height, *, previous_frame=None):
+    def save_scene(visual, filename, seed, width, height, *, previous_frame=None, asset=None):
+        """``asset`` (``short_1``…) labels the image check of a Short frame; Long frames carry their scene."""
         prompt = (anonymous_art_prompt(visual) if anonymous(visual)
                   else scene_image_prompt(visual, bible, characters, people=people))
         references = references_for(visual)
@@ -321,7 +322,7 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, category=""
             references = (*references[:3], (CLOUDFLARE_PREVIOUS_FRAME_REF, previous_frame))
         filename = cached_image_name(filename, prompt, seed, width, height, scene_style, references)
         model, file_id = save_picture(filename, prompt, seed, width, height, references=references,
-                                      qa_visual=visual if width == 1280 and not anonymous(visual) else None)
+                                      qa_visual=None if anonymous(visual) else {**visual, **({"asset": asset} if asset else {})})
         if model and width == 1280:
             cost.new_long_art(limit)
         return filename, model, file_id
@@ -371,7 +372,8 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, category=""
         prompt = thumbnail_composition(base, anonymous=symbolic)
         references = references_for(thumbnail)
         filename = cached_image_name(filename, prompt, seed, 1280, 720, style, references)
-        save_picture(filename, prompt, seed, 1280, 720, render_style=style, thumbnail=True, references=references)
+        save_picture(filename, prompt, seed, 1280, 720, render_style=style, thumbnail=True, references=references,
+                     qa_visual=None if symbolic else {**thumbnail, "asset": "thumbnail"})
         return filename
 
     if selected_visual is not None:
@@ -398,7 +400,7 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, category=""
             names = list(script.get("short_image_files") or [])
             names.extend(f"short_{index:03d}.jpg" for index in range(len(names) + 1, 4))
             names[selected_short] = filename
-            save_scene(selected_visual, filename, seed, 720, 1280)
+            save_scene(selected_visual, filename, seed, 720, 1280, asset=f"short_{selected_short + 1}")
             script["short_image_files"] = names
         print(f"Visuals ready: {dict(provider_counts)}, targeted refresh.", flush=True)
         return
@@ -448,7 +450,7 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, category=""
         script["short_image_files"] = []
         for index, visual in enumerate(short_visuals, start=1):
             filename = f"{prefix}short_{index:03d}.jpg"
-            filename, _, _ = save_scene(visual, filename, seed_base + 100 + index, 720, 1280)
+            filename, _, _ = save_scene(visual, filename, seed_base + 100 + index, 720, 1280, asset=f"short_{index}")
             script["short_image_files"].append(filename)
     resolved_extra = {}
     for scene in long_scenes:

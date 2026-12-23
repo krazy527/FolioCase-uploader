@@ -2114,3 +2114,43 @@ test('restoring a script version brings back the story-sound holds of its cues',
   assert.equal('story_holds' in back.script.scenes[0], false);
   assert.ok(validDirections([{ silent: false, protect: [], cues: [{ ...cue, moment: null }] }], [scene]));
 });
+
+test('the preview shows each cut’s loudness and explains audio warnings in plain words', () => {
+  const { audioLevel, audioWarnings } = load('lib/audio-level.ts');
+  const python = fs.readFileSync(path.resolve(__dirname, '../../src/foliocase/publishing/production_review.py'), 'utf8');
+  const block = python.slice(python.indexOf('AUDIO_WARNINGS = {'), python.indexOf('}', python.indexOf('AUDIO_WARNINGS = {')));
+  assert.deepEqual(Object.keys(audioWarnings).sort(), [...block.matchAll(/"([a-z_]+)":/g)].map((m) => m[1]).sort());
+  const manifest = { media_checks: {
+    'episode.mp4': { integrated_lufs: -13.6, true_peak_dbtp: -2.1, audio_warnings: [] },
+    'short.mp4': { integrated_lufs: -13.7, true_peak_dbtp: -1.5, audio_warnings: ['heavy_limiting', 'new_kind'],
+      loudness_master: { limiter_loss_lu: 3.4 } } } };
+  assert.deepEqual(audioLevel(manifest, 'episode.mp4'), { summary: '-13.6 LUFS · true peak -2.1 dBTP', warnings: [] });
+  assert.deepEqual(audioLevel(manifest, 'short.mp4'), { summary: '-13.7 LUFS · true peak -1.5 dBTP · limiter 3.4 LU',
+    warnings: [audioWarnings.heavy_limiting, 'new_kind'] });
+  assert.equal(audioLevel({}, 'episode.mp4'), null);
+  const render = { previewFolder: { id: 'current' }, previewRecords: { 'preview.json': manifest },
+    previewFiles: ['episode.mp4', 'short.mp4'].map(name => ({ name, id: name })) };
+  const h = harness('components/render-review.tsx', { variants: [] }, {}, 'RenderReview',
+    { data: { ...render, folder: { id: 'buffer-folder' }, variants: [] }, section: 'buffer', onComparisonChange() {} });
+  const pair = h.nodes(h.render(), n => n.props?.players)[0];
+  const cuts = h.nodes(pair.type(pair.props), n => n.props?.players).map(cut => cut.type(cut.props));
+  const lines = cuts.map(view => h.nodes(view, n => n.type === 'p' && JSON.stringify(n.props.children).includes('Audio'))[0]);
+  assert.equal(lines[0].props.role, undefined);
+  assert.equal(lines[1].props.role, 'alert');
+  assert.ok(JSON.stringify(lines[1].props.children).includes('listen before approving'));
+});
+
+test('Buffer lists thumbnail and Short image checks apart from the scenes', () => {
+  const { assetVisualChecks, sceneVisualChecks, assetLabel } = load('lib/visual-checks.ts');
+  const script = { visual_qa: [
+    { file: 'short_002.jpg', asset: 'short_2', scene_id: 2, verdict: 'pass', problems: [] },
+    { file: 'thumbnail_base.jpg', asset: 'thumbnail', verdict: 'fail', action: 'regenerated',
+      problems: [{ kind: 'text_in_image', detail: 'letters' }] },
+    { file: 'scene_002.jpg', scene_id: 2, verdict: 'pass', problems: [] },
+    { file: 'scene_002_v02.jpg', scene_id: 2, verdict: 'unchecked', problems: [], action: 'not checked: run budget reached' }] };
+  assert.deepEqual(assetVisualChecks(script).map((row) => row.asset), ['thumbnail', 'short_2']);
+  assert.deepEqual(sceneVisualChecks(script, 2).qa.map((row) => [row.file, row.verdict]),
+    [['scene_002.jpg', 'pass'], ['scene_002_v02.jpg', 'unchecked']]);
+  assert.equal(assetLabel('thumbnail'), 'Thumbnail');
+  assert.equal(assetLabel('short_2'), 'Short image 2');
+});

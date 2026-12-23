@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 import { record } from "@/lib/channel-profile";
+import { audioLevel } from "@/lib/audio-level";
 import { postJson, useApi } from "@/components/ui";
 import type { EpisodeSection } from "@/lib/episode-library";
 import type { DriveFile } from "@/lib/drive";
@@ -37,6 +38,7 @@ function Cut({ render, short, players, comparing, saved }: PlayerGroup & { rende
   const movie = render.previewFiles.find((file) => file.name === (short ? "short.mp4" : "episode.mp4"));
   const poster = render.previewFiles.find((file) => file.name === "thumbnail.jpg");
   const board = record(render.previewRecords[short ? "short_timed_storyboard.json" : "timed_storyboard.json"]);
+  const level = audioLevel(render.previewRecords["preview.json"], short ? "short.mp4" : "episode.mp4");
   const rows = Array.isArray(board.sound_effects) ? board.sound_effects.map(record) : [];
   const placed = rows.filter((cue) => cue.status === "used").length;
   if (!movie) return null;
@@ -51,6 +53,8 @@ function Cut({ render, short, players, comparing, saved }: PlayerGroup & { rende
       else setError("The other version has no matching cut.");
     }}>Play from the {saved ? "current" : "saved"} {short ? "Short" : "Long"} position</button>}
     {error && <p role="alert">{error}</p>}
+    {level && <p className={level.warnings.length ? "notice-warning" : "muted"} role={level.warnings.length ? "alert" : undefined}>
+      Audio · {level.summary}{level.warnings.length > 0 && <> · {level.warnings.join("; ")}</>}</p>}
     {!!rows.length && <details open={!placed}>
       <summary>{placed} of {rows.length} effects mixed{!placed && " · all skipped"}</summary>
       {rows.map((cue, i) => <div key={i} className="finding">

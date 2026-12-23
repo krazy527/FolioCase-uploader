@@ -16,6 +16,7 @@ import edge_tts
 from foliocase.video.caption_timing import speech_sentences
 from foliocase.video.media_tools import ffmpeg
 from foliocase.audio.narration_delivery import COLD_OPEN_TONE, DELIVERY, STORY_TONES, sentence_pause
+from foliocase.audio.story_sounds import hold_pieces, sentence_holds, split_sentence
 from foliocase.audio.speech_audio import (
     GTTS_VOICE_MASTER, InvalidSpeechError, PCM_RATE, VOICE_MASTER, trim_speech_edges, write_joined_voice,
 )
@@ -104,29 +105,44 @@ def indic_line_styles(narration, cues):
     return styles if accepted else []
 
 
-def speech_chunks(text, max_words=MAX_SPEECH_CHUNK_WORDS, *, sentence_styles=(), tone=None):
+def speech_chunks(text, max_words=MAX_SPEECH_CHUNK_WORDS, *, sentence_styles=(), tone=None, holds=(),
+                  min_hold_words=1):
+    """Provider requests as (text, pause after in ms, line style). A story-sound hold ends a request after its
+    anchor and becomes the pause before the next one, unless that request would have fewer than
+    ``min_hold_words`` words (Indic Parler cannot voice a single word reliably); that hold is then skipped and
+    the sound falls back to an overlay."""
     chunks = []
     current = []
     current_style = ""
     pause = 0
-    for index, sentence in enumerate(speech_sentences(text)):
-        words = sentence.split()
+    sentences = speech_sentences(text)
+    cuts = sentence_holds(sentences, holds) if holds else {}
+    for index, sentence in enumerate(sentences):
         style = sentence_styles[index] if sentence_styles else ""
-        if current and (style != current_style or len(current) + len(words) > max_words):
-            chunks.append((" ".join(current), pause, current_style))
-            current = []
-        current_style = style
-        while len(words) > max_words:
-            # Give the model a clause boundary when a sentence needs to span two requests.
-            cut = next((
-                end for end in range(max_words, max(0, max_words - 9), -1)
-                if words[end - 1].endswith((",", ":", "—", "-"))
-            ), max_words)
-            chunks.append((" ".join(words[:cut]), 65, current_style))
-            words = words[cut:]
-        current.extend(words)
-        # Only the story tones slow Edge and Indic pauses; book scenes keep their existing chunks.
-        pause = sentence_pause(sentence, tone if tone in STORY_TONES else None)
+        for part, hold in split_sentence(sentence, cuts[index]) if index in cuts else ((sentence, 0),):
+            words = part.split()
+            if current and (style != current_style or len(current) + len(words) > max_words):
+                chunks.append((" ".join(current), pause, current_style))
+                current = []
+            current_style = style
+            while len(words) > max_words:
+                # Give the model a clause boundary when a sentence needs to span two requests.
+                cut = next((
+                    end for end in range(max_words, max(0, max_words - 9), -1)
+                    if words[end - 1].endswith((",", ":", "—", "-"))
+                ), max_words)
+                chunks.append((" ".join(words[:cut]), 65, current_style))
+                words = words[cut:]
+            current.extend(words)
+            if hold and len(current) < min_hold_words:
+                print(f"[Warn] Story-sound hold after “{part}” skipped: too short for one request.", flush=True)
+                hold = 0
+            if hold:
+                chunks.append((" ".join(current), hold, current_style))
+                current, pause = [], 0
+                continue
+            # Only the story tones slow Edge and Indic pauses; book scenes keep their existing chunks.
+            pause = sentence_pause(part, tone if tone in STORY_TONES else None)
     if current:
         chunks.append((" ".join(current), 0, current_style))
     if not chunks:
@@ -217,13 +233,18 @@ def synthesize_gemini(text, path, style="", *, voice=GEMINI_NARRATOR):
 
 
 async def synthesize_text(text, audio_path, voice_cfg, provider="indic", delivery="", *,
-                          chapter_style="", line_styles=()):
-    # Gemini takes one request per scene and receives its line instructions separately.
+                          chapter_style="", line_styles=(), holds=()):
+    # Gemini takes one request per scene and receives its line instructions separately; a story-sound hold
+    # splits it, and each piece then keeps only the scene style.
     hook_hint = DELIVERY[COLD_OPEN_TONE].hint
     use_line_styles = provider == "indic" or (provider == "edge" and any(line_styles))
-    chunks = [(text, 0, "")] if provider == "gemini" else speech_chunks(
-        text, sentence_styles=line_styles if use_line_styles else (), tone=delivery,
-    )
+    if provider == "gemini":
+        chunks = [(piece, ms, "") for piece, ms in hold_pieces(text, holds)] if holds else [(text, 0, "")]
+        if len(chunks) > 1:
+            line_styles = ()
+    else:
+        chunks = speech_chunks(text, sentence_styles=line_styles if use_line_styles else (), tone=delivery,
+                               holds=holds, min_hold_words=2 if provider == "indic" else 1)
     with tempfile.TemporaryDirectory(prefix="speech_", dir=Path(audio_path).parent) as scratch:
         scratch = Path(scratch)
         concurrency = asyncio.Semaphore(1 if provider == "indic" else 3)

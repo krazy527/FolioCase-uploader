@@ -242,6 +242,7 @@ def main():
             if source:
                 qa["episode.mp4"] = review.check_media(
                     final_mp4, brand_ranges=brand_ranges,
+                    mastering=json.loads(storyboard_path.read_text(encoding="utf-8")).get("loudness_master"),
                     **({"min_long_seconds": profile["min_long_seconds"]} if authored else {}),
                 )
                 if script.get("story_bible"):
@@ -324,7 +325,8 @@ def main():
             if source:
                 sample = str(Path(work_dir) / "voice_sample.mp3")
                 ffmpeg("-i", audio_paths[0], "-t", "25", "-codec:a", "libmp3lame", sample)
-                qa["short.mp4"] = review.check_media(final_short, short=True)
+                qa["short.mp4"] = review.check_media(final_short, short=True,
+                                                     mastering=json.loads(storyboard_bytes).get("loudness_master"))
                 preview_media.update({"short.mp4": final_short, "voice_sample.mp3": sample,
                                       SHORT_STORYBOARD_FILE: str(short_storyboard),
                                       "storyboard.jpg": review.build_storyboard(render_episode["script"]["scenes"], work_dir)})
