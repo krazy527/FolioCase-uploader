@@ -149,9 +149,8 @@ class CinematicContractTests(unittest.TestCase):
             (5.3, None), (6.1, None), (6.2, None), (8, None), (8.3, None),
             (9.5, "male"), (9.8, "male"), (11, "male"),
         ])
-        self.assertEqual([(row["text"], row["start_seconds"], row["end_seconds"]) for row in labels],
-                         [("सूत्रधार", 0, .75), ("सूत्रधार", 8.3, 9.5)])
-        self.assertTrue(all(row["corner"] == "speaker_right" for row in labels))
+        # The narrator is no longer named on screen.
+        self.assertEqual(labels, [])
         sample = list(avatar_frames(shots, [0], ["A"], size=(90, 90), fps=2))
         self.assertTrue(any(sample[1][3::4]))
         self.assertFalse(any(sample[2][3::4]))
@@ -553,5 +552,4 @@ class CinematicRenderTests(unittest.TestCase):
                     self.assertTrue(any(row["status"] in {"crossfade", "bed_dip"} for row in board["cinematic_music"]))
                     meera = board["performance"][0]["measured_turns"][1]
                     self.assertEqual((meera["speaker"], meera["voice_id"]), ("meera", "hi-IN-SwaraNeural"))
-                    self.assertEqual([row["text"] for row in board["speaker_labels"]], ["सूत्रधार"])
-                    self.assertLessEqual(board["speaker_labels"][0]["end_seconds"], meera["start_seconds"])
+                    self.assertEqual(board["speaker_labels"], [])

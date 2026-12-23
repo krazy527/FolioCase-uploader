@@ -1,4 +1,6 @@
 import json
+import re
+from array import array
 import shutil
 import subprocess
 import unittest
@@ -77,10 +79,44 @@ class ContextLabelTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             events = context.schedule_label_sounds(rows, directory, m2.PCM_RATE, limit=6, occupied=[(.8, 1.4)])
             self.assertNotIn("sound", rows[0])
-            self.assertEqual(rows[1]["sound"], "pen")
+            self.assertEqual(rows[1]["sound"], "typewriter")
             self.assertEqual(len(events), 2)
             with wave.open(events[0][0], "rb") as audio:
-                self.assertAlmostEqual(audio.getnframes() / audio.getframerate(), .43, places=2)
+                self.assertAlmostEqual(audio.getnframes() / audio.getframerate(), .463, places=2)
+
+    def test_every_typed_key_has_its_tap_at_the_same_moment(self):
+        label = {"kind": "time_place", "time": "कुछ महीने पहले", "place": "", "text": "कुछ महीने पहले",
+                 "start_seconds": 2., "end_seconds": 5.}
+        units = context.typing_units(label["text"])
+        self.assertEqual(units[:3], ["कु", "छ", " "])
+        self.assertEqual(units[-3:], ["प", "ह", "ले"])
+        times = context.typing_times(label)
+        self.assertEqual(len(times), len(units))
+        self.assertAlmostEqual(times[0], context.TYPE_DELAY)
+        self.assertAlmostEqual(times[1] - times[0], context.TYPE_STEP, places=3)
+        self.assertEqual(context.typing_units("In 1998"), list("In 1998"))
+        long_label = {**label, "text": "x" * 60}
+        self.assertLessEqual(context.typing_times(long_label)[-1], context.TYPE_DELAY + context.TYPE_MAX)
+        with TemporaryDirectory() as directory:
+            (path, start, _), = context.schedule_label_sounds([label], directory, m2.PCM_RATE, limit=6)
+            self.assertEqual((start, label["sound"]), (2., "typewriter"))
+            with wave.open(path, "rb") as audio:
+                frames = array("h", audio.readframes(audio.getnframes()))
+            rate = m2.PCM_RATE
+            # A tap starts at every typed key, and the line is quiet between two keys.
+            for at in times:
+                window = frames[round(at * rate):round((at + .01) * rate)]
+                self.assertGreater(max(map(abs, window)), 300)
+            between = frames[round((times[0] + .06) * rate):round((times[0] + .08) * rate)]
+            self.assertLess(max(map(abs, between)), 150)
+            ass = Path(directory, "labels.ass")
+            context.write_context_ass(ass, [{**label, "language": "hi", "corner": "bottom_left"}])
+            lines = ass.read_text(encoding="utf-8").splitlines()
+            clips = [int(re.search(r"\\clip\(\d+,\d+,(\d+),", line).group(1))
+                     for line in lines if line.startswith("Dialogue: 2,") and "clip" in line]
+            self.assertEqual(len(clips), len(units))
+            self.assertEqual(clips, sorted(clips))
+            self.assertEqual(sum(line.startswith("Dialogue: 3,") for line in lines), len(units))
 
 
 @requires_media

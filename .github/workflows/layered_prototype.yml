@@ -1,0 +1,46 @@
+name: Trial - Layered 2.5D Prototype
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  layered-prototype:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install render tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg espeak-ng fonts-dejavu-core fonts-noto-core unzip
+          python -m pip install -r requirements.txt
+          bash scripts/install_rhubarb.sh
+
+      - name: Render the one-scene prototype
+        run: PYTHONPATH=src python -m foliocase.trials.layered_prototype "$RUNNER_TEMP/layered"
+
+      - name: Report render speed
+        run: |
+          python - <<'EOF' >> "$GITHUB_STEP_SUMMARY"
+          import json, os
+          report = json.load(open(os.path.join(os.environ["RUNNER_TEMP"], "layered", "layered-prototype.json")))
+          print("### Layered 2.5D prototype")
+          print(f"- {report['duration_seconds']} s scene, {report['frames']} frames rendered in {report['render_seconds']} s "
+                f"({report['seconds_per_frame'] * 1000:.0f} ms per frame, lip sync: {report['lip_sync']})")
+          print(f"- A 12-minute episode at this speed: about {report['estimated_minutes_for_12_minute_episode']} minutes")
+          loudness = report["loudness"]
+          print(f"- Loudness: {loudness.get('output_lufs', loudness.get('input_lufs'))} LUFS, status {loudness['status']}")
+          EOF
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: foliocase-layered-prototype
+          path: ${{ runner.temp }}/layered
+          if-no-files-found: error

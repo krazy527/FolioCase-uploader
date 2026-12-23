@@ -12,11 +12,9 @@ from PIL import Image
 from googleapiclient.errors import HttpError
 
 from foliocase.video.caption_timing import speech_sentences
-from foliocase.drafting import cinematic
 from foliocase.video.documentary_cards import CardCache
 from foliocase.services.drive_utils import download_file, upsert_bytes
 from foliocase.editorial.editorial_review import source_excerpts
-from foliocase.drafting.episode_opening import DEVANAGARI_LETTER
 from foliocase.video.media_tools import ffmpeg, format_ass_time
 from foliocase.audio.narration_delivery import sentence_delivery
 from foliocase.video.narrator_avatar import AVATAR_NAMES, NarratorAvatar, Shot, expression_for
@@ -223,17 +221,17 @@ def is_character_turn(row):
 
 
 def dialogue_edit(performance, script, narrator, duration, *, blocked=()):
-    """Show the narrator inset during measured narrator turns in a dialogue scene."""
+    """Show the narrator inset during measured narrator turns in a dialogue scene.
+
+    Returns (shots, labels). The narrator is no longer named on screen, so labels is always empty; it is kept
+    so callers and storyboards keep their shape.
+    """
     if not any(is_character_turn(row) for row in performance):
         return [], []
-    narrator_name = cinematic.safe_cast(script.get("cast"))["narrator"]["name"]
-    if narrator_name == "Narrator":
-        narrator_name = "सूत्रधार"
     portrait = getattr(narrator, "name", None)
     if portrait not in AVATAR_NAMES:
         portrait = None
     shots, labels = [], []
-    narrator_labeled = False
     cursor = 0.0
     for row in performance:
         start, stop = max(cursor, row["start_seconds"]), min(duration, row["end_seconds"])
@@ -241,8 +239,6 @@ def dialogue_edit(performance, script, narrator, duration, *, blocked=()):
             continue
         is_narrator = not is_character_turn(row)
         avatar = portrait if is_narrator else None
-        if not is_narrator:
-            narrator_labeled = False
         # Keep both the portrait and tag off full-screen documentary cards.
         edges = sorted({start, stop, *(edge for interval in blocked for edge in interval if start < edge < stop)})
         if start > cursor:
@@ -252,12 +248,6 @@ def dialogue_edit(performance, script, narrator, duration, *, blocked=()):
         for left, right in zip(edges, edges[1:]):
             visible = not any(a < right and b > left for a, b in blocked)
             shots.append(Shot(right, avatar if visible else None, expression_for(row.get("tone"))))
-            if visible and is_narrator and not narrator_labeled and right - left >= .35:
-                voice_id = row.get("voice_id")
-                labels.append({"kind": "dialogue_speaker", "corner": "speaker_right", "text": narrator_name,
-                               "language": "hi" if DEVANAGARI_LETTER.search(narrator_name) else "en",
-                               "speaker": "narrator", "voice_id": voice_id if isinstance(voice_id, str) else None,
-                               "start_seconds": round(left, 6), "end_seconds": round(min(right, left + 2.4), 6)})
-                narrator_labeled = True
+
         cursor = stop
     return (shots if any(shot.avatar for shot in shots) else []), labels

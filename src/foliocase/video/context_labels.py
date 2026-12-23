@@ -1,5 +1,7 @@
 """Small, narration-grounded time and place labels for artwork shots."""
 
+import hashlib
+import json
 import math
 import random
 import re
@@ -38,6 +40,11 @@ PRIORITY = {"disclaimer": 0, "character": 1, "source": 2, "stat": 3, "time_place
 OPPOSITE_CORNERS = {"bottom_left", "top_right"}
 LABEL_LEAD = .08
 MIN_HOLD = 1.55
+# Time and place labels type in key by key, each key with its own typewriter tap.
+TYPE_DELAY = .14  # the strip appears first, then typing starts
+TYPE_STEP = .085  # seconds per typed letter (a Devanagari akshara counts as one key)
+TYPE_MAX = 1.5  # long labels type faster rather than longer
+TYPE_MIN_HOLD = 1.0  # the finished label stays readable at least this long
 ABSOLUTE_DATE = re.compile(DATE.pattern, re.I)
 RELATIVE = re.compile(
     r"(?<!\w)(?:\d{1,3}|a|one|two|three|four|five|six|seven|eight|nine|ten|twenty|"
@@ -294,6 +301,28 @@ def chapter_overlay_window(duration, labels, *, blocked=(), cut=None):
     return None
 
 
+def typing_units(text):
+    """Keys of a typed label: a letter or space, with Devanagari vowel signs and conjuncts kept on their letter."""
+    units = []
+    for char in text:
+        joins = units and (unicodedata.category(char) in ("Mn", "Mc") or char in "\u200c\u200d"
+                           or units[-1].endswith("\u094d"))
+        if joins:
+            units[-1] += char
+        else:
+            units.append(char)
+    return units
+
+
+def typing_times(label):
+    """Seconds after the label's start at which each key lands, shared by the animation and its taps."""
+    units = typing_units(label["text"])
+    available = label["end_seconds"] - label["start_seconds"] - TYPE_DELAY - TYPE_MIN_HOLD
+    total = max(.2, min(TYPE_MAX, len(units) * TYPE_STEP, available))
+    step = total / max(1, len(units))
+    return [round(TYPE_DELAY + step * index, 3) for index in range(len(units))]
+
+
 def ass_clock(seconds):
     units = round(seconds * 100)
     minutes, within = divmod(units, 6000)
@@ -358,19 +387,34 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         if label.get("kind", "time_place") != "time_place":
             add(2, start, end, "{" + text_style + r"\fad(90,160)}" + message)
             continue
-        # Stepped masks reveal the fully shaped line, so Hindi vowel marks stay attached.
-        steps = min(9, max(4, len(message) // 3))
-        reveal = .40
-        for step in range(steps):
-            edge = x + round((panel_width - 35) * (step + 1) / steps)
-            markup = "{" + text_style + rf"\clip({x - 2},{top},{edge},{top + strip_height})" + "}" + message
-            add(2, start + reveal * step / steps, start + reveal * (step + 1) / steps, markup)
-        add(2, start + reveal, end, "{" + text_style + r"\fad(0,150)}" + message)
+        # Typewriter: each key reveals the shaped line up to that letter, so Hindi vowel marks stay attached, and a
+        # cursor sits at the typing edge until the line is complete.
+        units = typing_units(message)
+        times = [start + at for at in typing_times({**label, "text": message})]
+        try:
+            measure = card_font(size, True, hindi).getlength
+        except (OSError, ValueError):
+            measure = ImageFont.truetype("DejaVuSans-Bold.ttf", size).getlength
+        edges, typed = [], ""
+        for unit in units:
+            typed += unit
+            edges.append(x + math.ceil(.90 * measure(typed) * ratio / 100) + 2)
+        cursor_top, cursor_height = top + 11, strip_height - 22
+        for index, at in enumerate(times):
+            stop = times[index + 1] if index + 1 < len(times) else at + .16
+            markup = "{" + text_style + rf"\clip({x - 2},{top},{edges[index]},{top + strip_height})" + "}" + message
+            add(2, at, stop, markup)
+            add(3, at, stop, "{" + rf"\an7\pos({edges[index] + 2},{cursor_top})" + r"\1c&HE9F1FA&\p1}"
+                + f"m 0 0 l 3 0 3 {cursor_height} 0 {cursor_height}" + r"{\p0}")
+        add(2, times[-1] + .16 if times else start, end, "{" + text_style + r"\fad(0,150)}" + message)
     Path(path).write_text(header + "\n".join(events) + "\n", encoding="utf-8")
 
 
-def label_sound(path, kind, rate):
-    """Build very short, quiet mechanical taps or pencil friction without a provider."""
+def label_sound(path, kind, rate, *, keys=None, text=""):
+    """Quiet local foley: typewriter key taps at ``keys`` (seconds), or a pencil stroke."""
+    if kind == "typewriter":
+        write_typewriter(path, rate, keys or [.025, .117, .219, .343], typing_units(text) if text else ())
+        return
     rng = random.Random(kind)
     samples = array("h")
     filtered = 0.0
@@ -378,12 +422,8 @@ def label_sound(path, kind, rate):
         seconds = index / rate
         noise = rng.uniform(-1, 1)
         filtered = .7 * filtered + .3 * noise
-        if kind == "typewriter":
-            phase = min((seconds - point for point in (.025, .117, .219, .343) if seconds >= point), default=1)
-            level = (filtered + .34 * math.sin(math.tau * 750 * phase)) * math.exp(-75 * phase)
-        else:
-            stroke = (seconds * 9.4) % 1
-            level = .75 * (noise - filtered) * math.sin(math.pi * stroke) ** 2
+        stroke = (seconds * 9.4) % 1
+        level = .75 * (noise - filtered) * math.sin(math.pi * stroke) ** 2
         envelope = min(1, seconds / .016, (.43 - seconds) / .052)
         samples.append(round(820 * envelope * level))
     with wave.open(str(path), "wb") as track:
@@ -391,7 +431,33 @@ def label_sound(path, kind, rate):
         track.writeframes(samples.tobytes())
 
 
+def write_typewriter(path, rate, keys, units=()):
+    """One mechanical tap per key: a short click, a type-bar ping and a body thud; a space is a softer thud."""
+    rng = random.Random("|".join(units) or "typewriter")
+    length = (keys[-1] if keys else 0) + .12
+    frames = [0.0] * round(rate * length)
+    for index, at in enumerate(keys):
+        space = index < len(units) and not units[index].strip()
+        ping = rng.uniform(1700, 2600)
+        level = rng.uniform(.82, 1.0) * (.45 if space else 1.0)
+        filtered = 0.0
+        begin = round(at * rate)
+        for offset in range(min(round(.07 * rate), len(frames) - begin)):
+            seconds = offset / rate
+            noise = rng.uniform(-1, 1)
+            filtered = .6 * filtered + .4 * noise
+            click = filtered * math.exp(-seconds / .0035)
+            bar = .0 if space else .42 * math.sin(math.tau * ping * seconds) * math.exp(-seconds / .012)
+            thud = .55 * math.sin(math.tau * (130 if space else 175) * seconds) * math.exp(-seconds / .022)
+            frames[begin + offset] += level * (click + bar + thud)
+    samples = array("h", (round(max(-1., min(1., value)) * 1100) for value in frames))
+    with wave.open(str(path), "wb") as track:
+        track.setparams((1, 2, rate, 0, "NONE", ""))
+        track.writeframes(samples.tobytes())
+
+
 def schedule_label_sounds(labels, work_dir, rate, *, limit, occupied=()):
+    """A typewriter tap for every typed key of a time or place label, in sync with its animation."""
     effects = []
     for label in labels:
         start = label["start_seconds"]
@@ -401,13 +467,17 @@ def schedule_label_sounds(labels, work_dir, rate, *, limit, occupied=()):
             continue
         if effects and start - effects[-1][1] < 7:
             continue
-        kind = "typewriter" if label["time"] and any(char.isdecimal() for char in label["time"]) else "pen"
-        path = Path(work_dir, f"context_{kind}.wav")
+        keys = typing_times(label) if "end_seconds" in label and label.get("text") else None
+        name = "context_typewriter.wav" if keys is None else "context_typewriter_" + hashlib.sha256(
+            json.dumps([label["text"], keys], ensure_ascii=False).encode()).hexdigest()[:12] + ".wav"
+        path = Path(work_dir, name)
         try:
             if not path.is_file():
-                label_sound(path, kind, rate)
-        except OSError:
+                label_sound(path, "typewriter", rate, keys=keys, text=label.get("text", ""))
+            with wave.open(str(path), "rb") as track:
+                length = track.getnframes() / track.getframerate()
+        except (OSError, wave.Error):
             continue
-        effects.append((str(path), start, .43))
-        label["sound"] = kind
+        effects.append((str(path), start, round(length, 3)))
+        label["sound"] = "typewriter"
     return effects
