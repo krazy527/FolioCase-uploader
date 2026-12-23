@@ -47,6 +47,8 @@ export const defaults = {
     thumbnail_style: "auto",
     // Lock every scene's shots once the first Drive Preview exists, so later renders keep them.
     lock_shots_after_preview: false,
+    // Fiction keeps the screen on the story: the narrator portrait shows only in book episodes unless this is on.
+    narrator_avatar_fiction: false,
   },
 };
 
@@ -208,6 +210,7 @@ export function mergeProfile(previous: unknown, input: unknown): JsonObject {
   if (typeof content.link_short_to_long !== "boolean") throw new InvalidProfile("Choose whether Shorts link to their Long.");
   if (!Object.hasOwn(creativeModes, String(content.creative_mode))) throw new InvalidProfile("Choose Auto, Guided or Manual creative mode.");
   if (typeof content.lock_shots_after_preview !== "boolean") throw new InvalidProfile("Choose whether to lock shots after the first preview.");
+  if (typeof content.narrator_avatar_fiction !== "boolean") throw new InvalidProfile("Choose whether fiction shows the narrator portrait.");
   if (content.thumbnail_style !== "auto" && !Object.hasOwn(thumbnailStyles, String(content.thumbnail_style))) {
     throw new InvalidProfile("Choose a thumbnail layout.");
   }

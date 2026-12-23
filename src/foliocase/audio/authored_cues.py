@@ -1,5 +1,6 @@
 """Map creator-selected words to measured audio without changing the spoken track."""
 
+from foliocase.audio.story_sounds import hold_ms, room_start
 from foliocase.video.visual_pacing import measure_speech, spoken_tokens
 
 
@@ -26,6 +27,20 @@ def _word_windows(speech):
     return windows
 
 
+def story_placement(speech, match, cue):
+    """Place a story sound inside the pause the narrator left after its anchor word."""
+    _, at, right, alignment = match
+    anchor_end = right if alignment == "provider" else at
+    # Without word timing the anchor is only known to lie inside its sentence, so search to the sentence end.
+    search = 4.0 if alignment == "provider" else max(4.0, right - at + .5)
+    start = room_start(speech.pauses, anchor_end, hold_ms(cue["duration_ms"], cue.get("moment")), cue.get("moment"),
+                       search=search)
+    if start is None:
+        return None
+    end = min(speech.duration - .03, start + cue["duration_ms"] / 1000)
+    return (start, end, alignment or "measured_pause") if end - start >= .149999 else None
+
+
 def authored_cues(episode, scene_id, speech, playback_time):
     plan = episode.get("production_plan")
     if not plan:
@@ -48,7 +63,14 @@ def authored_cues(episode, scene_id, speech, playback_time):
             row["reason"] = "spoken anchor missing in this cut"
         elif any(not any(w[0] == word for w in words) for word in direction["protect"]):
             row["reason"] = "protected word missing in this cut"
+        elif cue.get("room") and (placed := story_placement(speech, matches[cue["occurrence"] - 1], cue)):
+            start, end, alignment = placed
+            row.update(status="planned", alignment=alignment, room=True, priority="story", start_seconds=playback_time(start),
+                       duration_seconds=round(end - start, 6), scene_end_seconds=playback_time(speech.duration))
         else:
+            if row.pop("room", None):
+                row.pop("moment", None)
+                row["room_status"] = "no pause after the anchor in this voice; played over the narration"
             _, at, _, alignment = matches[cue["occurrence"] - 1]
             start = max(.04, at + cue["offset_ms"] / 1000)
             end = min(speech.duration - .03, start + cue["duration_ms"] / 1000)

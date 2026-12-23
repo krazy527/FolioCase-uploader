@@ -169,7 +169,7 @@ from foliocase.video.render_settings import (
 from foliocase.video.render_shared import (
     NARRATOR_AVATARS_BY_VOICE, ass_text, avatar_shots, dialogue_edit, drive_card_cache,
     episode_card_sources, is_character_turn, opening_voice_lift, render_with_narrator, scene_artwork,
-    select_narrator_avatar, voice_pauses, voice_waveform, write_chapter_card,
+    select_narrator_avatar, voice_pauses, write_chapter_card,
 )
 from foliocase.video.render_short import (
     build_short_ass_captions, build_vertical_short, render_vertical_silent_clip, vertical_art,

@@ -112,6 +112,7 @@ Pick **two or three successful Hindi story channels** in the same genre. For eac
 - **Pacing:** if lines feel rushed, slow the base delivery slightly rather than adding pauses everywhere.
 - **Pronunciation:** add every mispronounced name or English word to the channel pronunciation dictionary once, so it is fixed for every future episode.
 - **Cast voices:** use them only for lines that carry emotion. Too many voices in a short scene sounds busy.
+- **Acting follows the mood:** set each Story Bible scene `mood` deliberately. It picks the narrator's tone (mystery, horror, danger, tragedy, tender, reflective) and how much room slow scenes get between sentences.
 
 #### 4c. Picture
 
@@ -119,11 +120,15 @@ Pick **two or three successful Hindi story channels** in the same genre. For eac
 - **Characters:** approve portraits carefully; they are the identity reference for every scene and every later series episode.
 - **Variety without noise:** each scene needs at least one frame that adds information (a clue, an object, a reaction), not only a new angle on the same room.
 - **Thumbnail:** write the thumbnail text yourself (two to five Hindi words that raise a question) and check the 160 px copy on a phone.
+- **Narration and picture agree:** before art, read each visual prompt against its narration: the same place (inside or outside), action, named props, people and their ages, expression, and only period objects. M1's prompt review and image check catch most contradictions; read their notes in **Buffer → Scenes** and refresh any frame still flagged.
+- **No presenter in fiction:** the narrator portrait stays off in fiction unless the channel turns it back on.
 
 #### 4d. Sound and mix
 
 - **Loudness:** YouTube plays most videos at about −14 LUFS. Our previews measured −16.5 to −19.5 LUFS, so they will sound quieter than other videos. Target −14 to −16 LUFS integrated with true peak at or below −1 dBTP; adjust the final limiter or make-up gain if pilots stay below −16.
 - **Effects:** fewer and clearer. A door, a phone or a footstep at the moment it is spoken beats a constant layer of ambience.
+- **Eyes-closed check:** play the Long with the screen off. Every sound the narration names (a laugh, a clap, a bell) must be heard, and the two to four sounds the story turns on need their own moment (`room`), not a layer under the words. Mark the single biggest one as the climax. Story review lists sounds that are named but never heard.
+- **Ending:** let the last line land. Fiction ends on a silent title card before the outro; keep it unless the story ends on a deliberate cut.
 - **Music:** one mood per chapter; check the opening track is not the same as the last two uploads (*Sounds like recent episodes* in the preview).
 
 #### 4e. Editing rhythm

@@ -48,7 +48,7 @@ from foliocase.publishing.publish_metadata import build_noir_thumbnail
 from foliocase.video.render_assets import prepare_render_assets
 from foliocase.video.render_long import render_long_video
 from foliocase.video.render_settings import FONT_BOLD_PATH, FONT_HINDI_PATH
-from foliocase.video.render_shared import drive_card_cache, select_narrator_avatar
+from foliocase.video.render_shared import drive_card_cache, narrator_avatar_allowed, select_narrator_avatar
 from foliocase.video.render_short import build_vertical_short
 from foliocase.audio.scene_sfx import SceneSoundCache
 from foliocase.drafting.short_story import short_call_to_action, validated_short_bridge
@@ -419,7 +419,8 @@ def render_trial(episode_id="", art="reuse", scene_id=None):
             cta_path, outro_voice, *story_audio = audio[len(scenes):]
             sound_cache = SceneSoundCache(drive, folder, work_dir)
             card_cache = drive_card_cache(drive, folder, files, work_dir)
-            narrator = select_narrator_avatar(voice_provider, None, voice_cfg, cast_enabled=cinematic)
+            narrator = select_narrator_avatar(voice_provider, None, voice_cfg, cast_enabled=cinematic) \
+                if narrator_avatar_allowed(episode, brand) else None
 
             def resolve_trial_visuals(plans):
                 skipped = card_only_scenes(scenes, plans)

@@ -122,11 +122,19 @@ export const example = {
     }
   ],
   directions: [
-    { silent: false, protect: [], cues: [] },
+    { silent: false, protect: [], cues: [
+      { kind: "shop_bell", prompt: "A single small brass shop bell ringing once in an empty room", source: "auto",
+        anchor: "बजी", occurrence: 1, offset_ms: 0, duration_ms: 1200, gain_percent: 85, room: true }
+    ] },
     { silent: false, protect: ["दीदी"], cues: [
       { kind: "drawer_slide", anchor: "देव", occurrence: 2, offset_ms: 250, duration_ms: 600, gain_percent: 70, allow_trim: true }
     ] },
-    { silent: true, protect: [], cues: [] }
+    { silent: false, protect: ["धुन"], cues: [
+      { kind: "shop_bell", prompt: "A single small brass shop bell ringing once in an empty room", source: "auto",
+        anchor: "घंटी", occurrence: 1, offset_ms: 0, duration_ms: 900, gain_percent: 60, echo: true },
+      { kind: "music_box", prompt: "A tiny brass music box playing a slow gentle lullaby", source: "auto",
+        anchor: "घुमाया", occurrence: 1, offset_ms: 0, duration_ms: 3000, gain_percent: 85, room: true, moment: "climax" }
+    ] }
   ]
 };
 
@@ -163,18 +171,19 @@ export const soundExample = {
 const instructions = `Meri story ko FolioCase ke authored episode mein convert karo. Neeche ka JSON sirf format ka example hai. Uski kahani, credits, IDs ya rights meri story mein copy mat karna.
 Pehle missing author ya rights_reference poochho. Agar final script mili hai to uske spoken words aur order bachao. Agar sirf idea mila hai to usse poori bolne layak kahani likho. Output ek valid JSON object ho, bina Markdown, comments, ellipses ya trailing commas ke.
 
-preset original_story aur input_kind authored rakho. Character limits: title 160, author 120, category 60, rights_reference 1000, optional editorial_notes 2000. 2-24 scenes banao. Har scene mein chapter (50), narration (4000) aur English visual_prompt (600) required hain. Narration mein speaker labels, camera instructions ya sound tags mat likho. thumbnail_text optional hai: 2-6 shabd (34 characters tak) ki ek curiosity wali line, episode ki language mein (Hindi channel ke liye Devanagari); title ya tagline mat dohraao. Visual mein visible action, light aur consistent cast/setting dikhao. Poora compact JSON 130000 characters ke andar rakho.
+preset original_story aur input_kind authored rakho. Character limits: title 160, author 120, category 60, rights_reference 1000, optional editorial_notes 2000. 2-24 scenes banao. Har scene mein chapter (50), narration (4000) aur English visual_prompt (600) required hain. Narration mein speaker labels, camera instructions ya sound tags mat likho. thumbnail_text optional hai: 2-6 shabd (34 characters tak) ki ek curiosity wali line, episode ki language mein (Hindi channel ke liye Devanagari); title ya tagline mat dohraao. Visual mein visible action, light aur consistent cast/setting dikhao. visual_prompt narration se kabhi na takraye: wahi jagah (andar/bahar), wahi action, wahi props (narration mein mombatti ka tukda hai to dhaaga nahi), wahi log aur unki umar, kahani ke daur ki cheezein (purani kahani mein phone ya screen nahi). Poora compact JSON 130000 characters ke andar rakho.
+Fiction episode ke end mein ek silent title card (kahani ka title, kaala parda) apne-aap aata hai. Band karna ho to top level par ending_card: false do.
 Sirf example ke supported fields use karo. beats, beat_id, shots, image_file aur scene_id mat bhejo. Ye system khud banata hai.`;
 
 const cinema = `Hindi original mystery ke liye ye format use karo. Agar originality confirm nahi hai to pehle poochho. Sirf confirmation par originality_declared true likho. Made for Kids channel ke liye ye profile available nahi hai. Genre aur delivery format example jaisa rakho. Agar story mystery nahi hai to mystery invent mat karo, narrator template maango.
 
 1. story_bible (max 40000 characters) mein world, characters, props, timeline aur mystery define karo. IDs unique hon, lowercase letter se shuru, phir a-z, 0-9 ya underscore, max 32. narrator reserved hai. 1-6 locations, 1-8 characters (ek protagonist), max 5 voices, 12 props, 12 timeline entries. appearance_lock stable rakho. voice_role female, male ya male_firm ho.
-2. Scene numbers array order se 1 se shuru hote hain. location_id, time_id, character_ids aur prop_ids Bible se lo. character_states mein sirf us scene mein maujood logon ki emotion, wardrobe ya condition likho. mood suspenseful, eerie, tense, melancholic, warm, hopeful, reflective ya relieved ho. continue_frame true tabhi jab pichhle scene ka chapter, location_id aur time_id same ho aur action continue ho. Free-text continuity mat jodo.
+2. Scene numbers array order se 1 se shuru hote hain. location_id, time_id, character_ids aur prop_ids Bible se lo. character_states mein sirf us scene mein maujood logon ki emotion, wardrobe ya condition likho. Frame mein dikhne wale har kirdaar ki emotion zaroor likho: picture mein chehre ka expression isi se banta hai (tender line par dard ya muskaan ki jagah dar mat aane do). mood suspenseful, eerie, tense, melancholic, warm, hopeful, reflective ya relieved ho. Narrator ki acting isi mood se aati hai (suspenseful dheema rahasya, eerie lagbhag phusphusahat, tense chhoti urgent lines, melancholic thaki hui lambi chuppi), isliye har scene ka mood sahi chuno. continue_frame true tabhi jab pichhle scene ka chapter, location_id aur time_id same ho aur action continue ho. Free-text continuity mat jodo.
 3. Pehle narration final karo. Single spaces rakho, line breaks nahi. dialogue_turns mein 0-3 non-overlapping lines, har text (max 400) narration mein exactly ek baar aaye. Bolne wale ka voice aur character_ids mein entry zaroor ho. intent motivation hai, performance_tag ke liye whisper, calm, tender, curious, shocked ya suspense use kar sakte ho.
 4. shot_plan mein 0-6 shots narration order mein. Har shot_id unique ho. anchor (max 120) us scene ke ek hi speaker ki exact unique phrase ho. purpose new_information, action, reaction ya intentional_hold ho. framing wide, interaction, close_up ya detail ho. action (200), camera (60), English visual_prompt (12-420) do. IDs usi scene se lo. Scene 2 mein Dev ki pehli line par close-up aur Ira ki line par two-shot dekho. Ye shot requests hain, guaranteed separate images nahi.
 5. Reveal se pehle kam se kam do alag clues lagao. Har evidence (max 200) planted_scene_id ki narration se exactly quote karo. Scene ke setup_ids mein planted clue/setup aur payoff_ids mein resolved IDs likho. reveal.clue_ids mein sirf pehle ke real clues rakho. Red herring ho to resolution_scene_id do. Opening ya title mein reveal mat batao.
 6. Multiple frames chahiye to scene 2 jaisa visual_pool banao. Har frame ka visual_id poore episode mein unique rakho. role establishing, speaker, action_insert ya reaction ho. Pehle establishing frame do. Speaker frame mein speaker aur character_ids mein uska cast ID zaroor ho. Pool wale scene mein framing aur visual_prompt frame par rakho. Har shot_plan entry ko usi pool ke visual_id se jodo. Dev → Ira → Dev ke liye s2_dev ko dobara reference karo. Har cut ko lagbhag 1.8 seconds ya zyada time do. Bina pool ke scenes mein scene 1 jaisa shot_plan use karo.
-7. Manual effects aur dialogue voices saath chal sakte hain. directions optional hai. Agar do to har scene ka ek object same order mein do. Scene 2 mein doosre देव par drawer_slide hai. Jahan possible ho unique sentence ya dialogue ke pehle shabd ko anchor banao. Timing na mile to effect skip ho sakta hai.
+7. Manual effects aur dialogue voices saath chal sakte hain. directions optional hai. Agar do to har scene ka ek object same order mein do. Scene 1 mein बजी par shop_bell ek story sound (room true) hai, scene 2 mein doosre देव par drawer_slide hai, scene 3 mein घंटी par wahi shop_bell yaad ki tarah (echo true) aur घुमाया par music_box climax hai. Jahan possible ho unique sentence ya dialogue ke pehle shabd ko anchor banao. Timing na mile to effect skip ho sakta hai.
 8. Series ka episode ho to story_profile mein series_id (lowercase, underscore, jaise atharahwaan_musafir), episode_number (1-999), optional series_title aur recurring_character_ids (max 5) do. Recurring characters ke wahi IDs rakho jo pichhle episode mein the. Unka naam, appearance aur voice system series se lock karta hai. Akeli story ho to ye fields mat jodo.
 9. JSON dene se pehle har reference, speaker, anchor, evidence aur scene number verify karo.`;
 
@@ -186,6 +195,10 @@ const cueRules = `Sound rules
 directions episode ke top level par hai. Har scene ka ek matching object, same order mein. Scene 2 ka sound directions[1] hai. silent true sirf effects mute karta hai, narration chalti hai. Bina effects ke cues [] rakho.
 Har scene mein max 12 cues aur 12 protect words. anchor ek spoken word ho, punctuation hatakar lowercase mein. occurrence us scene mein 1 se count karo. protect mein important spoken words rakho jinke upar effect nahi chahiye.
 Built-in kind: glass_clink, light_switch, door_close, clock_tick, page_rustle, footsteps, phone_vibrate, paper_flip ya drawer_slide. Koi aur awaaz chahiye to apna kind (lowercase letters, digits, underscore, 2-32) do aur prompt mein us awaaz ka saaf English description (4-200 characters) likho, jaise scene 1 ka gate_creak. source optional hai: auto, freesound ya elevenlabs. Custom sound na mile to sirf wo effect skip hota hai. offset_ms -1000 se 1000 (negative pehle, positive baad), duration_ms 150-4000, gain_percent 0-100 (60-90 se effect saaf sunai deta hai; 30 se kam lagbhag dab jaata hai). Integers use karo. allow_trim true se protected word se pehle effect chhota ho sakta hai.
+Story sounds: jo awaaz kahani ka hissa hai (taali, ghanti, hansi, cheekh, darwaze par dastak) us cue mein room true do. Narrator anchor ke baad rukta hai, sound akela bajta hai, music lagbhag chup ho jata hai, phir narration lautti hai. Anchor us sentence ka aakhri shabd ho. Poore episode mein 2-4 story sounds rakho.
+Climax: sabse bade pal ke ek story sound par moment "climax" do (room true ke saath, poore episode mein max 1). Lambi chuppi, music scene ke end tak band, gunj aur kaan mein halki jhanjhanahat. Uske pehle ke chhote sounds (lakdi ki charcharahat, saans) normal cues rakho.
+Kirdaar ki hansi, aah, sisakna ya cheekh custom kind se do, jaise neel_laugh aur prompt "Short nasal laugh of a young man". Wahi awaaz baad mein yaad ki tarah lautani ho to wahi kind aur prompt dobara do aur echo true likho (dheemi, dabi hui, gunjti).
+Aankh band karke suno: narration jis awaaz ka zikr kare (हँसी, ताली, घंटी, चीख, दस्तक), uska cue usi sentence mein do, warna zikr badlo. Buffer aisi "promised but not heard" jagah dikhata hai.
 Final check mein directions count, har anchor ki occurrence aur protect words ko usi scene ki narration se match karo.`;
 
 export function episodeTemplate(mode: "cinematic" | "sound") {

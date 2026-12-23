@@ -28,6 +28,23 @@ CLAIM_MARKERS = re.compile(
 # Split on Hindi and English sentence ends, but keep decimals such as 40.5% inside their sentence.
 SENTENCE = re.compile(r"[^।!?]+?(?:[।!?]|\.(?=\s|$)|$)")
 
+# Sounds a listener expects to hear once the narration names them. A mention with no cue in the same sentence is a
+# "promised but not heard" suggestion; figurative uses are the editor's call.
+PROMISED_SOUNDS = (
+    ("laugh", re.compile(r"हँस|हंस|ठहाक|\blaugh|giggl", re.IGNORECASE)),
+    ("clap", re.compile(r"ताली|तालियाँ|तालियां|थाप|\bclap", re.IGNORECASE)),
+    ("bell", re.compile(r"घंटी|घंटा\s*बज|घंटे\s*की\s*(?:आवाज़|आवाज|गूँज|गूंज)|\bbells?\b", re.IGNORECASE)),
+    ("scream", re.compile(r"चीख|चिल्ला|\bscream|shriek", re.IGNORECASE)),
+    ("knock", re.compile(r"दस्तक|खटखट|\bknock", re.IGNORECASE)),
+    ("sob", re.compile(r"सिसक|रोने\s*की\s*(?:आवाज़|आवाज)|\bsob", re.IGNORECASE)),
+    ("footsteps", re.compile(r"आहट|कदमों\s*की\s*(?:आवाज़|आवाज)|footstep", re.IGNORECASE)),
+    ("blast", re.compile(r"धमाक|गोली\s*चल|gunshot|explosion", re.IGNORECASE)),
+    ("thunder", re.compile(r"बादल\s*गरज|बिजली\s*कड़क|thunder", re.IGNORECASE)),
+    ("whistle", re.compile(r"सीटी|whistl", re.IGNORECASE)),
+    ("creak", re.compile(r"चरमरा|चर्र|creak", re.IGNORECASE)),
+)
+MAX_PROMISED_FINDINGS = 8
+
 
 def _finding(severity, kind, issue, **data):
     return {"severity": severity, "kind": kind, "issue": issue, **data}
@@ -139,10 +156,44 @@ def part_questions(plan):
              "observation": ""} for question, evidence in rows if evidence is not None or "plant" not in question]
 
 
-def review_story(script, recent=(), *, profile=None):
+def scene_sound_anchors(scene, plan=None):
+    """Spoken anchors of every sound planned for a scene: authored cues and cinematic triggers."""
+    anchors = []
+    for anchor, direction in zip((plan or {}).get("anchors", ()), (plan or {}).get("directions", ())):
+        if isinstance(anchor, dict) and anchor.get("scene_id") == scene.get("scene_id") and isinstance(direction, dict):
+            anchors.extend(cue.get("anchor") for cue in direction.get("cues", ()) if isinstance(cue, dict))
+    for beat in scene.get("beats") or ():
+        if isinstance(beat, dict):
+            anchors.extend(cue.get("anchor") for cue in beat.get("sfx_triggers") or () if isinstance(cue, dict))
+    return [anchor for anchor in anchors if isinstance(anchor, str) and anchor.strip()]
+
+
+def promised_sound_findings(scenes, plan=None):
+    """Narration that names a key sound (a laugh, a clap, a bell) where nothing is heard."""
+    findings = []
+    for scene in scenes:
+        anchors = scene_sound_anchors(scene, plan)
+        reported = set()
+        for sentence in SENTENCE.findall(scene.get("narration", "")):
+            for kind, pattern in PROMISED_SOUNDS:
+                match = pattern.search(sentence)
+                if not match or kind in reported or any(anchor in sentence for anchor in anchors):
+                    continue
+                reported.add(kind)
+                word = next((token for token in sentence.split() if pattern.search(token)), match.group(0))
+                findings.append(_finding(
+                    "suggestion", "promised_sound", f"Scene {scene['scene_id']} names a sound (“{word.strip('।,.!?')}”) "
+                    "that the listener never hears. Add a sound cue on that word, or rephrase.",
+                    scene_id=scene["scene_id"], sound=kind))
+                if len(findings) >= MAX_PROMISED_FINDINGS:
+                    return findings
+    return findings
+
+
+def review_story(script, recent=(), *, profile=None, plan=None):
     """Return the editor-facing story review for a draft carrying a Story Bible."""
     bible = script["story_bible"]
-    findings = [*continuity_findings(bible, script["scenes"])]
+    findings = [*continuity_findings(bible, script["scenes"]), *promised_sound_findings(script["scenes"], plan)]
     if uses_mystery_checks(profile):
         findings += clue_findings(bible, script["scenes"]) + spoiler_findings(script, bible) + tension_findings(bible)
     for scene in script["scenes"]:

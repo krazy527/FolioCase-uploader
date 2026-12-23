@@ -41,7 +41,11 @@ when they differ from the Bible, dialogue_turns (up to 3 [{character_id of a spe
 exactly once from the narration, intent, optional performance_tag}]), shot_plan (up to 6 [{shot_id, purpose
 new_information, action, reaction or intentional_hold; framing wide, interaction, close_up or detail; anchor, an exact
 unique narration phrase inside one speaker's words; action; English visual_prompt; character_ids; prop_ids; camera}]),
-setup_ids, payoff_ids, mood and continue_frame. Give a character the line when it carries their decision, reaction or
+setup_ids, payoff_ids, mood and continue_frame. Give every character in frame an emotion in character_states: it sets
+their facial expression in the picture. The mood sets the narrator's acting (suspenseful, eerie, tense, melancholic,
+warm, hopeful, reflective or relieved), so choose it per scene. Each visual_prompt must agree with the narration: the
+same place (inside or outside), action, named props, people and their ages, and only objects of the story's period.
+Give a character the line when it carries their decision, reaction or
 relationship change; the narrator does not repeat it. Dialogue fits each character's age, knowledge and situation.
 The alternate_opening keeps scene 1's dialogue lines, shot anchors and clue evidence verbatim.
 """.strip()

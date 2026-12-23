@@ -19,6 +19,14 @@ CINEMATIC_SFX_VERSION = 4
 # and new recordings use the same gain, before the creator's percentage.
 SFX_GAIN = 3.6  # Effects sit about 6-8 dB under the narration: heard clearly, never over the words.
 LONG_EFFECT_BUDGETS = ((0, 0), (8 * 60, 35), (12 * 60, 55), (13 * 60, 80))
+BED_DUCK_CAP = .70  # ordinary effect and mood dips never take the bed below 30%
+STORY_DUCK_CAP = .97  # a story sound or climax may take it to near silence
+STORY_DIP = .70  # quiet windows deeper than this are story-sound windows
+CLIMAX_TAIL_SECONDS = 2.0
+MEMORY_TAIL_SECONDS = .35
+MEMORY_GAIN = .5  # about -6 dB: a remembered sound sits behind the present
+EAR_RING = "ear_ring"
+EAR_RING_DELAY, EAR_RING_SECONDS, EAR_RING_GAIN = .25, 2.6, 55
 
 
 def long_cinematic_effect_limit(duration):
@@ -118,12 +126,12 @@ def ducked_music(voice_input, music_label, duration, effects=(), quiet_windows=(
     extra_duck = ""
     reductions = [(effect[1], effect[2], .45) for effect in effects] + list(quiet_windows)
     if reductions:
-        envelopes = [
-            f"{depth:.2f}*min(1,min(max(0,(t-({start - .22:.3f}))/.22),"
-            f"max(0,({start + length + .35:.3f}-t)/.35)))"
-            for start, length, depth in reductions
-        ]
-        extra_duck = f",volume='if(isnan(t),1,1-min(.70,{'+'.join(envelopes)}))':eval=frame"
+        normal = [bed_envelope(*row) for row in reductions if row[2] <= STORY_DIP]
+        story = [bed_envelope(*row, ramp_in=.6, ramp_out=.9) for row in reductions if row[2] > STORY_DIP]
+        depth = f"min({BED_DUCK_CAP:.2f},{'+'.join(normal)})" if normal else "0"
+        if story:
+            depth = f"max({depth},min({STORY_DUCK_CAP:.2f},{'+'.join(story)}))"
+        extra_duck = f",volume='if(isnan(t),1,1-{depth})':eval=frame"
     voice_branches = "[voice][key]"
     audio_inputs = "[voice][ducked]"
     sfx_bus = ""
@@ -144,6 +152,11 @@ def ducked_music(voice_input, music_label, duration, effects=(), quiet_windows=(
         f"{sfx_bus}{audio_inputs}amix=inputs={3 if effects else 2}:duration=first:normalize=0,"
         f"alimiter=limit={0.84 if effects else 0.95}:level=false:latency=true[mix]"
     )
+
+
+def bed_envelope(start, length, depth, *, ramp_in=.22, ramp_out=.35):
+    return (f"{depth:.2f}*min(1,min(max(0,(t-({start - ramp_in:.3f}))/{ramp_in}),"
+            f"max(0,({start + length + ramp_out:.3f}-t)/{ramp_out})))")
 
 
 def music_sections(duration, chapter_starts):
@@ -232,7 +245,7 @@ def cinematic_music_sections(sections, episode, tracks, cues, quiet_windows, *, 
 def select_cinematic_effects(rows, cache, *, limit=12, occupied=(), horror_score=False):
     effects, used = [], []
     groups = {**dict.fromkeys(AMBIENCE, "ambience"), **dict.fromkeys(cinematic.ACCENTS, "impact")}
-    ranks = {"reveal": 0, "action": 1, "ambience": 2}
+    ranks = {"story": -1, "reveal": 0, "action": 1, "ambience": 2}
     for row in sorted((row for row in rows if row["status"] == "planned"),
                       key=lambda row: (ranks[row["priority"]], row["start_seconds"])):
         start = row["start_seconds"]
@@ -240,7 +253,7 @@ def select_cinematic_effects(rows, cache, *, limit=12, occupied=(), horror_score
         kind = "horror_sting" if horror_score and row["kind"] == "boom_impact" else row["kind"]
         group = groups.get(kind, "foley")
         reason = None
-        if len(effects) >= limit:
+        if len(used) >= limit:  # an ear ring rides with its climax and does not spend the budget
             reason = "episode effect budget reached"
         elif any(start < b and end > a for a, b in occupied):
             reason = "brand or chapter-transition audio occupies this beat"
@@ -254,15 +267,31 @@ def select_cinematic_effects(rows, cache, *, limit=12, occupied=(), horror_score
             continue
         path, available = loaded
         length = min(available, row["duration_seconds"])
-        gain = row.get("gain_percent", 100)
-        effects.append((path, start, length, gain) if gain != 100 else (path, start, length))
+        options = effect_options(row)
+        effects.append(effect_entry(path, start, length, row.get("gain_percent", 100), options))
         used.append((start, start + length, group))
+        if options.get("tail") and (ring := cache.get(EAR_RING)):
+            # A climax leaves the listener's ears ringing for a moment after the impact.
+            effects.append(effect_entry(ring[0], start + EAR_RING_DELAY, min(ring[1], EAR_RING_SECONDS), EAR_RING_GAIN))
+            row["ear_ring"] = True
         if kind != row["kind"]:
             row.update(original_kind=row["kind"], kind=kind)
         row.update(status="used", asset=Path(path).name, duration_seconds=round(length, 6),
                    end_seconds=round(start + length, 6),
                    provenance=getattr(cache, "provenance", {}).get(sound_key(kind, row.get("prompt")), {}))
     return effects
+
+
+def effect_options(row):
+    """Mix treatment for a row: a climax keeps a reverb tail, an echo sounds like a memory."""
+    climax = bool(row.get("room")) and row.get("moment") == "climax"
+    return {**({"tail": True} if climax else {}), **({"memory": True} if row.get("echo") is True else {})}
+
+
+def effect_entry(path, start, length, gain=100, options=None):
+    if options:
+        return (path, start, length, gain, options)
+    return (path, start, length, gain) if gain != 100 else (path, start, length)
 
 
 def load_effect(cache, kind, row):
@@ -284,14 +313,25 @@ def sound_effect_inputs(effects, first_input):
     inputs, filters = [], []
     for idx, effect in enumerate(effects):
         path, start, length = effect[:3]
-        volume = SFX_GAIN * (effect[3] / 100 if len(effect) == 4 else 1)
+        gain = effect[3] if len(effect) > 3 else 100
+        options = effect[4] if len(effect) > 4 else {}
+        volume = SFX_GAIN * gain / 100 * (MEMORY_GAIN if options.get("memory") else 1)
         inputs.extend(("-i", path))
-        fade = min(.45, length / 3)
+        tail = CLIMAX_TAIL_SECONDS if options.get("tail") else MEMORY_TAIL_SECONDS if options.get("memory") else 0
+        total = length + tail
+        fade = min(.45, length / 3) if not tail else min(.9, total / 3)
+        treatment = f",apad=pad_dur={tail:.3f}" if tail else ""  # pad first so each echo can ring out
+        if options.get("memory"):
+            treatment += ",lowpass=f=2200,aecho=0.8:0.6:90|210:0.35|0.22"
+        if options.get("tail"):
+            treatment += ",aecho=0.8:0.75:160|380:0.38|0.24"
+        if tail:
+            treatment += f",atrim=duration={total:.3f}"
         filters.append(
             f"[{first_input + idx}:a]aresample={PCM_RATE},aformat=channel_layouts=stereo,"
             f"highpass=f=55,lowpass=f=10000,volume={volume:.4f},"
-            f"atrim=duration={length:.3f},afade=t=in:d=0.005,"
-            f"afade=t=out:st={length - fade:.3f}:d={fade:.3f},adelay={round(start * 1000)}:all=1[sfx{idx}]"
+            f"atrim=duration={length:.3f},afade=t=in:d=0.005{treatment},"
+            f"afade=t=out:st={total - fade:.3f}:d={fade:.3f},adelay={round(start * 1000)}:all=1[sfx{idx}]"
         )
     return inputs, filters
 

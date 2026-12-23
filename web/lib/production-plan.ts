@@ -33,7 +33,14 @@ export type Cue = {
   offset_ms: number;
   gain_percent?: number;
   allow_trim?: boolean;
+  /** Story sound: the narrator stops after the anchor so the sound gets its own moment. */
+  room?: boolean;
+  /** A climax (needs room): longer silence, music out to the scene end, reverb tail and ear ring. */
+  moment?: (typeof cueMoments)[number];
+  /** Play the sound again as a memory: softer, muffled, with an echo. */
+  echo?: boolean;
 };
+export const cueMoments = ["climax"] as const;
 export type Direction = { silent: boolean; protect: string[]; cues: Cue[] };
 export type ProductionPlan = { schema_version: 1; revision: number; directions: Direction[] };
 export type Pronunciation = { anchor: string; occurrence: number; say: string };
@@ -75,11 +82,41 @@ export function validDirections(input: unknown, scenes: { narration?: string }[]
     const words = spokenWords(scenes[index].narration || "");
     return item.protect.every((token: unknown) => words.some((word) => word.anchor === token)) &&
       item.cues.every((cue: Cue) => cue && Object.keys(cue).every((key) =>
-        ["kind", "anchor", "occurrence", "offset_ms", "duration_ms", "gain_percent", "allow_trim", "prompt", "source"].includes(key)) &&
+        ["kind", "anchor", "occurrence", "offset_ms", "duration_ms", "gain_percent", "allow_trim", "prompt", "source",
+          "room", "moment", "echo"].includes(key)) &&
         (cue.gain_percent === undefined || inRange(cue.gain_percent, 0, 100)) &&
         (cue.allow_trim === undefined || typeof cue.allow_trim === "boolean") &&
+        (cue.room === undefined || typeof cue.room === "boolean") &&
+        (cue.echo === undefined || typeof cue.echo === "boolean") &&
+        (cue.moment == null || (cueMoments.includes(cue.moment) && cue.room === true)) &&
         typeof cue.kind === "string" && validCueSound(cue) &&
         inRange(cue.offset_ms, -1000, 1000) && inRange(cue.duration_ms, cueDurationMs.min, cueDurationMs.max) &&
         words.some((word) => word.anchor === cue.anchor && word.occurrence === cue.occurrence));
   });
+}
+
+/** Mirrors src/foliocase/audio/story_sounds.py: the silence the narrator leaves for a story sound. */
+export const storyHoldTiming = { roomBeforeMs: 450, roomAfterMs: 700, climaxBeforeMs: 600, climaxAfterMs: 2500, maxMs: 8000 } as const;
+export type StoryHold = { anchor: string; occurrence: number; hold_ms: number; moment?: (typeof cueMoments)[number] };
+
+export function holdMs(durationMs: number, moment?: Cue["moment"]) {
+  const t = storyHoldTiming;
+  const [before, after] = moment === "climax" ? [t.climaxBeforeMs, t.climaxAfterMs] : [t.roomBeforeMs, t.roomAfterMs];
+  return Math.min(t.maxMs, before + Math.trunc(durationMs) + after);
+}
+
+export function directionHolds(direction: Direction | undefined): StoryHold[] {
+  if (!direction || direction.silent) return [];
+  return direction.cues.filter((cue) => cue.room && (cue.gain_percent ?? 100) > 0).map((cue) => ({
+    anchor: cue.anchor, occurrence: cue.occurrence, hold_ms: holdMs(cue.duration_ms, cue.moment),
+    ...(cue.moment ? { moment: cue.moment } : {}),
+  }));
+}
+
+/** A copy of the scene whose story_holds follow its direction; scenes without story sounds carry no key. */
+export function withStoryHolds<T extends object>(scene: T, direction: Direction | undefined): T {
+  const copy: Record<string, unknown> = { ...(scene as Record<string, unknown>) };
+  delete copy.story_holds;
+  const holds = directionHolds(direction);
+  return (holds.length ? { ...copy, story_holds: holds } : copy) as T;
 }

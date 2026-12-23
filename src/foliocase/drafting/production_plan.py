@@ -5,6 +5,7 @@ from hashlib import sha256
 import re
 
 from foliocase.audio.custom_sfx import CUE_DURATION_MS, custom_fields
+from foliocase.audio.story_sounds import MOMENTS, sync_story_holds
 from foliocase.channel.channel_profile import AUTHORED_PRESETS
 from foliocase.audio.pronunciation import voice_text
 from foliocase.video.visual_pacing import spoken_tokens
@@ -44,7 +45,7 @@ def validate_direction(scene, direction):
     if any(not isinstance(word, str) or word not in tokens for word in protected):
         raise ValueError("Select protected words from the saved narration")
     for cue in cues:
-        if (not isinstance(cue, dict) or set(cue) - {"gain_percent", "allow_trim", "prompt", "source"} != {
+        if (not isinstance(cue, dict) or set(cue) - {"gain_percent", "allow_trim", "prompt", "source", "room", "moment", "echo"} != {
                 "kind", "anchor", "occurrence", "offset_ms", "duration_ms"}
                 or type(cue.get("gain_percent", 100)) is not int or not 0 <= cue.get("gain_percent", 100) <= 100
                 or type(cue.get("allow_trim", False)) is not bool
@@ -53,6 +54,10 @@ def validate_direction(scene, direction):
                 or type(cue["duration_ms"]) is not int
                 or not CUE_DURATION_MS[0] <= cue["duration_ms"] <= CUE_DURATION_MS[1]):
             raise ValueError(f"Invalid sound or missing spoken anchor in scene {scene['scene_id']}")
+        if (type(cue.get("room", False)) is not bool or type(cue.get("echo", False)) is not bool
+                or cue.get("moment") not in (None, *MOMENTS) or (cue.get("moment") and not cue.get("room"))):
+            raise ValueError(f"A story sound needs room true to use a climax, and room and echo are true or false "
+                             f"(scene {scene['scene_id']})")
         try:
             fields = custom_fields(cue, builtin=EFFECTS)
         except ValueError as error:
@@ -81,6 +86,7 @@ def attach_plan(episode, entry):
     submission = entry.get("content_submission") or {}
     if "directions" in submission:
         episode["production_plan"] = build_plan(episode, submission["directions"])
+    sync_story_holds(episode)
 
 
 def verify_plan(episode):
@@ -93,3 +99,5 @@ def verify_plan(episode):
     expected = build_plan(episode, plan.get("directions"), revision=plan.get("revision"))
     if plan != expected:
         raise ValueError("Production plan no longer matches locked narration or format. Restore the saved draft.")
+    # Story-sound holds follow the plan, so every voice worker leaves the same pauses.
+    sync_story_holds(episode)

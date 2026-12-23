@@ -67,7 +67,7 @@ BEAT_PRIORITY = {"reveal": 0, "hook": 1, "action": 2, "tension": 3, "chapter": 4
 
 def sfx_prompt(*, story_first=False):
     if story_first:
-        actions = ", ".join(sorted(ACTION_EFFECTS))
+        actions = ", ".join(sorted(ACTION_EFFECTS - {"ear_ring"}))  # the mixer adds the ring after a climax
         beds = ", ".join(sorted(AMBIENCE))
         return (
             f"In cinematic beats, use sfx_triggers sparingly. Action sounds: {actions}. "
@@ -76,7 +76,8 @@ def sfx_prompt(*, story_first=False):
             "duration. Keep one foreground sound at a time. Reserve an accent for an earned turn, "
             "and let important words and quiet reactions have space. For supernatural fiction, use "
             "ghost_whisper or ghost_growl only when the story describes an audible presence. "
-            "Save horror_sting for a sudden reveal."
+            "Save horror_sting for a sudden reveal. Give the two to four sounds the story depends on "
+            "priority story, anchored on the last word of a sentence, so the narrator pauses for them."
         )
 
     actions = ", ".join(sorted(FOLEY_EFFECTS | RECORDINGS.keys()))

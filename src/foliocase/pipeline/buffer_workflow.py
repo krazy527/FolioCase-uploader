@@ -12,6 +12,7 @@ from foliocase.artwork.cast_gate import (
     CAST_DECISION_FILE, cast_approval_enabled, cast_approved, cast_review, portrait_rows, retakes,
 )
 from foliocase.editorial.story_review import review_story, story_gate
+from foliocase.artwork.visual_review import review_enabled, review_pending, review_visual_prompts
 from foliocase.editorial.variation import compare_script, recent_episodes
 from foliocase.channel.channel_profile import authored_episode, branded_copy, episode_content
 from foliocase.services import cost_receipt as cost
@@ -112,6 +113,9 @@ def main(refresh_episode=None, *, review_mode="report", selection_only=False, re
             if profile:
                 script["channel_copy"] = branded_copy(brand, profile)
         script["visual_asset_cache"] = 1
+        if script.get("story_bible"):
+            # Head count, expression and style lock in each prompt, a prompt review and an image check.
+            script["visual_continuity"] = 1
         package = {
             "episode_id": episode_id, "book_id": book["id"], "book_title": book["title"],
             "author": book["author"], "category": book["category"], "part": part_num,
@@ -128,7 +132,8 @@ def main(refresh_episode=None, *, review_mode="report", selection_only=False, re
                 script, recent, refrain=book["content_submission"].get("refrain", ""),
             )
         if script.get("story_bible"):
-            package["story_review"] = review_story(script, recent, profile=script.get("story_profile"))
+            package["story_review"] = review_story(script, recent, profile=script.get("story_profile"),
+                                                   plan=package.get("production_plan"))
         upsert_json(service, "episode.json", package, ep_folder_id)
     if package.get("status") == "awaiting_visuals":
         verify_plan(package)
@@ -144,6 +149,9 @@ def main(refresh_episode=None, *, review_mode="report", selection_only=False, re
                 return
             package["documentary_sources"] = source_excerpts(book)
             prepare_title_packaging(service, ep_folder_id, package, brand)
+        if review_enabled(package["script"]) and review_pending(package["script"]):
+            review_visual_prompts(package["script"])
+            upsert_json(service, "episode.json", package, ep_folder_id)
         prefix = "" if package["script"].get("visual_asset_cache") == 1 else package.get("visual_file_prefix", "")
         art = {"category": package.get("category", ""), "prefix": prefix}
         if cast_approval_enabled(brand, package["script"]):

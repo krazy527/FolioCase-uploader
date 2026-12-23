@@ -15,7 +15,7 @@ import edge_tts
 
 from foliocase.video.caption_timing import speech_sentences
 from foliocase.video.media_tools import ffmpeg
-from foliocase.audio.narration_delivery import COLD_OPEN_TONE, DELIVERY, sentence_pause
+from foliocase.audio.narration_delivery import COLD_OPEN_TONE, DELIVERY, STORY_TONES, sentence_pause
 from foliocase.audio.speech_audio import (
     GTTS_VOICE_MASTER, InvalidSpeechError, PCM_RATE, VOICE_MASTER, trim_speech_edges, write_joined_voice,
 )
@@ -42,7 +42,8 @@ SCENE_DELIVERY_STYLES = {
     "curious": "Sound distinctly curious; lift the question and stress the clue that draws attention.",
     "tense": "Make the tension clearly audible through controlled energy and sharper emphasis.",
     "reflective": "Sound thoughtful and intimate, giving the realization room to land.",
-    **{tone: DELIVERY[tone].hint for tone in ("reveal", "tender", "firm", "urgent", "whisper")},
+    **{tone: DELIVERY[tone].hint for tone in ("reveal", "tender", "firm", "urgent", "whisper",
+                                               "mystery", "danger", "horror", "tragedy", "discovery")},
 }
 INDIC_CHAPTER_STYLES = {
     "calm": "The chapter has an easy, conversational tone, like explaining an idea to a friend.",
@@ -65,6 +66,7 @@ EDGE_DELIVERY_ADJUSTMENTS = {
     COLD_OPEN_TONE: (10, 6), "curious": (2, 4), "reveal": (-4, 4), "tense": (-3, -3),
     "reflective": (-8, 0), "tender": (-6, 1), "tearful": (-4, -2), "firm": (-3, -3),
     "urgent": (10, 3), "chuckle": (4, 2), "hmm": (-3, 0), "whisper": (-8, -3),
+    "mystery": (-6, -2), "danger": (6, -2), "horror": (-10, -4), "tragedy": (-10, -3), "discovery": (2, 4),
 }
 EDGE_HINT_TONES = {
     **{setting.hint: tone for tone, setting in DELIVERY.items()},
@@ -102,7 +104,7 @@ def indic_line_styles(narration, cues):
     return styles if accepted else []
 
 
-def speech_chunks(text, max_words=MAX_SPEECH_CHUNK_WORDS, *, sentence_styles=()):
+def speech_chunks(text, max_words=MAX_SPEECH_CHUNK_WORDS, *, sentence_styles=(), tone=None):
     chunks = []
     current = []
     current_style = ""
@@ -123,7 +125,8 @@ def speech_chunks(text, max_words=MAX_SPEECH_CHUNK_WORDS, *, sentence_styles=())
             chunks.append((" ".join(words[:cut]), 65, current_style))
             words = words[cut:]
         current.extend(words)
-        pause = sentence_pause(sentence)
+        # Only the story tones slow Edge and Indic pauses; book scenes keep their existing chunks.
+        pause = sentence_pause(sentence, tone if tone in STORY_TONES else None)
     if current:
         chunks.append((" ".join(current), 0, current_style))
     if not chunks:
@@ -219,7 +222,7 @@ async def synthesize_text(text, audio_path, voice_cfg, provider="indic", deliver
     hook_hint = DELIVERY[COLD_OPEN_TONE].hint
     use_line_styles = provider == "indic" or (provider == "edge" and any(line_styles))
     chunks = [(text, 0, "")] if provider == "gemini" else speech_chunks(
-        text, sentence_styles=line_styles if use_line_styles else (),
+        text, sentence_styles=line_styles if use_line_styles else (), tone=delivery,
     )
     with tempfile.TemporaryDirectory(prefix="speech_", dir=Path(audio_path).parent) as scratch:
         scratch = Path(scratch)

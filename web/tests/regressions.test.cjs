@@ -444,6 +444,7 @@ test('applying a repair closes the modal and stages it until the toolbar save', 
     '@/components/cast-review-panel': { CastReviewPanel: 'cast-review-panel' },
     '@/components/episode-history-panel': { EpisodeHistoryPanel: 'episode-history-panel' },
     '@/components/auto-repair-panel': { AutoRepairPanel: 'auto-repair-panel' },
+    '@/components/visual-checks': { VisualChecks: 'visual-checks' },
     '@/components/ui': {
       Loading: 'loading', Notice: 'notice', PageHeader: 'header', StatusPill: 'status',
       useTabs: (items, fallback) => ({ active: fallback || items[0].id, select() {}, prefix: 'review' }),
@@ -2002,6 +2003,7 @@ test('auto-repair offers every repairable scene finding and stages chosen repair
     '@/components/cast-review-panel': { CastReviewPanel: 'cast-review-panel' },
     '@/components/episode-history-panel': { EpisodeHistoryPanel: 'episode-history-panel' },
     '@/components/auto-repair-panel': { AutoRepairPanel: 'auto-repair-panel' },
+    '@/components/visual-checks': { VisualChecks: 'visual-checks' },
     '@/components/ui': {
       Loading: 'loading', Notice: 'notice', PageHeader: 'header', StatusPill: 'status',
       useTabs: (items, fallback) => ({ active: fallback || items[0].id, select() {}, prefix: 'review' }),
@@ -2019,4 +2021,96 @@ test('auto-repair offers every repairable scene finding and stages chosen repair
   assert.equal(current.episode.script.scenes[0].narration, 'एक काल्पनिक मिसाल: फोन बजा। क्या हुआ?');
   assert.equal(current.episode.script.scenes[1].narration, 'अंत।');
   assert.equal(writes.length, 0);
+});
+
+test('story sounds validate room, climax and echo and keep narrator holds in step with the cues', () => {
+  const { validDirections, directionHolds, withStoryHolds, emptyDirection } = load('lib/production-plan.ts');
+  const scenes = [{ narration: 'नील ने दो बार ताली बजाई। फिर सब चुप हो गए।' }];
+  const cue = { kind: 'double_clap', prompt: 'Two sharp hand claps in a stone courtyard', source: 'auto',
+    anchor: 'बजाई', occurrence: 1, offset_ms: 0, duration_ms: 800 };
+  const direction = (changes) => [{ ...emptyDirection(), cues: [{ ...cue, ...changes }] }];
+  assert.ok(validDirections(direction({ room: true, moment: 'climax' }), scenes));
+  assert.ok(validDirections(direction({ echo: true }), scenes));
+  for (const changes of [{ moment: 'climax' }, { room: 'yes' }, { echo: 1 }, { room: true, moment: 'finale' }])
+    assert.equal(validDirections(direction(changes), scenes), false);
+  // Same numbers as src/foliocase/audio/story_sounds.py.
+  assert.deepEqual(directionHolds(direction({ room: true })[0]), [{ anchor: 'बजाई', occurrence: 1, hold_ms: 1950 }]);
+  assert.deepEqual(directionHolds(direction({ room: true, moment: 'climax', duration_ms: 3000 })[0]),
+    [{ anchor: 'बजाई', occurrence: 1, hold_ms: 6100, moment: 'climax' }]);
+  assert.deepEqual(directionHolds(direction({ room: true, gain_percent: 0 })[0]), []);
+  assert.deepEqual(directionHolds({ ...direction({ room: true })[0], silent: true }), []);
+  const stale = { scene_id: 1, narration: scenes[0].narration, story_holds: [{ anchor: 'old', occurrence: 1, hold_ms: 1 }] };
+  assert.equal('story_holds' in withStoryHolds(stale, emptyDirection()), false);
+  assert.equal(withStoryHolds(stale, direction({ room: true })[0]).story_holds[0].hold_ms, 1950);
+  assert.equal(stale.story_holds[0].anchor, 'old');
+});
+
+test('the cue editor turns a sound into a story moment, a climax or a memory', () => {
+  const changes = [];
+  const direction = { silent: false, protect: [], cues: [{ kind: 'glass_clink', anchor: 'बजाई', occurrence: 1, offset_ms: 0, duration_ms: 450 }] };
+  const h = harness('components/cue-editor.tsx', null, {}, 'CueEditor',
+    { narration: 'नील ने ताली बजाई।', direction, onChange: (value) => changes.push(value) });
+  const box = (text) => h.nodes(h.render(), (node) => node.type === 'label' &&
+    JSON.stringify(node.props.children).includes(text))[0].props.children[0];
+  box('its own moment').props.onChange({ target: { checked: true } });
+  box('as a memory').props.onChange({ target: { checked: true } });
+  assert.equal(changes[0].cues[0].room, true);
+  assert.equal(changes[1].cues[0].echo, true);
+  const climax = harness('components/cue-editor.tsx', null, {}, 'CueEditor',
+    { narration: 'नील ने ताली बजाई।', direction: changes[0], onChange: (value) => changes.push(value) });
+  const label = climax.nodes(climax.render(), (node) => node.type === 'label' && JSON.stringify(node.props.children).includes('Climax'))[0];
+  label.props.children[0].props.onChange({ target: { checked: true } });
+  assert.equal(changes[2].cues[0].moment, 'climax');
+});
+
+test('ending_card false passes through import and the queue, other values are refused', () => {
+  const { example } = load('lib/episode-examples.ts');
+  const { parseEpisode } = load('lib/episode-import.ts');
+  const { authoredQueueEntry } = load('lib/authored-queue.ts');
+  const { draft } = parseEpisode(JSON.stringify({ ...example, ending_card: false }), false);
+  assert.equal(authoredQueueEntry(draft, 'a', false).content_submission.ending_card, false);
+  assert.equal('ending_card' in authoredQueueEntry({ ...draft, ending_card: true }, 'a', false).content_submission, false);
+  assert.equal(authoredQueueEntry({ ...draft, ending_card: 'no' }, 'a', false), null);
+  assert.throws(() => parseEpisode(JSON.stringify({ ...example, ending_card: 'no' }), false), /ending_card/);
+});
+
+test('fiction hides the narrator portrait by default and the setting must be a boolean', () => {
+  const { defaults: profileDefaults, mergeProfile } = load('lib/channel-profile.ts');
+  assert.equal(profileDefaults.content.narrator_avatar_fiction, false);
+  const profile = JSON.parse(JSON.stringify(profileDefaults));
+  profile.content.narrator_avatar_fiction = true;
+  assert.equal(mergeProfile({}, profile).content.narrator_avatar_fiction, true);
+  profile.content.narrator_avatar_fiction = 'yes';
+  assert.throws(() => mergeProfile({}, profile), /narrator portrait/);
+});
+
+test('Buffer shows each scene its prompt corrections and image checks', () => {
+  const { sceneVisualChecks } = load('lib/visual-checks.ts');
+  const script = {
+    visual_review: { status: 'done', corrections: [
+      { scene_id: 2, issues: [{ kind: 'prop', detail: 'candle, not thread' }], original: 'Red thread', corrected: 'Candle stub' },
+      { scene_id: 3, issues: [], original: 'x', corrected: 'y' }] },
+    visual_qa: [{ file: 'scene_002.jpg', scene_id: 2, verdict: 'fail', action: 'regenerated', retry_verdict: 'pass',
+      problems: [{ kind: 'photo_style', detail: 'photographic' }] }, { file: 'bad', scene_id: 2, verdict: 'maybe' }],
+  };
+  const checks = sceneVisualChecks(script, 2);
+  assert.equal(checks.reviewStatus, 'done');
+  assert.deepEqual(checks.corrections.map((row) => row.corrected), ['Candle stub']);
+  assert.deepEqual(checks.qa.map((row) => [row.file, row.action, row.retry_verdict]), [['scene_002.jpg', 'regenerated', 'pass']]);
+  assert.deepEqual(sceneVisualChecks({}, 2), { corrections: [], qa: [] });
+});
+
+test('restoring a script version brings back the story-sound holds of its cues', () => {
+  const { restoredEpisode, historySnapshot } = load('lib/episode-history.ts');
+  const { validDirections } = load('lib/production-plan.ts');
+  const cue = { kind: 'glass_clink', anchor: 'बजाई', occurrence: 1, offset_ms: 0, duration_ms: 450, room: true };
+  const scene = { scene_id: 1, narration: 'नील ने ताली बजाई।', visual_prompt: 'Neel' };
+  const old = { script: { scenes: [scene] }, production_plan: { revision: 1, directions: [{ silent: false, protect: [], cues: [cue] }] } };
+  const current = { script: { scenes: [{ ...scene }] }, production_plan: { revision: 2, directions: [{ silent: false, protect: [], cues: [] }] } };
+  const restored = restoredEpisode(current, historySnapshot(old));
+  assert.deepEqual(restored.script.scenes[0].story_holds, [{ anchor: 'बजाई', occurrence: 1, hold_ms: 1600 }]);
+  const back = restoredEpisode({ ...old, script: { scenes: [{ ...scene, story_holds: [{ anchor: 'x', occurrence: 1, hold_ms: 1 }] }] } },
+    historySnapshot(current));
+  assert.equal('story_holds' in back.script.scenes[0], false);
+  assert.ok(validDirections([{ silent: false, protect: [], cues: [{ ...cue, moment: null }] }], [scene]));
 });

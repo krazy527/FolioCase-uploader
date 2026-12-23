@@ -19,7 +19,8 @@ def appearance(character):
 
 
 def visual_cast(bible):
-    return [{"id": row["id"], "name": row["name"], "appearance": appearance(row)} for row in bible["characters"]]
+    return [{"id": row["id"], "name": row["name"], "appearance": appearance(row), "age_band": row["age_band"]}
+            for row in bible["characters"]]
 
 
 def cinematic_cast(bible):
@@ -35,9 +36,13 @@ def continuity_notes(bible, meta):
     if meta.get("time_id"):
         notes.append(f"Time: {times[meta['time_id']]}")
     for state in meta.get("character_states", []):
-        detail = ", ".join(state[key] for key in ("wardrobe", "condition", "emotion") if state.get(key))
+        detail = ", ".join(state[key] for key in ("wardrobe", "condition") if state.get(key))
         # Character IDs match the "<id> appearance" lines the image prompt already uses.
-        notes.append(f"{state['character_id']}: {detail}")
+        if detail:
+            notes.append(f"{state['character_id']}: {detail}")
+        if state.get("emotion"):
+            # A separate line, so the face follows the emotion of the line instead of a default expression.
+            notes.append(f"{state['character_id']} facial expression: {state['emotion']}")
     notes.extend(f"Prop {prop}: {props[prop]['description']}" for prop in meta["prop_ids"])
     return notes
 

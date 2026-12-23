@@ -67,6 +67,15 @@ export function CueEditor({ narration, direction, onChange }: Props) {
             onChange={(event) => update(i, { gain_percent: Number(event.target.value) })} /></label>
         <label><input type="checkbox" checked={!!cue.allow_trim}
           onChange={(event) => update(i, { allow_trim: event.target.checked })} /> Allow a shorter effect before protected words</label>
+        <label><input type="checkbox" checked={!!cue.room}
+          onChange={(event) => update(i, { room: event.target.checked || undefined, moment: event.target.checked ? cue.moment : undefined })} />
+          {" "}Give this sound its own moment (the narrator pauses after the word)</label>
+        {cue.room && <label><input type="checkbox" checked={cue.moment === "climax"}
+          onChange={(event) => update(i, { moment: event.target.checked ? "climax" : undefined })} />
+          {" "}Climax: longer silence, music out to the scene end, a reverb tail</label>}
+        <label><input type="checkbox" checked={!!cue.echo}
+          onChange={(event) => update(i, { echo: event.target.checked || undefined })} />
+          {" "}Play as a memory (softer, muffled, with an echo)</label>
         <button type="button" className="button compact secondary"
           onClick={() => onChange({ ...direction, cues: cues.filter((_, n) => n !== i) })}>Remove effect</button>
       </div>;

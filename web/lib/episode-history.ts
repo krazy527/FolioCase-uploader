@@ -1,5 +1,6 @@
 /** Saved script versions in an episode folder (`episode_history/`), written before every Buffer save. */
 import { record } from "@/lib/channel-profile";
+import { withStoryHolds, type Direction } from "@/lib/production-plan";
 
 export const historyFolder = "episode_history";
 export const historyLimit = 20;
@@ -22,9 +23,14 @@ export function restoredEpisode(current: unknown, snapshot: unknown) {
   const scenes = Array.isArray(record(now.script).scenes) ? record(now.script).scenes as Record<string, unknown>[] : [];
   const oldScenes = Array.isArray(old.scenes) ? old.scenes as Record<string, unknown>[] : [];
   if (!scenes.length || oldScenes.length !== scenes.length || oldScenes.some((row, i) => row.scene_id !== scenes[i].scene_id)) return null;
-  return { ...now, script: { ...record(now.script), scenes: scenes.map((scene, i) => ({ ...scene,
-    narration: oldScenes[i].narration, visual_prompt: oldScenes[i].visual_prompt,
-    ...(oldScenes[i].pronunciations ? { pronunciations: oldScenes[i].pronunciations } : {}) })) },
-    ...(old.production_plan && now.production_plan ? { production_plan: { ...record(now.production_plan),
-      directions: record(old.production_plan).directions } } : {}) };
+  const directions = old.production_plan && now.production_plan ? record(old.production_plan).directions : undefined;
+  const restoredDirections = Array.isArray(directions) ? directions as Direction[] : undefined;
+  return { ...now, script: { ...record(now.script), scenes: scenes.map((scene, i) => {
+    const restored = { ...scene,
+      narration: oldScenes[i].narration, visual_prompt: oldScenes[i].visual_prompt,
+      ...(oldScenes[i].pronunciations ? { pronunciations: oldScenes[i].pronunciations } : {}) };
+    // Story-sound holds follow the restored cues.
+    return restoredDirections ? withStoryHolds(restored, restoredDirections[i]) : restored;
+  }) },
+    ...(directions !== undefined ? { production_plan: { ...record(now.production_plan), directions } } : {}) };
 }

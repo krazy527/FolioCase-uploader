@@ -13,3 +13,6 @@ SCENE_PAD = .16
 OPENING_STING_SECONDS = .90
 CHAPTER_FADE_FRAMES = 3
 PAGE_TURN_SECONDS = .14
+# Fiction ending: silence and black, then the story title, before the channel outro.
+ENDING_CARD_SECONDS = 5.0
+ENDING_TITLE_AT = 1.8

@@ -36,7 +36,7 @@ from foliocase.publishing.publishing_schedule import next_long_slot, policy, sho
 from foliocase.video.render_assets import prepare_render_assets, resolve_long_art
 from foliocase.video.render_long import render_long_video
 from foliocase.pipeline.render_queue import brand_clip_versions, duration_fingerprint, m2_input, preview_only
-from foliocase.video.render_shared import drive_card_cache, select_narrator_avatar
+from foliocase.video.render_shared import drive_card_cache, narrator_avatar_allowed, select_narrator_avatar
 from foliocase.video.render_short import build_vertical_short
 from foliocase.audio.custom_sfx import paid_sounds_allowed
 from foliocase.audio.scene_sfx import SceneSoundCache
@@ -163,7 +163,8 @@ def main():
         outro_voice = voice_paths[len(scenes) + 1] if not video_id else None
         short_story_audio = voice_paths[len(scenes) + 1 + (not video_id):]
         narrator = select_narrator_avatar(voice_provider, elevenlabs_voice_id, voice_cfg,
-                                          cast_enabled=cinematic.enabled(script))
+                                          cast_enabled=cinematic.enabled(script)) \
+            if narrator_avatar_allowed(episode, brand) else None
         if narrator and narrator.name:
             print(f"Narrator avatar selected: {narrator.name} ({voice_provider}).", flush=True)
         elevenlabs_commercial = os.environ.get("FOLIOCASE_ELEVENLABS_COMMERCIAL") == "true"

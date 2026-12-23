@@ -367,6 +367,9 @@ jobs:
           POLLINATIONS_API_KEY: ${{ secrets.POLLINATIONS_API_KEY }}
           # Use a key from a Gemini API Free Tier project.
           GEMINI_TTS_FREE_API_KEY: ${{ secrets.GEMINI_TTS_FREE_API_KEY }}
+          # Story episodes: Gemini checks each new Long scene image and regenerates a flagged one once.
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          FOLIOCASE_IMAGE_QA: ${{ vars.FOLIOCASE_IMAGE_QA }}
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           HF_HUB_DISABLE_XET: '1'
           HF_HUB_DOWNLOAD_TIMEOUT: '120'

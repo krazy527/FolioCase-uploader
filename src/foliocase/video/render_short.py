@@ -9,6 +9,7 @@ import subprocess
 from PIL import Image, ImageFilter, ImageOps
 from googleapiclient.errors import HttpError
 from foliocase.audio.authored_cues import authored_cues
+from foliocase.audio.story_sounds import story_music_windows
 
 from foliocase.video.caption_timing import short_cut_points, timed_captions, wrap_caption
 from foliocase.drafting import cinematic
@@ -352,7 +353,7 @@ def build_vertical_short(episode, files_map, drive, audio_paths, cta_path, work_
     if context_labels or dialogue_labels:
         write_context_ass(work_dir / "short_context.ass", [*context_labels, *dialogue_labels], short=True)
         filters += ",ass=short_context.ass"
-    quiet_windows = []
+    quiet_windows = story_music_windows(cinematic_sounds)
     sections = cinematic_music_sections([(total_dur, bgm)], episode, (), mood_cues, quiet_windows, limit=1)
     music_inputs, mix, _ = music_mix_graph("[narration]", 2, sections, episode, total_dur, effects, quiet_windows,
                                           crossfade=.65)

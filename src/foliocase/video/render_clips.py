@@ -12,10 +12,10 @@ from foliocase.video.context_labels import write_context_ass
 from foliocase.drafting.episode_opening import DEVANAGARI_LETTER
 from foliocase.video.media_tools import ffmpeg
 from foliocase.video.render_settings import (
-    CHAPTER_FADE_FRAMES, FONT_BOLD_PATH, FONT_HINDI_PATH, FRAME_RATE, INTRO_DURATION, OUTRO_DURATION,
-    PAGE_TURN_SECONDS,
+    CHAPTER_FADE_FRAMES, ENDING_CARD_SECONDS, ENDING_TITLE_AT, FONT_BOLD_PATH, FONT_HINDI_PATH, FRAME_RATE,
+    INTRO_DURATION, OUTRO_DURATION, PAGE_TURN_SECONDS,
 )
-from foliocase.video.render_shared import opening_voice_lift, render_with_narrator, voice_waveform, write_chapter_card
+from foliocase.video.render_shared import opening_voice_lift, render_with_narrator, write_chapter_card
 from foliocase.audio.speech_audio import PCM_RATE
 
 
@@ -118,14 +118,8 @@ def render_scene_clip(img_path, audio_path, clip_path, duration, zoom_in=True, c
     if chapter_fade_out:
         start_frame = frames - CHAPTER_FADE_FRAMES - 1
         effects += f",fade=t=out:s={start_frame}:n={CHAPTER_FADE_FRAMES}"
-    if avatar_track or trial:
-        graph = f"{picture}[base];{audio}[voice]"
-    else:
-        graph = (
-            f"{picture}[picture];{audio},asplit[voice][scope];"
-            f"{voice_waveform(256, 42, FRAME_RATE)};"
-            "[picture][wave]overlay=x=W-w-24:y=H-h-18:format=auto[base]"
-        )
+    # No voice waveform badge: the picture stays clean when the narrator avatar is off.
+    graph = f"{picture}[base];{audio}[voice]"
     voice_output = "[voice]"
     effect_input = ()
     if chapter_fade_out:
@@ -198,6 +192,42 @@ def render_brand_clip(clip_path, brand=None, *, outro=False):
         "-t", str(duration), "-c:v", "libx264", "-threads:v", "2", "-bf", "0", "-preset", "veryfast",
         "-crf", "22", "-c:a", "aac", "-b:a", "160k", "-ar", str(PCM_RATE), "-ac", "2", clip_path,
     )
+
+
+def ending_card_enabled(episode):
+    """Fiction ends on silence and its title by default; ``ending_card: false`` in the script turns it off."""
+    script = (episode or {}).get("script") or {}
+    fiction = bool(script.get("story_profile") or script.get("story_bible"))
+    return fiction and script.get("ending_card") is not False
+
+
+def render_title_card(clip_path, title, *, duration=ENDING_CARD_SECONDS):
+    """A silent black card: a held breath after the last line, then the story title fades in."""
+    title_path = Path(clip_path).with_suffix(".png")
+    value = " ".join(str(title or "").split()) or "समाप्त"
+    picture = Image.new("RGBA", (1120, 200))
+    lettering = ImageDraw.Draw(picture)
+    font_path = FONT_HINDI_PATH if DEVANAGARI_LETTER.search(value) else FONT_BOLD_PATH
+    font = ImageFont.truetype(font_path, 64)
+    width = lettering.textlength(value, font=font)
+    if width > 1060:
+        font = ImageFont.truetype(font_path, max(1, int(64 * 1060 / width)))
+    lettering.text((560, 100), value, font=font, anchor="mm", fill="#EDE6DA")
+    picture.save(title_path)
+    graph = (
+        f"[1:v]format=rgba,fade=t=in:st={ENDING_TITLE_AT:.2f}:d=0.80:alpha=1,"
+        f"fade=t=out:st={duration - .7:.2f}:d=0.60:alpha=1[title];"
+        "[0:v][title]overlay=x=(W-w)/2:y=(H-h)/2,format=yuv420p[v]"
+    )
+    ffmpeg(
+        "-f", "lavfi", "-i", f"color=c=black:s=1280x720:r={FRAME_RATE}:d={duration}",
+        "-loop", "1", "-framerate", str(FRAME_RATE), "-i", str(title_path),
+        "-f", "lavfi", "-i", f"anullsrc=r={PCM_RATE}:cl=stereo",
+        "-filter_complex_threads", "2", "-filter_complex", graph, "-map", "[v]", "-map", "2:a",
+        "-t", str(duration), "-c:v", "libx264", "-threads:v", "2", "-bf", "0", "-preset", "veryfast",
+        "-crf", "22", "-c:a", "aac", "-b:a", "160k", "-ar", str(PCM_RATE), "-ac", "2", clip_path,
+    )
+    return duration
 
 
 def media_has_audio(path):

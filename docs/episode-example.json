@@ -424,7 +424,19 @@
     {
       "silent": false,
       "protect": [],
-      "cues": []
+      "cues": [
+        {
+          "kind": "shop_bell",
+          "prompt": "A single small brass shop bell ringing once in an empty room",
+          "source": "auto",
+          "anchor": "बजी",
+          "occurrence": 1,
+          "offset_ms": 0,
+          "duration_ms": 1200,
+          "gain_percent": 85,
+          "room": true
+        }
+      ]
     },
     {
       "silent": false,
@@ -444,9 +456,35 @@
       ]
     },
     {
-      "silent": true,
-      "protect": [],
-      "cues": []
+      "silent": false,
+      "protect": [
+        "धुन"
+      ],
+      "cues": [
+        {
+          "kind": "shop_bell",
+          "prompt": "A single small brass shop bell ringing once in an empty room",
+          "source": "auto",
+          "anchor": "घंटी",
+          "occurrence": 1,
+          "offset_ms": 0,
+          "duration_ms": 900,
+          "gain_percent": 60,
+          "echo": true
+        },
+        {
+          "kind": "music_box",
+          "prompt": "A tiny brass music box playing a slow gentle lullaby",
+          "source": "auto",
+          "anchor": "घुमाया",
+          "occurrence": 1,
+          "offset_ms": 0,
+          "duration_ms": 3000,
+          "gain_percent": 85,
+          "room": true,
+          "moment": "climax"
+        }
+      ]
     }
   ]
 }

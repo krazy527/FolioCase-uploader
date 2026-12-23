@@ -10,9 +10,10 @@ import re
 from foliocase.channel.brand_copy import DEFAULT_SHORT_CTA, OUTRO_NARRATION, ending_invitation
 from foliocase.video.caption_timing import speech_sentences
 from foliocase.drafting import cinematic
+from foliocase.audio.story_sounds import apply_holds, apply_trigger_holds
 from foliocase.drafting.cinematic import short_story as validated_short_story
 from foliocase.drafting.episode_opening import hook_sentence_count
-from foliocase.audio.narration_delivery import DELIVERY, scene_delivery, sentence_delivery
+from foliocase.audio.narration_delivery import DELIVERY, PAUSE_SCALE, pacing_tone, scene_delivery, sentence_delivery
 from foliocase.publishing import production_review as review
 from foliocase.video.render_settings import INTRO_DURATION, OUTRO_DURATION, SCENE_PAD
 from foliocase.artwork.scene_direction import emotion_delivery, scene_tension
@@ -112,10 +113,27 @@ def narration_cache_filename(provider, voice_cfg, track, slot):
     return f"review_{provider}_{slot:03d}_{digest}.flac"
 
 
+MIN_BEAT_PAUSE_MS = 140
+
+
+def breathe(beats, scene):
+    """Slow story tones leave more room between beats than the 140 ms minimum; other scenes are unchanged."""
+    scale = PAUSE_SCALE.get(pacing_tone(scene), 1)
+    if scale > 1:
+        floor = round(MIN_BEAT_PAUSE_MS * scale)
+        for beat in beats:
+            beat["pause_after_ms"] = max(beat.get("pause_after_ms") or 0, floor)
+
+
 def performance_tracks(script, include_outro=True):
     scenes = script["scenes"]
     def track(scene, excerpt=None, *, opening):
         beats = cinematic.scene_beats(script, scene, excerpt)
+        if excerpt is None and beats:
+            # Story sounds: the narrator stops after the anchor so the sound has its own moment.
+            apply_trigger_holds(beats)
+            apply_holds(beats, scene.get("story_holds"), scene["narration"])
+            breathe(beats, scene)
         if opening and beats and beats[0]["speaker"] == "narrator" and beats[0]["purpose"] == "story":
             if not script.get("story_first") or not beats[0]["performance_tags"]:
                 beats[0]["cold_open"] = True

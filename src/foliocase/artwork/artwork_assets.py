@@ -21,6 +21,7 @@ from foliocase.artwork.artwork_providers import (
     check_cloudflare_subscriptions, cloudflare_account, cloudflare_image_reference,
     fetch_cloudflare_flux_image, fetch_flux_image, pollinations_quest_key,
 )
+from foliocase.artwork.image_qa import ImageChecker
 from foliocase.services import cost_receipt as cost
 from foliocase.services.drive_utils import get_or_create_folder, list_files_in_folder, read_json, upsert_bytes, upsert_json
 from foliocase.channel.episode_queue import list_episode_folders
@@ -31,6 +32,8 @@ from foliocase.artwork.visual_direction import (
     visual_character_entries,
 )
 from foliocase.artwork.visual_pool import allocated_frames, image_limit, ordered_pool, pool_visual, validate_pools
+
+QA_RETRY_SEED = 7919  # a different seed for the one regeneration after a failed image check
 
 
 def upload_visuals(service, folder_id, script, brand, episode_id, *, category="", prefix="", resume=False,
@@ -74,6 +77,11 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, category=""
     deadline = time.monotonic() + 18 * 60
     cast = visual_character_entries(script.get("characters"))
     characters = {character["id"]: character["appearance"] for _, character in cast}
+    # New story episodes state the head count, each age and a style lock, and check each new frame.
+    people = ({character["id"]: {"id": character["id"], "name": character.get("name") or character["id"],
+                                 **({"age_band": character["age_band"]} if character.get("age_band") else {})}
+               for _, character in cast} if script.get("visual_continuity") == 1 else None)
+    checker = ImageChecker(script, people or {})
     portrait_images = {}
 
     def generate_picture(filename, prompt, seed, width, height, render_style, *, thumbnail, references):
@@ -136,7 +144,7 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, category=""
             raise RuntimeError(f"Flux did not return a usable image for {filename}.") from error
 
     def save_picture(filename, prompt, seed, width, height, *, target_folder=folder_id, render_style=scene_style,
-                     thumbnail=False, references=()):
+                     thumbnail=False, references=(), qa_visual=None):
         nonlocal reused
         if target_folder == folder_id and filename in existing_files:
             reused += 1
@@ -146,6 +154,16 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, category=""
             raise RuntimeError(f"Flux generation timed out before {filename}.")
         picture, model = generate_picture(filename, prompt, seed, width, height, render_style,
                                           thumbnail=thumbnail, references=references)
+        if qa_visual is not None:
+            def regenerate():
+                print(f"Image check flagged {filename}. Generating one alternative.", flush=True)
+                retry, retry_model = generate_picture(filename, prompt, seed + QA_RETRY_SEED, width, height, render_style,
+                                                      thumbnail=thumbnail, references=references)
+                provider_counts[retry_model] += 1
+                if width == 1280:
+                    cost.new_long_art(limit)  # the retry is a new image too
+                return retry
+            picture = checker.review(filename, picture, prompt, qa_visual, regenerate)
         file_id = upsert_bytes(service, filename, picture, "image/jpeg", target_folder)
         if target_folder == folder_id:
             existing_files[filename] = file_id
@@ -296,12 +314,14 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, category=""
         return
 
     def save_scene(visual, filename, seed, width, height, *, previous_frame=None):
-        prompt = anonymous_art_prompt(visual) if anonymous(visual) else scene_image_prompt(visual, bible, characters)
+        prompt = (anonymous_art_prompt(visual) if anonymous(visual)
+                  else scene_image_prompt(visual, bible, characters, people=people))
         references = references_for(visual)
         if previous_frame:
             references = (*references[:3], (CLOUDFLARE_PREVIOUS_FRAME_REF, previous_frame))
         filename = cached_image_name(filename, prompt, seed, width, height, scene_style, references)
-        model, file_id = save_picture(filename, prompt, seed, width, height, references=references)
+        model, file_id = save_picture(filename, prompt, seed, width, height, references=references,
+                                      qa_visual=visual if width == 1280 and not anonymous(visual) else None)
         if model and width == 1280:
             cost.new_long_art(limit)
         return filename, model, file_id
@@ -325,7 +345,7 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, category=""
             filename = f"{tag}scene_{scene['scene_id']:03d}_v{position:02d}.jpg"
             salt = int(hashlib.sha256((tag + key).encode()).hexdigest()[:6], 16)
             try:
-                item["image_file"], _, _ = save_scene(pool_visual(scene, item), filename,
+                item["image_file"], _, _ = save_scene({**pool_visual(scene, item), "visual_id": key}, filename,
                                                        seed_base + salt, 1280, 720)
             except (RuntimeError, HttpError, *VISUAL_PROVIDER_ERRORS) as error:
                 item["image_file"] = item.get("image_file") or ""
@@ -346,7 +366,8 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, category=""
 
     def save_thumbnail(filename, seed):
         symbolic = anonymous(thumbnail)
-        base = anonymous_art_prompt(thumbnail) if symbolic else scene_image_prompt(thumbnail, bible, characters)
+        base = anonymous_art_prompt(thumbnail) if symbolic else scene_image_prompt(thumbnail, bible, characters,
+                                                                                    people=people)
         prompt = thumbnail_composition(base, anonymous=symbolic)
         references = references_for(thumbnail)
         filename = cached_image_name(filename, prompt, seed, 1280, 720, style, references)

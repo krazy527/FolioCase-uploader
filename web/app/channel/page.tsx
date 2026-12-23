@@ -163,6 +163,10 @@ export default function ChannelPage() {
               Approve character portraits in Buffer → Cast before M1 draws scene art</label>
             <p className="muted small">M1 first draws only the portraits and waits. A retake draws a new portrait for one character.
               Series portraits approved in an earlier episode are reused without asking again.</p>
+            <label className="check-field"><input type="checkbox" checked={profile.content.narrator_avatar_fiction}
+              onChange={(e) => update("content", { ...profile.content, narrator_avatar_fiction: e.target.checked })} />
+              Show the narrator portrait in fiction episodes</label>
+            <p className="muted small">Off by default: a modern presenter breaks a period story. Book episodes keep the portrait.</p>
           </section>
         </TabPanel>
         <TabPanel id="images" tabs={tabs}><div className="portal-grid">

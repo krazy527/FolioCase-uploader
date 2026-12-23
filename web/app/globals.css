@@ -476,6 +476,10 @@ legend { padding: 0 6px; color: var(--muted); font-size: 11px; }
 .finding ul, .finding ol { margin: 4px 0; }
 .finding .button { justify-self: start; margin-top: 4px; }
 .subtle-panel { padding: 14px; display: grid; gap: 12px; border: 1px solid var(--line-soft); border-radius: 8px; background: #101412; }
+.visual-checks { gap: 6px; padding: 8px; }
+.visual-checks .finding { border: 1px solid #4b4730; border-radius: 5px; }
+.visual-checks .finding.warning { border-color: #6b5326; }
+.visual-checks details small { display: block; margin-top: 4px; white-space: pre-wrap; }
 .field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .field-grid.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .form-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 4px; }

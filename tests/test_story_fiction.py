@@ -74,7 +74,12 @@ def test_manual_sound_keeps_speaker_turns_and_reuses_the_returning_speaker_frame
     assert cue["start_seconds"] == turns[-1]["start_seconds"] + .25
     del item["content_submission"]["directions"]
     without_fx, *_ = format_draft.format_draft(item, brand(), None, None)
-    assert performance_tracks(without_fx) == performance_tracks(script)
+    with_fx, plain = performance_tracks(script), performance_tracks(without_fx)
+    # An ordinary effect leaves the voice untouched; a story sound (room) makes the narrator stop after its anchor.
+    assert with_fx[1] == plain[1]
+    held = next(beat for beat in with_fx[0] if beat["text"].startswith("आखिरी घड़ी"))
+    assert held["inline_cues"] == [{"after": "आखिरी घड़ी पैक हो चुकी थी। फिर भी घंटी बजी।", "duration_ms": 2350}]
+    assert with_fx[0] != plain[0]
 
 
 @pytest.mark.parametrize("field,value", [("visual_id", "unknown"), ("anchor", "लगाया। दीदी")])
@@ -352,12 +357,15 @@ def test_m1_holds_story_episodes_before_paid_artwork_until_the_editor_approves()
             patch.object(draft_progress, "read_json", side_effect=FileNotFoundError),
             patch.object(draft_progress, "upsert_json"),
             patch.object(buffer_workflow, "upload_visuals") as artwork,
+            patch.object(buffer_workflow, "review_enabled", return_value=True),
+            patch.object(buffer_workflow, "review_visual_prompts", side_effect=reviewed.append),
         ):
             buffer_workflow.main()
         return artwork
 
+    reviewed = []
     episode = "ep_authored_fixture_p1"
-    assert not m1().called
+    assert not m1().called and not reviewed
     saved = values[episode, "episode.json"]
     assert saved["status"] == "awaiting_visuals" and saved["story_review"]["status"] == "pass"
     assert saved["content_profile"]["genre"] == "mystery_thriller_suspense"
@@ -366,6 +374,8 @@ def test_m1_holds_story_episodes_before_paid_artwork_until_the_editor_approves()
         "approved": True, "review_sha256": saved["story_review"]["review_sha256"], "similarity_decisions": {}}
     assert m1().call_count == 1
     assert values[episode, "episode.json"]["status"] == "buffered"
+    # The prompt review runs once, after story approval and before any scene art.
+    assert len(reviewed) == 1 and reviewed[0]["visual_continuity"] == 1
 
 
 def test_frame_similarity_flags_repeated_artwork_but_not_distinct_frames(tmp_path):

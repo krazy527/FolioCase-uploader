@@ -12,6 +12,8 @@ import { StoryReviewPanel, type StoryEpisode } from "@/components/story-review-p
 import { CastReviewPanel } from "@/components/cast-review-panel";
 import { EpisodeHistoryPanel } from "@/components/episode-history-panel";
 import { AutoRepairPanel, type RepairTarget } from "@/components/auto-repair-panel";
+import { VisualChecks } from "@/components/visual-checks";
+import { sceneVisualChecks } from "@/lib/visual-checks";
 import type { CastReview } from "@/lib/cast-approval";
 import type { ProductionPlan } from "@/lib/production-plan";
 import { Loading, Notice, PageHeader, postJson, StatusPill, TabList, TabPanel, useApi, useTabs } from "@/components/ui";
@@ -330,6 +332,7 @@ export default function BufferPage() {
                       const updated = [...scenes]; updated[index] = { ...scene, visual_prompt: event.target.value };
                       selected.setData({ ...data, episode: { ...data.episode, script: { ...data.episode.script, scenes: updated } } });
                     }} /></label>
+                    <VisualChecks {...sceneVisualChecks(data.episode.script, scene.scene_id)} />
                     <div className="scene-meta"><span><small>CHAPTER DELIVERY</small><b>{String(scene.chapter_delivery || "—")}</b></span><span><small>LINE DELIVERY</small><b>{String(scene.line_delivery || "—")}</b></span><span><small>SFX CUE</small><b>{String(scene.sfx || "—")}</b></span></div>
                   </div>
                   <div className="preview-stack">

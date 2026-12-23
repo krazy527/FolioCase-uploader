@@ -37,7 +37,27 @@ DELIVERY = {
     "chuckle": Delivery("Give the line a clearly audible but brief, lightly amused quality.", "[amused]", .38, .43, .99),
     "hmm": Delivery("Sound momentarily thoughtful, then carry on at the same pace.", "[thoughtful]", .44, .32, .96),
     "whisper": Delivery("Drop into a close, intentional whisper briefly, keeping every word distinct.", "[whispers]", .39, .41, .95),
+    # Story tones: acting for fiction scenes, chosen from the scene mood when nothing more specific is set.
+    "mystery": Delivery("Keep a slow, curious, controlled hush; let each clue hang before the next line.",
+                        "[curious]", .42, .46, .93),
+    "danger": Delivery("Sound close and urgent: short phrases, clipped emphasis, audible breath, never shouting.",
+                       "[urgent]", .32, .56, 1.03),
+    "horror": Delivery("Drop to a near whisper, slow and intimate, as if afraid of being overheard.",
+                       "[whispers]", .40, .48, .91),
+    "tragedy": Delivery("Sound tired and heavy with loss; slow, with long pauses and every word distinct.",
+                        "[sad]", .45, .44, .90),
+    "discovery": Delivery("Let genuine surprise lift the line, then settle as its meaning sinks in.",
+                          "[surprised]", .34, .55, .97),
 }
+# Story Bible scene moods mapped to the narrator's acting tone.
+MOOD_DELIVERY = {"suspenseful": "mystery", "eerie": "horror", "tense": "danger", "melancholic": "tragedy",
+                 "warm": "tender", "hopeful": "tender", "reflective": "reflective", "relieved": "reflective"}
+STORY_TONES = frozenset({"mystery", "danger", "horror", "tragedy", "discovery"})
+# Slow tones breathe: longer gaps between sentences, and a short breath every few sentences. Only story scenes
+# (a Story Bible mood or a story tone) are paced this way, so book episodes keep their existing voice requests.
+PAUSE_SCALE = {"tragedy": 1.6, "reflective": 1.6, "horror": 1.4, "mystery": 1.25, "tender": 1.2}
+BREATH_TONES = frozenset({"tragedy", "reflective", "horror"})
+BREATH_MS, BREATH_EVERY = 500, 3
 LINE_TONES = frozenset(DELIVERY) - {"calm", "hmm", COLD_OPEN_TONE}
 
 # The hook takes its manner from the scene: a hyped "excited" read suits an upbeat book recap but breaks the spell of
@@ -84,13 +104,24 @@ def scene_delivery(scene):
     explicit = scene.get("delivery")
     if isinstance(explicit, str) and explicit in DELIVERY:
         return explicit
+    mood = MOOD_DELIVERY.get(scene.get("mood")) if isinstance(scene.get("mood"), str) else None
     emotion = scene.get("emotion")
     if isinstance(emotion, str) and emotion in DELIVERY:
         if emotion in {"tense", "reveal", "urgent", "firm"} and scene_tension(scene) < 4:
-            return "curious"
-        return emotion
+            return mood or "curious"
+        # A story scene's mood says more about the acting than a generic calm or curious emotion.
+        return mood if mood and emotion in {"calm", "curious"} else emotion
+    if mood:
+        return mood
     chapter = scene.get("chapter_delivery")
     return chapter if isinstance(chapter, str) and chapter in DELIVERY else "calm"
+
+
+def pacing_tone(scene):
+    """The tone whose pauses and breaths apply, or None outside story scenes."""
+    tone = scene_delivery(scene)
+    story = isinstance(scene.get("mood"), str) and scene["mood"] in MOOD_DELIVERY
+    return tone if story or tone in STORY_TONES else None
 
 
 def marked_line_tones(narration, cues, *, allowed=LINE_TONES):
@@ -146,11 +177,27 @@ def sentence_delivery(narration, scene, *, excerpt=False, opening=False):
     return base, list(zip(sentences, marks, strict=True))
 
 
-def sentence_pause(text):
+def sentence_pause(text, tone=None):
     ending = text.rstrip("""”’"')""")
     if ending.endswith(("...", "…")):
-        return 270
-    return 210 if re.search(r"\?[!?]*$", ending) else 125
+        pause = 270
+    else:
+        pause = 210 if re.search(r"\?[!?]*$", ending) else 125
+    return round(pause * PAUSE_SCALE.get(tone, 1))
+
+
+def breathing_groups(groups, base):
+    """Split long same-tone groups of a slow scene so the narrator takes a breath every few sentences."""
+    if base not in BREATH_TONES:
+        return [(tone, text, 0) for tone, text in groups]
+    output = []
+    for tone, text in groups:
+        sentences = speech_sentences(text)
+        chunks = [" ".join(sentences[i:i + BREATH_EVERY]) for i in range(0, len(sentences), BREATH_EVERY)]
+        if len(chunks) > 1 and len(chunks[-1].split()) < 7:
+            chunks[-2:] = [f"{chunks[-2]} {chunks[-1]}"]
+        output.extend((tone, chunk, BREATH_MS if index + 1 < len(chunks) else 0) for index, chunk in enumerate(chunks))
+    return output
 
 
 def multilingual_settings(base, tone, scene=None):
@@ -163,11 +210,13 @@ def multilingual_settings(base, tone, scene=None):
     }
 
 
-def elevenlabs_performance(narration, scene, model, *, excerpt=False, before="", after="", opening=False):
+def elevenlabs_performance(narration, scene, model, *, excerpt=False, before="", after="", opening=False, holds=None):
     """Produce speech payloads and join pauses without modifying the script or captions."""
     base, lines = sentence_delivery(narration, scene, excerpt=excerpt, opening=opening)
     if not lines:
         raise ValueError("Narration is empty")
+    if holds and not excerpt:
+        return held_performance(base, lines, scene, model, holds, before=before, after=after)
     if model == ELEVEN_V3:
         parts = []
         active = "calm"
@@ -198,8 +247,10 @@ def elevenlabs_performance(narration, scene, model, *, excerpt=False, before="",
             next_tone, following = groups[1]
             groups[:2] = [(next_tone, f"{text} {following}")]
 
+    pace = pacing_tone(scene)
+    groups = breathing_groups(groups, pace)
     performance = []
-    for index, (tone, text) in enumerate(groups):
+    for index, (tone, text, breath) in enumerate(groups):
         payload = {"text": text, "voice_settings": multilingual_settings(base, tone, scene)}
         if model == ELEVEN_FLASH:
             payload["voice_settings"].pop("style")
@@ -209,8 +260,82 @@ def elevenlabs_performance(narration, scene, model, *, excerpt=False, before="",
             payload["previous_text"] = " ".join(previous.split()[-24:])
         if following and model != ELEVEN_FLASH:
             payload["next_text"] = " ".join(following.split()[:24])
-        pause = sentence_pause(text) if index + 1 < len(groups) else 0
+        pause = max(breath, sentence_pause(text, pace)) if index + 1 < len(groups) else 0
         if pause and tone == COLD_OPEN_TONE:
             pause = max(pause, HOOK_PAUSE_MS)  # Let the hook land before the story continues.
         performance.append((payload, pause))
+    return performance
+
+
+def held_pieces(lines, holds):
+    """Sentences as (tone, text, hold_ms) pieces, split after each story-sound anchor."""
+    from foliocase.audio.story_sounds import ATTACHED, token_index
+    from foliocase.video.visual_pacing import spoken_tokens
+
+    joined = " ".join(sentence for sentence, _ in lines)
+    marks = {}
+    for hold in holds:
+        index = token_index(joined, hold["anchor"], hold["occurrence"])
+        if index is not None:
+            marks[index] = max(marks.get(index, 0), hold["hold_ms"])
+    pieces, first = [], 0
+    for sentence, tone in lines:
+        tokens = list(spoken_tokens(sentence))
+        left = 0
+        for position, (_, _, end) in enumerate(tokens):
+            ms = marks.get(first + position)
+            if not ms:
+                continue
+            while end < len(sentence) and sentence[end] in ATTACHED:
+                end += 1
+            pieces.append((tone, sentence[left:end].strip(), ms))
+            left = end
+        if sentence[left:].strip():
+            pieces.append((tone, sentence[left:].strip(), 0))
+        first += len(tokens)
+    return pieces
+
+
+def held_performance(base, lines, scene, model, holds, *, before="", after=""):
+    """Payloads that stop for story sounds: each hold ends a request and becomes the pause before the next."""
+    pieces = held_pieces(lines, holds)
+    groups = []  # (tone or None for v3, text, pause_ms)
+    if model == ELEVEN_V3:
+        parts, active = [], "calm"
+        for tone, text, ms in pieces:
+            current = tone or base
+            if current != active:
+                parts.append(delivery_for(current, scene).tag or "[calm]")
+                active = current
+            parts.append(text)
+            if ms:
+                groups.append((None, " ".join(parts), ms))
+                parts, active = [], "calm"
+        if parts:
+            groups.append((None, " ".join(parts), 0))
+        stability = min(delivery_for(tone or base, scene).stability for _, tone in lines)
+        return [({"text": text, "voice_settings": {"stability": stability, "similarity_boost": .75}}, pause)
+                for _, text, pause in groups]
+    for tone, text, ms in pieces:
+        current = tone or base
+        if groups and groups[-1][0] == current and not groups[-1][2]:
+            groups[-1] = (current, f"{groups[-1][1]} {text}", ms)
+        else:
+            groups.append((current, text, ms))
+    performance = []
+    for index, (tone, text, ms) in enumerate(groups):
+        payload = {"text": text, "voice_settings": multilingual_settings(base, tone, scene)}
+        if model == ELEVEN_FLASH:
+            payload["voice_settings"].pop("style")
+        previous = groups[index - 1][1] if index else before
+        following = groups[index + 1][1] if index + 1 < len(groups) else after
+        if previous and model != ELEVEN_FLASH:
+            payload["previous_text"] = " ".join(previous.split()[-24:])
+        if following and model != ELEVEN_FLASH:
+            payload["next_text"] = " ".join(following.split()[:24])
+        last = index + 1 == len(groups)
+        pause = ms or (0 if last else sentence_pause(text, pacing_tone(scene)))
+        if pause and not ms and tone == COLD_OPEN_TONE:
+            pause = max(pause, HOOK_PAUSE_MS)
+        performance.append((payload, 0 if last and not ms else pause))
     return performance

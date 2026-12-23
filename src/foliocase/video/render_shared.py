@@ -57,16 +57,6 @@ def write_chapter_card(path, chapter, window):
     )
 
 
-def voice_waveform(width, height, fps):
-    # Render one frequency column per bar, then enlarge without smoothing its edges.
-    return (
-        f"[scope]aformat=channel_layouts=mono,showfreqs=s={width // 8}x{height}:"
-        f"mode=bar:fscale=log:ascale=sqrt:rate={fps}:colors=0xef4444,"
-        f"scale={width}:{height}:flags=neighbor,format=rgba,"
-        "drawgrid=w=8:h=ih:t=1:c=black,colorkey=black:0.02:0,colorchannelmixer=aa=0.78[wave]"
-    )
-
-
 def render_with_narrator(inputs, graph, outputs, *, avatar_track=None, avatar_input, short=False, effects="", cwd,
                          dialogue_avatar=False):
     if avatar_track:
@@ -165,6 +155,13 @@ def drive_card_cache(drive, folder, files, work_dir):
             print(f"[Warn] Card stays local for this render ({type(error).__name__}).", flush=True)
 
     return CardCache(work_dir, restore=restore, save=save)
+
+
+def narrator_avatar_allowed(episode, brand):
+    """The presenter cutout suits book narration; in fiction it breaks the story world unless the channel opts in."""
+    script = (episode or {}).get("script") or {}
+    fiction = bool(script.get("story_profile") or script.get("story_bible"))
+    return not fiction or ((brand or {}).get("content") or {}).get("narrator_avatar_fiction") is True
 
 
 def select_narrator_avatar(provider, voice_id, voice_cfg, *, cast_enabled=False):

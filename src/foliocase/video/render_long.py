@@ -9,6 +9,7 @@ from pathlib import Path
 import subprocess
 
 from foliocase.audio.authored_cues import authored_cues
+from foliocase.audio.story_sounds import story_music_windows
 
 from PIL import Image
 
@@ -24,9 +25,11 @@ from foliocase.drafting.episode_length import (
     length_plan,
 )
 from foliocase.drafting.episode_opening import HOOK_TARGET_SECONDS, OPENING_MODES, hook_sentence_count, story_disclosure
-from foliocase.audio.media_mix import assemble_long_video, long_cinematic_effect_limit, select_cinematic_effects
+from foliocase.audio.media_mix import (
+    STORY_DUCK_CAP, assemble_long_video, long_cinematic_effect_limit, select_cinematic_effects,
+)
 from foliocase.video.media_tools import ffmpeg, format_chapter_time, format_srt_time, media_duration
-from foliocase.video.render_clips import render_brand_clip, render_scene_clip
+from foliocase.video.render_clips import ending_card_enabled, render_brand_clip, render_scene_clip, render_title_card
 from foliocase.video.render_opening import planned_hook, split_hook_clip, voice_brand_outro
 from foliocase.video.shot_locks import SHOT_PLAN_FILE, locked_plan, plan_record
 from foliocase.video.render_settings import FRAME_RATE, OPENING_STING_SECONDS, OUTRO_VOICE_DELAY, PAGE_TURN_SECONDS, SCENE_PAD
@@ -405,6 +408,20 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
                 "reason": "No reliable hook boundary" if watermark is None else "Sting unavailable within the opening",
             }),
         })
+    if ending_card_enabled(episode):
+        card_path = os.path.join(work_dir, "ending_card.mp4")
+        try:
+            card_duration = render_title_card(card_path, episode.get("book_title"))
+        except (OSError, subprocess.SubprocessError) as error:
+            print(f"[Warn] Ending card skipped ({type(error).__name__}).", flush=True)
+            brand_events.append({"type": "ending_card", "status": "skipped", "reason": "card render failed"})
+        else:
+            clip_paths.append(card_path)
+            add_brand("ending_card", card_path, cursor, card_duration)
+            brand_events[-1]["status"] = "used"
+            # Let the last line land in near silence; the bed returns under the outro.
+            quiet_windows.append((cursor, card_duration, STORY_DUCK_CAP))
+            cursor += card_duration
     if outro_voice:
         spoken_duration = min(media_duration(outro_voice), outro_duration - OUTRO_VOICE_DELAY)
         add_captions(timed_captions(ending_invitation(episode["script"])[0], spoken_duration, voice_pauses(outro_voice, spoken_duration)),
@@ -428,6 +445,7 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
     story_effects = select_cinematic_effects(cinematic_sounds, sound_cache, limit=cinematic_effect_limit,
                                             occupied=occupied, horror_score=bool(tracks and tracks[0].source == HORROR_PIANO))
     scene_effects.extend(story_effects)
+    quiet_windows.extend(story_music_windows(cinematic_sounds))
     if sting:
         scene_effects.append(sting)
     occupied.extend((effect[1], effect[1] + effect[2]) for effect in story_effects)

@@ -206,7 +206,24 @@ def thumbnail_composition(prompt, *, anonymous=False):
     )
 
 
-def scene_image_prompt(visual, bible, characters):
+STYLE_LOCK = ("Style lock: the same single illustrated look as every other frame of this episode; "
+              "never a photograph or photorealistic render, no lettering.")
+
+
+def people_line(visual, people):
+    """An explicit head count with each person's age, so two characters are never blended or duplicated."""
+    named = [people[char_id] for char_id in dict.fromkeys(visual.get("character_ids") or [])
+             if isinstance(char_id, str) and char_id in people]
+    if not named:
+        return ""
+    listed = ", ".join(f"{row['id']} ({row['name']}, {row.get('age_band', 'adult').replace('_', ' ')})" for row in named)
+    noun = "person" if len(named) == 1 else "people"
+    return (f"Exactly {len(named)} named {noun} in frame: {listed}. "
+            "Each keeps their own face, age and clothing; do not blend or duplicate them.")
+
+
+def scene_image_prompt(visual, bible, characters, *, people=None):
+    """``people`` (id -> name and age band) turns on the continuity lines for new story episodes."""
     parts = [visual["visual_prompt"].strip().rstrip(" .") + "."]
     shot_type = cue_value(visual, "shot_type", SHOT_FRAMING)
     if shot_type:
@@ -238,4 +255,8 @@ def scene_image_prompt(visual, bible, characters):
         if descriptions:
             parts.extend(descriptions)
             parts.append("Preserve the character's face and build; clothing specified for this shot takes priority.")
+        if people and (line := people_line(visual, people)):
+            parts.append(line)
+    if people is not None:
+        parts.append(STYLE_LOCK)
     return " ".join(parts)

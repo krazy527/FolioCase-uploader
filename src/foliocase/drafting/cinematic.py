@@ -6,6 +6,7 @@ import re
 from foliocase.drafting.episode_opening import EXPLICIT_EXAMPLE_CUE, story_disclosure
 from foliocase.audio.scene_sfx import ACCENTS as SOUND_ACCENTS, ACTION_EFFECTS, AMBIENCE
 from foliocase.audio.custom_sfx import custom_fields
+from foliocase.audio.story_sounds import hold_ms, room_start
 from foliocase.audio.narration_delivery import COLD_OPEN_TONE
 from foliocase.artwork.scene_direction import EMOTION_PHASES, SHOT_FRAMING
 from foliocase.artwork.visual_pool import validate_pools
@@ -137,6 +138,11 @@ reflective or momentum). For audible actions use sfx_triggers with kind, anchor,
 and offset_ms. Voices should lead. Use phone_ring, keys_drop, coins_clink, sewing_machine, paper_flip,
 door_close, footsteps, clock_tick, drawer_slide, rain, wind, boom_impact, riser_tension, reverse_cymbal or
 heartbeat_low only where relevant. Time the effect to the actual action or emotional turn.
+For two to four sounds the story depends on (a clap, a bell, a laugh, a scream), set priority "story" and anchor
+the last word of a sentence: the narrator stops, the sound plays alone and the music falls away. Mark the single
+biggest one moment "climax" for a longer silence and a reverb tail. A character's laugh, sigh or sob is a described
+sound (kind plus an English prompt); repeat the same kind and prompt with echo true when it returns as a memory.
+Close your eyes and listen: a sound the narration names must be heard, or the line should not name it.
 """.strip()
     if story_first:
         directions = directions.replace(
@@ -257,9 +263,6 @@ def scene_beats(script, scene, excerpt=None):
                 if not isinstance(cue, dict):
                     continue
                 allowed = FOLEY | ACCENTS
-                if (script.get("story_bible") or {}).get("story_id") == "teesri_thaap":
-                    from foliocase.audio.scene_sfx_synth import THAAP_RECIPES
-                    allowed = allowed | THAAP_RECIPES.keys()
                 kind, anchor = choice(cue.get("kind"), allowed), text(cue.get("anchor"))
                 described = described_sound(cue, allowed)
                 if described:
@@ -269,10 +272,13 @@ def scene_beats(script, scene, excerpt=None):
                     row["skipped_sfx"].append({"kind": cue.get("kind"), "anchor": anchor,
                                                "reason": "unsupported effect or spoken anchor changed"})
                 else:
+                    priority = choice(cue.get("priority"), {"reveal", "action", "ambience", "story"},
+                                      "reveal" if kind in ACCENTS else "ambience" if kind in AMBIENCE else "action")
                     row["sfx_triggers"].append({"kind": kind, "anchor": anchor, **described,
                         "offset_ms": bounded_int(cue.get("offset_ms"), 0, -450, 700),
-                        "priority": choice(cue.get("priority"), {"reveal", "action", "ambience"},
-                                           "reveal" if kind in ACCENTS else "ambience" if kind in AMBIENCE else "action"),
+                        "priority": priority,
+                        **({"moment": "climax"} if priority == "story" and cue.get("moment") == "climax" else {}),
+                        **({"echo": True} if cue.get("echo") is True else {}),
                         "duration_seconds": min(4, max(.15, duration)) if type(duration) in (int, float)
                         and math.isfinite(duration) else 2.6})
         if purpose == "qualification":
@@ -522,6 +528,16 @@ def timed_cues(beats, speech, performance, playback_time, *, scene_id, limits=()
             edges = (0, *limits, speech.duration)
             left, right = next(((a, b) for a, b in zip(edges, edges[1:]) if a <= at < b),
                                (speech.duration, speech.duration))
+            if effect.get("priority") == "story":
+                hold = hold_ms(round(effect["duration_seconds"] * 1000), effect.get("moment"))
+                gap = room_start(speech.pauses, at, hold, effect.get("moment"))
+                if gap is not None and gap + .15 < right:
+                    effects.append({**row, "status": "planned", "room": True, "alignment": alignment,
+                                    "duration_seconds": min(right - gap - .03, effect["duration_seconds"]),
+                                    "start_seconds": playback_time(gap),
+                                    "scene_end_seconds": playback_time(right, ending=True)})
+                    continue
+                row["room_status"] = "no pause after the anchor in this voice; played over the narration"
             start = max(left + .04, at + effect["offset_ms"] / 1000)
             length = min(right - start - .03, effect["duration_seconds"])
             if length < .15:

@@ -66,6 +66,9 @@ The production workflows install FFmpeg on `ubuntu-latest`. The 18 December docu
 | Shot locks, audio repeats and auto-repair | `video/shot_locks.py`, `publishing/audio_similarity.py`, `web/components/auto-repair-panel.tsx` | `test_shot_locks.py`, `test_audio_similarity.py`, web regressions |
 | Queue content files and migration | `channel/queue_submissions.py`, `web/lib/queue-submissions.ts` | `test_queue_submissions.py`, web regressions |
 | Auto-split parts | `drafting/story_writer.py`, `web/lib/part-plan.ts` | `test_part_plan.py`, web regressions |
+| Story sounds, climax, echo and ending card | `audio/story_sounds.py`, `audio/authored_cues.py`, `audio/media_mix.py`, `video/render_clips.py`, `editorial/story_review.py` | `test_story_sounds.py`, `test_visual_continuity.py`, `test_visual_pool.py`, web regressions |
+| Narrator acting tones and breathing | `audio/narration_delivery.py`, `audio/speech_providers.py`, `audio/speech_tracks.py` | `test_narrator_acting.py` |
+| Visual continuity, prompt review and image check | `artwork/visual_direction.py`, `artwork/visual_review.py`, `artwork/image_qa.py`, `artwork/artwork_assets.py` | `test_visual_continuity.py`, `test_story_fiction.py`, web regressions |
 | Thumbnails, effect levels and hook delivery | `publishing/thumbnail_styles.py`, `audio/media_mix.py`, `audio/narration_delivery.py` | `test_thumbnail_styles.py`, `test_production_plan.py`, `test_hook_delivery.py` |
 | Media toolchain guard and avatar placement | `video/media_tools.py`, `video/render_shared.py` | `test_media_tools_guard.py`, `test_avatar_placement.py` |
 | Lessons and analytics | `editorial/editorial_lessons.py`, `publishing/youtube_analytics.py`, `pipeline/m3_autonomous_loop.py` | `test_p3_workflows.py`, `test_story_analytics.py` |
@@ -133,6 +136,8 @@ Do not enable automatic public publishing because local tests pass; live provide
 
 - The same character stays recognizable across at least five distinct shots; wardrobe, hair, features and props change only for a story reason; location geometry and time of day stay coherent.
 - An action described in narration is visible or explicitly reported as unavailable; thumbnail and Short crops keep the essential clue, face, caption or disclaimer; image failures produce a recorded fallback, never a stale unrelated image.
+- **Eyes closed:** with the screen off, every sound the narration names is heard, the story sounds get their own moment (the narrator pauses, music drops), the climax lands in near silence and the ending card leaves a breath before the outro.
+- Narration and picture agree on place, action, props, people, ages, expression and period; Buffer → Scenes shows any prompt the review corrected and any frame the image check flagged or regenerated.
 - Names and clue words stay audible; no music or transient masks the reveal; narrator and character levels are consistent without flattening emotion; no clipping, harsh peaks, unexplained silence or TTS seams; captions match the final words and timing; every licensed asset has documented rights.
 - A viewer unfamiliar with the Long understands the Short; its opening does not depend on an unexplained name or earlier scene; it has a payoff; the vertical frame keeps important information and readable Devanagari; Long and Short use consistent voices; separate title, frame and review evidence are stored.
 

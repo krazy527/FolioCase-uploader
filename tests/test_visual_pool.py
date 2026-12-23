@@ -213,3 +213,31 @@ def test_pool_encoded_cafe_dialogue(tmp_path, missing_insert):
                                            "-i", str(video), "-frames:v", "1", "-vf", "scale=1:1",
                                            "-pix_fmt", "rgb24", "-f", "rawvideo", "-"])
             assert tuple(i for i, value in enumerate(rgb) if value > max(rgb) * .65) == channels
+
+
+@requires_media
+def test_fiction_long_ends_on_a_silent_title_card_before_the_outro(tmp_path):
+    from foliocase.video.render_settings import ENDING_CARD_SECONDS
+
+    script, scene = cafe()
+    script["story_profile"] = {"genre": "drama"}
+    episode = {"episode_id": "cafe", "script": script, "category": "Fiction", "book_title": "Ek Mulakat"}
+    for item, color in zip(scene["visual_pool"], ["red", "blue", "green", "yellow"]):
+        item["image_file"] = item["visual_id"] + ".jpg"
+        Image.new("RGB", (1280, 720), color).save(tmp_path / item["image_file"])
+    scene["image_file"] = "wide.jpg"
+
+    async def voice(words, path, *_args, **_kwargs):
+        create_voice(path, 1, voiced=5.5 if words.startswith("बाहर") else 3)
+
+    with patch.object(speech_pipeline, "synthesize_text", side_effect=voice):
+        audio, _, _ = asyncio.run(m2.synthesize_cinematic_batch(script, {}, str(tmp_path), "edge"))
+    create_brand(tmp_path / "outro.mp4", "black", 2)
+    m2.render_long_video(episode, [audio], str(tmp_path), outro_path=str(tmp_path / "outro.mp4"), trial=True)
+    board = json.loads((tmp_path / STORYBOARD_FILE).read_text())
+    card = next(event for event in board["brand"] if event["type"] == "ending_card")
+    outro = next(event for event in board["brand"] if event["type"] == "outro")
+    assert card["status"] == "used" and card["end_seconds"] == pytest.approx(outro["start_seconds"])
+    assert card["end_seconds"] - card["start_seconds"] == pytest.approx(ENDING_CARD_SECONDS, abs=.05)
+    assert [round(start, 3) for start, _, depth in board["quiet_music"] if depth > .9] == [round(card["start_seconds"], 3)]
+    assert board["duration_seconds"] == pytest.approx(outro["end_seconds"], abs=.15)

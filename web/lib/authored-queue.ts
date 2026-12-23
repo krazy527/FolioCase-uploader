@@ -7,6 +7,8 @@ export type AuthoredScene = { chapter: string; narration: string; visual_prompt:
 export type AuthoredDraft = { preset: string; title: string; author: string; category: string;
   input_kind?: "authored" | "brief"; brief?: string; reference?: string; excerpt?: string;
   refrain?: string; opening_choice?: string; thumbnail_text?: string;
+  /** Fiction ends on a silent title card unless this is false. */
+  ending_card?: boolean;
   /** Auto-split: 2 or 3 planned parts; the server turns the brief into one series entry per part. */
   parts?: number; part_plan?: import("@/lib/part-plan-types").PartPlan;
   creative_preset_id?: string; creative_preset_version?: number;
@@ -36,6 +38,8 @@ export function authoredQueueEntry(input: unknown, id: string, madeForKids: bool
   const thumbnail = field(draft.thumbnail_text, 34).split(/\s+/).filter(Boolean).join(" ");
   if ((draft.thumbnail_text && !thumbnail) || thumbnail.split(/\s+/).length > 6) return null;
   const thumbnailField = thumbnail ? { thumbnail_text: thumbnail } : {};
+  if (draft.ending_card !== undefined && typeof draft.ending_card !== "boolean") return null;
+  const endingField = draft.ending_card === false ? { ending_card: false } : {};
   if (preset === "explainer" && (!reference || !excerpt)) return null;
   // An imported JSON may name its series at the top level or in the Story Bible; both must agree with the profile.
   const hints = record(draft.story_bible);
@@ -66,7 +70,7 @@ export function authoredQueueEntry(input: unknown, id: string, madeForKids: bool
     return { ...base, content_submission: { preset, rights_reference: rights, input_kind: "brief", brief, ...storyFields,
       ...(concept ? { selected_concept: concept } : {}),
       opening_choice: choice, ...(draft.standalone_short ? { standalone_short: true } : {}), ...(refrain ? { refrain } : {}),
-      ...thumbnailField } };
+      ...thumbnailField, ...endingField } };
   }
   if ((draft.input_kind !== undefined && draft.input_kind !== "authored") ||
       !Array.isArray(scenes) || scenes.length < 2 || scenes.length > 24) return null;
@@ -87,6 +91,6 @@ export function authoredQueueEntry(input: unknown, id: string, madeForKids: bool
   return { ...base,
     content_submission: { preset, rights_reference: rights, scenes: storyScenes, ...storyFields,
       ...(authored ? { story_bible: authored.bible } : {}),
-      ...(refrain ? { refrain } : {}), ...thumbnailField,
+      ...(refrain ? { refrain } : {}), ...thumbnailField, ...endingField,
       ...(draft.directions ? { directions: draft.directions } : {}) } };
 }

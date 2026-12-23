@@ -5,7 +5,7 @@ import { expectedMusicFiles } from "@/lib/audio-library";
 import { ensureFolder, findFolder, folioCaseRoot, getJson, getNamedJson, listFiles, putFile } from "@/lib/drive";
 import { dispatchWorkflow } from "@/lib/github";
 import { savedSceneBeats, type Scene } from "@/lib/scene-repair";
-import { validDirections, validPronunciations } from "@/lib/production-plan";
+import { validDirections, validPronunciations, withStoryHolds } from "@/lib/production-plan";
 import { approveLesson } from "@/lib/lesson-approval";
 import { readPresets } from "@/lib/creative-presets";
 import { sameOrigin } from "@/lib/request-origin";
@@ -227,7 +227,8 @@ export async function POST(request: NextRequest) {
           }
         }
         const updatedScenes = (scenes as Scene[]).map((scene, index) => ({
-          ...scene,
+          // Story sounds: keep each scene's narrator holds in step with the edited cues.
+          ...(nextPlan ? withStoryHolds(scene, nextPlan.directions[index]) : scene),
           narration: edits[index].narration,
           visual_prompt: edits[index].visual_prompt,
           beats: plan ? scene.beats : savedSceneBeats(scene, edits[index]),

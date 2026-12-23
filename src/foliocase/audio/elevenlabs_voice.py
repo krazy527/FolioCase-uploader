@@ -235,7 +235,8 @@ def elevenlabs_audio_tracks(episode, voice_id, *, model=ELEVEN_FLASH, commercial
             else:
                 scene = {"chapter_delivery": "tender"}
             performance = elevenlabs_performance(narration, scene, model, excerpt=excerpt, before=before, after=after,
-                                                 opening=opening)
+                                                 opening=opening,
+                                                 holds=scene.get("story_holds") if index <= len(scenes) else None)
             master = ELEVENLABS_FLASH_MASTER if model == ELEVEN_FLASH else ELEVENLABS_VOICE_MASTER
             inputs = [model, voice_id, PCM_RATE, master, performance]
         if commercial:
