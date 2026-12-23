@@ -9,11 +9,14 @@ GitHub Actions runner, and the run reports its render speed.
 
     PYTHONPATH=src python -m foliocase.trials.layered_prototype output/trials/layered
 
-The artwork is the project's own (assets/narrator_preview); the voices are eSpeak NG placeholders. In production the
-plate, cutouts and voices would come from the Story Bible, approved portraits and the real narrator.
+The artwork is the project's own (assets/narrator_preview). The voices are the Trial's neural Edge TTS voices with the
+pipeline's voice processing (Madhur for the narrator and Kabir, Swara for Aanya); without a network they fall back to
+eSpeak NG, which sounds robotic. In production the plate, cutouts and voices would come from the Story Bible, approved
+portraits and the episode's narrator and cast.
 """
 
 import argparse
+import asyncio
 import json
 import math
 import random
@@ -31,6 +34,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 from foliocase.audio.mastering import master_cut
 from foliocase.audio.scene_sfx_synth import synthesize_effect
+from foliocase.audio.speech_providers import synthesize_text
 from foliocase.video.context_labels import schedule_label_sounds, write_context_ass
 from foliocase.video.narrator_avatar import (
     ASSETS, EXPRESSIONS, add_gesture, command, ease, interpolate, mouth_cues, mouth_pose, posed_sprite, speech_energy,
@@ -63,22 +67,47 @@ SCRIPT = (
     Line("female", "reveal", "तो फिर देर किस बात की? कल से शुरू करते हैं!", gesture="palm"),
     Line("narrator", "reflective", "और उस रात, एक नई कहानी शुरू हुई।", hold_after=.9),
 )
-VOICES = {"narrator": "hi", "male": "hi+m3", "female": "hi+f3"}
+# Same Edge settings as voice_catalog.json: the narrator Madhur, the character Madhur and Swara.
+EDGE_VOICES = {"narrator": {"voice_id": "hi-IN-MadhurNeural", "rate": "+4%", "pitch": "-2Hz"},
+               "male": {"voice_id": "hi-IN-MadhurNeural", "rate": "+0%", "pitch": "+5Hz"},
+               "female": {"voice_id": "hi-IN-SwaraNeural", "rate": "+0%", "pitch": "+0Hz"}}
+ESPEAK_VOICES = {"narrator": "hi", "male": "hi+m3", "female": "hi+f3"}
+TRIM = ("silenceremove=start_periods=1:start_threshold=-50dB,areverse,"
+        "silenceremove=start_periods=1:start_threshold=-50dB,areverse")
 CHARACTERS = {"male": .30, "female": .71}  # horizontal centre of each character in the frame
 
 
-def synthesize_lines(work_dir):
-    """Voice each line with eSpeak NG and join them with their pauses. Returns the track and the timeline."""
+def voice_line(line, raw, engine):
+    """Speak one line: the Trial's Edge voice with the line's delivery tone, or eSpeak NG."""
+    if engine == "edge":
+        asyncio.run(synthesize_text(line.text, str(raw), EDGE_VOICES[line.speaker], "edge", line.expression))
+    else:
+        subprocess.run(command("espeak-ng", "-v", ESPEAK_VOICES[line.speaker], "-s", "140", "-w", raw, line.text),
+                       check=True, timeout=30)
+
+
+def synthesize_lines(work_dir, voices="edge"):
+    """Voice each line and join them with their pauses. Returns the track, the timeline, its length and the voices.
+
+    Edge needs a network; if any line fails, every line is voiced with eSpeak NG so the scene keeps one voice set.
+    """
+    engine = voices
+    if engine == "edge":
+        try:
+            for index, line in enumerate(SCRIPT):
+                voice_line(line, work_dir / f"line-{index}.raw.wav", "edge")
+        except Exception as error:  # noqa: BLE001 - any provider failure falls back to the offline voice
+            print(f"[Warn] Edge TTS unavailable ({type(error).__name__}). Using eSpeak NG placeholder voices.",
+                  flush=True)
+            engine = "espeak"
     timeline, frames, cursor = [], array("h"), .55
     frames.extend([0] * round(RATE * cursor))
     for index, line in enumerate(SCRIPT):
         raw, clip = work_dir / f"line-{index}.raw.wav", work_dir / f"line-{index}.wav"
-        subprocess.run(command("espeak-ng", "-v", VOICES[line.speaker], "-s", "140", "-w", raw, line.text),
-                       check=True, timeout=30)
+        if engine == "espeak":
+            voice_line(line, raw, "espeak")
         subprocess.run(command("ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", raw, "-ac", "1", "-ar", RATE,
-                               "-af", "silenceremove=start_periods=1:start_threshold=-50dB,areverse,"
-                               "silenceremove=start_periods=1:start_threshold=-50dB,areverse",
-                               "-c:a", "pcm_s16le", clip), check=True, timeout=30)
+                               "-af", TRIM, "-c:a", "pcm_s16le", clip), check=True, timeout=30)
         with wave.open(str(clip), "rb") as audio:
             samples = array("h", audio.readframes(audio.getnframes()))
         start = len(frames) / RATE
@@ -94,7 +123,7 @@ def synthesize_lines(work_dir):
     with wave.open(str(voice), "wb") as audio:
         audio.setparams((1, 2, RATE, 0, "NONE", "not compressed"))
         audio.writeframes(frames.tobytes())
-    return voice, timeline, len(frames) / RATE
+    return voice, timeline, len(frames) / RATE, engine
 
 
 def lip_cues(voice, work_dir, energy):
@@ -284,12 +313,12 @@ def mix_audio(work_dir, voice, timeline, duration):
     return mixed, label
 
 
-def render(output_dir):
+def render(output_dir, voices="edge"):
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="foliocase-layered-") as temp:
         work_dir = Path(temp)
-        voice, timeline, duration = synthesize_lines(work_dir)
+        voice, timeline, duration, engine = synthesize_lines(work_dir, voices)
         energy = speech_energy(voice, FPS)
         cues = lip_cues(voice, work_dir, energy)
         audio, label = mix_audio(work_dir, voice, timeline, duration)
@@ -329,6 +358,7 @@ def render(output_dir):
         "render_seconds": round(seconds, 1), "seconds_per_frame": round(per_frame, 4),
         "estimated_minutes_for_12_minute_episode": round(per_frame * 12 * 60 * FPS / 60, 1),
         "lip_sync": "rhubarb" if shutil.which(command("rhubarb")[0]) else "speech level",
+        "voices": "Edge TTS (Madhur, Swara)" if engine == "edge" else "eSpeak NG placeholder",
         "timeline": timeline, "label": {key: label[key] for key in ("text", "start_seconds", "end_seconds")},
         "loudness": loudness, "stills": stills,
     }
@@ -343,7 +373,10 @@ def render(output_dir):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     parser.add_argument("output", type=Path, nargs="?", default=Path("output/trials/layered"))
-    render(parser.parse_args().output)
+    parser.add_argument("--voices", choices=("edge", "espeak"), default="edge",
+                        help="Neural Edge TTS voices (needs a network) or offline eSpeak NG placeholders.")
+    args = parser.parse_args()
+    render(args.output, args.voices)
 
 
 if __name__ == "__main__":

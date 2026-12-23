@@ -2,6 +2,7 @@
 
 import json
 import shutil
+import subprocess
 
 import pytest
 
@@ -51,12 +52,30 @@ def test_a_short_layered_scene_renders_with_its_report(tmp_path, monkeypatch):
         layered.Line("narrator", "calm", "कप मेज़ पर रखा।", hold_after=layered.HOLD_SECONDS, story_sound="cup_set_down"),
         layered.Line("female", "reveal", "चलो शुरू करते हैं!", gesture="palm"),
     ))
-    report = layered.render(tmp_path)
+    report = layered.render(tmp_path, voices="espeak")  # offline voices; no network in tests
     assert (tmp_path / "layered-prototype.mp4").is_file() and len(report["stills"]) == 4
     assert report["frames"] == pytest.approx(report["duration_seconds"] * layered.FPS, abs=2)
     assert report["seconds_per_frame"] > 0 and report["estimated_minutes_for_12_minute_episode"] > 0
     assert report["loudness"]["status"] in ("mastered", "within_target")
+    assert report["voices"] == "eSpeak NG placeholder"
     saved = json.loads((tmp_path / "layered-prototype.json").read_text(encoding="utf-8"))
     sound = saved["timeline"][1]["sound_seconds"]
     assert sound == pytest.approx(saved["timeline"][1]["end_seconds"] + .45, abs=.01)
     assert saved["timeline"][2]["start_seconds"] > sound + .5  # the narrator waits for the story sound
+
+
+@requires_media
+def test_a_failed_edge_line_falls_back_to_one_offline_voice_set(tmp_path, monkeypatch):
+    spoken = []
+
+    def fake(line, raw, engine):
+        spoken.append((line.speaker, engine))
+        if engine == "edge" and len(spoken) == 2:
+            raise OSError("offline")
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=200:duration=0.6",
+                        "-ar", "22050", str(raw)], check=True)
+
+    monkeypatch.setattr(layered, "voice_line", fake)
+    _, timeline, _, engine = layered.synthesize_lines(tmp_path)
+    assert engine == "espeak" and len(timeline) == len(layered.SCRIPT)
+    assert [entry for entry in spoken if entry[1] == "espeak"] == [(line.speaker, "espeak") for line in layered.SCRIPT]
