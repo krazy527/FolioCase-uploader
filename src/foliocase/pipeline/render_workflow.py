@@ -16,9 +16,11 @@ from foliocase.drafting import cinematic
 from foliocase.channel.channel_profile import authored_episode, needs_preview, publication_mode, upload_profile, verify_youtube_channel
 from foliocase.video.documentary_cards import SHORT_STORYBOARD_FILE
 from foliocase.services.drive_utils import (
-    download_file, get_drive_service, get_or_create_folder, get_youtube_service, list_files_in_folder,
-    read_json, upsert_bytes, upsert_json,
+    download_file, find_folder, get_drive_service, get_or_create_folder, get_youtube_service, list_file_metadata,
+    list_files_in_folder, read_json, upsert_bytes, upsert_json,
 )
+from foliocase.pipeline import motion_jobs
+from foliocase.video.video_style import STYLES, pin_video_style, releasing, video_style
 from foliocase.audio.elevenlabs_voice import cinematic_cast_voices
 from foliocase.drafting.episode_length import DurationNeedsReview, length_plan
 from foliocase.publishing.episode_release import (
@@ -64,11 +66,80 @@ def uploaded_thumbnail_styles(drive, state_id):
     return recent_styles(optional_history(drive, state_id))
 
 
-def main():
+def settle_video_style(drive, episode_folder, episode, brand):
+    """Pin the channel's style into episode.json before the first preview (see docs/VIDEO_STYLE.md)."""
+    if episode.get("video_style") in STYLES or releasing(episode):
+        return
+    _, preview = review.existing_preview(drive, episode_folder)
+    if pin_video_style(episode, brand, has_preview=bool(preview)):
+        upsert_json(drive, "episode.json", episode, episode_folder)
+        print(f"Video style for this episode: {episode['video_style']} (channel default, pinned before the preview).",
+              flush=True)
+
+
+def motion_gate(drive, inputs):
+    """Why the read-only motion plan job should stop, or None."""
+    state_id, _, _, brand, (episode_folder, episode) = inputs
+    _, preview = review.existing_preview(drive, episode_folder)
+    if reason := motion_jobs.plan_gate(episode, brand, bool(preview)):
+        return reason
+    if preview and preview["source_sha256"] == review.preview_source(drive, episode_folder, state_id, episode, brand):
+        return "the saved preview is current"
+    return None
+
+
+def resolve_once(resolve):
+    """The 2.5D plan pass and the render ask for the same artwork; resolve it once."""
+    saved = []
+
+    def resolver(plans):
+        if saved and saved[0][0] == plans:
+            return saved[0][1]
+        result = resolve(plans)
+        saved[:] = [(plans, result)]
+        return result
+    return resolver
+
+
+def motion_setup(drive, episode_folder, episode, brand, work_dir):
+    """A factory of MotionRenderers sharing the shard store, or None with the reason for still images."""
+    if video_style(episode, brand) != "2.5d":
+        return None, None
+    from foliocase.video.motion.depth import engine_status
+    from foliocase.video.motion.renderer import MotionRenderer
+
+    ready, reason = engine_status()
+    if not ready:
+        print(f"[Warn] 2.5D engine unavailable ({reason}). Rendering still images for this episode.", flush=True)
+        return None, reason
+    store = motion_jobs.DriveMotionStore(drive, episode_folder)
+
+    def renderer(**options):
+        return MotionRenderer(Path(work_dir), episode_id=episode["episode_id"], store=store, **options)
+    renderer.store = store
+    return renderer, None
+
+
+def drop_motion_clips(new_motion):
+    """Delete the episode's shard clips once the Long they were made for is saved or uploaded."""
+    if not new_motion:
+        return
+    try:
+        new_motion.store.remove()
+    except Exception as error:  # noqa: BLE001 - leftover clips only take Drive space
+        print(f"[Warn] 2.5D shard clips were kept in Drive ({type(error).__name__}).", flush=True)
+
+
+def main(*, motion_plan=False):
+    """Render, preview or release the selected episode. ``motion_plan`` writes the 2.5D shard plan instead: it never
+    pins, releases or synthesizes, and besides the plan it writes only the artwork and cards the render would make
+    (and then reuses) and the job's cost receipt."""
     drive = get_drive_service()
-    inputs = m2_input(drive, get_or_create_folder)
+    inputs = m2_input(drive, find_folder if motion_plan else get_or_create_folder)
     if not inputs:
         print("No eligible buffered episode. Render skipped.")
+        if motion_plan:
+            motion_jobs.skip("no eligible episode")
         return
 
     state_id, buffer_id, archive_id, brand, (ep_folder_id, episode) = inputs
@@ -81,7 +152,15 @@ def main():
     continuing = receipt.get("youtube_video_id") and not receipt.get("approved_preview_sha256")
     review_enabled = (not continuing or private) and (forced_preview or review.review_required() or needs_preview(brand, episode))
     fallback_review = not continuing and review.review_voice_fallback()
-    if review_enabled or fallback_review or receipt.get("approved_preview_sha256"):
+    if motion_plan:
+        if reason := motion_gate(drive, inputs):
+            motion_jobs.skip(reason)
+            return
+    reviewing = review_enabled or fallback_review or receipt.get("approved_preview_sha256")
+    if not (motion_plan or reviewing):
+        # pending_review pins the style on review runs; a direct release pins it here.
+        settle_video_style(drive, ep_folder_id, episode, brand)
+    if not motion_plan and reviewing:
         render, source = pending_review(drive, inputs)
         if not render:
             return
@@ -106,7 +185,7 @@ def main():
             drive, state_id, work_dir, brand, needs_brand_clips=not video_id, episode=episode,
         )
         choice = requested_music(episode)
-        if music_override() and choice != episode.get("background_music_choice", ""):
+        if not motion_plan and music_override() and choice != episode.get("background_music_choice", ""):
             if choice:
                 episode["background_music_choice"] = choice
             else:
@@ -120,8 +199,11 @@ def main():
             drive, files_map, episode, voice_cfg, work_dir,
             word_count=episode.get("word_count", 0) if not video_id and not authored else 0,
             brand_clip_duration=brand_clip_duration,
-            episode_folder_id=ep_folder_id, include_outro=not video_id,
+            episode_folder_id=ep_folder_id, include_outro=not video_id, allow_synthesis=not motion_plan,
         )
+        if voice_paths is None:
+            motion_jobs.skip("the voices are made in the render job")
+            return
         voice_details = voice_run_details(voice_provider, voice_cfg, elevenlabs_voice_id, receipt)
         cast_voices = None
         if cinematic.enabled(script):
@@ -184,19 +266,43 @@ def main():
             if short_story_audio:
                 for beat, path in zip(cinematic.short_story(script), short_story_audio, strict=True):
                     voice_timing[path] = caption_words(beat, voice_timing[path])
+        resolve_visuals = resolve_once(lambda plans: resolve_long_art(
+            drive, ep_folder_id, render_episode, brand, work_dir, files_map, plans,
+        ))
+        picture_plan = {"outro_path": outro_path, "outro_voice": outro_voice, "voice_timing": voice_timing,
+                        "card_cache": card_cache, "resolve_visuals": resolve_visuals}
+        if motion_plan:
+            from foliocase.video.motion.renderer import MotionRenderer
+
+            planner = MotionRenderer(Path(work_dir), episode_id=episode["episode_id"], plan_only=True)
+            render_long_video(render_episode, audio_paths, work_dir, intro_path, tracks, motion=planner, **picture_plan)
+            motion_jobs.publish_plan(drive, ep_folder_id, episode["episode_id"], planner,
+                                     list_file_metadata(drive, ep_folder_id))
+            return
+        new_motion, motion_fallback = motion_setup(drive, ep_folder_id, episode, brand, work_dir)
+        style_report = {"style": video_style(episode, brand),
+                        **({"fallback": motion_fallback} if motion_fallback else {})}
         if not video_id:
             brand_ranges = [] if source else None
             music_mix["long"] = []
             runtime = {}
+            long_motion = None
             try:
+                if new_motion:
+                    # Plan the 2.5D clips with the render's own timing, take the shards' clips, make the rest here.
+                    planner = new_motion(plan_only=True)
+                    render_long_video(render_episode, audio_paths, work_dir, intro_path, tracks, motion=planner,
+                                      **picture_plan)
+                    made, failed = planner.prerender()
+                    print(f"2.5D clips: {planner.from_store} from shards, {made} rendered here, "
+                          f"{len(failed)} failed.", flush=True)
+                    long_motion = new_motion()
+                    long_motion.from_store = planner.from_store  # clips taken from shards, for the report
                 final_mp4, srt_path, chapter_lines, long_music_credit = render_long_video(
-                    render_episode, audio_paths, work_dir, intro_path, tracks, outro_path=outro_path, narrator=narrator,
-                    sound_cache=SceneSoundCache(drive, state_id, work_dir, allow_paid=paid_sounds_allowed()), outro_voice=outro_voice, brand_ranges=brand_ranges,
+                    render_episode, audio_paths, work_dir, intro_path, tracks, narrator=narrator,
+                    sound_cache=SceneSoundCache(drive, state_id, work_dir, allow_paid=paid_sounds_allowed()), brand_ranges=brand_ranges,
                     music_report=music_mix["long"], sfx_report=sound_effects, duration_report=runtime,
-                    voice_timing=voice_timing, card_cache=card_cache,
-                    resolve_visuals=lambda plans: resolve_long_art(
-                        drive, ep_folder_id, render_episode, brand, work_dir, files_map, plans,
-                    ),
+                    motion=long_motion, **picture_plan,
                 )
             except DurationNeedsReview as error:
                 plan = length_plan(script) or {}
@@ -214,6 +320,8 @@ def main():
                         print(f"### Runtime review for {episode['episode_id']}\n\n{error} "
                               f"Measured {measured / 60:.2f} minutes. See the saved draft for details.", file=summary)
                 return
+            if long_motion is not None:
+                style_report["long"] = long_motion.report("2.5d")
             storyboard_path = Path(work_dir, STORYBOARD_FILE)
             upsert_bytes(drive, STORYBOARD_FILE, storyboard_path.read_bytes(), "application/json", ep_folder_id)
             plan_path = Path(work_dir, SHOT_PLAN_FILE)
@@ -262,6 +370,7 @@ def main():
                     recent_signatures(optional_history(drive, state_id), episode["episode_id"]))
                 preview_metadata["sound_effects"] = sound_effects
                 preview_metadata["cinematic_sfx_version"] = CINEMATIC_SFX_VERSION
+                preview_metadata["video_style"] = style_report
                 if runtime:
                     preview_metadata["duration"] = runtime
             else:
@@ -284,6 +393,7 @@ def main():
                 if runtime:
                     receipt["duration"] = runtime
                 receipt["background_music"] = primary_music
+                receipt["video_style"] = style_report
                 receipt.setdefault("background_music_mix", {})["long"] = music_mix["long"]
                 receipt["sound_effects"] = sound_effects
                 receipt["audio_signature"] = audio_signature(music_mix["long"], sound_effects)
@@ -296,6 +406,7 @@ def main():
                                        **({"profile": profile} if profile else {}))
                 add_to_series_playlist(youtube, drive, receipt, profile, episode["episode_id"])
                 upsert_json(drive, "episode.json", episode, ep_folder_id)
+                drop_motion_clips(new_motion)
 
         else:
             resolve_long_art(drive, ep_folder_id, render_episode, brand, work_dir, files_map)
@@ -303,12 +414,15 @@ def main():
             youtube = get_youtube_service()
             verify_youtube_channel(youtube, brand, receipt.get("youtube_channel_id"))
         try:
+            short_motion = new_motion() if new_motion else None
             final_short = build_vertical_short(
                 render_episode, files_map, drive, audio_paths, cta_path, work_dir, bgm, narrator=narrator,
-                story_audio_paths=short_story_audio, card_cache=card_cache,
+                story_audio_paths=short_story_audio, card_cache=card_cache, motion=short_motion,
                 **({"sound_cache": SceneSoundCache(drive, state_id, work_dir, allow_paid=paid_sounds_allowed()), "voice_timing": voice_timing}
                    if cinematic.enabled(script) or render_episode.get("production_plan") else {}),
             )
+            if short_motion is not None:
+                style_report["short"] = short_motion.report("2.5d")
             short_storyboard = Path(work_dir, SHORT_STORYBOARD_FILE)
             storyboard_bytes = short_storyboard.read_bytes()
             upsert_bytes(drive, SHORT_STORYBOARD_FILE, storyboard_bytes, "application/json", ep_folder_id)
@@ -355,6 +469,7 @@ def main():
                     # The render may have added referenced base artwork to Drive.
                     source = review.preview_source(drive, ep_folder_id, state_id, episode, brand)
                 review.save_preview(drive, ep_folder_id, episode, source, preview_media, preview_metadata, qa)
+                drop_motion_clips(new_motion)
                 return
             short_publish_at = timestamp(short_slot(brand, receipt["publish_at"], datetime.now(timezone.utc),
                                                  delay_hours=receipt.get("short_delay_hours")))
@@ -368,6 +483,8 @@ def main():
             receipt.update(short_video_id=None, short_publish_at=None, short_status="failed")
         else:
             receipt.update(short_video_id=short_id, short_publish_at=short_publish_at, short_status="uploaded")
+            if short_motion is not None:
+                receipt.setdefault("video_style", style_report)["short"] = style_report["short"]
             add_to_series_playlist(youtube, drive, receipt, profile, episode["episode_id"], cut="short")
             receipt.setdefault("background_music_mix", {})["short"] = music_mix["short"]
             record_narration(receipt, "short", voice_details, levels["short"])

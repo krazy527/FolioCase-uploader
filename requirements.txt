@@ -5,3 +5,7 @@ Pillow==11.0.0
 edge-tts>=7.3.0
 gTTS>=2.5,<3
 requests>=2.32,<3
+# 2.5D depth parallax (docs/VIDEO_STYLE.md). Without them M2 renders still images and records why.
+numpy>=1.26,<3
+onnxruntime>=1.20,<2
+opencv-python-headless>=4.10,<6

@@ -226,6 +226,35 @@ Production writing uses `gpt-6.2-sol` for outline and narration through `OPENAI_
 - M1 can mark a character's first introduction (name and role) or an attribution with a matching excerpt. A compact verified figure can use a top-right pill. M2 adds an illustration or metaphor flag from the artwork actually shown. One corner is the default; two may share a frame only in opposite corners for different information. The chapter lower-third finds an open window. Storyboards record each badge's corner, timing and linked evidence or sound.
 - `documentary_card` cues need supporting sources: **Stat** (spoken figure matches the excerpt with unit and qualifier), **Quote** (verbatim and spoken, with attribution), **Timeline** (one to three matched dates), **Comparison** (two labeled sides with their own passages, spoken in one beat). M2 holds cards with reading time; missing evidence, ambiguous timing or overflow falls back to artwork. The local Pillow renderer uses charcoal, cream and crimson, saves separate 16:9 and 9:16 PNGs keyed by content and template version, and records references and display times in both storyboards.
 
+### Video style: image or 2.5D
+
+Each episode's picture is made in one of two styles ([design](VIDEO_STYLE.md)):
+- **Image:** still pictures with a slow push or pan, as before.
+- **2.5D:** depth parallax. Each picture is split into far, middle and near layers that move by different amounts
+  with the same camera move, plus rain, dust, a flickering flame or fog when the scene's words call for it. No new
+  artwork is drawn; labels, captions, the narrator portrait and all sound are unchanged.
+
+Choose the defaults in **Channel settings → Images → Video style**: book episodes default to 2.5D, Story Bible fiction
+to Image (*Video* is listed as coming later). M2 pins the default into `episode.json` just before an episode's first
+preview, so a later change of the default never invalidates an approved preview; episodes previewed before this
+feature keep still images. To change one episode, use the *Video style* select in the **Buffer** toolbar; it needs a
+new Drive Preview and is locked once a release starts. The preview shows how many shots used 2.5D and why any shot kept
+the still image.
+
+- **Parallel render:** for a 2.5D episode whose voices were made earlier in the run, M2's *motion-plan* job plans the
+  clips with the render's own timing and up to `FOLIOCASE_MOTION_SHARDS` *2.5D clips* jobs (repository variable,
+  default 8, up to 16, 0 turns them off) render them into the episode's `motion_clips` Drive folder. The render job
+  checks each clip's frame count before use, makes any missing clip itself and deletes the folder once the preview
+  is saved or the Long is uploaded.
+  Sound never leaves the render job, so picture and narration stay in sync. Without shards the render job makes every
+  clip on its own cores.
+- **Engine:** Depth Anything V2 Small (Apache-2.0, int8 ONNX, CPU), installed by `scripts/install_motion_models.sh`
+  at a pinned revision and checksum and cached by Actions. Without it, or without `numpy`, `onnxruntime` and
+  `opencv-python-headless`, the episode renders still images and the preview records why.
+- **Locally:** run `bash scripts/install_motion_models.sh` once (the model goes to
+  `~/.cache/foliocase/motion-models`, or set `FOLIOCASE_MOTION_MODELS`). `FOLIOCASE_MOTION_WORKERS` limits the render
+  processes.
+
 ### Layered 2.5D prototype
 
 A one-scene prototype shows the layered style before it is built into the pipeline: a background plate with rain and a flickering lamp, two character cutouts on their own layers (breathing, blinking, expressions, a hand gesture and lip sync when they speak, lit to match the room), drifting dust and a vignette in front, a camera that pushes in, leans toward the speaker and moves each layer by a different amount, a story sound with its own pause and a small camera jolt, the typed corner label with its taps, and loudness mastering. It uses the project's own artwork in `assets/narrator_preview` and the Trial's neural Edge TTS voices with the pipeline's voice processing: Madhur for the narrator and Kabir (catalog narrator and character settings), Swara for Aanya, each line with its delivery tone. Without a network, or with `--voices espeak`, it falls back to eSpeak NG, which sounds robotic; `layered-prototype.json` records which voices were used.

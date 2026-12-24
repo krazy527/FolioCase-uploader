@@ -40,8 +40,16 @@ from foliocase.audio.speech_tracks import measured_performance, performance_repo
 from foliocase.video.visual_pacing import STORYBOARD_FILE, measure_speech
 
 
-def render_vertical_silent_clip(img_path, clip_path, frames, zoom_in=True, *, shot_type="", card=False):
-    if card:
+def render_vertical_silent_clip(img_path, clip_path, frames, zoom_in=True, *, shot_type="", card=False, motion=None,
+                                scene=None, label=""):
+    """Encode one silent Short shot. With ``motion`` (a MotionRenderer) an artwork shot uses its 2.5D clip and the
+    return value is ``"depth"``; it is ``"image"`` for the zoom filter. Both encode alike so the shots concatenate."""
+    move = {"frames": frames, "framing": shot_type, "zoom_in": zoom_in, "opening": False, "pooled": False,
+            "reframe": False}
+    source = None if card or motion is None else motion.clip(move, img_path, scene or {}, vertical=True, label=label)
+    if source:
+        img_path, vf = str(source), "setsar=1,format=yuv420p"
+    elif card:
         vf = fixed_card_filter(frames, 720, 1280, SHORT_FRAME_RATE) + ",format=yuv420p"
     else:
         zoom, x, y = scene_motion(frames, shot_type=shot_type, zoom_in=zoom_in, vertical=True)
@@ -51,6 +59,7 @@ def render_vertical_silent_clip(img_path, clip_path, frames, zoom_in=True, *, sh
         )
     ffmpeg("-i", img_path, "-vf", vf, "-frames:v", str(frames), "-an",
            "-c:v", "libx264", "-threads:v", "2", "-preset", "veryfast", "-crf", "22", clip_path)
+    return "depth" if source else "image"
 
 
 def build_short_ass_captions(segments, ass_path, book_title, *, channel_name="FolioCase"):
@@ -96,8 +105,10 @@ def vertical_art(source, target, *, detail=False):
 
 
 def build_vertical_short(episode, files_map, drive, audio_paths, cta_path, work_dir, bgm=None, *, narrator=None,
-                         story_audio_paths=(), card_cache=None, sound_cache=None, voice_timing=None):
-    """Render a standalone three-beat Short, or reuse the hook on older buffered episodes."""
+                         story_audio_paths=(), card_cache=None, sound_cache=None, voice_timing=None, motion=None):
+    """Render a standalone three-beat Short, or reuse the hook on older buffered episodes.
+
+    ``motion`` (a MotionRenderer) turns artwork shots into 2.5D clips; a shot it cannot make keeps the zoom."""
     script = episode["script"]
     scenes = script["scenes"]
     story = validated_short_story(script)
@@ -296,10 +307,15 @@ def build_vertical_short(episode, files_map, drive, audio_paths, cta_path, work_
                         "evidence": [row["evidence"] for row in card.data["rows"]]}
             else:
                 vertical_art(source, picture, detail=detail)
-                render_vertical_silent_clip(picture, clip, end_frame - previous_frame, zoom_in=shot_id % 2 == 1,
-                                            shot_type="detail" if detail else shot_type)
-                data = {"visual_type": "artwork", "asset": source.name, "visual_basis": basis}
-                if source.name in short_fallbacks:
+                local_card = source.name in short_fallbacks
+                mode = render_vertical_silent_clip(
+                    picture, clip, end_frame - previous_frame, zoom_in=shot_id % 2 == 1,
+                    shot_type="detail" if detail else shot_type, motion=None if local_card else motion,
+                    scene=scene, label=f"short_{shot_id:03d}",
+                )
+                data = {"visual_type": "artwork", "asset": source.name, "visual_basis": basis,
+                        **({"picture_mode": mode} if motion is not None else {})}
+                if local_card:
                     data.update(visual_type="local_card", fallback_reason=short_fallbacks[source.name])
                 elif intent and not (candidate and (work_dir / candidate).is_file()):
                     data["fallback_reason"] = "Planned detail artwork unavailable; reframed the available image"
@@ -400,6 +416,7 @@ def build_vertical_short(episode, files_map, drive, audio_paths, cta_path, work_
                     "loudness_master": loudness_master,
                     **({"artwork_fallbacks": vertical_issues} if vertical_issues else {}),
                     **({"short_bridge": bridge} if bridge else {}),
+                    **({"video_style": motion.report("2.5d")} if motion is not None else {}),
                     **({"sound_effects": cinematic_sounds} if cinematic_sounds or cinematic.enabled(script) else {}),
                     **({"performance": performance_story, "speaker_labels": dialogue_labels,
                         "avatar_composited": bool(avatar_composited),

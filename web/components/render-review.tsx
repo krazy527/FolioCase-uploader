@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import { record } from "@/lib/channel-profile";
 import { audioLevel } from "@/lib/audio-level";
+import { videoStyleReport } from "@/lib/video-style";
 import { postJson, useApi } from "@/components/ui";
 import type { EpisodeSection } from "@/lib/episode-library";
 import type { DriveFile } from "@/lib/drive";
@@ -108,6 +109,7 @@ export function RenderReview({ data, section, onComparisonChange }: {
   const lookChecks = record(record(record(preview.metadata).visual_similarity).look).look_checks;
   const audioRepeats = record(preview.metadata).audio_repeats;
   const missingRights = record(record(preview.metadata).asset_rights).missing;
+  const style = videoStyleReport(preview.metadata);
   const comparison = useApi<Render>(variant ? url + "&variant=" + encodeURIComponent(variant) : "");
   return <>
     {!trials && code && <h3>Current preview · {code.slice(0, 12)}</h3>}
@@ -137,6 +139,12 @@ export function RenderReview({ data, section, onComparisonChange }: {
       <ul>{audioRepeats.map(record).map((row, i) => <li key={i}>{String(row.detail)}</li>)}</ul>
       <p className="muted">Compares the music and effects heard with the newest uploads. Change the music choice or effects
         if the channel is starting to sound the same; it never blocks a release.</p>
+    </details>}
+    {style && (style.lines.length > 0 || style.fallbacks.length > 0) && <details>
+      <summary>Video style · {style.title}{style.fallbacks.length ? ` · ${style.fallbacks.length} still-image fallback${style.fallbacks.length === 1 ? "" : "s"}` : ""}</summary>
+      {style.lines.length > 0 && <ul>{style.lines.map((line) => <li key={line}>{line}</li>)}</ul>}
+      {style.fallbacks.length > 0 && <><p className="muted">These shots kept the still-image camera move:</p>
+        <ul>{style.fallbacks.map((line) => <li key={line}>{line}</li>)}</ul></>}
     </details>}
     {Array.isArray(missingRights) && missingRights.length > 0 &&
       <p role="alert">Check licence or source before release: {missingRights.map(String).join(", ")}</p>}

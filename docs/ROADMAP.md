@@ -202,7 +202,7 @@ The [dynamic on-demand SFX specification](dynamic-sfx-spec.md) is implemented: d
 ## Deferred
 
 - Folklore, “what if?” stories, documentaries and viewer-choice episodes until both editorial pilots have results.
-- Character animation, complex motion and automatic lip-sync, each needing provider evaluation, a cost model and acceptance tests. A layered 2.5D prototype exists for one scene ([operations](OPERATIONS.md#layered-25d-prototype)). The design for a per-channel and per-episode video style (image or 2.5D with depth parallax or layered characters, parallel rendering and sync) is in [video style](VIDEO_STYLE.md); building it follows that document's phases after the pilot's verdict.
+- Character animation, complex motion and automatic lip-sync, each needing provider evaluation, a cost model and acceptance tests. A layered 2.5D prototype exists for one scene ([operations](OPERATIONS.md#layered-25d-prototype)). The per-channel and per-episode video style is in [video style](VIDEO_STYLE.md): image or 2.5D depth parallax with parallel render shards is implemented (phases 1–3); layered characters (phases 4–7) follow that document's phases after the pilot's verdict.
 - Long-only, Short-only and other duration profiles until they have their own receipts, review rules, scheduling and retry tests.
 - New capabilities such as screen-recording ingest or multi-camera sync, added as tested modules.
 - An automated director and a cached `production_plan.json` for books once enough comparable evidence exists.

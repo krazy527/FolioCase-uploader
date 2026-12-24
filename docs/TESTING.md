@@ -6,7 +6,7 @@ How to test FolioCase locally, which tests cover what, and how a release is acce
 
 | Requirement | Notes |
 | --- | --- |
-| Python 3.11 | Workflows use 3.11; the code uses `hashlib.file_digest` and `unittest` features that 3.10 lacks. Install `requirements.txt` and `pytest`. `requirements-indic.txt` is only for the local Indic Parler worker. |
+| Python 3.11 | Workflows use 3.11; the code uses `hashlib.file_digest` and `unittest` features that 3.10 lacks. Install `requirements.txt` and `pytest`; it includes `numpy`, `onnxruntime` and `opencv-python-headless` for 2.5D. `requirements-indic.txt` is only for the local Indic Parler worker. |
 | FFmpeg and FFprobe 6.x | Matches the `ubuntu-latest` runners; 4.4 is too old. Needed for encoded media tests and rendering. See [FFmpeg](#ffmpeg). |
 | Fonts | Noto Sans Devanagari (and DejaVu). Set `FOLIOCASE_TEST_HINDI_FONTS` to the font directory if it is not in a standard path. libass is needed for captions and disclosure cards. |
 | eSpeak NG with Hindi data | Synthetic speech for the opt-in adaptive preview replay. |
@@ -71,6 +71,7 @@ The production workflows install FFmpeg on `ubuntu-latest`. The 18 December docu
 | Narrator acting tones and breathing | `audio/narration_delivery.py`, `audio/speech_providers.py`, `audio/speech_tracks.py` | `test_narrator_acting.py` |
 | Visual continuity, prompt review and image check | `artwork/visual_direction.py`, `artwork/visual_review.py`, `artwork/image_qa.py`, `artwork/artwork_assets.py` | `test_visual_continuity.py`, `test_story_fiction.py`, web regressions |
 | Typewriter corner labels and the layered 2.5D prototype | `video/context_labels.py`, `trials/layered_prototype.py` | `test_context_labels.py`, `test_layered_prototype.py` |
+| Video style, depth parallax and 2.5D render shards | `video/video_style.py`, `video/motion/`, `video/render_clips.py` `picture_moves`, `pipeline/motion_jobs.py`, `pipeline/render_workflow.py`, `web/lib/video-style.ts` | `test_video_style.py` (depth mocked, so no model download), web regressions |
 | Loudness mastering and preview audio warnings | `audio/mastering.py`, `video/render_long.py`, `video/render_short.py`, `publishing/production_review.py`, `web/lib/audio-level.ts` | `test_loudness_master.py`, `test_visual_pool.py`, `test_production_qa.py`, web regressions |
 | Thumbnails, effect levels and hook delivery | `publishing/thumbnail_styles.py`, `audio/media_mix.py`, `audio/narration_delivery.py` | `test_thumbnail_styles.py`, `test_production_plan.py`, `test_hook_delivery.py` |
 | Media toolchain guard and avatar placement | `video/media_tools.py`, `video/render_shared.py` | `test_media_tools_guard.py`, `test_avatar_placement.py` |

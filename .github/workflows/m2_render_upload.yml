@@ -319,8 +319,111 @@ jobs:
           fi
           python src/m2_render_upload.py --hf-voice-shard "$HF_VOICE_SHARD" --hf-voice-episode "$HF_VOICE_ONLY_EPISODE"
 
-  render-and-upload:
+  motion-plan:
+    # 2.5D episodes: plan the picture-only clips with the render's own timing, so shards can make them in parallel.
+    # Logs here are public: they carry clip and frame counts only.
     needs: [production-review, elevenlabs-voice, hf-voice]
+    if: ${{ !cancelled() && inputs.mode != 'trial' && inputs.trial_episode == '' && inputs.trial_scene == '' && (inputs.trial_art == '' || inputs.trial_art == 'reuse') && inputs.retry_captions_episode == '' && inputs.approve_preview == '' && inputs.hf_voice_only_episode == '' && (needs.production-review.result == 'skipped' || needs.production-review.outputs.render == 'true') && (inputs.voice_provider != 'hf-parallel' || needs.hf-voice.result == 'success') && vars.FOLIOCASE_MOTION_SHARDS != '0' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    continue-on-error: true
+    outputs:
+      shards: ${{ steps.plan.outputs.shards }}
+      folder_id: ${{ steps.plan.outputs.folder_id }}
+    steps:
+      - name: Start cost receipt clock
+        run: |
+          printf "FOLIOCASE_JOB_STARTED_AT=%s\nFOLIOCASE_JOB_BUDGET_MINUTES=%s\n" "$(date +%s)" "45" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install FFmpeg, fonts and Python dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-dejavu-core fonts-noto-core libsndfile1
+          pip install -r requirements.txt
+
+      - name: Cache the 2.5D depth model
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/foliocase/motion-models
+          key: motion-models-depth-anything-v2-small-int8-fcf51f1b
+
+      - name: Install the 2.5D depth model
+        continue-on-error: true
+        run: bash scripts/install_motion_models.sh
+
+      - name: Plan the 2.5D clips
+        id: plan
+        env:
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          GOOGLE_DRIVE_REFRESH_TOKEN: ${{ secrets.GOOGLE_DRIVE_REFRESH_TOKEN }}
+          # The plan resolves the episode's artwork exactly as the render would; the render then reuses it.
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          POLLINATIONS_API_KEY: ${{ secrets.POLLINATIONS_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          FOLIOCASE_IMAGE_QA: ${{ vars.FOLIOCASE_IMAGE_QA }}
+          FOLIOCASE_M2_EPISODE: ${{ needs.production-review.outputs.episode_id || inputs.episode }}
+          FOLIOCASE_ELEVENLABS_READY_FOLDER: ${{ needs.elevenlabs-voice.outputs.folder_id }}
+          FOLIOCASE_ELEVENLABS_READY_VOICE: ${{ needs.elevenlabs-voice.outputs.voice_id }}
+          FOLIOCASE_ELEVENLABS_READY_MODEL: ${{ needs.elevenlabs-voice.outputs.model }}
+          FOLIOCASE_ELEVENLABS_CONFIGURED: ${{ needs.elevenlabs-voice.outputs.configured }}
+          FOLIOCASE_ELEVENLABS_COMMERCIAL: ${{ needs.elevenlabs-voice.outputs.commercial }}
+          FOLIOCASE_HF_VOICE_RESULT: ${{ needs.hf-voice.result }}
+          FOLIOCASE_MOTION_SHARDS: ${{ vars.FOLIOCASE_MOTION_SHARDS || '8' }}
+        run: python src/m2_render_upload.py --motion-plan
+
+  motion-shards:
+    needs: motion-plan
+    if: ${{ !cancelled() && needs.motion-plan.outputs.shards != '' && needs.motion-plan.outputs.shards != '[]' }}
+    name: 2.5D clips ${{ matrix.shard }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # A missing clip is made by the render job, so a failed shard never blocks the release.
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      max-parallel: 16
+      matrix:
+        shard: ${{ fromJSON(needs.motion-plan.outputs.shards) }}
+    steps:
+      - name: Start cost receipt clock
+        run: |
+          printf "FOLIOCASE_JOB_STARTED_AT=%s\nFOLIOCASE_JOB_BUDGET_MINUTES=%s\n" "$(date +%s)" "45" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install FFmpeg, fonts and Python dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-dejavu-core fonts-noto-core
+          pip install -r requirements.txt
+
+      - name: Cache the 2.5D depth model
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/foliocase/motion-models
+          key: motion-models-depth-anything-v2-small-int8-fcf51f1b
+
+      - name: Install the 2.5D depth model
+        continue-on-error: true
+        run: bash scripts/install_motion_models.sh
+
+      - name: Render this shard's clips
+        env:
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          GOOGLE_DRIVE_REFRESH_TOKEN: ${{ secrets.GOOGLE_DRIVE_REFRESH_TOKEN }}
+          FOLIOCASE_MOTION_FOLDER: ${{ needs.motion-plan.outputs.folder_id }}
+          MOTION_SHARD: ${{ matrix.shard }}
+        run: python src/m2_render_upload.py --motion-shard "$MOTION_SHARD"
+
+  render-and-upload:
+    needs: [production-review, elevenlabs-voice, hf-voice, motion-plan, motion-shards]
     if: ${{ !cancelled() && inputs.mode != 'trial' && inputs.trial_episode == '' && inputs.trial_scene == '' && (inputs.trial_art == '' || inputs.trial_art == 'reuse') && inputs.retry_captions_episode == '' && inputs.approve_preview == '' && inputs.hf_voice_only_episode == '' && (needs.production-review.result == 'skipped' || needs.production-review.outputs.render == 'true') && (inputs.voice_provider != 'hf-parallel' || needs.hf-voice.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -348,6 +451,16 @@ jobs:
 
       - name: Install Python dependencies
         run: pip install -r requirements-indic.txt
+
+      - name: Cache the 2.5D depth model
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/foliocase/motion-models
+          key: motion-models-depth-anything-v2-small-int8-fcf51f1b
+
+      - name: Install the 2.5D depth model
+        continue-on-error: true
+        run: bash scripts/install_motion_models.sh
 
       - name: Cache Indic Parler TTS weights
         if: inputs.voice_provider == 'hf-indic-parler' || needs.elevenlabs-voice.outputs.folder_id != ''

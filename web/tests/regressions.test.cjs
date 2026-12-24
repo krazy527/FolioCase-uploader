@@ -2154,3 +2154,53 @@ test('Buffer lists thumbnail and Short image checks apart from the scenes', () =
   assert.equal(assetLabel('thumbnail'), 'Thumbnail');
   assert.equal(assetLabel('short_2'), 'Short image 2');
 });
+
+test('video styles match the renderer and the channel defaults validate', () => {
+  const { defaults, mergeProfile, videoStyles, viewProfile } = load('lib/channel-profile.ts');
+  const python = fs.readFileSync(path.resolve(__dirname, '../../src/foliocase/video/video_style.py'), 'utf8');
+  const styles = [...python.match(/^STYLES = \(([^)]*)\)/m)[1].matchAll(/"([^"]+)"/g)].map((match) => match[1]);
+  assert.deepEqual(Object.keys(videoStyles), styles);
+  const pythonDefaults = Object.fromEntries([...python.match(/^DEFAULTS = \{([^}]*)\}/m)[1].matchAll(/"(\w+)": "([^"]+)"/g)]
+    .map((match) => [match[1], match[2]]));
+  assert.deepEqual({ books: defaults.content.video_style_books, fiction: defaults.content.video_style_fiction }, pythonDefaults);
+  const profile = structuredClone(defaults);
+  const choose = (books, fiction) => mergeProfile({}, { ...profile, content: { ...profile.content, video_style_books: books, video_style_fiction: fiction } });
+  assert.equal(choose('image', '2.5d').content.video_style_fiction, '2.5d');
+  assert.equal(viewProfile(choose('image', 'image')).content.video_style_books, 'image');
+  assert.throws(() => choose('video', 'image'), /Image or 2\.5D/);
+  assert.throws(() => choose('2.5d', ''), /Image or 2\.5D/);
+  assert.equal(viewProfile({}).content.video_style_books, '2.5d');
+});
+
+test('an episode video style can change until its release starts', () => {
+  const { pinnedVideoStyle, updateVideoStyle, videoStyleLocked } = load('lib/video-style.ts');
+  const episode = { episode_id: 'ep_book_001_p1', script: { scenes: [] } };
+  assert.equal(pinnedVideoStyle(episode), null);
+  const changed = updateVideoStyle(episode, '2.5d');
+  assert.equal(changed.episode.video_style, '2.5d');
+  assert.equal(episode.video_style, undefined);
+  assert.equal(pinnedVideoStyle(changed.episode), '2.5d');
+  assert.match(updateVideoStyle(episode, 'video').error, /Image or 2\.5D/);
+  for (const upload of [{ youtube_video_id: 'v' }, { approved_preview_sha256: 'a' }, { short_status: 'failed' }]) {
+    assert.equal(videoStyleLocked({ ...episode, youtube_upload: upload }), true);
+    assert.match(updateVideoStyle({ ...episode, youtube_upload: upload }, 'image').error, /release has started/);
+  }
+  assert.equal(videoStyleLocked({ ...episode, youtube_upload: {} }), false);
+});
+
+test('the preview shows how many shots used 2.5D and why any kept the still image', () => {
+  const { videoStyleReport } = load('lib/video-style.ts');
+  assert.equal(videoStyleReport({}), null);
+  assert.equal(videoStyleReport({ video_style: { style: 'video' } }), null);
+  const report = videoStyleReport({ video_style: {
+    style: '2.5d',
+    long: { modes: { depth: 40, image: 1 }, clips_from_shards: 33, fallbacks: { s004_sh02: 'depth render failed (timeout)' } },
+    short: { modes: { depth: 9 }, clips_from_shards: 0 },
+  } });
+  assert.equal(report.title, '2.5D');
+  assert.deepEqual(report.lines, ['Long: 40 2.5D shots, 1 still (33 made by parallel jobs)', 'Short: 9 2.5D shots']);
+  assert.deepEqual(report.fallbacks, ['s004_sh02: depth render failed (timeout)']);
+  const unavailable = videoStyleReport({ video_style: { style: '2.5d', fallback: 'depth model not installed' } });
+  assert.deepEqual(unavailable.fallbacks, ['Whole episode: depth model not installed']);
+  assert.deepEqual(videoStyleReport({ video_style: { style: 'image' } }), { title: 'Image', lines: [], fallbacks: [] });
+});

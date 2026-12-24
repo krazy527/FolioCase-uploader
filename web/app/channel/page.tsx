@@ -6,7 +6,9 @@ import { AppShell } from "@/components/app-shell";
 import { ChannelDictionary } from "@/components/channel-dictionary";
 import { PresetEditor } from "@/components/preset-editor";
 import { Loading, Notice, PageHeader, TabList, TabPanel, useApi, useTabs } from "@/components/ui";
-import { creativeModes, presets, releaseModes, thumbnailStyles, type ChannelProfile } from "@/lib/channel-profile";
+import {
+  creativeModes, futureVideoStyles, presets, releaseModes, thumbnailStyles, videoStyles, type ChannelProfile, type VideoStyle,
+} from "@/lib/channel-profile";
 import { enabledGenres, label, storyCatalog } from "@/lib/story-profile";
 
 type ChannelData = { profile: ChannelProfile; revision: string };
@@ -192,6 +194,18 @@ export default function ChannelPage() {
                 (profile.content.max_long_images === "auto" ? 60 : profile.content.max_long_images) *
                 (100 + profile.content.image_headroom_percent) / 100)} unique images including headroom. Repeat cuts are free.</small>
             </label>
+          </section>
+          <section className="panel form-panel">
+            <div className="panel-heading"><div><h2>Video style</h2><p>How each episode’s pictures move. Buffer can change one episode before its first preview.</p></div></div>
+            {([["video_style_books", "Book episodes"], ["video_style_fiction", "Fiction episodes (Story Bible)"]] as const).map(([key, title]) =>
+              <label key={key} className="field-label">{title}<select value={profile.content[key]}
+                onChange={(e) => update("content", { ...profile.content, [key]: e.target.value as VideoStyle })}>
+                {Object.entries(videoStyles).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
+                {Object.entries(futureVideoStyles).map(([value, name]) => <option key={value} value={value} disabled>{name}</option>)}
+              </select></label>)}
+            <p className="muted small">The style is saved into each episode at its first preview, so changing it here never invalidates an
+              approved preview. Episodes that already had a preview keep still images. 2.5D needs no new artwork: it separates each picture
+              into depth layers. Labels, captions, the narrator portrait and all sound stay the same.</p>
           </section>
           <section className="panel form-panel">
             <div className="panel-heading"><div><h2>Image style</h2><p>Appended to every image prompt for a consistent channel look.</p></div></div>

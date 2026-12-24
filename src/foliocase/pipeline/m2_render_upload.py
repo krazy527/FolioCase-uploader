@@ -16,6 +16,7 @@ from foliocase.services import cost_receipt as cost
 from foliocase.audio.elevenlabs_prefetch import build_elevenlabs_voice
 from foliocase.audio.elevenlabs_voice import ElevenLabsModelConfigurationError, elevenlabs_quota_exceeded
 from foliocase.publishing.episode_release import review_preflight
+from foliocase.pipeline.motion_jobs import MAX_SHARDS as MAX_MOTION_SHARDS, run_shard as run_motion_shard
 from foliocase.pipeline.render_workflow import main
 from foliocase.audio.speech_pipeline import run_indic_worker
 from foliocase.audio.speech_providers import log_provider_failure
@@ -31,6 +32,9 @@ def cli():
     mode.add_argument("--elevenlabs-voice", action="store_true", help="Prepare the selected episode's ElevenLabs audio.")
     mode.add_argument("--hf-voice-shard", type=int, choices=range(1, HF_VOICE_SHARDS + 1))
     mode.add_argument("--review-preflight", action="store_true", help="Determine whether M2 needs to render a preview.")
+    mode.add_argument("--motion-plan", action="store_true", help="Write the 2.5D shard plan for the selected episode.")
+    mode.add_argument("--motion-shard", type=int, choices=range(1, MAX_MOTION_SHARDS + 1),
+                      help="Render one shard of the saved 2.5D plan.")
     parser.add_argument("--approve-preview", default="", help="Schedule the exact preview matching this approval code.")
     parser.add_argument("--mode", choices=("trial", "prod", "preview"), default=os.environ.get("FOLIOCASE_M2_MODE") or "prod")
     parser.add_argument("--episode", default="", help="Target a saved buffered episode, or leave empty for the queue.")
@@ -62,7 +66,8 @@ def cli():
         cost.start("m2", args.mode)
     if args.mode == "trial":
         if args.approve_preview or args.review_preflight or args.elevenlabs_voice or args.indic_worker or \
-                args.hf_voice_shard is not None or args.hf_voice_episode:
+                args.hf_voice_shard is not None or args.hf_voice_episode or args.motion_plan or \
+                args.motion_shard is not None:
             parser.error("Trial rendering has its own voice and preview path.")
         from foliocase.trials.trial_pipeline import render_trial
         require_media_tools()
@@ -105,6 +110,12 @@ def cli():
         asyncio.run(build_hf_voice_shard(args.hf_voice_shard, episode_id=args.hf_voice_episode))
     elif args.review_preflight:
         review_preflight(args.approve_preview.strip())
+    elif args.motion_plan:
+        require_media_tools()
+        main(motion_plan=True)
+    elif args.motion_shard is not None:
+        require_media_tools()
+        run_motion_shard(args.motion_shard)
     else:
         require_media_tools()
         main()

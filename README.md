@@ -76,6 +76,6 @@ See [testing](docs/TESTING.md) for fonts, FFmpeg requirements and the full comma
 | [Portal guide](web/README.md) | Deploying and configuring the portal and its provider reports. |
 | [JSON import examples](docs/episode-example.json) | A complete authored fiction episode, a [sound-only variant](docs/episode-sound-example.json) and their AI prompts ([fiction](docs/story-ai-prompt.txt), [sound](docs/story-sound-ai-prompt.txt)). |
 | [Dynamic SFX spec](docs/dynamic-sfx-spec.md) | On-demand custom sound effects (implemented). |
-| [Video style](docs/VIDEO_STYLE.md) | Design for choosing image or 2.5D video (depth parallax, layered characters), parallel rendering and sync (planned). |
+| [Video style](docs/VIDEO_STYLE.md) | Choosing image or 2.5D video: depth parallax and parallel render shards (implemented), layered characters (planned). |
 
 Current state: the book pipeline runs in production; the adaptive formats and the original fiction workflow are implemented and locally tested, with live provider, listening and pilot acceptance still open. See [status](docs/STATUS.md).

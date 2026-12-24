@@ -27,6 +27,7 @@ from foliocase.publishing.publishing_schedule import next_long_slot, policy, sho
 from foliocase.pipeline.render_queue import m2_input, preview_only
 from foliocase.audio.voice_catalog import CATALOG_PATH
 from foliocase.publishing.youtube_captions import CAPTIONS_FILE, attach_hinglish
+from foliocase.video.video_style import pin_video_style
 
 
 def record_narration(receipt, output, voice, levels):
@@ -265,6 +266,11 @@ def pending_review(drive, inputs, approval_code=""):
         print("Short release is paused while the channel is in private preview mode.", flush=True)
         return False, None
     folder, preview = review.existing_preview(drive, episode_folder)
+    # The channel's video style is pinned before the first preview's fingerprint (docs/VIDEO_STYLE.md).
+    if pin_video_style(episode, brand, has_preview=bool(preview)):
+        upsert_json(drive, "episode.json", episode, episode_folder)
+        print(f"Video style for this episode: {episode['video_style']} (channel default, pinned before the preview).",
+              flush=True)
     approved = None if private else receipt.get("approved_preview_sha256")
     voice_request = preview["metadata"].get("voice_request") if preview and (approval_code or approved) else None
     avatar_mode = preview["metadata"].get("requested_avatar") if preview and (approval_code or approved) else None

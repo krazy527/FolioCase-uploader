@@ -19,6 +19,8 @@ import type { ProductionPlan } from "@/lib/production-plan";
 import { Loading, Notice, PageHeader, postJson, StatusPill, TabList, TabPanel, useApi, useTabs } from "@/components/ui";
 import { narrationText, sceneWithSegments, type Scene, type SceneFinding } from "@/lib/scene-repair";
 import { formatDate } from "@/lib/format-date";
+import { videoStyles, type VideoStyle } from "@/lib/channel-profile";
+import { pinnedVideoStyle, videoStyleLocked } from "@/lib/video-style";
 
 type EpisodeFolder = { id: string; name: string; modifiedTime?: string };
 type FileRef = { id: string; name: string; mimeType?: string };
@@ -101,6 +103,8 @@ export default function BufferPage() {
   const cast = data?.episode.cast_review as CastReview | undefined;
   const locks = (data?.episode.shot_locks ?? {}) as Record<string, unknown>;
   const lockedCount = Object.keys(locks).length;
+  const pinnedStyle = pinnedVideoStyle(data?.episode);
+  const styleLocked = videoStyleLocked(data?.episode);
   const awaitingCast = !!cast && !cast.approved && data?.episode.status === "awaiting_visuals";
   const episodeTabs = data ? [
     { id: "scenes", label: "Scenes", badge: scenes.length },
@@ -189,7 +193,9 @@ export default function BufferPage() {
     try {
       await postJson("/api/drive", { id: data.folder.id, episodeName: data.folder.name, ...payload });
       setMessage(success);
-      if (payload.action === "approveEpisode" || payload.action === "setShotLocks") void selected.refresh();
+      if (payload.action === "approveEpisode" || payload.action === "setShotLocks" || payload.action === "setVideoStyle") {
+        void selected.refresh();
+      }
     } catch (error) { setFailed(true); setMessage(error instanceof Error ? error.message : "Action failed"); }
     finally { setSaving(false); }
   }
@@ -227,6 +233,13 @@ export default function BufferPage() {
                   onClick={() => void action({ action: "setShotLocks", scene_ids: "all", locked: lockedCount < scenes.length },
                     lockedCount < scenes.length ? "All shots locked. Re-renders keep the previewed cuts and artwork." : "All shots unlocked.")}>
                   {lockedCount < scenes.length ? `🔒 Lock all shots${lockedCount ? ` (${lockedCount}/${scenes.length})` : ""}` : "Unlock all shots"}</button>
+                <label className="inline-select" title="A change needs a new Drive Preview. Labels, captions and sound stay the same.">
+                  Video style <select className="status-select" value={pinnedStyle ?? ""} disabled={saving || dirty || styleLocked}
+                    onChange={(e) => void action({ action: "setVideoStyle", style: e.target.value },
+                      `Video style set to ${videoStyles[e.target.value as VideoStyle]?.split(" · ")[0] ?? e.target.value}. Run a new Drive Preview to see it.`)}>
+                    {!pinnedStyle && <option value="" disabled>Channel default · set at first preview</option>}
+                    {Object.entries(videoStyles).map(([value, name]) => <option key={value} value={value}>{name.split(" · ")[0]}</option>)}
+                  </select></label>
                 {(!data.episode.content_profile?.preset || data.episode.content_profile.preset === "book_narration") &&
                   <button className="button secondary" disabled={saving || dirty} onClick={() => void action({ action: "requestAdvisoryReview" }, "Advisory review dispatched. Reopen this episode after M1 finishes.")}>Request second review</button>}
                 {checkpoint?.status === "held" && checkpoint.claim_hold !== true &&

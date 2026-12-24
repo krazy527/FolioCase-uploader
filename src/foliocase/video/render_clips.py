@@ -61,38 +61,75 @@ def fixed_card_filter(frames, width, height, frame_rate):
     return f"zoompan=z=1:x=0:y=0:d={frames}:s={width}x{height}:fps={frame_rate},setsar=1"
 
 
-def render_scene_clip(img_path, audio_path, clip_path, duration, zoom_in=True, chapter=None, pace=1.0, opening=False,
-                      *, chapter_fade_in=False, chapter_fade_out=False, avatar_track=None, shot_type="",
-                      trial=False, pictures=(), labels=(), chapter_window=None, dialogue_avatar=False, hook_seconds=0, watermark=None, watermark_label="FolioCase"):
-    frames = round(duration * FRAME_RATE)
-    extra_inputs = []
+def picture_moves(pictures, frames, *, zoom_in=True, opening=False, shot_type=""):
+    """The camera move of each picture in a scene clip, or None for a fixed card.
+
+    One source for both the still-image zoom filter and the 2.5D motion clips, so both make the same edit.
+    """
     if len(pictures) > 1:
-        parts = []
+        moves = []
         base_asset = next((asset for shot, asset, _ in pictures if not shot.card), pictures[0][1])
-        first_extra = 2 + chapter_fade_out
         seen_pool_assets = set()
         for index, (shot, asset, framing) in enumerate(pictures):
+            if shot.card:
+                moves.append(None)
+                continue
+            direction = bool(zoom_in) if not index else not zoom_in
+            pooled = bool(shot.intent and "visual_id" in shot.intent)
+            if pooled:
+                direction = bool(zoom_in) ^ (asset in seen_pool_assets)
+                seen_pool_assets.add(asset)
+            moves.append({"frames": shot.frames, "framing": framing, "zoom_in": direction,
+                          "opening": opening and not index, "pooled": pooled,
+                          "reframe": shot.reframe_base or (index > 0 and asset == base_asset and not pooled)})
+        return moves
+    if pictures and pictures[0][0].card:
+        return [None]
+    return [{"frames": frames, "framing": shot_type, "zoom_in": zoom_in, "opening": opening,
+             "pooled": False, "reframe": False}]
+
+
+def motion_filter(input_index):
+    """A rendered 2.5D clip already holds the shot's frames, camera move and vignette."""
+    return f"[{input_index}:v]setsar=1,fps={FRAME_RATE}"
+
+
+def render_scene_clip(img_path, audio_path, clip_path, duration, zoom_in=True, chapter=None, pace=1.0, opening=False,
+                      *, chapter_fade_in=False, chapter_fade_out=False, avatar_track=None, shot_type="",
+                      trial=False, pictures=(), labels=(), chapter_window=None, dialogue_avatar=False, hook_seconds=0, watermark=None, watermark_label="FolioCase",
+                      motion_clips=()):
+    """``motion_clips`` (aligned with ``pictures``) replaces a picture's zoom filter with its 2.5D clip."""
+    frames = round(duration * FRAME_RATE)
+    extra_inputs = []
+    motion_clips = list(motion_clips) or [None] * max(1, len(pictures))
+    moves = picture_moves(pictures, frames, zoom_in=zoom_in, opening=opening, shot_type=shot_type)
+    if motion_clips[0]:
+        img_path = motion_clips[0]
+    if len(pictures) > 1:
+        parts = []
+        first_extra = 2 + chapter_fade_out
+        for index, ((shot, asset, framing), move) in enumerate(zip(pictures, moves, strict=True)):
             input_index = first_extra + index - 1 if index else 0
+            clip = motion_clips[index] if index < len(motion_clips) else None
             if index:
-                extra_inputs.extend(("-i", str(asset.resolve())))
+                extra_inputs.extend(("-i", str(Path(clip).resolve() if clip else asset.resolve())))
             if shot.card:
                 frame_filter = f"[{input_index}:v]" + fixed_card_filter(shot.frames, 1280, 720, FRAME_RATE)
+            elif clip:
+                frame_filter = motion_filter(input_index)
             else:
-                direction = bool(zoom_in) if not index else not zoom_in
-                pooled = bool(shot.intent and "visual_id" in shot.intent)
-                if pooled:
-                    direction = bool(zoom_in) ^ (asset in seen_pool_assets)
-                    seen_pool_assets.add(asset)
                 frame_filter = scene_picture_filter(
-                    shot.frames, shot_type=framing, zoom_in=direction,
-                    opening=opening and not index, input_index=input_index, pooled=pooled,
-                    reframe=shot.reframe_base or (index > 0 and asset == base_asset and not pooled),
+                    shot.frames, shot_type=framing, zoom_in=move["zoom_in"],
+                    opening=move["opening"], input_index=input_index, pooled=move["pooled"],
+                    reframe=move["reframe"],
                 )
             parts.append(frame_filter + f",format=yuv420p,setpts=PTS-STARTPTS[p{index}]")
         chain = "".join(f"[p{index}]" for index in range(len(parts)))
         picture = ";".join(parts) + f";{chain}concat=n={len(parts)}:v=1:a=0"
     elif pictures and pictures[0][0].card:
         picture = "[0:v]" + fixed_card_filter(frames, 1280, 720, FRAME_RATE)
+    elif motion_clips[0]:
+        picture = motion_filter(0)
     else:
         picture = ("[0:v]scale=1280:720,setsar=1" if trial else
                    scene_picture_filter(frames, shot_type=shot_type, zoom_in=zoom_in, opening=opening))
@@ -136,7 +173,8 @@ def render_scene_clip(img_path, audio_path, clip_path, duration, zoom_in=True, c
         )
         voice_output = "[scene_audio]"
     single_card = bool(pictures and pictures[0][0].card)
-    still = ("-loop", "1", "-framerate", str(FRAME_RATE)) if trial and not extra_inputs and not single_card else ()
+    still = ("-loop", "1", "-framerate", str(FRAME_RATE)) \
+        if trial and not extra_inputs and not single_card and not motion_clips[0] else ()
     inputs = (*still, "-i", os.path.abspath(img_path), "-i", os.path.abspath(audio_path), *effect_input, *extra_inputs)
     outputs = (
         "-map", "[video]", "-map", voice_output, "-r", str(FRAME_RATE), "-t", f"{duration:.6f}", "-c:v", "libx264",

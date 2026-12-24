@@ -28,6 +28,7 @@ from foliocase.services.drive_utils import (
     upsert_json,
 )
 from foliocase.editorial.editorial_review import REVIEW_FILE
+from foliocase.video.video_style import MOTION_ENGINE_VERSION, video_style
 from foliocase.channel.story_profile import review_questions
 from foliocase.editorial.episode_packaging import TITLE_STYLES
 from foliocase.video.documentary_cards import SHORT_STORYBOARD_FILE
@@ -122,6 +123,7 @@ def preview_source(drive, episode_folder, state_id, episode, brand, *, voice_req
         **({"narrator_avatar_mode": avatar_mode} if not cinematic and avatar_mode != "auto" else {}),
         **({"cast_voice_config": os.environ.get("ELEVENLABS_CAST_VOICE_IDS", "")}
            if script.get("presentation_profile") == "cinematic" and (voice_request or ["prod"])[0] != "trial" else {}),
+        **({"motion_engine": MOTION_ENGINE_VERSION} if video_style(episode) == "2.5d" else {}),
         "episode_images": versions(episode_folder, names),
         "brand_media": versions(state_id, {"intro.mp4", "outro.mp4", "bgm.mp3"}),
         "bgm_catalog": file_digest(CATALOG_PATH),

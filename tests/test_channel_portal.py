@@ -192,9 +192,13 @@ def test_m2_forced_preview_pins_the_episode_and_preserves_release_safety(monkeyp
         patch.object(review, "existing_preview", return_value=(None, None)),
         patch.object(review, "preview_source", return_value="source"),
         patch.object(episode_release, "get_youtube_service") as youtube,
+        patch.object(episode_release, "upsert_json") as save,
     ):
         episode_release.review_preflight("")
         assert output.read_text() == "render=true\nepisode_id=ep_book_014_p1\n"
+        # The first preview pins the channel's video style (book episodes default to 2.5D).
+        assert episode["video_style"] == "2.5d"
+        save.assert_called_once_with("drive", "episode.json", episode, "episode")
         with pytest.raises(ValueError, match="without a saved release or approval"):
             episode_release.review_preflight("a" * 64)
         with pytest.raises(ValueError, match="only save a Drive preview"):

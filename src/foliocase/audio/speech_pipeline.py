@@ -263,7 +263,9 @@ def combine_voice_tracks(drive, files, tracks, work_dir, word_count, brand_clip_
 
 
 def prepare_episode_voice(drive, files, episode, voice_cfg, work_dir, word_count, brand_clip_duration,
-                          *, episode_folder_id, include_outro=True):
+                          *, episode_folder_id, include_outro=True, allow_synthesis=True):
+    """Voice tracks for the render. With ``allow_synthesis=False`` only tracks made earlier in this run (the
+    ElevenLabs or HF jobs) are used and ``(None, None, None)`` means none were ready; nothing is synthesized."""
     script = episode["script"]
     adaptive_length = length_plan(script)
     if adaptive_length:
@@ -308,6 +310,8 @@ def prepare_episode_voice(drive, files, episode, voice_cfg, work_dir, word_count
                     raise
                 print(f"[Warn] Could not use parallel Indic Parler tracks: {error}", flush=True)
 
+    if not allow_synthesis:
+        return None, None, None
     story = validated_short_story(script)
     paths, provider = synthesize_episode(
         script["scenes"], voice_cfg, work_dir, word_count, brand_clip_duration, preference,

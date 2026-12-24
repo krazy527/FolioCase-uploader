@@ -30,7 +30,9 @@ from foliocase.audio.media_mix import (
     STORY_DUCK_CAP, assemble_long_video, long_cinematic_effect_limit, select_cinematic_effects,
 )
 from foliocase.video.media_tools import ffmpeg, format_chapter_time, format_srt_time, media_duration
-from foliocase.video.render_clips import ending_card_enabled, render_brand_clip, render_scene_clip, render_title_card
+from foliocase.video.render_clips import (
+    ending_card_enabled, picture_moves, render_brand_clip, render_scene_clip, render_title_card,
+)
 from foliocase.video.render_opening import planned_hook, split_hook_clip, voice_brand_outro
 from foliocase.video.shot_locks import SHOT_PLAN_FILE, locked_plan, plan_record
 from foliocase.video.render_settings import FRAME_RATE, OPENING_STING_SECONDS, OUTRO_VOICE_DELAY, PAGE_TURN_SECONDS, SCENE_PAD
@@ -60,7 +62,10 @@ def chapter_page_turns(chapters):
 
 def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=(), *, outro_path=None, narrator=None,
                       sound_cache=None, outro_voice=None, brand_ranges=None, music_report=None, sfx_report=None,
-                      duration_report=None, trial=False, resolve_visuals=None, voice_timing=None, card_cache=None):
+                      duration_report=None, trial=False, resolve_visuals=None, voice_timing=None, card_cache=None,
+                      motion=None):
+    """Render the Long. ``motion`` (a MotionRenderer) gives 2.5D shots their clips; in its plan-only mode this
+    stops after the picture plan, collects the clips to render and returns None."""
     scenes = episode["script"]["scenes"]
     plan = length_plan(episode["script"])
     if len(audio_paths) != len(scenes):
@@ -246,6 +251,14 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
                 picture_fallbacks[shot.number] = "Planned detail artwork unavailable; reframed the scene image"
             pictures.append((shot, asset, framing))
         art_fallbacks[scene_id] = picture_fallbacks
+        motion_clips = ()
+        if motion is not None:
+            moves = picture_moves(pictures, round(clip_duration * FRAME_RATE), zoom_in=idx % 2 == 1,
+                                  opening=idx == 1, shot_type=pictures[0][2])
+            motion_clips = motion.scene_clips(scene, pictures, moves, skip={
+                asset.name for _, asset, _ in pictures if asset.name in picture_fallbacks})
+            if motion.plan_only:
+                continue
         clip_path = os.path.join(work_dir, f"clip_{idx:03d}.mp4")
         line_cues = scene.get("line_delivery")
         reveal = emotion == "reveal" or (isinstance(line_cues, list) and any(
@@ -287,6 +300,7 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
                 chapter_fade_in=idx in page_turns, chapter_fade_out=idx + 1 in page_turns, avatar_track=avatar_track,
                 shot_type=pictures[0][2], trial=trial and len(scenes) == 1, pictures=pictures, labels=[*labels, *dialogue_labels],
                 chapter_window=chapter_window, dialogue_avatar=dialogue, hook_seconds=hook_seconds,
+                motion_clips=motion_clips,
                 **({"watermark": watermark} if idx == 1 and watermark else {}),
                 **({"watermark_label": episode["content_profile"]["channel_name"]}
                    if idx == 1 and watermark and episode.get("content_profile") else {}),
@@ -397,6 +411,8 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
                 cursor += intro_duration
         print(f"Rendered scene {idx}/{len(scenes)} with {len(visual_shots)} visual shot(s).")
 
+    if motion is not None and motion.plan_only:
+        return None
     if story_first:
         if watermark:
             brand_events.append({
@@ -498,6 +514,8 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
             shot.update(visual_type="local_card", fallback_reason=reason)
         elif reason := fallbacks.get(int(shot["shot_id"].rsplit("sh", 1)[-1])):
             shot["fallback_reason"] = reason
+        if motion is not None and shot["shot_id"] in motion.shot_modes:
+            shot["picture_mode"] = motion.shot_modes[shot["shot_id"]]
     visual_changes = sum(map(len, shot_plans)) - 1
     changes_per_minute = round(visual_changes * 60 / max(.01, cursor - intro_duration - outro_duration), 2)
     storyboard = {
@@ -510,6 +528,7 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
         "music": music_report, "quiet_music": quiet_windows, "sound_effects": sound_plan, "context_labels": context_labels,
         "loudness_master": loudness_master,
         **({"shot_locks": lock_report} if lock_report else {}),
+        **({"video_style": motion.report("2.5d")} if motion is not None else {}),
         **({"performance_schema_version": cinematic.VERSION, "performance": timed_performance,
             "speaker_labels": speaker_labels, "avatar_scene_ids": avatar_scene_ids,
             "cinematic_summary": cinematic_render_summary(timed_performance, timed_shots),
