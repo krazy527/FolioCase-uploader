@@ -163,6 +163,8 @@ a { color: inherit; text-decoration: none; }
 .finding small { color: #b6a36d; font-size: 13px; line-height: 1.55; }
 .clue-line { display: grid; gap: 8px; justify-items: start; margin: 8px 0 12px; max-width: 720px; }
 .clue-line .field-label { width: 100%; }
+.scene-quote { margin: 0; padding: 10px 12px; border-left: 2px solid var(--line); color: var(--muted); font-size: 15px; line-height: 1.7; user-select: text; }
+.scene-quote b { display: block; margin-bottom: 4px; color: var(--dim); font: 12px var(--mono); text-transform: uppercase; }
 .finding.blocker { border-color: #59332e; color: #f29a91; background: #261817; }
 .finding.blocker small { color: #c7847b; }
 .finding-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 4px; }

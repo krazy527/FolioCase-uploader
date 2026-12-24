@@ -202,3 +202,14 @@ def test_a_new_clue_line_from_the_buffer_clears_the_blocker_on_re_check():
     fixed = story_review.review_story(script, [], profile=script["story_profile"])
     assert fixed["status"] != "blocked"
     assert not [row for row in fixed["findings"] if row["kind"] == "clue_not_audible"]
+
+
+def test_a_blocked_review_from_older_checks_is_refreshed_but_older_approvals_are_kept():
+    package = reviewed_package()
+    assert package["story_review"]["version"] == story_review.REVIEW_VERSION
+    old_blocked = deepcopy(package)
+    old_blocked["story_review"].update(status="blocked", version=1)
+    assert story_review.review_outdated(old_blocked) is True
+    old_passed = deepcopy(package)
+    old_passed["story_review"]["version"] = 1
+    assert story_review.review_outdated(old_passed) is False

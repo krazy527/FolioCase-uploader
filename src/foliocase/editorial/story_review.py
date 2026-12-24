@@ -14,7 +14,8 @@ from foliocase.drafting.story_bible import continuity_findings, phrase_hits
 from foliocase.editorial.variation import compare_story
 from foliocase.services.drive_utils import read_json
 
-REVIEW_VERSION = 1
+# 2: promised sounds start a word, clue blockers explain what the scene says. Not part of the approval key.
+REVIEW_VERSION = 2
 DECISION_FILE = "story_decision.json"
 SIMILARITY_DECISIONS = {"distinct", "intentional_series"}
 CLAIM_DECISIONS = {"fictional", "verified"}
@@ -265,6 +266,8 @@ def review_outdated(package):
         return False
     if package.get("story_review_outdated"):
         return True
+    if review.get("status") == "blocked" and review.get("version") != REVIEW_VERSION:
+        return True  # A blocked review from older checks can never be approved; refresh it. Approved ones are kept.
     try:
         return review_fingerprint(review, script) != review.get("review_sha256")
     except (KeyError, TypeError):

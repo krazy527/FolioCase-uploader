@@ -10,7 +10,9 @@ export type StoryFinding = { severity: "blocker" | "revision" | "suggestion"; ki
 export type StoryClaim = { key: string; scene_id: number; sentence: string; marker: string };
 export type ClaimDecision = { decision: "fictional" | "verified"; source?: string };
 export type QuestionDecision = { answer: "yes" | "no" | "unsure"; note?: string };
-export type StoryReview = { status: "pass" | "revise" | "blocked"; review_sha256: string; findings: StoryFinding[];
+/** Mirrors story_review.REVIEW_VERSION; a blocked review from an older version can be re-checked. */
+export const storyReviewVersion = 2;
+export type StoryReview = { version?: number; status: "pass" | "revise" | "blocked"; review_sha256: string; findings: StoryFinding[];
   similarity: SimilarityFlag[]; questions: { question: string; evidence?: unknown }[]; claims?: StoryClaim[] };
 export const claimSourceLimit = 300;
 export const questionNoteLimit = 300;
@@ -61,8 +63,8 @@ export function storyDecision(episode: unknown, input: unknown, editor: string) 
   if (typeof review.review_sha256 !== "string" || body.review_sha256 !== review.review_sha256) {
     return { error: "The story review changed since it was opened. Reload before approving." };
   }
-  if (saved.story_review_outdated === true) return { error: "The scenes changed after this review. Re-check the story first." };
-  if (review.status === "blocked") return { error: "Edit the scenes to resolve the blocking findings, then re-check the story." };
+  if (review.status === "blocked") return { error: "Resolve the blocking findings (edit the scenes or a clue line), then re-check the story." };
+  if (storyRecheckNeeded(saved)) return { error: "The story changed after this review. Re-check the story first." };
   if (Object.keys(choices).some((key) => !flags.some((flag) => flag.key === key))) {
     return { error: "A similarity decision does not match this review." };
   }
@@ -93,7 +95,10 @@ export function storyEditNeedsReview(episode: unknown, before: unknown[], after:
 export function storyRecheckNeeded(episode: unknown): boolean {
   const saved = record(episode);
   const upload = record(saved.youtube_upload);
-  return saved.status === "awaiting_visuals" && !!saved.story_review && saved.story_review_outdated === true &&
+  const review = record(saved.story_review);
+  const stale = saved.story_review_outdated === true ||
+    (review.status === "blocked" && review.version !== storyReviewVersion);
+  return saved.status === "awaiting_visuals" && !!saved.story_review && stale &&
     !upload.youtube_video_id && !upload.approved_preview_sha256;
 }
 

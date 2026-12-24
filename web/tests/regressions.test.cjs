@@ -2229,7 +2229,7 @@ test('portal clue lines match whole words with spaces collapsed, like the M1 sto
 
 test('a Buffer edit to a story waiting at review asks for a re-check, and approval waits for it', async () => {
   const { storyDecision, storyEditNeedsReview, storyRecheckNeeded } = load('lib/story-approval.ts');
-  const waiting = { status: 'awaiting_visuals', story_review: { status: 'blocked', review_sha256: 'r', findings: [], similarity: [] } };
+  const waiting = { status: 'awaiting_visuals', story_review: { version: 2, status: 'blocked', review_sha256: 'r', findings: [], similarity: [] } };
   assert.equal(storyEditNeedsReview(waiting, ['क', 'ख'], ['क', 'ख']), false);
   assert.equal(storyEditNeedsReview(waiting, ['क', 'ख'], ['क', 'ग']), true);
   assert.equal(storyEditNeedsReview({ ...waiting, status: 'buffered' }, ['क'], ['ग']), false);
@@ -2299,4 +2299,15 @@ test('a locked story can fix a clue line by quoting words its scene actually say
   assert.equal(writes[1][1], 'episode.json');
   assert.equal(saved.script.story_bible.mystery.clues[0].evidence, 'हल्का सा काँपा');
   assert.equal(saved.story_review_outdated, true);
+});
+
+test('a blocked story review from older checks offers a re-check; an older passing one does not', () => {
+  const { storyRecheckNeeded, storyReviewVersion } = load('lib/story-approval.ts');
+  const python = fs.readFileSync(path.resolve(__dirname, '../../src/foliocase/editorial/story_review.py'), 'utf8');
+  assert.equal(storyReviewVersion, Number(python.match(/^REVIEW_VERSION = (\d+)/m)[1]));
+  const waiting = { status: 'awaiting_visuals' };
+  assert.equal(storyRecheckNeeded({ ...waiting, story_review: { status: 'blocked', version: 1 } }), true);
+  assert.equal(storyRecheckNeeded({ ...waiting, story_review: { status: 'blocked' } }), true);
+  assert.equal(storyRecheckNeeded({ ...waiting, story_review: { status: 'blocked', version: storyReviewVersion } }), false);
+  assert.equal(storyRecheckNeeded({ ...waiting, story_review: { status: 'pass', version: 1 } }), false);
 });
