@@ -1776,7 +1776,7 @@ test('guided Story Bible starts empty, explains what is missing and cleans blank
       { id: 'kabir', name: 'Kabir', role: 'ally', age_band: 'young_adult', appearance_lock: 'Curly hair' }],
     mystery: { central_question: 'Who writes the letters?', stakes: 'Meera may lose her brother.', payoff: 'Kabir confesses.',
       clues: [{ id: 'ink', kind: 'clue', description: 'Same ink', planted_scene_id: 1, evidence: 'पीली चिट्ठी' },
-        { id: 'laugh', kind: 'clue', description: 'He laughs', planted_scene_id: 1 }],
+        { id: 'laugh', kind: 'clue', description: 'He laughs', planted_scene_id: 1, evidence: 'चिट्ठी खोली' }],
       reveal: { scene_id: 2, explanation: 'Kabir wrote them.', clue_ids: ['ink', 'laugh'] } } });
   assert.deepEqual(filled.continuity_rules, ['Yellow envelopes']);
   assert.deepEqual(filled.world.locations[0], { id: 'home', name: 'Home', visual_anchor: 'Green gate' });
@@ -1785,6 +1785,10 @@ test('guided Story Bible starts empty, explains what is missing and cleans blank
   const links = [{ location_id: 'home', character_ids: ['meera'] }, { location_id: 'home', character_ids: ['meera', 'kabir'] }];
   assert.deepEqual(bibleProblems(filled, scenes, links, { mystery: true }), []);
   assert.ok(bibleProblems(filled, scenes, [{ location_id: 'home' }, {}], { mystery: true }).includes('Scene 2: choose a location from the Story Bible.'));
+  // M1's story review blocks a clue with no spoken line, so the portal asks for it before queueing.
+  const unquoted = JSON.parse(JSON.stringify(filled));
+  delete unquoted.mystery.clues[1].evidence;
+  assert.ok(bibleProblems(unquoted, scenes, links, { mystery: true }).includes('Clue laugh: quote the exact words the listener hears in scene 1.'));
 });
 
 test('story approval requires a decision for each real-world statement and keeps question answers', () => {
@@ -2203,4 +2207,96 @@ test('the preview shows how many shots used 2.5D and why any kept the still imag
   const unavailable = videoStyleReport({ video_style: { style: '2.5d', fallback: 'depth model not installed' } });
   assert.deepEqual(unavailable.fallbacks, ['Whole episode: depth model not installed']);
   assert.deepEqual(videoStyleReport({ video_style: { style: 'image' } }), { title: 'Image', lines: [], fallbacks: [] });
+});
+
+test('portal clue lines match whole words with spaces collapsed, like the M1 story review', () => {
+  const { spokenPhrase, bibleProblems } = load('lib/story-bible-check.ts');
+  const line = 'सिक्का रिसीवर से चिपककर हल्का सा काँपा';
+  assert.equal(spokenPhrase(`तभी  सिक्का रिसीवर से\nचिपककर हल्का सा काँपा।`, line), true);
+  assert.equal(spokenPhrase(`तभी ${line}कर रुका।`, line), false);
+  assert.equal(spokenPhrase(`एक${line}।`, line), false);
+  assert.equal(spokenPhrase('(a+b) बराबर', 'a+b'), true);
+  assert.equal(spokenPhrase('कुछ भी', ''), false);
+  const { example } = load('lib/episode-examples.ts');
+  const story = JSON.parse(JSON.stringify(example));
+  const clue = story.story_bible.mystery.clues[0];
+  const scene = story.scenes[clue.planted_scene_id - 1];
+  scene.narration = scene.narration.replace(clue.evidence, `${clue.evidence}कर`);
+  assert.ok(bibleProblems(story.story_bible, story.scenes, story.scenes, { mystery: true }).some((row) => /whole words/.test(row)));
+  clue.evidence = '';
+  assert.ok(bibleProblems(story.story_bible, story.scenes, story.scenes, { mystery: true }).some((row) => /quote the exact words/.test(row)));
+});
+
+test('a Buffer edit to a story waiting at review asks for a re-check, and approval waits for it', async () => {
+  const { storyDecision, storyEditNeedsReview, storyRecheckNeeded } = load('lib/story-approval.ts');
+  const waiting = { status: 'awaiting_visuals', story_review: { status: 'blocked', review_sha256: 'r', findings: [], similarity: [] } };
+  assert.equal(storyEditNeedsReview(waiting, ['क', 'ख'], ['क', 'ख']), false);
+  assert.equal(storyEditNeedsReview(waiting, ['क', 'ख'], ['क', 'ग']), true);
+  assert.equal(storyEditNeedsReview({ ...waiting, status: 'buffered' }, ['क'], ['ग']), false);
+  assert.equal(storyEditNeedsReview({ status: 'awaiting_visuals' }, ['क'], ['ग']), false);
+  assert.equal(storyRecheckNeeded(waiting), false);
+  assert.equal(storyRecheckNeeded({ ...waiting, story_review_outdated: true }), true);
+  assert.equal(storyRecheckNeeded({ ...waiting, story_review_outdated: true, youtube_upload: { youtube_video_id: 'v' } }), false);
+  const passing = { ...waiting, story_review: { ...waiting.story_review, status: 'pass' }, story_review_outdated: true };
+  assert.match(storyDecision(passing, { review_sha256: 'r', similarity_decisions: {} }, 'editor').error, /Re-check/);
+
+  const calls = [], writes = [];
+  let saved = { episode_id: 'ep_story_007_p1', ...waiting, story_review_outdated: true, script: { scenes: [] } };
+  const { POST } = load('app/api/drive/route.ts', {
+    '@/lib/api-auth': { requireUser: async () => ({ response: null, session: { user: { name: 'Editor' } } }), apiError: (error) => { throw error; } },
+    '@/lib/github': { dispatchWorkflow: async (...args) => { calls.push(args); } },
+    '@/lib/request-origin': { sameOrigin: () => true },
+    '@/lib/drive': {
+      folioCaseRoot: async () => 'root', findFolder: async (name) => ({ id: name }), listFiles: async () => [{ id: 'episode' }],
+      getNamedJson: async () => ({ id: 'file', data: saved }),
+      putFile: (...args) => { writes.push(args); },
+    },
+  });
+  const recheck = () => POST(new Request('http://localhost/api/drive', { method: 'POST',
+    body: JSON.stringify({ action: 'recheckStory', id: 'episode' }) }));
+  assert.equal((await recheck()).status, 202);
+  assert.deepEqual(calls, [['m1_write_buffer.yml', { episode: 'ep_story_007_p1' }]]);
+  assert.deepEqual(writes, []);
+  saved = { ...saved, story_review_outdated: undefined };
+  assert.equal((await recheck()).status, 409);
+  assert.equal(calls.length, 1);
+});
+
+test('a locked story can fix a clue line by quoting words its scene actually says', async () => {
+  const { updateClueLine } = load('lib/story-approval.ts');
+  const episode = { status: 'awaiting_visuals', story_review: { status: 'blocked' }, script: {
+    scenes: [{ scene_id: 11, narration: 'तभी सिक्का रिसीवर से चिपक गया और हल्का सा काँपा।' }],
+    story_bible: { premise: 'p', mystery: { clues: [{ id: 'jail_call', planted_scene_id: 11, evidence: 'सिक्का रिसीवर से चिपककर हल्का सा काँपा' }] } } } };
+  const ok = updateClueLine(episode, 'jail_call', '  सिक्का रिसीवर से  चिपक गया ');
+  assert.equal(ok.episode.script.story_bible.mystery.clues[0].evidence, 'सिक्का रिसीवर से चिपक गया');
+  assert.equal(ok.episode.story_review_outdated, true);
+  assert.equal(ok.episode.script.story_bible.premise, 'p');
+  assert.equal(episode.script.story_bible.mystery.clues[0].evidence, 'सिक्का रिसीवर से चिपककर हल्का सा काँपा');
+  assert.match(updateClueLine(episode, 'jail_call', 'सिक्का रिसीवर से चिपककर').error, /Scene 11 does not say/);
+  assert.match(updateClueLine(episode, 'jail_call', 'सिक्का रिसी').error, /Scene 11 does not say/);
+  assert.match(updateClueLine(episode, 'other', 'सिक्का').error, /Choose a clue/);
+  assert.match(updateClueLine(episode, 'jail_call', ' ').error, /at most 200/);
+  assert.match(updateClueLine({ ...episode, status: 'buffered' }, 'jail_call', 'सिक्का').error, /waiting at its review/);
+  assert.match(updateClueLine({ ...episode, youtube_upload: { approved_preview_sha256: 'a' } }, 'jail_call', 'सिक्का').error, /waiting/);
+
+  const writes = [];
+  const { POST } = load('app/api/drive/route.ts', {
+    '@/lib/api-auth': { requireUser: async () => ({ response: null, session: { user: { name: 'Editor' } } }), apiError: (error) => { throw error; } },
+    '@/lib/request-origin': { sameOrigin: () => true },
+    '@/lib/drive': {
+      folioCaseRoot: async () => 'root', findFolder: async (name) => ({ id: name }), listFiles: async () => [{ id: 'episode' }],
+      ensureFolder: async () => 'history', getNamedJson: async () => ({ id: 'file', data: episode }),
+      putFile: async (...args) => { writes.push(args); },
+    },
+  });
+  const send = (evidence) => POST(new Request('http://localhost/api/drive', { method: 'POST',
+    body: JSON.stringify({ action: 'setClueLine', id: 'episode', clue_id: 'jail_call', evidence }) }));
+  assert.equal((await send('चिपककर')).status, 409);
+  assert.equal(writes.length, 0);
+  assert.equal((await send('हल्का सा काँपा')).status, 200);
+  assert.equal(writes[0][0], 'history');
+  const saved = JSON.parse(writes[1][2]);
+  assert.equal(writes[1][1], 'episode.json');
+  assert.equal(saved.script.story_bible.mystery.clues[0].evidence, 'हल्का सा काँपा');
+  assert.equal(saved.story_review_outdated, true);
 });

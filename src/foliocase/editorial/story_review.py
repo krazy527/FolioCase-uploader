@@ -4,6 +4,7 @@ Hard blockers mean the story data cannot support the promised logic. Revisions a
 signals for the editor. Nothing here grades quality automatically; the editor decides.
 """
 
+from difflib import SequenceMatcher
 from hashlib import sha256
 import json
 import re
@@ -30,24 +31,42 @@ SENTENCE = re.compile(r"[^।!?]+?(?:[।!?]|\.(?=\s|$)|$)")
 
 # Sounds a listener expects to hear once the narration names them. A mention with no cue in the same sentence is a
 # "promised but not heard" suggestion; figurative uses are the editor's call.
-PROMISED_SOUNDS = (
-    ("laugh", re.compile(r"हँस|हंस|ठहाक|\blaugh|giggl", re.IGNORECASE)),
-    ("clap", re.compile(r"ताली|तालियाँ|तालियां|थाप|\bclap", re.IGNORECASE)),
-    ("bell", re.compile(r"घंटी|घंटा\s*बज|घंटे\s*की\s*(?:आवाज़|आवाज|गूँज|गूंज)|\bbells?\b", re.IGNORECASE)),
-    ("scream", re.compile(r"चीख|चिल्ला|\bscream|shriek", re.IGNORECASE)),
-    ("knock", re.compile(r"दस्तक|खटखट|\bknock", re.IGNORECASE)),
-    ("sob", re.compile(r"सिसक|रोने\s*की\s*(?:आवाज़|आवाज)|\bsob", re.IGNORECASE)),
-    ("footsteps", re.compile(r"आहट|कदमों\s*की\s*(?:आवाज़|आवाज)|footstep", re.IGNORECASE)),
-    ("blast", re.compile(r"धमाक|गोली\s*चल|gunshot|explosion", re.IGNORECASE)),
-    ("thunder", re.compile(r"बादल\s*गरज|बिजली\s*कड़क|thunder", re.IGNORECASE)),
-    ("whistle", re.compile(r"सीटी|whistl", re.IGNORECASE)),
-    ("creak", re.compile(r"चरमरा|चर्र|creak", re.IGNORECASE)),
-)
+# Every stem must start a word: "ताली" (clap) is not heard in "सैंतालीस" (47), nor "सीटी" (whistle) in "सीसीटीवी".
+WORD_START = r"(?<![\u0900-\u097F\w])"
+PROMISED_SOUNDS = tuple((kind, re.compile(WORD_START + "(?:" + pattern + ")", re.IGNORECASE)) for kind, pattern in (
+    ("laugh", r"हँस|हंस|ठहाक|laugh|giggl"),
+    ("clap", r"ताली|तालियाँ|तालियां|थाप|clap"),
+    ("bell", r"घंटी|घंटा\s*बज|घंटे\s*की\s*(?:आवाज़|आवाज|गूँज|गूंज)|bells?\b"),
+    ("scream", r"चीख|चिल्ला|scream|shriek"),
+    ("knock", r"दस्तक|खटखट|knock"),
+    ("sob", r"सिसक|रोने\s*की\s*(?:आवाज़|आवाज)|sob"),
+    ("footsteps", r"आहट|कदमों\s*की\s*(?:आवाज़|आवाज)|footstep"),
+    ("blast", r"धमाक|गोली\s*चल|gunshot|explosion"),
+    ("thunder", r"बादल\s*गरज|बिजली\s*कड़क|thunder"),
+    ("whistle", r"सीटी|whistl"),
+    ("creak", r"चरमरा|चर्र|creak"),
+))
 MAX_PROMISED_FINDINGS = 8
 
 
 def _finding(severity, kind, issue, **data):
     return {"severity": severity, "kind": kind, "issue": issue, **data}
+
+
+def evidence_gap(narration, evidence):
+    """Why a clue's line is not heard as written, for the editor (never for logs: it quotes the narration)."""
+    if not evidence:
+        return "The clue has no spoken line. Add the exact words the listener hears."
+    if evidence in narration:
+        return "The line is there, but joined to a longer word. Put spaces around it in the narration."
+    words, spoken = evidence.split(), narration.split()
+    match = SequenceMatcher(None, words, spoken, autojunk=False).find_longest_match(0, len(words), 0, len(spoken))
+    if not match.size:
+        return "None of the line's words are spoken in this scene. Add the line, or move the clue to its scene."
+    start = max(0, match.b - match.a)
+    nearest = " ".join(spoken[start:start + len(words) + 2])
+    return (f"Expected “{evidence}”. Closest words in the scene: “{nearest}”. Make the narration say the line "
+            "exactly, or edit the clue to quote what is spoken.")
 
 
 def clue_findings(bible, scenes):
@@ -61,9 +80,12 @@ def clue_findings(bible, scenes):
     findings = []
     for clue in mystery["clues"]:
         evidence = clue.get("evidence", "")
-        if not evidence or not phrase_hits(narration.get(clue["planted_scene_id"], ""), " ".join(evidence.split())):
+        spoken, line = narration.get(clue["planted_scene_id"], ""), " ".join(evidence.split())
+        if not evidence or not phrase_hits(spoken, line):
+            # The issue text stays free of narration: writer retries may log it. The detail is for the Buffer only.
             findings.append(_finding("blocker", "clue_not_audible", f"Clue {clue['id']} is not heard in scene "
-                                     f"{clue['planted_scene_id']}. Quote its exact spoken evidence.", clue_id=clue["id"]))
+                                     f"{clue['planted_scene_id']}. Quote its exact spoken evidence.", clue_id=clue["id"],
+                                     scene_id=clue["planted_scene_id"], detail=evidence_gap(spoken, line)))
         if clue.get("payoff_scene_id") and clue["payoff_scene_id"] < clue["planted_scene_id"]:
             findings.append(_finding("blocker", "payoff_before_clue", f"Clue {clue['id']} pays off before it is planted.",
                                      clue_id=clue["id"]))
@@ -218,11 +240,35 @@ def review_story(script, recent=(), *, profile=None, plan=None):
     claims = claim_checks(script)
     if claims:
         report["claims"] = claims
-    fingerprint = [report["findings"], report["similarity"], bible, [scene["narration"] for scene in script["scenes"]]]
-    if claims:
-        fingerprint.append(claims)
-    report["review_sha256"] = sha256(json.dumps(fingerprint, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+    report["review_sha256"] = review_fingerprint(report, script)
     return report
+
+
+def review_fingerprint(report, script):
+    """The approval key: the review's findings and the exact Story Bible and narration they were made from."""
+    fingerprint = [report["findings"], report["similarity"], script["story_bible"],
+                   [scene["narration"] for scene in script["scenes"]]]
+    if report.get("claims"):
+        fingerprint.append(report["claims"])
+    return sha256(json.dumps(fingerprint, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+
+
+def review_outdated(package):
+    """True when the narration or Story Bible changed after the story review, for example after a Buffer edit.
+
+    The saved review's own findings are fingerprinted against the current script, so any edit shows up, and so does
+    the Buffer's explicit flag. M1 then reviews the edited story again before anything else happens.
+    """
+    review = package.get("story_review")
+    script = package.get("script") or {}
+    if package.get("status") != "awaiting_visuals" or not isinstance(review, dict) or not script.get("story_bible"):
+        return False
+    if package.get("story_review_outdated"):
+        return True
+    try:
+        return review_fingerprint(review, script) != review.get("review_sha256")
+    except (KeyError, TypeError):
+        return True
 
 
 def blocking_issues(script, profile):

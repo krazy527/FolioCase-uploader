@@ -13,7 +13,9 @@ import { castDecision, castDecisionFile } from "@/lib/cast-approval";
 import { runEstimate } from "@/lib/run-estimate";
 import { shotPlanFile, updateShotLocks } from "@/lib/shot-locks";
 import { historyFolder, historyLimit, historyName, historyPattern, historySnapshot } from "@/lib/episode-history";
-import { storyDecision, storyDecisionFile } from "@/lib/story-approval";
+import {
+  storyDecision, storyDecisionFile, storyEditNeedsReview, storyRecheckNeeded, updateClueLine,
+} from "@/lib/story-approval";
 import { updateVideoStyle } from "@/lib/video-style";
 
 export const runtime = "nodejs";
@@ -137,7 +139,7 @@ export async function POST(request: NextRequest) {
     const { buffer, state } = await folders();
     if (action === "saveEpisode" || action === "approveEpisode" || action === "refreshScene" || action === "requestAdvisoryReview" ||
         action === "approveStory" || action === "approveCast" || action === "retakePortrait" || action === "setShotLocks" ||
-        action === "setVideoStyle") {
+        action === "setVideoStyle" || action === "recheckStory" || action === "setClueLine") {
       const id = body.id;
       if (typeof id !== "string" || !buffer || !(await listFiles(buffer, true)).some((folder) => folder.id === id)) {
         return NextResponse.json({ error: "Episode not found" }, { status: 404 });
@@ -179,6 +181,33 @@ export async function POST(request: NextRequest) {
         if (!result.decision) return NextResponse.json({ error: result.error }, { status: 409 });
         await putFile(id, castDecisionFile, JSON.stringify(result.decision, null, 2), "application/json");
         return NextResponse.json({ ok: true });
+      }
+      if (action === "setClueLine") {
+        if (!sameOrigin(request) || !auth.session.user?.name) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+        const stored = await getNamedJson(id, "episode.json");
+        if (!stored) return NextResponse.json({ error: "episode.json not found" }, { status: 404 });
+        const result = updateClueLine(stored.data, body.clue_id, body.evidence);
+        if (!result.episode) return NextResponse.json({ error: result.error }, { status: 409 });
+        // Keep the version being replaced, so the editor can compare or restore it from Buffer → History.
+        const history = await ensureFolder(historyFolder, id);
+        await putFile(history, historyName(new Date()), JSON.stringify(historySnapshot(stored.data), null, 2), "application/json");
+        await putFile(id, "episode.json", JSON.stringify(result.episode, null, 2), "application/json", stored.id);
+        return NextResponse.json({ ok: true });
+      }
+      if (action === "recheckStory") {
+        if (!sameOrigin(request) || !auth.session.user?.name) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+        const saved = await getNamedJson(id, "episode.json");
+        const episodeId = saved?.data?.episode_id;
+        if (typeof episodeId !== "string" || !/^ep_[A-Za-z0-9_-]+_p[1-9]\d*$/.test(episodeId) ||
+            saved?.data?.generation_mode === "trial") {
+          return NextResponse.json({ error: "Choose a saved production episode." }, { status: 400 });
+        }
+        if (!storyRecheckNeeded(saved?.data)) {
+          return NextResponse.json({ error: "Only a story edited since its review can be re-checked. Save the scene edits first." }, { status: 409 });
+        }
+        // M1 reviews the edited story for this episode and stops at the story gate; nothing paid runs before approval.
+        await dispatchWorkflow("m1_write_buffer.yml", { episode: episodeId });
+        return NextResponse.json({ ok: true }, { status: 202 });
       }
       if (action === "requestAdvisoryReview") {
         const saved = await getNamedJson(id, "episode.json");
@@ -250,10 +279,14 @@ export async function POST(request: NextRequest) {
           return scene.narration !== next.narration || scene.visual_prompt !== next.visual_prompt ||
             JSON.stringify(scene.beats) !== JSON.stringify(next.beats);
         });
+        // A story's review covers its exact narration: an edit sends it back to M1 for a new review.
+        const storyRecheck = storyEditNeedsReview(stored.data, (scenes as Scene[]).map((scene) => scene.narration),
+          updatedScenes.map((scene) => scene.narration));
         const updated = {
           ...stored.data,
           ...(plan ? { production_plan: nextPlan } : {}),
           ...(changed ? { editorial_review: { ...stored.data.editorial_review, script_sha256: null } } : {}),
+          ...(storyRecheck ? { story_review_outdated: true } : {}),
           script: {
             ...stored.data.script,
             scenes: updatedScenes,
@@ -275,7 +308,7 @@ export async function POST(request: NextRequest) {
             return NextResponse.json({ ok: true, warning: "The active episode is saved. Save again to sync the separate production plan copy." });
           }
         }
-        return NextResponse.json({ ok: true });
+        return NextResponse.json({ ok: true, ...(storyRecheck ? { storyRecheck: true } : {}) });
       }
       if (action === "approveEpisode") {
         const [packageData, review] = await Promise.all([

@@ -8,7 +8,7 @@ import { claimSourceLimit, questionNoteLimit, type ClaimDecision, type QuestionD
 type Character = { id: string; name: string; role: string; appearance_lock: string; voice?: { voice_role: string } };
 type Clue = { id: string; kind: string; description: string; planted_scene_id: number; evidence?: string };
 export type StoryEpisode = {
-  episode_id?: string; status?: string; story_review?: StoryReview;
+  episode_id?: string; status?: string; story_review?: StoryReview; story_review_outdated?: boolean;
   script?: { story_bible?: { premise: string; characters: Character[];
     mystery?: { central_question: string; clues: Clue[]; reveal: { scene_id: number; explanation: string } } } };
 };
@@ -27,6 +27,7 @@ export function StoryReviewPanel({ episode, folderId, onSaved }: { episode: Stor
   const [answers, setAnswers] = useState<Record<string, QuestionDecision>>({});
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ text: string; failed: boolean }>();
+  const [lines, setLines] = useState<Record<string, string>>({});
   if (!review || !bible) return null;
   const waiting = episode.status === "awaiting_visuals";
   const undecided = review.similarity.filter((flag) => !choices[flag.key]).length;
@@ -36,6 +37,28 @@ export function StoryReviewPanel({ episode, folderId, onSaved }: { episode: Stor
     return !choice || !choice.decision || choice.decision === "remove" || (choice.decision === "verified" && !choice.source?.trim());
   }).length;
   const toRemove = claimRows.filter((row) => claims[row.key]?.decision === "remove").length;
+  const outdated = waiting && episode.story_review_outdated === true;
+  const unheard = new Set(review.findings.filter((row) => row.kind === "clue_not_audible").map((row) => row.clue_id));
+  async function saveLine(clueId: string) {
+    setBusy(true); setNotice(undefined);
+    try {
+      await postJson("/api/drive", { action: "setClueLine", id: folderId, clue_id: clueId, evidence: lines[clueId] ?? "" });
+      setNotice({ text: "Clue line saved. Choose Re-check story so M1 reviews it.", failed: false });
+      await onSaved();
+    } catch (error) {
+      setNotice({ text: error instanceof Error ? error.message : "Could not save the clue line.", failed: true });
+    } finally { setBusy(false); }
+  }
+  async function recheck() {
+    setBusy(true); setNotice(undefined);
+    try {
+      await postJson("/api/drive", { action: "recheckStory", id: folderId });
+      setNotice({ text: "M1 is reviewing the edited story. Reload this episode in a few minutes to see the new findings.",
+        failed: false });
+    } catch (error) {
+      setNotice({ text: error instanceof Error ? error.message : "Could not start the re-check.", failed: true });
+    } finally { setBusy(false); }
+  }
   async function approve() {
     if (!review) return;
     setBusy(true); setNotice(undefined);
@@ -52,6 +75,9 @@ export function StoryReviewPanel({ episode, folderId, onSaved }: { episode: Stor
     <div className="panel-heading"><div><div className="eyebrow">STORY BIBLE</div><h2>Story review</h2>
       <p>{review.findings.length} findings · {review.similarity.length} similar plots. Approval releases M1 to generate artwork.</p></div>
       <StatusPill status={review.status} /></div>
+    {outdated && <Notice>The scenes changed after this review, so these findings may be out of date. Re-check the story:
+      M1 reviews the edited scenes and stops here again for your approval.
+      <button type="button" className="button secondary" disabled={busy} onClick={() => void recheck()}>Re-check story</button></Notice>}
     <div className="subtle-panel"><h3>Premise</h3><p>{bible.premise}</p></div>
     <div className="subtle-panel">
     <h3>Cast</h3>
@@ -61,12 +87,21 @@ export function StoryReviewPanel({ episode, folderId, onSaved }: { episode: Stor
     {bible.mystery && <div className="subtle-panel">
       <h3>Mystery · {bible.mystery.central_question}</h3>
       <ol>{bible.mystery.clues.map((clue) => <li key={clue.id}>{clue.kind === "red_herring" ? "Red herring" : "Clue"} ·
-        scene {clue.planted_scene_id} · {clue.description}{clue.evidence && <blockquote>{clue.evidence}</blockquote>}</li>)}</ol>
+        scene {clue.planted_scene_id} · {clue.description}{clue.evidence && <blockquote>{clue.evidence}</blockquote>}
+        {waiting && unheard.has(clue.id) && <div className="clue-line">
+          <label className="field-label">Line the listener hears in scene {clue.planted_scene_id}
+            <input maxLength={200} disabled={busy} value={lines[clue.id] ?? clue.evidence ?? ""}
+              onChange={(e) => setLines({ ...lines, [clue.id]: e.target.value })} />
+            <small>Copy whole words that scene {clue.planted_scene_id} actually says, or edit the scene instead.</small></label>
+          <button type="button" className="button secondary compact" disabled={busy || !(lines[clue.id] ?? "").trim()}
+            onClick={() => void saveLine(clue.id)}>Use this line</button>
+        </div>}</li>)}</ol>
       <p>Reveal in scene {bible.mystery.reveal.scene_id}: {bible.mystery.reveal.explanation}</p>
     </div>}
     {(review.findings.length > 0 || review.similarity.length > 0) && <h3>Findings</h3>}
     {review.findings.map((row, i) => <div className="finding" key={i}>
-      <b>{severityLabel[row.severity]} · {row.kind.replaceAll("_", " ")}</b><span>{row.issue}</span></div>)}
+      <b>{severityLabel[row.severity]} · {row.kind.replaceAll("_", " ")}</b><span>{row.issue}</span>
+      {row.detail && <small>{row.detail}</small>}</div>)}
     {review.similarity.map((flag) => <div className="finding" key={flag.key}>
       <b>{flag.field.replaceAll("_", " ")} · {Math.round(flag.similarity * 100)}% · {flag.previous_episode}</b>
       <span>{flag.current}</span><small>{flag.previous}</small>
@@ -120,8 +155,10 @@ export function StoryReviewPanel({ episode, folderId, onSaved }: { episode: Stor
     {notice && <Notice tone={notice.failed ? "error" : "success"}>{notice.text} {!notice.failed && episode.episode_id &&
       <Link href={`/commands?m1_episode=${encodeURIComponent(episode.episode_id)}`}>Continue in M1 →</Link>}</Notice>}
     <div className="form-actions">
-      {waiting && <button type="button" className="button primary" disabled={busy || review.status === "blocked" || undecided > 0 || claimOpen > 0}
-        onClick={() => void approve()}>{review.status === "blocked" ? "Blocked · resubmit the story"
+      {waiting && <button type="button" className="button primary"
+        disabled={busy || outdated || review.status === "blocked" || undecided > 0 || claimOpen > 0}
+        onClick={() => void approve()}>{outdated ? "Re-check the edited story first"
+          : review.status === "blocked" ? "Blocked · edit the scenes, then re-check"
           : toRemove ? "Edit the inaccurate statements first"
           : undecided ? `Decide ${undecided} similarity flag${undecided === 1 ? "" : "s"}`
           : claimOpen ? `Decide ${claimOpen} real-world statement${claimOpen === 1 ? "" : "s"}` : "Approve story for artwork"}</button>}

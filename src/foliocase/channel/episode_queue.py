@@ -15,7 +15,7 @@ from foliocase.editorial.editorial_review import (
 from foliocase.channel import episode_selection as selection
 from foliocase.channel.series import series_wait_reason
 from foliocase.artwork.cast_gate import CAST_DECISION_FILE, cast_approved, retakes
-from foliocase.editorial.story_review import DECISION_FILE as STORY_DECISION_FILE, story_waiting
+from foliocase.editorial.story_review import DECISION_FILE as STORY_DECISION_FILE, review_outdated, story_waiting
 
 
 EPISODE_PATTERN = re.compile(r"ep_(.+)_p([1-9]\d*)")
@@ -324,10 +324,12 @@ def story_hold_is_waiting(service, folder_id):
     package = optional_drive_json(service, "episode.json", folder_id)
     if not package.get("story_review"):
         return None
+    if review_outdated(package):
+        return None  # Edited since its review: M1 reviews the story again.
     if not story_waiting(package, optional_drive_json(service, STORY_DECISION_FILE, folder_id)):
         return cast_hold_reason(service, folder_id, package)
     if package["story_review"].get("status") == "blocked":
-        return "The story review has blocking findings. Resubmit the episode."
+        return "The story review has blocking findings. Edit the scenes in Buffer, then choose Re-check story."
     return "Waiting for story approval in Buffer. The saved draft is retained."
 
 

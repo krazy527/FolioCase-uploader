@@ -11,7 +11,7 @@ from foliocase.channel.queue_submissions import hydrate as hydrate_submission
 from foliocase.artwork.cast_gate import (
     CAST_DECISION_FILE, cast_approval_enabled, cast_approved, cast_review, portrait_rows, retakes,
 )
-from foliocase.editorial.story_review import review_story, story_gate
+from foliocase.editorial.story_review import review_outdated, review_story, story_gate
 from foliocase.artwork.visual_review import review_enabled, review_pending, review_visual_prompts
 from foliocase.editorial.variation import compare_script, recent_episodes
 from foliocase.channel.channel_profile import authored_episode, branded_copy, episode_content
@@ -89,7 +89,7 @@ def main(refresh_episode=None, *, review_mode="report", selection_only=False, re
         cost.cache_hit("text")
     prior_example_names = ()
     recent = []
-    if package is None or (
+    if package is None or review_outdated(package) or (
         package.get("status") == "awaiting_visuals"
         and not package.get("editorial_review", {}).get("auto_reframe_attempted")
     ):
@@ -139,6 +139,18 @@ def main(refresh_episode=None, *, review_mode="report", selection_only=False, re
         verify_plan(package)
         if "production_plan" in package:
             upsert_json(service, PLAN_FILE, package["production_plan"], ep_folder_id)
+        if review_outdated(package):
+            # Buffer edits since the review: review the edited story before the gate (an approval needs a new one).
+            package["story_review"] = review_story(package["script"], recent, profile=package["script"].get("story_profile"),
+                                                   plan=package.get("production_plan"))
+            package.pop("story_review_outdated", None)
+            upsert_json(service, "episode.json", package, ep_folder_id)
+            counts = {}
+            for row in package["story_review"]["findings"]:
+                counts[row["severity"]] = counts.get(row["severity"], 0) + 1
+            print(f"Story re-checked after edits: {package['story_review']['status']} "
+                  f"({', '.join(f'{count} {kind}' for kind, count in sorted(counts.items())) or 'no findings'}).",
+                  flush=True)
         if not story_gate(service, ep_folder_id, package):
             return
         if not authored_episode(package):

@@ -22,6 +22,18 @@ function occurrences(narration: string, phrase: string) {
   return count;
 }
 
+/**
+ * Whether ``phrase`` is spoken as whole words in ``narration``, spaces collapsed on both sides.
+ * Mirrors story_bible.phrase_hits in Python, which M1's story review uses for clue lines.
+ */
+export function spokenPhrase(narration: string, phrase: string) {
+  const squash = (value: string) => value.split(/\s+/u).filter(Boolean).join(" ");
+  const wanted = squash(phrase);
+  if (!wanted) return false;
+  const escaped = wanted.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?<![\\p{L}\\p{N}_])${escaped}(?![\\p{L}\\p{N}_])`, "u").test(squash(narration));
+}
+
 export type SceneText = { narration?: string };
 
 /** Every problem found, in reading order. An empty list means the Bible and scene links look consistent. */
@@ -124,8 +136,9 @@ export function bibleProblems(bible: unknown, scenes: SceneText[], sceneMeta: Ro
         if (clue.kind !== "clue" && clue.kind !== "red_herring") add(`Clue ${String(clue.id)}: choose clue or red herring.`);
         limit(clue.description, `clue ${String(clue.id)}'s description`, 200);
         if (!Number.isInteger(planted) || planted < 1 || planted > scenes.length) add(`Clue ${String(clue.id)}: choose the scene where it is planted.`);
-        else if (text(clue.evidence) && !(scenes[planted - 1].narration ?? "").includes(text(clue.evidence))) {
-          add(`Clue ${String(clue.id)}: its evidence must be quoted exactly from scene ${planted}'s narration.`);
+        else if (!text(clue.evidence)) add(`Clue ${String(clue.id)}: quote the exact words the listener hears in scene ${planted}.`);
+        else if (!spokenPhrase(scenes[planted - 1].narration ?? "", text(clue.evidence))) {
+          add(`Clue ${String(clue.id)}: its evidence must be quoted exactly, as whole words, from scene ${planted}'s narration.`);
         }
       }
       const reveal = (story.reveal && typeof story.reveal === "object" ? story.reveal : {}) as Row;

@@ -182,6 +182,7 @@ export default function BufferPage() {
       setApplied([]);
       await selected.refresh();
       setMessage(reply?.warning || (plan ? "Direction saved. Run M2 Drive Preview for this episode to review the new mix."
+        : reply?.storyRecheck ? "Scene edits saved. Open Story review and choose Re-check story to review the edited story."
         : "Episode edits saved to Drive. Changed scripts need a new editorial review before approval."));
     } catch (error) { setFailed(true); setMessage(error instanceof Error ? error.message : "Save failed"); }
     finally { setSaving(false); }
