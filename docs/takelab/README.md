@@ -328,6 +328,8 @@ Configure these on the hosted repository and in the Modal workspace before the f
 
 #### Run the scene stages
 
+For a first keyframe on a shot with no required character reference IDs, run **TakeLab - Prepare first keyframe model** once. The CPU worker downloads and verifies the 17.24 GB FLUX.1 Schnell FP8 checkpoint inside Modal and seeds the 1280 × 720 graph and model paths in the existing Volume. It reuses a matching checkpoint and stops if the Volume contains a different graph configuration. The setup uses the existing Modal token secrets and `TAKELAB_MODAL_VOLUME`. Inference is a separate `keyframe` dispatch. This pilot uses ComfyUI's built-in nodes and leaves motion profiles for the motion stage. [ComfyUI Schnell checkpoint](https://huggingface.co/Comfy-Org/Flux-1-Schnell) · [Modal model storage](https://modal.com/docs/guide/model-weights)
+
 1. Run `capture` with a buffered episode ID and scene number. Keep the state key printed in the summary.
 2. Run `keyframe` for each authored shot, using the latest state key and the shot ID from `keyframes/*/plan.json`. Inspect the PNG in the state ZIP and run `review-keyframe` using the exact evidence JSON from Phase 2. Use the new state key after each accepted review.
 3. Run `plan-motion` once. Its `evidence` input accepts the optional motion directions object from Phase 3. Run `motion` and `review-motion` in the required order for each shot, checking the exact output digest and including lip-sync and Foley where the plan calls for them.

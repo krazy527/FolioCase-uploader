@@ -1,0 +1,3 @@
+take_lab_pilot:
+  base_path: /takelab-config
+  checkpoints: checkpoints
