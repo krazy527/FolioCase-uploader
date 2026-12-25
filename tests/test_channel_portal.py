@@ -155,13 +155,14 @@ def test_preview_theme_does_not_stale_an_approval_and_private_mode_blocks_releas
     connect.assert_not_called()
 
 
-def test_m2_target_skips_the_queue_and_never_falls_back(monkeypatch):
+def test_m2_target_skips_the_queue_and_never_falls_back(monkeypatch, capsys):
     first = {"episode_id": "ep_book_013_p1", "book_id": "book_013", "book_title": "First"}
     selected = {"episode_id": "ep_book_014_p1", "book_id": "book_014", "book_title": "Selected"}
     book_files = {"first": first, "selected": selected}
     folders = [{"id": key, "name": row["episode_id"]} for key, row in book_files.items()]
     monkeypatch.setenv("FOLIOCASE_M2_EPISODE", selected["episode_id"])
     monkeypatch.setenv("FOLIOCASE_M2_MODE", "prod")
+    monkeypatch.delenv("FOLIOCASE_DRIVE_ROOT_ID", raising=False)
     with (
         patch.object(render_queue, "channel_drive_root", return_value="root"),
         patch.object(render_queue, "archive_records", return_value=[]),
@@ -175,9 +176,11 @@ def test_m2_target_skips_the_queue_and_never_falls_back(monkeypatch):
         selected["status"] = "awaiting_visuals"
         with pytest.raises(ValueError, match="ep_book_014_p1 is not eligible"):
             render_queue.m2_input("drive", lambda _, name, __: name)
+        assert "visuals are pending" in capsys.readouterr().out
         monkeypatch.setenv("FOLIOCASE_M2_EPISODE", "ep_book_missing_p1")
         with pytest.raises(ValueError, match="ep_book_missing_p1 is not eligible"):
             render_queue.m2_input("drive", lambda _, name, __: name)
+        assert "no folder in the default FolioCase Drive buffer" in capsys.readouterr().out
 
 
 def test_m2_forced_preview_pins_the_episode_and_preserves_release_safety(monkeypatch, tmp_path):

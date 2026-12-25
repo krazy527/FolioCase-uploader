@@ -40,9 +40,11 @@ def select_buffered_episode(drive, buffer_id, archive_id, books_data, history_da
     archived = archive_records(drive, archive_id, queue)
     published = [book for book in queue if book.get("status") == "published"]
     candidate = None
+    found_target = False
     for folder in list_episode_folders(drive, buffer_id):
         if episode_id and folder["name"] != episode_id:
             continue
+        found_target = True
         try:
             episode = read_json(drive, "episode.json", folder["id"])
         except FileNotFoundError:
@@ -86,6 +88,10 @@ def select_buffered_episode(drive, buffer_id, archive_id, books_data, history_da
             print(f"Skipping {folder['name']} while its measured runtime needs review: {held['reason']}", flush=True)
             continue
         candidate = (folder["id"], episode)
+    if episode_id and not found_target:
+        root = "configured" if os.environ.get("FOLIOCASE_DRIVE_ROOT_ID", "").strip() else "default FolioCase"
+        print(f"Episode {episode_id} has no folder in the {root} Drive buffer. "
+              "Copy its exact ID from the portal Buffer and check that Actions uses the same Drive root.", flush=True)
     return candidate
 
 
