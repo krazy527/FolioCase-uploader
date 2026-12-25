@@ -1,0 +1,99 @@
+name: TakeLab - Private hosted scene
+
+on:
+  workflow_dispatch:
+    inputs:
+      step:
+        description: Hosted operation. Preview saves the regular Drive review package.
+        type: choice
+        options: [capture, keyframe, review-keyframe, plan-motion, motion, review-motion, preview]
+        required: true
+      episode:
+        description: Buffered episode ID (capture only).
+        type: string
+      scene:
+        description: Scene number (capture only).
+        type: number
+        default: 0
+      state:
+        description: Exact R2 state key from the preceding job.
+        type: string
+      shot:
+        description: Shot ID for render or review.
+        type: string
+      stage:
+        description: Motion stage for render or review.
+        type: choice
+        options: [animate, lip-sync, foley]
+        default: animate
+      attempt:
+        description: Take number (1 or 2).
+        type: number
+        default: 1
+      correction:
+        description: Short corrective direction for a second take.
+        type: string
+      evidence:
+        description: Exact review evidence JSON, or authored directions JSON for plan-motion.
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ (inputs.step == 'capture' || inputs.step == 'preview') && 'foliocase-render-upload' || 'foliocase-takelab-hosted' }}
+  cancel-in-progress: false
+
+jobs:
+  scene:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      PYTHONPATH: src
+      TAKELAB_REQUEST: ${{ toJSON(inputs) }}
+      R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}
+      R2_BUCKET: ${{ secrets.R2_BUCKET || vars.R2_BUCKET }}
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install FolioCase and media tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-dejavu-core fonts-noto-core espeak-ng
+          python -m pip install -r requirements.txt 'boto3>=1.35,<2' 'modal>=1.1.4,<2'
+      - name: Run selected GPU shot
+        if: inputs.step == 'keyframe' || inputs.step == 'motion'
+        env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+          TAKELAB_COMFY_IMAGE: ${{ vars.TAKELAB_COMFY_IMAGE }}
+          TAKELAB_COMFY_REGISTRY_SECRET: ${{ vars.TAKELAB_COMFY_REGISTRY_SECRET }}
+          TAKELAB_MODAL_VOLUME: ${{ vars.TAKELAB_MODAL_VOLUME }}
+          TAKELAB_COMFY_ENTRY: ${{ vars.TAKELAB_COMFY_ENTRY || '/opt/ComfyUI/main.py' }}
+        run: modal run src/foliocase/trials/takelab_modal.py
+      - name: Capture or create private Drive Preview
+        if: inputs.step == 'capture' || inputs.step == 'preview'
+        env:
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          GOOGLE_DRIVE_REFRESH_TOKEN: ${{ secrets.GOOGLE_DRIVE_REFRESH_TOKEN }}
+          FOLIOCASE_DRIVE_ROOT_ID: ${{ vars.FOLIOCASE_DRIVE_ROOT_ID }}
+          FOLIOCASE_TTS_PROVIDER: ${{ vars.FOLIOCASE_TTS_PROVIDER || 'auto' }}
+          FOLIOCASE_NARRATOR_AVATAR: ${{ vars.FOLIOCASE_NARRATOR_AVATAR || 'auto' }}
+          FOLIOCASE_ELEVENLABS_MODEL: ${{ vars.FOLIOCASE_ELEVENLABS_MODEL || 'auto' }}
+          ELEVENLABS_CAST_VOICE_IDS: ${{ vars.ELEVENLABS_CAST_VOICE_IDS }}
+          ELEVENLABS_PAID_API_KEY: ${{ secrets.ELEVENLABS_PAID_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_TTS_FREE_API_KEY: ${{ secrets.GEMINI_TTS_FREE_API_KEY }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          POLLINATIONS_API_KEY: ${{ secrets.POLLINATIONS_API_KEY }}
+        run: python -m foliocase.trials.takelab_cloud
+      - name: Record review or prepare motion plan
+        if: inputs.step == 'review-keyframe' || inputs.step == 'review-motion' || inputs.step == 'plan-motion'
+        run: python -m foliocase.trials.takelab_cloud

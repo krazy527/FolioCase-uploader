@@ -1,0 +1,93 @@
+from pathlib import Path
+import shutil
+from zipfile import ZipFile
+
+import pytest
+
+from foliocase.trials import takelab, takelab_cloud as cloud
+
+
+def scene(root):
+    folder = root / "bundle"
+    inputs = folder / "input"
+    inputs.mkdir(parents=True)
+    for name in takelab.INPUT_FILES:
+        (inputs / name).write_bytes(name.encode())
+    source = {"episode_id": "ep_cloud_p1", "scene_id": 2}
+    takelab.write_json(folder / "render_plan.json", {"version": 1, "source": source,
+                       "revision": takelab.fingerprint(source), "files": takelab.file_manifest(inputs, takelab.INPUT_FILES)})
+    return folder
+
+
+def test_cloud_state_round_trip_checks_digest_and_rejects_traversal(tmp_path):
+    bundle = scene(tmp_path)
+    archive, copy = tmp_path / "scene.zip", tmp_path / "copy.zip"
+    state = cloud.pack(bundle, archive)
+    assert cloud.pack(bundle, copy) == state
+    restored = tmp_path / "restored"
+    assert cloud.unpack(archive, restored, state) == "ep_cloud_p1"
+    assert takelab.bundle_plan(restored) == takelab.bundle_plan(bundle)
+    with ZipFile(copy, "a") as unsafe:
+        unsafe.writestr("../escaped", "bad")
+    with pytest.raises(ValueError, match="digest"):
+        cloud.unpack(copy, tmp_path / "bad", state)
+    with pytest.raises(ValueError, match="Unsafe"):
+        cloud.unpack(copy, tmp_path / "bad", state.replace(takelab.sha256(archive), takelab.sha256(copy)))
+    assert not (tmp_path / "escaped").exists()
+
+
+def test_cloud_worker_receives_scoped_urls_and_cpu_publishes_result(tmp_path, monkeypatch):
+    bundle = scene(tmp_path)
+    bucket = tmp_path / "r2"
+    archive = tmp_path / "input.zip"
+    state = cloud.pack(bundle, archive)
+    objects = {state: archive}
+    deleted = []
+
+    class R2:
+        def generate_presigned_url(self, operation, *, Params, ExpiresIn):
+            assert Params["Bucket"] == "private"
+            return operation, Params["Key"]
+
+        def head_object(self, *, Bucket, Key):
+            return {"ContentLength": objects[Key].stat().st_size}
+
+        def download_file(self, bucket, key, path):
+            shutil.copyfile(objects[key], path)
+
+        def upload_file(self, path, _, key):
+            saved = bucket / key
+            saved.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(path, saved)
+            objects[key] = saved
+
+        def delete_object(self, *, Bucket, Key):
+            deleted.append(Key)
+            del objects[Key]
+
+    def worker(request, download, upload):
+        assert request["shot"] == "shot-001"
+        assert download == ("get_object", state) and upload[0] == "put_object"
+        restored = tmp_path / "worker"
+        cloud.unpack(objects[download[1]], restored, request["state"])
+        (restored / "response.json").write_text("{}")
+        result = tmp_path / "result.zip"
+        output_state = cloud.pack(restored, result)
+        objects[upload[1]] = result
+        return output_state, "complete"
+
+    monkeypatch.setenv("R2_BUCKET", "private")
+    monkeypatch.setattr(cloud, "r2", R2)
+    request = cloud.parse_request('{"step":"keyframe","shot":"shot-001","state":"' + state + '"}')
+    saved = cloud.dispatch(request, worker)
+    assert saved != state and len(deleted) == 1 and deleted[0].startswith("takelab/pending/")
+    cloud.unpack(objects[saved], tmp_path / "result", saved)
+    assert (tmp_path / "result" / "response.json").read_text() == "{}"
+
+
+def test_hosted_capture_and_preview_only_invoke_m2_preview(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(cloud.subprocess, "run", lambda args, **options: calls.append((args, options)))
+    cloud.m2(tmp_path, "ep_cloud_p1", "--takelab-export-scene", 2)
+    cloud.m2(tmp_path, "ep_cloud_p1", "--takelab-preview-delivery", Path("receipt.json"))
+    assert [args[2:6] for args, _ in calls] == [["--mode", "preview", "--episode", "ep_cloud_p1"]] * 2

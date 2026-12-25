@@ -286,7 +286,7 @@ The proposal's `05_youtube_upload.py` and `youtube_receipt.json` describe an ide
 
 The deployment target is a hosted workflow. The current one-scene pilot can run on a single hosted GPU VM with FolioCase and ComfyUI on that VM. The `127.0.0.1:8188` endpoint refers to the host running the FolioCase commands, so use the VM's terminal for the pilot. Install the FolioCase environment, FFmpeg/FFprobe, ComfyUI, the selected model weights and nodes, and the API graphs and motion profiles on the VM. Keep the bundle on the VM's persistent workspace through review and assembly.
 
-GitHub Actions already supports exporting a private comparison Trial bundle to Drive and approving an existing Drive Preview for release. The selected cloud architecture uses GitHub Actions for CPU jobs, Modal for GPU workers and private R2 for handoffs. Automatically moving the buffered-scene export, approved takes and Phase 5 receipt through those services is pending integration. For the single-VM pilot, configure the existing Drive OAuth values (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_DRIVE_REFRESH_TOKEN`) in the VM's secret environment. Keep `GOOGLE_YT_REFRESH_TOKEN` with the release job. The Modal and R2 credentials in [Services and credentials](#services-and-credentials) apply to the separate cloud dispatcher.
+GitHub Actions supports the hosted one-scene pilot described below and approval of an existing Drive Preview through the normal M2 release workflow. For a single-VM comparison, configure the existing Drive OAuth values (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_DRIVE_REFRESH_TOKEN`) in the VM's secret environment. Keep `GOOGLE_YT_REFRESH_TOKEN` with the release job.
 
 Select an eligible episode by its existing ID and one of its scene numbers. Capture the scene from the native Long renderer with the same voice settings intended for the preview. This export records the paced narration, native shot plan and scene fingerprint under `output/trials/takelab/`. It stops after the selected scene and gives you the bundle path.
 
@@ -306,6 +306,34 @@ python src/m2_render_upload.py --mode preview --episode EPISODE_ID --takelab-pre
 - While a TakeLab delivery is selected, a missing or stale preview holds the episode for a rebuilt preview. To return the episode to native picture, use `python src/m2_render_upload.py --mode preview --episode EPISODE_ID --takelab-native-preview` before any release approval. Then review the newly saved package and use its code. Keep the private bundle and receipts while the candidate is pending review or needed for recovery.
 
 The fixtures cover both cuts at the packaging boundary and simulated approval, upload order and retry. A live hosted walkthrough with a saved episode is still needed for provider behavior, review of the two full cuts on a phone, and end-to-end Drive delivery. Pass the receipt path on the VM that has the motion bundle.
+
+### Run the hosted Actions, Modal and R2 pilot
+
+Use the manual **TakeLab - Private hosted scene** workflow. CPU operations run in GitHub Actions, GPU operations run one selected shot on a Modal L40S, and each step prints an immutable R2 state key in the job summary. Review operations are separate dispatches. The preview step assembles the approved scene, creates the existing full Drive Preview through M2, and confirms the uploaded preview identifies the exact delivery receipt. Release approval remains in the existing M2 workflow. [Modal GPU configuration](https://modal.com/docs/examples/basic_gpus) · [Cloudflare R2 authentication](https://developers.cloudflare.com/r2/api/tokens/)
+
+Configure these on the hosted repository and in the Modal workspace before the first GPU run.
+
+| Where | Setting |
+| --- | --- |
+| GitHub Actions secrets | `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET` and the existing three Google OAuth values for Drive. Give the R2 token object read/write access scoped to the private bucket. |
+| GitHub Actions secrets or variables | `R2_ACCOUNT_ID`, `R2_BUCKET`. |
+| GitHub Actions variables | `TAKELAB_COMFY_IMAGE` is a trusted, preferably digest-pinned container image with Python 3.11, ComfyUI and its custom nodes, FFmpeg and FFprobe 6 or newer. `TAKELAB_COMFY_ENTRY` defaults to `/opt/ComfyUI/main.py`. `TAKELAB_MODAL_VOLUME` names an existing Modal Volume mounted read-only at `/takelab-config`. |
+| Modal Volume | `keyframes.json` with `workflow`, `output_node`, `engine` and optional `references` mapping character IDs to image files. `profiles.json` for motion. Copy their API graphs, referenced image files and required weights to the volume. Use `extra_model_paths.yaml` at the volume root to point ComfyUI to those weight folders. Paths in `keyframes.json` and `profiles.json` are relative to the volume root. |
+
+#### Build the ComfyUI worker image on GitHub
+
+1. In this repository's **Actions**, manually run **TakeLab - Build ComfyUI image**. Its Dockerfile in `docker/takelab-comfy/` installs the pinned ComfyUI base, CUDA PyTorch and FFmpeg. For graphs using custom nodes, add each trusted GitHub repository and its exact commit to `docker/takelab-comfy/nodes.lock` before building. Model weights and scene assets go in the Modal Volume.
+2. Copy the digest-qualified `ghcr.io/...@sha256:...` reference from the build summary into the GitHub Actions variable `TAKELAB_COMFY_IMAGE`. The build uses the workflow's GitHub token to publish the repository package. [GitHub Container Registry publishing](https://docs.github.com/en/actions/tutorials/publish-packages/publish-docker-images)
+3. For a private GHCR package, create a Modal Secret such as `takelab-ghcr-read` with `REGISTRY_USERNAME` set to the GitHub account that can read the package and `REGISTRY_PASSWORD` set to its classic GitHub token with `read:packages`. In GitHub Actions Variables, set `TAKELAB_COMFY_REGISTRY_SECRET` to the **Modal Secret name**. Use the same Modal workspace as the model volume. [GitHub package access](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry) · [Modal private image pulls](https://modal.com/docs/guide/existing-images)
+
+#### Run the scene stages
+
+1. Run `capture` with a buffered episode ID and scene number. Keep the state key printed in the summary.
+2. Run `keyframe` for each authored shot, using the latest state key and the shot ID from `keyframes/*/plan.json`. Inspect the PNG in the state ZIP and run `review-keyframe` using the exact evidence JSON from Phase 2. Use the new state key after each accepted review.
+3. Run `plan-motion` once. Its `evidence` input accepts the optional motion directions object from Phase 3. Run `motion` and `review-motion` in the required order for each shot, checking the exact output digest and including lip-sync and Foley where the plan calls for them.
+4. Run `preview` from the last reviewed state. Open the Drive Preview and review both full cuts. Use the normal M2 approval code and selected title if you decide to release.
+
+R2 stores the original and successive scene states. Use the latest state key to continue your branch of the review. The GPU worker receives time-limited URLs for the exact input and a temporary output object. GitHub Actions validates and publishes the returned state and clears the temporary upload. A failed take can return a state key for inspection or correction. An unfinished prompt queue stops when its worker exits. Re-submit the same settings from the newest state to retry it. The hosted preview currently uses the default scene mix and assembly settings. The workflow uses one-shot dispatches to measure the pilot before automating multi-shot dispatch. Live Modal image, model and R2 acceptance is still pending.
 
 1. Private pilots write through the existing `FolioCase/trials/` path or a virtualenv/local fixture under existing `output/trials/` conventions. A paid cloud pilot is a separate opt-in integration exercise. The stock FolioCase Trial remains the free-resource route.
 2. M2 creates the actual Drive Preview from final Long and Short bytes. `preview_sha256` is FolioCase's approval identity. Keep cloud plan and clip hashes as linked provenance. A changed output or metadata choice needs a new preview and decision.

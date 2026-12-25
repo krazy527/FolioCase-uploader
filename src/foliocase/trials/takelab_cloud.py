@@ -1,0 +1,203 @@
+"""Private, immutable R2 handoffs for hosted TakeLab scene operations."""
+
+import argparse
+import json
+import os
+from pathlib import Path, PurePosixPath
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+from uuid import uuid4
+from zipfile import ZipFile, ZipInfo
+
+from foliocase.trials import takelab, takelab_assemble, takelab_audio, takelab_keyframes as keys, takelab_motion as motion
+
+
+STATE = re.compile(r"takelab/(ep_[A-Za-z0-9_-]+_p[1-9][0-9]*)/scene-([1-9][0-9]*)/([a-f0-9]{64})\.zip")
+GPU_STEPS = {"keyframe", "motion"}
+CPU_STEPS = {"capture", "review-keyframe", "plan-motion", "review-motion", "preview"}
+MAX_ARCHIVE = 2 * 1024**3
+ROOT = Path(__file__).resolve().parents[3]
+
+
+def pack(bundle, archive):
+    plan = takelab.bundle_plan(bundle)
+    with ZipFile(archive, "w") as output:
+        for path in sorted(bundle.rglob("*")):
+            if path.is_symlink():
+                raise ValueError("TakeLab archives require ordinary files.")
+            if path.is_file():
+                name = path.relative_to(bundle).as_posix()
+                with path.open("rb") as src, output.open(ZipInfo(name), "w", force_zip64=True) as dst:
+                    shutil.copyfileobj(src, dst)
+    if archive.stat().st_size > MAX_ARCHIVE:
+        raise ValueError("The scene archive exceeds the 2 GiB hosted pilot limit.")
+    source = plan["source"]
+    key = f"takelab/{source['episode_id']}/scene-{source['scene_id']}/{takelab.sha256(archive)}.zip"
+    if not STATE.fullmatch(key):
+        raise ValueError("The bundle has an invalid episode or scene identity.")
+    return key
+
+
+def unpack(archive, bundle, state):
+    match = STATE.fullmatch(state)
+    if not match or archive.stat().st_size > MAX_ARCHIVE or takelab.sha256(archive) != match[3]:
+        raise ValueError("R2 state key and archive digest disagree.")
+    with ZipFile(archive) as source:
+        names = set()
+        if sum(info.file_size for info in source.infolist()) > MAX_ARCHIVE:
+            raise ValueError("The extracted scene state exceeds the hosted pilot limit.")
+        for info in source.infolist():
+            name = PurePosixPath(info.filename)
+            if (name.is_absolute() or name.as_posix() != info.filename or ".." in name.parts
+                    or not re.fullmatch(r"[A-Za-z0-9_.\-/]+", info.filename) or info.is_dir()
+                    or stat.S_ISLNK(info.external_attr >> 16) or info.filename.casefold() in names):
+                raise ValueError("Unsafe or repeated archive member.")
+            names.add(info.filename.casefold())
+            destination = bundle.joinpath(*name.parts)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            with source.open(info) as src, destination.open("xb") as dst:
+                shutil.copyfileobj(src, dst)
+    plan = takelab.bundle_plan(bundle)
+    if (plan["source"]["episode_id"], str(plan["source"]["scene_id"])) != (match[1], match[2]):
+        raise ValueError("The archive belongs to a different scene.")
+    return match[1]
+
+
+def m2(work, episode, flag, value):
+    subprocess.run([sys.executable, str(ROOT / "src/m2_render_upload.py"), "--mode", "preview", "--episode", episode,
+                    flag, str(value)], cwd=work, check=True, timeout=7200)
+
+
+def motion_plan(bundle):
+    plans = list((bundle / "motion").glob("*/plan.json"))
+    if len(plans) != 1:
+        raise ValueError("The hosted scene state needs exactly one motion plan.")
+    return plans[0]
+
+
+def run_cpu(request, bundle, work, episode):
+    step = request["step"]
+    evidence = work / "evidence.json"
+    if step in {"review-keyframe", "review-motion", "plan-motion"}:
+        takelab.write_json(evidence, json.loads(request["evidence"] or "{}"))
+    if step == "review-keyframe":
+        keys.review(bundle, request["shot"], request["attempt"], evidence)
+    elif step == "plan-motion":
+        if list((bundle / "motion").glob("*/plan.json")):
+            raise ValueError("Start a new revision from the last keyframe state to change motion directions.")
+        motion.prepare(bundle, evidence)
+    elif step == "review-motion":
+        motion.review(motion_plan(bundle), request["shot"], request["stage"], request["attempt"], evidence)
+    elif step == "preview":
+        from foliocase.publishing import production_review as review
+        from foliocase.services.drive_utils import channel_drive_root, find_folder, get_drive_service
+
+        assembly = motion.assembly_input(motion_plan(bundle))
+        mix = takelab_audio.mix(assembly)
+        delivery = takelab_assemble.assemble(assembly, mix)
+        m2(work, episode, "--takelab-preview-delivery", delivery)
+        drive = get_drive_service()
+        root = channel_drive_root(drive, find_folder)
+        buffer = find_folder(drive, "buffer", root) if root else None
+        folder = find_folder(drive, episode, buffer) if buffer else None
+        _, preview = review.existing_preview(drive, folder) if folder else (None, None)
+        variant = preview["metadata"].get(review.TAKELAB_METADATA, {}) if preview else {}
+        if variant.get("delivery_receipt_sha256") != takelab.sha256(delivery):
+            raise ValueError("M2 did not save the exact TakeLab Drive Preview. Check its render or review hold.")
+
+
+def r2():
+    import boto3
+    from botocore.config import Config
+
+    account = os.environ["R2_ACCOUNT_ID"]
+    if not re.fullmatch(r"[a-f0-9]{32}", account):
+        raise ValueError("R2_ACCOUNT_ID must be the 32-character Cloudflare account ID.")
+    return boto3.client("s3", endpoint_url=f"https://{account}.r2.cloudflarestorage.com", region_name="auto",
+                        aws_access_key_id=os.environ["R2_ACCESS_KEY_ID"],
+                        aws_secret_access_key=os.environ["R2_SECRET_ACCESS_KEY"],
+                        config=Config(signature_version="s3v4", request_checksum_calculation="when_required"))
+
+
+def publish(client, bucket, bundle, work, parent=None):
+    output = work / "output.zip"
+    state = pack(bundle, output)
+    if state != parent:
+        client.upload_file(str(output), bucket, state)
+    print(f"TakeLab state: {state}", flush=True)
+    if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(summary, "a", encoding="utf-8") as report:
+            print(f"TakeLab state `{state}`", file=report)
+    return state
+
+
+def dispatch(request, worker=None):
+    step, state = request["step"], request["state"]
+    if step == "capture":
+        if state or not re.fullmatch(r"ep_[A-Za-z0-9_-]+_p[1-9][0-9]*", request["episode"]) or request["scene"] < 1:
+            raise ValueError("Capture needs a buffered episode and positive scene number.")
+    elif not STATE.fullmatch(state):
+        raise ValueError("Use the exact scene state key printed by the previous cloud job.")
+    if step in GPU_STEPS | {"review-keyframe", "review-motion"} and not re.fullmatch(r"shot-[0-9]{3,}", request["shot"]):
+        raise ValueError("Select a shot such as shot-001.")
+    client, bucket = r2(), os.environ["R2_BUCKET"]
+    with tempfile.TemporaryDirectory(prefix="takeLab-cloud-") as directory:
+        work = Path(directory)
+        bundle = work / "bundle"
+        if step == "capture":
+            m2(work, request["episode"], "--takelab-export-scene", request["scene"])
+            plans = list((work / takelab.OUTPUT_ROOT).glob("*/scene-*/*/render_plan.json"))
+            if len(plans) != 1:
+                raise ValueError("M2 did not export exactly one buffered scene.")
+            return publish(client, bucket, plans[0].parent, work)
+        if step in GPU_STEPS:
+            if worker is None:
+                raise ValueError("GPU stages must run through the configured Modal application.")
+            pending = f"takelab/pending/{uuid4().hex}.zip"
+            get = client.generate_presigned_url("get_object", Params={"Bucket": bucket, "Key": state}, ExpiresIn=3600)
+            put = client.generate_presigned_url("put_object", Params={"Bucket": bucket, "Key": pending}, ExpiresIn=3600)
+            try:
+                result, status = worker(request, get, put)
+                returned = work / "worker.zip"
+                if client.head_object(Bucket=bucket, Key=pending)["ContentLength"] > MAX_ARCHIVE:
+                    raise ValueError("Hosted worker output exceeds the scene archive limit.")
+                client.download_file(bucket, pending, str(returned))
+                if result.rsplit("/", 1)[0] != state.rsplit("/", 1)[0]:
+                    raise ValueError("Worker returned a state for a different episode or scene.")
+                unpack(returned, bundle, result)
+            finally:
+                client.delete_object(Bucket=bucket, Key=pending)
+            saved = publish(client, bucket, bundle, work, state)
+            if status != "complete":
+                raise RuntimeError(f"GPU stage {status}. Resume from {saved}.")
+            return saved
+        archive = work / "input.zip"
+        if client.head_object(Bucket=bucket, Key=state)["ContentLength"] > MAX_ARCHIVE:
+            raise ValueError("R2 state exceeds the hosted pilot limit.")
+        client.download_file(bucket, state, str(archive))
+        episode = unpack(archive, bundle, state)
+        run_cpu(request, bundle, work, episode)
+        return publish(client, bucket, bundle, work, state)
+
+
+def parse_request(value):
+    request = {"state": "", "episode": "", "scene": 0, "shot": "", "stage": "animate", "attempt": 1,
+               "evidence": "", "correction": "", **json.loads(value)}
+    if request["step"] not in GPU_STEPS | CPU_STEPS or request["stage"] not in motion.STAGES or request["attempt"] not in (1, 2):
+        raise ValueError("Unknown hosted step, motion stage or attempt.")
+    return request
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--request", default=os.environ.get("TAKELAB_REQUEST", ""))
+    args = parser.parse_args()
+    dispatch(parse_request(args.request))
+
+
+if __name__ == "__main__":
+    main()

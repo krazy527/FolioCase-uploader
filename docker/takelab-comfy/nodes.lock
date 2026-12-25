@@ -1,0 +1,2 @@
+# One trusted graph dependency per line: https://github.com/OWNER/REPOSITORY.git FULL_COMMIT_SHA
+# The base image includes ComfyUI's built-in nodes.
