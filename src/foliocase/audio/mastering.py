@@ -29,7 +29,6 @@ SKIP_TOLERANCE_LU = .5  # a cut already this close to the target with a safe pea
 FIT_TOLERANCE_LU = .1
 MAX_FITS = 4
 MAX_RENDERS = 2
-OVERSAMPLE = 4 * PCM_RATE
 MASTER_BITRATE = "192k"
 SILENT_LUFS = -60.0
 ERRORS = (OSError, ValueError, subprocess.SubprocessError)
@@ -56,23 +55,23 @@ def measure(path, chain=""):
     return loudness, -120.0 if peak is None else peak
 
 
-def master_filter(gain_db, ceiling_db=LIMITER_CEILING_DB):
+def master_filter(gain_db, ceiling_db=LIMITER_CEILING_DB, *, sample_rate=PCM_RATE):
     """Fixed gain, then a lookahead limiter at four times the sample rate so inter-sample peaks are caught."""
-    return (f"aresample={OVERSAMPLE},volume={gain_db:.2f}dB,"
+    return (f"aresample={4 * sample_rate},volume={gain_db:.2f}dB,"
             f"alimiter=limit={10 ** (ceiling_db / 20):.4f}:attack=1:release=50:level=false:latency=true,"
-            f"aresample={PCM_RATE}")
+            f"aresample={sample_rate}")
 
 
-def fit_gain(decoded, loudness, ceiling_db):
+def fit_gain(decoded, loudness, ceiling_db, *, target_lufs=TARGET_LUFS, sample_rate=PCM_RATE):
     """The gain that lands on the target after the limiter, found on the decoded soundtrack."""
-    gain = TARGET_LUFS - loudness
+    gain = target_lufs - loudness
     for _ in range(MAX_FITS):
         gain = max(-MAX_GAIN_DB, min(MAX_GAIN_DB, gain))
-        fitted, _ = measure(decoded, master_filter(gain, ceiling_db))
-        if abs(fitted - TARGET_LUFS) <= FIT_TOLERANCE_LU or gain >= MAX_GAIN_DB:
+        fitted, _ = measure(decoded, master_filter(gain, ceiling_db, sample_rate=sample_rate))
+        if abs(fitted - target_lufs) <= FIT_TOLERANCE_LU or gain >= MAX_GAIN_DB:
             break
         # The limiter takes some loudness with the peaks; ask for the difference.
-        gain += TARGET_LUFS - fitted
+        gain += target_lufs - fitted
     return max(-MAX_GAIN_DB, min(MAX_GAIN_DB, gain))
 
 

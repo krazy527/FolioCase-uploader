@@ -47,8 +47,19 @@ def cli():
                                 help="Export a local TakeLab comparison bundle for the selected Trial scene.")
     takelab_export.add_argument("--trial-takelab-drive", action="store_true",
                                 help="Save a TakeLab comparison bundle for the selected scene in private Drive Trials.")
+    takelab_preview = parser.add_mutually_exclusive_group()
+    takelab_preview.add_argument("--takelab-export-scene", type=int, help="Capture a scene on the native Drive Preview timeline.")
+    takelab_preview.add_argument("--takelab-preview-delivery", type=Path, help="Use a verified Phase 5 receipt in the Drive Preview Long.")
+    takelab_preview.add_argument("--takelab-native-preview", action="store_true", help="Restore native picture in a fresh Drive Preview.")
     parser.add_argument("--hf-voice-episode", default="", help="Generate missing HF tracks for this episode ID.")
     args = parser.parse_args()
+    takelab_preview_run = args.takelab_export_scene is not None or args.takelab_preview_delivery or args.takelab_native_preview
+    if takelab_preview_run and (args.mode != "preview" or not args.episode.strip() or args.review_preflight
+                                or args.motion_plan or args.motion_shard or args.indic_worker or args.elevenlabs_voice
+                                or args.hf_voice_shard is not None or args.hf_voice_episode):
+        parser.error("TakeLab Drive Preview requires --mode preview, --episode, and ordinary M2 rendering.")
+    if args.takelab_export_scene is not None and args.takelab_export_scene < 1:
+        parser.error("Use a positive scene number for TakeLab export.")
     if (args.trial_takelab or args.trial_takelab_drive) and (
             args.mode != "trial" or args.trial_scene is None or args.trial_scene < 1):
         parser.error("TakeLab export requires --mode trial and a positive --trial-scene.")
@@ -131,7 +142,11 @@ def cli():
         run_motion_shard(args.motion_shard)
     else:
         require_media_tools()
-        main()
+        if takelab_preview_run:
+            main(takelab_export_scene=args.takelab_export_scene, takelab_delivery_path=args.takelab_preview_delivery,
+                 takelab_native=args.takelab_native_preview)
+        else:
+            main()
 
 
 # Compatibility imports for callers of the original runner.

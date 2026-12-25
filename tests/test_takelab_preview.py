@@ -1,0 +1,148 @@
+from copy import deepcopy
+from pathlib import Path
+from unittest.mock import patch
+
+import numpy as np
+from PIL import Image
+import pytest
+
+from foliocase.audio import takelab_mix
+from foliocase.publishing import episode_release, production_review as review, takelab_preview
+from foliocase.trials import takelab
+from foliocase.video import render_clips
+from foliocase.video.media_tools import unsupported_media_tools
+from foliocase.video.motion import takelab_media
+from foliocase.video.visual_pacing import VisualShot
+
+
+def preview_package(provenance, *, source="current"):
+    return review.set_preview_digest({
+        "episode_id": "ep_preview_p1", "source_sha256": source,
+        "assets": {name: {"id": name, "md5Checksum": name} for name in
+                   ("episode.mp4", "short.mp4", "thumbnail.jpg", "captions.srt")},
+        "metadata": {review.TAKELAB_METADATA: provenance, "voice_provider": "edge",
+                     "packaging": {"title_options": []}, "long": {"title": "Long"}, "short": {"title": "Short"}},
+    })
+
+
+def test_selected_takelab_preview_holds_on_stale_or_changed_receipts(monkeypatch):
+    selected = {"scene_id": 2, "delivery_receipt_sha256": "receipt-A"}
+    changed = {**selected, "delivery_receipt_sha256": "receipt-B"}
+    episode = {"episode_id": "ep_preview_p1", "script": {}, review.TAKELAB_SELECTION: selected}
+    inputs = ("state", "buffer", "archive", {"channel_name": "FolioCase"}, ("episode", episode))
+    saved = preview_package(selected)
+    monkeypatch.delenv("FOLIOCASE_M2_MODE", raising=False)
+    with (patch.object(review, "existing_preview", return_value=("preview-folder", saved)) as existing,
+          patch.object(review, "preview_source", return_value="current"),
+          patch.object(episode_release, "pin_video_style", return_value=False),
+          patch.object(episode_release, "release_preview") as release):
+        wrong = preview_package(changed)
+        with pytest.raises(ValueError, match="Approval code is stale"):
+            episode_release.pending_review("drive", inputs, wrong["preview_sha256"])
+        release.assert_not_called()
+        assert episode_release.pending_review("drive", inputs, saved["preview_sha256"]) == (False, None)
+        release.assert_called_once_with("drive", inputs, saved, review_folder="preview-folder")
+        existing.return_value = ("preview-folder", None)
+        with pytest.raises(ValueError, match="stale or incomplete"):
+            episode_release.pending_review("drive", inputs)
+        release.assert_called_once()
+        existing.return_value = ("preview-folder", saved)
+        monkeypatch.setenv("FOLIOCASE_M2_MODE", "preview")
+        assert episode_release.pending_review("drive", inputs, takelab_variant=changed) == (True, "current")
+        assert episode_release.pending_review("drive", inputs, takelab_native=True) == (True, "current")
+        with patch.object(episode_release, "preview_packaging", return_value={"title_options": []}), \
+                patch.object(review, "refresh_preview_packaging", return_value=saved), \
+                patch.object(review, "announce_preview"):
+            assert episode_release.pending_review("drive", inputs, takelab_variant=selected) == (False, None)
+
+
+@pytest.mark.parametrize("saved_long", [None, "existing-long"])
+def test_takelab_release_uses_saved_approval_and_uploads_long_before_short(monkeypatch, saved_long):
+    monkeypatch.delenv("FOLIOCASE_M2_MODE", raising=False)
+    provenance = {"scene_id": 2, "delivery_receipt_sha256": "receipt"}
+    saved = preview_package(provenance)
+    episode = {"episode_id": "ep_preview_p1", "script": {}, "category": "fiction", review.TAKELAB_SELECTION: provenance}
+    if saved_long:
+        episode["youtube_upload"] = {"youtube_video_id": saved_long, "publish_at": "2027-01-01T12:00:00Z",
+                                     "approved_preview_sha256": saved["preview_sha256"], review.TAKELAB_METADATA: provenance}
+    inputs = ("state", "buffer", "archive", {}, ("episode-folder", episode))
+    events = []
+
+    def upload(_, path, *, title, **options):
+        events.append((path, title, episode["youtube_upload"].get("youtube_video_id")))
+        return "new-long" if title == "Long" else "short-id"
+
+    with (patch.object(review, "existing_preview", return_value=("preview-folder", saved)),
+          patch.object(review, "preview_source", return_value="current"),
+          patch.object(review, "download_preview_asset", side_effect=lambda *args: args[2]) as download,
+          patch.object(episode_release, "pin_video_style", return_value=False),
+          patch.object(episode_release, "get_youtube_service", return_value="youtube"),
+          patch.object(episode_release, "verify_youtube_channel", return_value="channel"),
+          patch.object(episode_release, "read_json", return_value={"uploaded": []}),
+          patch.object(episode_release, "upsert_json") as save,
+          patch.object(Path, "read_bytes", return_value=b"captions"),
+          patch.object(episode_release, "upsert_bytes"),
+          patch.object(episode_release, "upload_video", side_effect=upload),
+          patch.object(episode_release, "add_long_video_details"),
+          patch.object(episode_release, "add_to_series_playlist"),
+          patch.object(episode_release, "announce_short_release"),
+          patch.object(episode_release, "finalize_episode")):
+        code = "" if saved_long else saved["preview_sha256"]
+        assert episode_release.pending_review("drive", inputs, code) == (False, None)
+    calls = [call.args[2] for call in download.call_args_list]
+    if saved_long:
+        assert calls == ["short.mp4"] and events == [("short.mp4", "Short", saved_long)]
+    else:
+        assert calls == ["episode.mp4", "thumbnail.jpg", "captions.srt", "short.mp4"]
+        assert events == [("episode.mp4", "Long", None), ("short.mp4", "Short", "new-long")]
+        assert save.call_args_list[0].args[1] == review.APPROVED_MANIFEST_FILE
+    receipt = episode["youtube_upload"]
+    assert receipt["approved_preview_sha256"] == saved["preview_sha256"]
+    assert receipt[review.TAKELAB_METADATA] == provenance and receipt["short_video_id"] == "short-id"
+
+
+def test_preview_selection_refuses_to_overwrite_a_started_release_or_new_script():
+    episode = {"episode_id": "ep_preview_p1", "script": {"scenes": []}}
+    newer = deepcopy(episode)
+    newer["script"]["scenes"].append({"scene_id": 1})
+    with patch.object(takelab_preview, "read_json", return_value=newer) as read, \
+            patch.object(takelab_preview, "upsert_json") as save:
+        with pytest.raises(ValueError, match="changed during rendering"):
+            takelab_preview.save_selection("drive", "episode", episode, {"scene_id": 1})
+        read.return_value = {**episode, "youtube_upload": {"approved_preview_sha256": "approved"}}
+        with pytest.raises(ValueError, match="release started"):
+            takelab_preview.save_selection("drive", "episode", episode, None)
+        save.assert_not_called()
+
+
+@pytest.mark.skipif(unsupported_media_tools() is not None, reason="requires FFmpeg and FFprobe")
+def test_native_scene_uses_verified_picture_and_foley_with_original_card(tmp_path):
+    still, card = tmp_path / "scene.png", tmp_path / "card.png"
+    Image.new("RGB", (1280, 720), (190, 20, 20)).save(still)
+    Image.new("RGB", (1280, 720), (20, 180, 20)).save(card)
+    voice, foley = tmp_path / "voice.wav", tmp_path / "foley.wav"
+    fixture = np.zeros((48_000, 2), dtype=np.float32)
+    amplitude = .14 * np.sin(np.arange(8_000) * .1)
+    fixture[8000:16000, :] = amplitude[:, None]
+    takelab_mix.write_stem(voice, fixture)
+    fixture.fill(0)
+    fixture[28_000:36_000, :] = amplitude[:, None]
+    takelab_mix.write_stem(foley, fixture)
+    picture, target = tmp_path / "reviewed.mp4", tmp_path / "native.mp4"
+    takelab_media.run_ffmpeg("-f", "lavfi", "-i", "color=blue:s=1920x1080:r=24:d=1",
+                           "-f", "lavfi", "-i", "color=yellow:s=1920x1080:r=24:d=1",
+                           "-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0", "-c:v", "libx264", "-threads", "2", picture)
+    shots = [(VisualShot(1, 0, 14, "wide"), still, "wide"),
+             (VisualShot(2, 14, 25, "wide", card={"type": "quote"}), card, "wide")]
+    render_clips.render_scene_clip(str(still), str(voice), str(target), 1, pictures=shots,
+                                  scene_picture=picture, scene_picture_frames=24, scene_foley=foley)
+    stream = takelab_media.streams(target, count=True)[0]
+    assert stream["avg_frame_rate"] == "25/1" and stream["nb_read_frames"] == "25"
+    raw = takelab_media.run_ffmpeg("-i", target, "-vf", "select='eq(n,7)+eq(n,20)',scale=1:1", "-fps_mode", "vfr",
+                                  "-pix_fmt", "rgb24", "-f", "rawvideo", "-").stdout
+    generated, preserved = np.frombuffer(raw, dtype=np.uint8).reshape(2, 3)
+    assert np.argmax(generated) == 2 and np.argmax(preserved) == 1
+    samples = takelab_mix.read_audio(target, takelab.SAMPLE_RATE)
+    assert np.max(np.abs(samples[9_000:15_000])) > .1
+    assert np.max(np.abs(samples[29_000:35_000])) > .1
+    assert np.max(np.abs(samples[18_000:24_000])) < .002

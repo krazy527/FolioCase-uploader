@@ -30,6 +30,7 @@ from foliocase.publishing.episode_release import (
 from foliocase.audio.media_mix import CINEMATIC_SFX_VERSION, music_metadata
 from foliocase.video.media_tools import ffmpeg, measure_mix, media_duration
 from foliocase.publishing import production_review as review
+from foliocase.publishing import takelab_preview
 from foliocase.publishing.publish_metadata import (
     ELEVENLABS_TITLE_CREDIT, build_noir_thumbnail, episode_tags, long_upload_metadata, preview_packaging,
     short_upload_description, short_upload_title,
@@ -130,10 +131,13 @@ def drop_motion_clips(new_motion):
         print(f"[Warn] 2.5D shard clips were kept in Drive ({type(error).__name__}).", flush=True)
 
 
-def main(*, motion_plan=False):
+def main(*, motion_plan=False, takelab_export_scene=None, takelab_delivery_path=None, takelab_native=False):
     """Render, preview or release the selected episode. ``motion_plan`` writes the 2.5D shard plan instead: it never
     pins, releases or synthesizes, and besides the plan it writes only the artwork and cards the render would make
     (and then reuses) and the job's cost receipt."""
+    takelab_run = takelab_export_scene is not None or takelab_delivery_path is not None or takelab_native
+    if takelab_run and (motion_plan or not preview_only()):
+        raise ValueError("TakeLab scene inputs are only available in Drive Preview mode.")
     drive = get_drive_service()
     inputs = m2_input(drive, find_folder if motion_plan else get_or_create_folder)
     if not inputs:
@@ -143,6 +147,12 @@ def main(*, motion_plan=False):
         return
 
     state_id, buffer_id, archive_id, brand, (ep_folder_id, episode) = inputs
+    take_lab_export, take_lab_delivery = None, None
+    if takelab_run:
+        if takelab_export_scene is not None:
+            take_lab_export = takelab_preview.SceneExport(episode, takelab_export_scene)
+        if takelab_delivery_path is not None:
+            take_lab_delivery = takelab_preview.SceneDelivery(episode, takelab_delivery_path)
     receipt = episode.setdefault("youtube_upload", {})
     source = None
     authored = authored_episode(episode)
@@ -150,7 +160,8 @@ def main(*, motion_plan=False):
     forced_preview = preview_only()
     private = forced_preview or publication_mode(brand) == "private"
     continuing = receipt.get("youtube_video_id") and not receipt.get("approved_preview_sha256")
-    review_enabled = (not continuing or private) and (forced_preview or review.review_required() or needs_preview(brand, episode))
+    review_enabled = (not continuing or private) and (forced_preview or episode.get(review.TAKELAB_SELECTION)
+                                                      or review.review_required() or needs_preview(brand, episode))
     fallback_review = not continuing and review.review_voice_fallback()
     if motion_plan:
         if reason := motion_gate(drive, inputs):
@@ -161,7 +172,9 @@ def main(*, motion_plan=False):
         # pending_review pins the style on review runs; a direct release pins it here.
         settle_video_style(drive, ep_folder_id, episode, brand)
     if not motion_plan and reviewing:
-        render, source = pending_review(drive, inputs)
+        variant_options = {"takelab_variant": take_lab_delivery.provenance if take_lab_delivery else None,
+                           "takelab_export": bool(take_lab_export), "takelab_native": takelab_native} if takelab_run else {}
+        render, source = pending_review(drive, inputs, **variant_options)
         if not render:
             return
         if not (review_enabled or fallback_review):
@@ -298,12 +311,21 @@ def main(*, motion_plan=False):
                           f"{len(failed)} failed.", flush=True)
                     long_motion = new_motion()
                     long_motion.from_store = planner.from_store  # clips taken from shards, for the report
-                final_mp4, srt_path, chapter_lines, long_music_credit = render_long_video(
-                    render_episode, audio_paths, work_dir, intro_path, tracks, narrator=narrator,
-                    sound_cache=SceneSoundCache(drive, state_id, work_dir, allow_paid=paid_sounds_allowed()), brand_ranges=brand_ranges,
-                    music_report=music_mix["long"], sfx_report=sound_effects, duration_report=runtime,
-                    motion=long_motion, **picture_plan,
-                )
+                scene_options = {"take_lab_export": take_lab_export, "take_lab_delivery": take_lab_delivery} if takelab_run else {}
+                try:
+                    final_mp4, srt_path, chapter_lines, long_music_credit = render_long_video(
+                        render_episode, audio_paths, work_dir, intro_path, tracks, narrator=narrator,
+                        sound_cache=SceneSoundCache(drive, state_id, work_dir, allow_paid=paid_sounds_allowed()),
+                        brand_ranges=brand_ranges, music_report=music_mix["long"], sfx_report=sound_effects,
+                        duration_report=runtime, motion=long_motion, **picture_plan, **scene_options,
+                    )
+                except takelab_preview.ExportedScene as error:
+                    if not take_lab_export:
+                        raise
+                    print(f"TakeLab Drive Preview source bundle: {error.args[0]}", flush=True)
+                    return
+                if take_lab_export or (take_lab_delivery and not take_lab_delivery.used):
+                    raise ValueError("The selected TakeLab scene was not reached in the Long render.")
             except DurationNeedsReview as error:
                 plan = length_plan(script) or {}
                 episode["duration_review"] = {
@@ -468,8 +490,16 @@ def main(*, motion_plan=False):
                 if episode.get("audio_first_visuals") == AUDIO_FIRST_VERSION:
                     # The render may have added referenced base artwork to Drive.
                     source = review.preview_source(drive, ep_folder_id, state_id, episode, brand)
+                if take_lab_delivery:
+                    takelab_preview.verify_final_audio(qa)
+                    preview_metadata[review.TAKELAB_METADATA] = take_lab_delivery.provenance
+                    takelab_preview.save_selection(drive, ep_folder_id, episode, take_lab_delivery.provenance)
+                elif takelab_native:
+                    takelab_preview.check_selection(drive, ep_folder_id, episode)
                 review.save_preview(drive, ep_folder_id, episode, source, preview_media, preview_metadata, qa)
                 drop_motion_clips(new_motion)
+                if takelab_native and episode.get(review.TAKELAB_SELECTION):
+                    takelab_preview.save_selection(drive, ep_folder_id, episode, None)
                 return
             short_publish_at = timestamp(short_slot(brand, receipt["publish_at"], datetime.now(timezone.utc),
                                                  delay_hours=receipt.get("short_delay_hours")))

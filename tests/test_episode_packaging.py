@@ -182,14 +182,23 @@ class EpisodePackagingTests(unittest.TestCase):
                     self.assertIs(release.call_args.args[-1], preview)
 
     def test_forced_preview_runs_both_production_cuts_before_saving_to_drive(self):
+        self._check_forced_preview()
+
+    def test_takelab_preview_reuses_native_packaging_with_its_exact_provenance(self):
+        self._check_forced_preview(takelab=True)
+
+    def _check_forced_preview(self, *, takelab=False):
         episode = episode_fixture()
         inputs = ("state", "buffer", "archive", {"channel_name": "FolioCase"}, ("folder", episode))
         scene_audio = ["scene-1.wav", "scene-2.wav"]
         track = BackgroundMusic("score.mp3", "drive-track-01", .07, source="episode_override", filename="score.mp3")
+        variant = Mock(provenance={"scene_id": 2, "delivery_receipt_sha256": "receipt"}, used=True)
+        pending = Mock(return_value=(True, "fingerprint"))
 
         def render_long(_, audio, directory, *args, **kwargs):
             self.assertEqual(audio, scene_audio)
             self.assertEqual(kwargs["outro_voice"], "outro.wav")
+            self.assertIs(kwargs.get("take_lab_delivery"), variant if takelab else None)
             Path(directory, STORYBOARD_FILE).write_text("{}")
             return "long.mp4", "captions.srt", [], ""
 
@@ -203,7 +212,7 @@ class EpisodePackagingTests(unittest.TestCase):
             patch.dict("os.environ", {"FOLIOCASE_M2_MODE": "preview", MUSIC_OVERRIDE_ENV: "file:drive-track-01"}),
             patch.multiple(
                 render_workflow, get_drive_service=Mock(return_value="drive"), m2_input=Mock(return_value=inputs),
-                pending_review=Mock(return_value=(True, "fingerprint")),
+                pending_review=pending,
                 list_files_in_folder=Mock(return_value={"thumbnail_base.jpg": "art"}),
                 prepare_render_assets=Mock(return_value=(None, None, (track,))),
                 prepare_episode_voice=Mock(return_value=([*scene_audio, "cta.wav", "outro.wav"], "edge", None)),
@@ -214,11 +223,18 @@ class EpisodePackagingTests(unittest.TestCase):
                 short_upload_description=Mock(return_value="Short description"), preview_packaging=Mock(return_value={}),
                 get_youtube_service=DEFAULT, finalize_episode=DEFAULT,
             ) as renderer,
-            patch.multiple(review, check_media=DEFAULT, build_mobile_thumbnail=DEFAULT, build_storyboard=DEFAULT, save_preview=DEFAULT) as package,
+            patch.multiple(review, check_media=DEFAULT, build_mobile_thumbnail=DEFAULT, build_storyboard=DEFAULT,
+                           save_preview=DEFAULT) as package,
+            patch.multiple(render_workflow.takelab_preview, SceneDelivery=Mock(return_value=variant),
+                           save_selection=DEFAULT) as bridge,
         ):
             renderer["render_long_video"].side_effect = render_long
             renderer["build_vertical_short"].side_effect = render_short
-            m2.main()
+            package["check_media"].return_value = {"integrated_lufs": -13.5, "true_peak_dbtp": -1.5}
+            if takelab:
+                m2.main(takelab_delivery_path="receipt.json")
+            else:
+                m2.main()
         renderer["render_long_video"].assert_called_once()
         renderer["build_vertical_short"].assert_called_once()
         self.assertEqual(renderer["render_long_video"].call_args.args[4], (track,))
@@ -231,6 +247,12 @@ class EpisodePackagingTests(unittest.TestCase):
         self.assertEqual(saved[3], "fingerprint")
         self.assertEqual(saved[5]["background_music"]["filename"], "score.mp3")
         self.assertTrue({"episode.mp4", "short.mp4", "captions.srt", "thumbnail.jpg"} <= saved[4].keys())
+        if takelab:
+            bridge["save_selection"].assert_called_once_with("drive", "folder", episode, variant.provenance)
+            self.assertEqual(saved[5][review.TAKELAB_METADATA], variant.provenance)
+            self.assertEqual(pending.call_args.kwargs["takelab_variant"], variant.provenance)
+        else:
+            bridge["save_selection"].assert_not_called()
         renderer["get_youtube_service"].assert_not_called()
         renderer["finalize_episode"].assert_not_called()
 

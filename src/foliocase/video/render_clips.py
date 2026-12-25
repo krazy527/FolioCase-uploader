@@ -97,7 +97,7 @@ def motion_filter(input_index):
 def render_scene_clip(img_path, audio_path, clip_path, duration, zoom_in=True, chapter=None, pace=1.0, opening=False,
                       *, chapter_fade_in=False, chapter_fade_out=False, avatar_track=None, shot_type="",
                       trial=False, pictures=(), labels=(), chapter_window=None, dialogue_avatar=False, hook_seconds=0, watermark=None, watermark_label="FolioCase",
-                      motion_clips=()):
+                      motion_clips=(), scene_picture=None, scene_picture_frames=None, scene_foley=None):
     """``motion_clips`` (aligned with ``pictures``) replaces a picture's zoom filter with its 2.5D clip."""
     frames = round(duration * FRAME_RATE)
     extra_inputs = []
@@ -133,6 +133,16 @@ def render_scene_clip(img_path, audio_path, clip_path, duration, zoom_in=True, c
     else:
         picture = ("[0:v]scale=1280:720,setsar=1" if trial else
                    scene_picture_filter(frames, shot_type=shot_type, zoom_in=zoom_in, opening=opening))
+    if scene_picture:
+        index = 2 + chapter_fade_out + len(extra_inputs) // 2
+        extra_inputs.extend(("-i", str(scene_picture)))
+        if not isinstance(scene_picture_frames, int) or scene_picture_frames <= 0:
+            raise ValueError("A TakeLab scene replacement needs its locked frame count.")
+        cards = [f"between(n,{shot.start_frame},{shot.end_frame - 1})" for shot, _, _ in pictures if shot.card]
+        enabled = f":enable='not({'+'.join(cards)})'" if cards else ""
+        picture += (f"[native];[{index}:v]trim=end_frame={scene_picture_frames},setpts=PTS-STARTPTS,"
+                    f"fps={FRAME_RATE},scale=1280:720,setsar=1[reviewed];"
+                    f"[native][reviewed]overlay=eof_action=pass:repeatlast=0{enabled}")
     work_dir = os.path.dirname(os.path.abspath(clip_path))
     if chapter:
         write_chapter_card(os.path.join(work_dir, "chapter.ass"), chapter, chapter_window or (0, min(3.5, duration)))
@@ -172,6 +182,12 @@ def render_scene_clip(img_path, audio_path, clip_path, duration, zoom_in=True, c
             "[voice][page]amix=inputs=2:duration=first:normalize=0[scene_audio]"
         )
         voice_output = "[scene_audio]"
+    if scene_foley:
+        index = 2 + chapter_fade_out + len(extra_inputs) // 2
+        extra_inputs.extend(("-i", str(scene_foley)))
+        graph += (f";[{index}:a]aresample={PCM_RATE},aformat=channel_layouts=stereo,asetpts=PTS-STARTPTS[foley];"
+                  f"{voice_output}[foley]amix=inputs=2:duration=first:normalize=0[takelab_audio]")
+        voice_output = "[takelab_audio]"
     single_card = bool(pictures and pictures[0][0].card)
     still = ("-loop", "1", "-framerate", str(FRAME_RATE)) \
         if trial and not extra_inputs and not single_card and not motion_clips[0] else ()

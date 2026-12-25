@@ -1,0 +1,272 @@
+from collections import Counter
+from email import policy
+from email.parser import BytesParser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import io
+import json
+from pathlib import Path
+from threading import Thread
+from urllib.parse import parse_qs, urlsplit
+import wave
+
+import numpy as np
+from PIL import Image
+import pytest
+
+from foliocase.audio import takelab_mix as audio_mix
+from foliocase.publishing import takelab_preview
+from foliocase.trials import takelab, takelab_assemble, takelab_audio, takelab_keyframes as keys, takelab_motion as motion
+from foliocase.video.media_tools import ffmpeg, unsupported_media_tools
+from foliocase.video.motion import takelab_media
+
+
+pytestmark = pytest.mark.skipif(unsupported_media_tools() is not None, reason="requires FFmpeg and FFprobe")
+
+
+def fixture_media(root):
+    plate = root / "plate.mp4"
+    audio = root / "fx.flac"
+    ffmpeg("-f", "lavfi", "-i", "testsrc2=size=320x180:rate=24:duration=2",
+           "-f", "lavfi", "-i", "sine=frequency=320:sample_rate=48000:duration=2", "-c:v", "libx264",
+           "-threads", "2", "-c:a", "aac", str(plate))
+    ffmpeg("-f", "lavfi", "-i", "sine=frequency=610:sample_rate=44100:duration=1.49", str(audio))
+    return plate, audio
+
+
+def stage_two_bundle(root, picture):
+    voice = root / "preview-original.wav"
+    ffmpeg("-i", str(picture), "-map", "0:a:0", "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le",
+           "-af", "atrim=end_sample=94000", str(voice))
+    episode = {"episode_id": "ep_pilot_p1", "script": {"scenes": [{"scene_id": 1, "narration": "A courier opens a door."}]}}
+    native = {"scene_id": 1, "frames": 50, "shots": [{"number": 1, "start_frame": 0, "end_frame": 37},
+              {"number": 2, "start_frame": 37, "end_frame": 50, "card": True}]}
+    paced = takelab_preview.paced_voice(voice, root / "preview-paced.wav", 1.0)
+    bundle = takelab.export_scene(episode, 1, paced, picture, output_root=root / "trials", native_plan=native, native_fps=25,
+                                  preview_tempo=1.0)
+    folder, _ = keys.prepare(bundle)
+    take = folder / "shot-001" / "take-1"
+    take.mkdir(parents=True)
+    picture = take / "keyframe.png"
+    Image.new("RGB", (1280, 720), "#062734").save(picture)
+    takelab.write_json(take / "request.json", {"engine": "fixture"})
+    takelab.write_json(take / "keyframe.json", {"shot": "shot-001", "attempt": 1, "references": {},
+                       "image_sha256": takelab.sha256(picture), "request_sha256": takelab.sha256(take / "request.json"),
+                       "plan_sha256": takelab.sha256(folder / "plan.json")})
+    verified = keys.verified_candidate(take)
+    report = keys.assess(verified, {"image_sha256": verified["image_sha256"],
+                         "ocr": {"engine": "fixture", "text": []}, "visual": {"engine": "fixture", "verdict": "pass"}})
+    takelab.write_json(take / "review.json", report)
+    return bundle, episode, voice, native
+
+
+def write_profiles(root):
+    common = {"filename_prefix": "__FOLIOCASE_OUTPUT__"}
+    for stage, output, fields in [
+        ("dialogue_14b", "SaveVideo", ("KEYFRAME", "FRAMES", "FPS", "PROMPT", "SEED")),
+        ("lip-sync", "VHS_VideoCombine", ("VIDEO", "AUDIO")),
+        ("foley", "SaveAudio", ("VIDEO", "SECONDS", "PROMPT", "NEGATIVE")),
+    ]:
+        takelab.write_json(root / f"{stage}.json", {"1": {"class_type": "FixtureModel",
+                            "inputs": {key.lower(): f"__FOLIOCASE_{key}__" for key in fields}},
+                           "2": {"class_type": output, "inputs": common}})
+    path = root / "profiles.json"
+    takelab.write_json(path, {stage: {"workflow": f"{stage}.json", "output_node": "2", "engine": f"pinned-{stage}",
+                                     "frame_step": 4} for stage in ("dialogue_14b", "lip-sync", "foley")})
+    return path
+
+
+@pytest.fixture
+def media_server(tmp_path):
+    plate, foley = fixture_media(tmp_path)
+    speech = tmp_path / "speech25.mp4"
+    ffmpeg("-i", str(plate), "-vf", "fps=25", "-an", "-threads", "2", "-c:v", "libx264", str(speech))
+    counts, prompts, uploads = Counter(), {}, {}
+    state = {"pending": True}
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+        def send_bytes(self, data, mime):
+            self.send_response(200)
+            self.send_header("Content-Type", mime)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def send_json(self, value):
+            self.send_bytes(json.dumps(value).encode(), "application/json")
+
+        def do_POST(self):
+            counts[self.path] += 1
+            data = self.rfile.read(int(self.headers["Content-Length"]))
+            if self.path == "/upload/image":
+                mime = self.headers["Content-Type"].encode()
+                parts = BytesParser(policy=policy.default).parsebytes(b"Content-Type: " + mime + b"\r\n\r\n" + data)
+                file = next(part for part in parts.iter_parts() if part.get_filename())
+                name = file.get_filename()
+                uploads[name] = file.get_payload(decode=True)
+                self.send_json({"name": name, "type": "input", "subfolder": ""})
+                return
+            graph = json.loads(data)["prompt"]
+            kind = graph["2"]["class_type"]
+            identifier = f"job-{counts['/prompt']}"
+            prompts[identifier] = graph
+            assert kind in {"SaveVideo", "VHS_VideoCombine", "SaveAudio"}
+            self.send_json({"prompt_id": identifier})
+
+        def do_GET(self):
+            target = urlsplit(self.path)
+            if target.path == "/view":
+                filename = parse_qs(target.query)["filename"][0]
+                media = {"animate.mp4": plate, "speech.mp4": speech, "foley.flac": foley}
+                self.send_bytes(media[filename].read_bytes(), "application/octet-stream")
+                return
+            prompt_id = target.path.rsplit("/", 1)[1]
+            if state["pending"]:
+                self.send_json({})
+                return
+            kind = prompts[prompt_id]["2"]["class_type"]
+            slot, file = {"SaveVideo": ("images", "animate.mp4"), "VHS_VideoCombine": ("gifs", "speech.mp4"),
+                          "SaveAudio": ("audio", "foley.flac")}[kind]
+            self.send_json({prompt_id: {"status": {"completed": True}, "outputs": {"2": {
+                slot: [{"filename": file, "type": "output", "subfolder": ""}]}}}})
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield server.server_port, plate, counts, state, prompts, uploads
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+def reviewed(plan, stage, file, tmp_path):
+    data = {"sha256": takelab.sha256(file), "verdict": "pass", **{key: True for key in motion.QA[stage]}}
+    path = tmp_path / "evidence.json"
+    takelab.write_json(path, data)
+    return motion.review(plan, "shot-001", stage, 1, path)
+
+
+def test_private_motion_lip_sync_and_foley_handoff(tmp_path, media_server):
+    port, plate, counts, state, prompts, uploads = media_server
+    bundle, episode, original_voice, native_plan = stage_two_bundle(tmp_path, plate)
+    directions = tmp_path / "directions.json"
+    takelab.write_json(directions, {"shot-001": {"tier": "dialogue_14b"}})
+    with pytest.raises(ValueError, match="named speaker"):
+        motion.prepare(bundle, directions)
+    takelab.write_json(directions, {"shot-001": {"tier": "dialogue_14b", "foley": True, "foley_prompt": "A wooden latch",
+                       "speech": {"speaker": "courier", "start_frame": 4, "end_frame": 25}}})
+    plan = motion.prepare(bundle, directions)
+    assert motion.prepare(bundle, directions) == plan
+    profiles = write_profiles(tmp_path)
+    with pytest.raises(TimeoutError, match="resume"):
+        motion.render(plan, "shot-001", "animate", profiles, port=port, wait=1)
+    state["pending"] = False
+    picture = motion.render(plan, "shot-001", "animate", profiles, port=port)
+    assert motion.render(plan, "shot-001", "animate", profiles, port=port) == picture
+    assert counts["/prompt"] == 1 and prompts["job-1"]["1"]["inputs"]["frames"] == 49
+    stream, = takelab_media.streams(picture, count=True)
+    assert (stream["nb_read_frames"], stream["avg_frame_rate"], stream["time_base"]) == ("36", "24/1", "1/24000")
+    assert len(takelab.read_json(picture.with_name("result.json"))["review_frames"]) == 3
+    with pytest.raises(ValueError, match="reviewed animate"):
+        motion.render(plan, "shot-001", "lip-sync", profiles, port=port)
+    reviewed(plan, "animate", picture, tmp_path)
+    lips = motion.render(plan, "shot-001", "lip-sync", profiles, port=port)
+    lip_stream, = takelab_media.streams(lips, count=True)
+    assert lip_stream["avg_frame_rate"] == "24/1" and lip_stream["nb_read_frames"] == "36"
+    spoken = prompts["job-2"]["1"]["inputs"]["audio"]
+    with wave.open(io.BytesIO(uploads[spoken]), "rb") as audio:
+        raw = audio.readframes(audio.getnframes())
+        assert audio.getnframes() == 72_000
+        assert not any(raw[:4 * 2000 * 4]) and any(raw[4 * 2000 * 4:25 * 2000 * 4])
+        assert not any(raw[25 * 2000 * 4:])
+    reviewed(plan, "lip-sync", lips, tmp_path)
+    foley = motion.render(plan, "shot-001", "foley", profiles, port=port)
+    assert takelab.pcm_samples(foley) == 72_000
+    assert "No music or speech" in prompts["job-3"]["1"]["inputs"]["prompt"]
+    with pytest.raises(ValueError, match="reviewed foley"):
+        motion.assembly_input(plan)
+    review = reviewed(plan, "foley", foley, tmp_path)
+    handoff = motion.assembly_input(plan)
+    accepted = takelab.read_json(handoff)
+    assert [item["kind"] for item in accepted["shots"]] == ["motion", "preserved_card"]
+    assert accepted["shots"][0]["picture_sha256"] == takelab.sha256(lips)
+    assert accepted["shots"][0]["foley_review_sha256"] == takelab.sha256(review)
+    assert accepted["shots"][0]["foley_start_sample"] == 0
+    config = tmp_path / "mix-settings.json"
+    takelab.write_json(config, {"target_lufs": -14, "beds": {"ambience": {"file": str(foley),
+                                                                        "start_frame": 8, "end_frame": 20}}})
+    receipt_path = takelab_audio.mix(handoff, config)
+    assert takelab_audio.mix(handoff, config) == receipt_path
+    receipt = takelab.read_json(receipt_path)
+    output = receipt_path.parent
+    assert receipt["request"]["samples"] == 96_000
+    assert receipt["request"]["assembly_sha256"] == takelab.sha256(handoff)
+    assert receipt["foley"][0]["review_sha256"] == takelab.sha256(review)
+    assert receipt["listening_master"]["status"] == "verified"
+    assert receipt["listening_master"]["output_true_peak_dbtp"] <= -1
+    assert -15 <= receipt["listening_master"]["output_lufs"] <= -13
+    voice = audio_mix.read_audio(bundle / "input" / "voice.wav", 96_000)
+    np.testing.assert_array_equal(audio_mix.read_audio(output / "voice.wav", 96_000), voice)
+    placements = audio_mix.read_audio(output / "foley.wav", 96_000)
+    assert np.any(placements[:72_000]) and not np.any(placements[72_000:])
+    bed = audio_mix.read_audio(output / "ambience.wav", 96_000)
+    assert not np.any(bed[:16_000]) and np.any(bed[16_000:40_000]) and not np.any(bed[40_000:])
+    np.testing.assert_allclose(audio_mix.read_audio(output / "premaster.wav", 96_000), voice + placements + bed)
+    srt = tmp_path / "scene.srt"
+    srt.write_text("1\n00:00:00,400 --> 00:00:01,400\nThe courier opens the door.\n", encoding="utf-8")
+    settings = tmp_path / "delivery.json"
+    font_path = next((candidate for candidate in (Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"),
+                                                     Path("C:/Windows/Fonts/arialbd.ttf")) if candidate.is_file()), None)
+    delivery = {"outro": {"video": str(plate)}, "captions": str(srt)}
+    if font_path:
+        delivery.update(latin_font=str(font_path), titles=[{"shot": "shot-001", "text": "Courier at the gate",
+                                                            "start_frame": 6, "end_frame": 30}])
+    takelab.write_json(settings, delivery)
+    export = takelab_assemble.assemble(handoff, receipt_path, settings)
+    report = takelab.read_json(export)
+    assert takelab_assemble.assemble(handoff, receipt_path, settings) == export
+    assert report["request"]["mix_sha256"] == takelab.sha256(receipt_path)
+    assert report["picture"]["frames"] == 96
+    assert [(row["kind"], row["start_frame"]) for row in report["segments"]] == [
+        ("motion", 0), ("preserved_card", 36), ("outro", 48),
+    ]
+    if font_path:
+        assert report["segments"][0]["operation"] == "title_composited"
+        region = "select=eq(n\\,12),crop=1550:130:185:124"
+        raw = [takelab_media.run_ffmpeg("-i", path, "-vf", region, "-frames:v", 1, "-pix_fmt", "gray", "-f",
+                                       "rawvideo", "-").stdout for path in (lips, export.with_name("preview.mp4"))]
+        assert len(raw[0]) == len(raw[1]) == 1550 * 130
+        assert np.count_nonzero(np.abs(np.frombuffer(raw[0], dtype=np.uint8).astype(int)
+                                      - np.frombuffer(raw[1], dtype=np.uint8)) > 40) > 1500
+    assert report["audio"]["samples"] == 192_000 and report["audio"]["av_end_delta_samples"] == 0
+    assert -15 <= report["audio"]["encoded_lufs"] <= -13 and report["audio"]["encoded_true_peak_dbtp"] <= -1
+    assert report["caption_cues"] == 1 and export.with_name("captions.srt").read_bytes() == srt.read_bytes()
+    release_input = takelab_preview.SceneDelivery(episode, export)
+    assert release_input.scene_media(tmp_path, 2, original_voice, native_plan, 25, 1.0) == {}
+    with pytest.raises(ValueError, match="timing or shot plan changed"):
+        release_input.scene_media(tmp_path, 1, original_voice, native_plan, 25, 1.01)
+    released = release_input.scene_media(tmp_path, 1, original_voice, native_plan, 25, 1.0)
+    assert release_input.used and released["scene_picture_frames"] == 48
+    assert takelab.sha256(released["scene_foley"]) == release_input.provenance["foley_sha256"]
+    assert takelab.sha256(released["scene_picture"]) == report["files"]["preview.mp4"]["sha256"]
+    export.with_name("preview.mp4").write_bytes(b"tampered")
+    with pytest.raises(ValueError, match="checksum"):
+        takelab_assemble.assemble(handoff, receipt_path, settings)
+    (output / "premaster.wav").write_bytes(b"changed premaster")
+    with pytest.raises(ValueError, match="checksum"):
+        takelab_assemble.assemble(handoff, receipt_path, settings)
+    foley.write_bytes(b"changed")
+    with pytest.raises(ValueError, match="checksum"):
+        takelab_audio.mix(handoff, config)
+
+
+def test_motion_qc_rejects_short_and_frozen_takes(tmp_path):
+    source = tmp_path / "still.mp4"
+    ffmpeg("-f", "lavfi", "-i", "color=c=blue:s=320x180:r=24:d=1.5", "-c:v", "libx264", str(source))
+    with pytest.raises(ValueError, match="too short"):
+        takelab_media.conform_video(source, tmp_path / "short.mp4", 36, animate=True, allow_hold=False)
+    with pytest.raises(ValueError, match="freeze"):
+        takelab_media.conform_video(source, tmp_path / "freeze.mp4", 36, animate=False, allow_hold=False)

@@ -197,6 +197,8 @@ def release_preview(drive, inputs, preview, *, review_folder=None):
                 "thumbnail_status": "pending",
             }
             receipt["background_music"] = preview["metadata"].get("background_music")
+            if review.TAKELAB_METADATA in preview["metadata"]:
+                receipt[review.TAKELAB_METADATA] = preview["metadata"][review.TAKELAB_METADATA]
             if preview["metadata"].get("audio_signature"):
                 receipt["audio_signature"] = preview["metadata"]["audio_signature"]
             if "sound_effects" in preview["metadata"]:
@@ -246,10 +248,12 @@ def release_preview(drive, inputs, preview, *, review_folder=None):
         finalize_episode(drive, state_id, episode, episode_folder, buffer_id, archive_id)
 
 
-def pending_review(drive, inputs, approval_code=""):
+def pending_review(drive, inputs, approval_code="", *, takelab_variant=None, takelab_export=False, takelab_native=False):
     state_id, buffer_id, archive_id, brand, (episode_folder, episode) = inputs
     receipt = episode.get("youtube_upload", {})
     forced_preview = preview_only()
+    if (takelab_variant is not None or takelab_export or takelab_native) and not forced_preview:
+        raise ValueError("TakeLab changes require Drive Preview mode.")
     if forced_preview and (approval_code or receipt.get("youtube_video_id") or receipt.get("approved_preview_sha256")
                            or receipt.get("short_status") in {"uploaded", "failed"}):
         raise ValueError("Drive Preview requires an episode without a saved release or approval.")
@@ -276,7 +280,15 @@ def pending_review(drive, inputs, approval_code=""):
     avatar_mode = preview["metadata"].get("requested_avatar") if preview and (approval_code or approved) else None
     source = review.preview_source(drive, episode_folder, state_id, episode, brand, voice_request=voice_request,
                                    **({"avatar_mode": avatar_mode} if avatar_mode else {}))
+    if takelab_export:
+        return True, source
+    selected = episode.get(review.TAKELAB_SELECTION)
+    requested = None if takelab_native else (takelab_variant if takelab_variant is not None else selected)
     current = preview and preview["source_sha256"] == source
+    if current:
+        current = preview["metadata"].get(review.TAKELAB_METADATA) == requested
+        if (takelab_variant is not None or takelab_native) and selected != requested:
+            current = False
     if current and not (approval_code or approved):
         catalog_checksum = preview["metadata"].get("voice_catalog_checksum")
         if catalog_checksum:
@@ -294,7 +306,7 @@ def pending_review(drive, inputs, approval_code=""):
             return False, None
         if uploaded_long:
             raise ValueError("The approved Short changed after the long upload. Restore the reviewed files to resume.")
-        if approval_code:
+        if approval_code or selected:
             raise ValueError("The approved preview changed. Run M2 with a blank approval code to rebuild it.")
         del receipt["approved_preview_sha256"]
         upsert_json(drive, "episode.json", episode, episode_folder)
@@ -302,6 +314,8 @@ def pending_review(drive, inputs, approval_code=""):
     approved_preview = review.preview_for_approval(preview, approval_code) if current else None
     if approval_code and not approved_preview:
         raise ValueError("Approval code is stale or belongs to another episode. Run M2 with a blank approval code.")
+    if selected and not current and takelab_variant is None and not takelab_native:
+        raise ValueError("The selected TakeLab preview is stale or incomplete. Rebuild it in Drive Preview or select native playback.")
     if current and "thumbnail.jpg" in preview["assets"] and approved_preview is not preview:
         default_title = preview["metadata"]["long"]["title"]
         credit_suffix = long_title_suffix(brand, ELEVENLABS_TITLE_CREDIT)
@@ -331,7 +345,8 @@ def review_preflight(approval_code):
     if inputs:
         brand, (_, episode) = inputs[-2:]
         receipt = episode.get("youtube_upload") or {}
-        configured_review = preview_only() or needs_preview(brand, episode) or review.review_required() or review.review_voice_fallback()
+        configured_review = (preview_only() or episode.get(review.TAKELAB_SELECTION) or needs_preview(brand, episode)
+                             or review.review_required() or review.review_voice_fallback())
         continuing = receipt.get("youtube_video_id") and not receipt.get("approved_preview_sha256")
         if approval_code or receipt.get("approved_preview_sha256") or (
             configured_review and (not continuing or preview_only() or publication_mode(brand) == "private")

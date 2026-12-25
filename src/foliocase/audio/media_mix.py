@@ -366,7 +366,7 @@ def music_mix_graph(voice, first, sections, episode, duration, effects, quiet_wi
 
 
 def assemble_long_video(clip_paths, episode, duration, out_path, tracks=(), chapter_starts=(), effects=(),
-                        *, chapter_music=None, quiet_windows=(), music_report=None, mood_cues=()):
+                        *, chapter_music=None, quiet_windows=(), music_report=None, mood_cues=(), normalize_picture=False):
     filelist = os.path.join(os.path.dirname(out_path), "long_concat.txt")
     Path(filelist).write_text("".join(f"file '{path}'\n" for path in clip_paths), encoding="utf-8")
     category = category_key(episode.get("category"))
@@ -380,7 +380,7 @@ def assemble_long_video(clip_paths, episode, duration, out_path, tracks=(), chap
     if effects:
         graph = ";".join([*effect_filters, graph])
     video_encoding = ("-c:v", "copy")
-    if episode["script"].get("story_first"):
+    if normalize_picture or episode["script"].get("story_first"):
         # Re-encode the concatenated picture so a seek always has one consistent H.264 configuration.
         video_encoding = ("-c:v", "libx264", "-threads:v", "2", "-preset", "veryfast", "-crf", "22",
                           "-fps_mode", "passthrough")

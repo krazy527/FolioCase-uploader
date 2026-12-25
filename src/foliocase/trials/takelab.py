@@ -113,7 +113,8 @@ def map_native_shots(native_plan, native_fps, scene_id):
     return mapped_end, shots
 
 
-def export_scene(episode, scene_id, voice, picture, *, output_root=OUTPUT_ROOT, native_plan=None, native_fps=None):
+def export_scene(episode, scene_id, voice, picture, *, output_root=OUTPUT_ROOT, native_plan=None, native_fps=None,
+                 preview_tempo=None):
     """Export only the selected scene's supplied picture and dry voice, with an immutable local manifest."""
     episode_id = episode.get("episode_id", "")
     if not isinstance(episode_id, str) or not re.fullmatch(r"ep_[A-Za-z0-9_-]+_p[1-9][0-9]*", episode_id):
@@ -132,6 +133,8 @@ def export_scene(episode, scene_id, voice, picture, *, output_root=OUTPUT_ROOT, 
     sources = {"version": VERSION, "episode_id": episode_id, "scene_id": scene_id, "scene_sha256": fingerprint(scene),
                "voice_sha256": sha256(voice), "picture_sha256": sha256(picture),
                "native_plan_sha256": fingerprint(native_plan), "native_fps": native_fps, "keyframe_hints": 1}
+    if preview_tempo is not None:
+        sources["drive_preview_tempo"] = preview_tempo
     revision = fingerprint(sources)
     folder = Path(output_root).resolve() / episode_id / f"scene-{scene_id}" / revision[:24]
     if folder.exists():

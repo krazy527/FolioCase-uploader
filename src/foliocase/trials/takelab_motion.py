@@ -1,0 +1,402 @@
+"""Render and qualify motion, lip-sync and Foley for one private TakeLab scene."""
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+
+import requests
+
+from foliocase.artwork.comfyui import ComfyUI, ExecutionError
+from foliocase.trials import takelab_keyframes as keys
+from foliocase.trials.takelab import FPS, SAMPLE_RATE, SAMPLES_PER_FRAME, bundle_plan, file_manifest, fingerprint, read_json, sha256, verify_files
+from foliocase.video.media_tools import require_media_tools
+from foliocase.video.motion import takelab_media as media
+
+
+VERSION = 1
+TIERS = ("hero_14b", "dialogue_14b", "narration_fast")
+STAGES = ("animate", "lip-sync", "foley")
+MAX_ATTEMPTS = 2
+QA = {"animate": ("continuity", "motion"), "lip-sync": ("continuity", "motion", "lip_sync"),
+      "foley": ("sync", "foley_only")}
+OUTPUT = {"animate": "picture.mp4", "lip-sync": "picture.mp4", "foley": "foley.wav"}
+
+
+def direction(shot, prompt, settings):
+    if not isinstance(settings, dict) or set(settings) - {"tier", "action", "speech", "foley", "foley_prompt", "allow_hold"}:
+        raise ValueError(f"Unexpected motion direction for {shot['shot']}.")
+    tier = settings.get("tier", "narration_fast")
+    if tier not in TIERS:
+        raise ValueError(f"Unknown motion tier for {shot['shot']}.")
+    spoken = settings.get("speech")
+    duration = shot["end_frame"] - shot["start_frame"]
+    if spoken is None and tier == "dialogue_14b":
+        raise ValueError("Dialogue needs a named speaker and a local speech range, or an explicit false for an off-camera shot.")
+    if spoken is not None and spoken is not False:
+        if (not isinstance(spoken, dict) or not isinstance(spoken.get("speaker"), str) or not spoken["speaker"].strip()
+                or any(type(spoken.get(name)) is not int for name in ("start_frame", "end_frame"))
+                or not 0 <= spoken["start_frame"] < spoken["end_frame"] <= duration):
+            raise ValueError(f"Invalid local dialogue range for {shot['shot']}.")
+    hold, foley = settings.get("allow_hold", False), settings.get("foley", False)
+    if type(hold) is not bool or type(foley) is not bool:
+        raise ValueError("allow_hold and foley must be booleans.")
+    action = settings.get("action", "Keep staging and identities consistent, with a clear natural movement and settle.")
+    sound = settings.get("foley_prompt", "")
+    if not isinstance(action, str) or not action.strip() or len(action) > 800 or not isinstance(sound, str) or len(sound) > 500:
+        raise ValueError("Provide a concise motion direction and Foley cue description.")
+    if foley and not sound.strip():
+        raise ValueError(f"Describe the visible Foley contact for {shot['shot']}.")
+    return {**shot, "tier": tier, "prompt": f"{prompt} {action.strip()}", "speech": spoken or None,
+            "allow_hold": hold, "foley": foley, "foley_prompt": sound.strip()}
+
+
+def prepare(bundle, directions=None):
+    bundle = Path(bundle).resolve()
+    parent = bundle_plan(bundle)
+    handoff = keys.motion_input(bundle)
+    approved = read_json(handoff)
+    prompts = {row["id"]: row["prompt"] for row in read_json(handoff.with_name("plan.json"))["shots"]}
+    choices = read_json(Path(directions)) if directions else {}
+    if set(choices) - set(prompts):
+        raise ValueError("Motion directions refer to an unknown shot.")
+    plan = {"version": VERSION, "bundle_sha256": sha256(bundle / "render_plan.json"),
+            "keyframes_sha256": sha256(handoff), "fps": FPS, "frames": parent["frames"],
+            "shots": [direction(shot, prompts[shot["shot"]], choices.get(shot["shot"], {})) for shot in approved["shots"]],
+            "preserved_cards": approved["preserved_cards"]}
+    folder = bundle / "motion" / fingerprint(plan)[:24]
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / "plan.json"
+    if path.exists() and read_json(path) != plan:
+        raise ValueError("The saved motion plan has changed.")
+    if not path.exists():
+        keys.publish_file(path, metadata=plan)
+    return path
+
+
+def context(path):
+    path = Path(path).resolve()
+    plan = read_json(path)
+    if (path.name != "plan.json" or path.parent.parent.name != "motion" or plan.get("version") != VERSION
+            or path.parent.name != fingerprint(plan)[:24]):
+        raise ValueError("Supply an intact TakeLab motion plan from a private bundle.")
+    bundle = path.parents[2]
+    handoff = keys.motion_input(bundle)
+    if (sha256(bundle / "render_plan.json") != plan["bundle_sha256"] or sha256(handoff) != plan["keyframes_sha256"]):
+        raise ValueError("The private bundle or approved keyframes changed. Prepare a new motion plan.")
+    return bundle, path.parent, handoff.parent, plan
+
+
+def profile(path, shot, stage):
+    profiles = read_json(path)
+    key = shot["tier"] if stage == "animate" else stage
+    row = profiles.get(key)
+    if not isinstance(row, dict) or any(not isinstance(row.get(name), str) or not row[name].strip()
+                                       for name in ("workflow", "output_node", "engine")):
+        raise ValueError(f"Configure the local ComfyUI profile for {key}.")
+    fps, step = row.get("fps", FPS), row.get("frame_step", 1)
+    if type(fps) is not int or not 12 <= fps <= 60 or type(step) is not int or not 1 <= step <= 16:
+        raise ValueError("Choose a supported model frame rate and frame step.")
+    graph = read_json(path.parent / row["workflow"])
+    node = graph.get(row["output_node"], {})
+    types = {"animate": {"SaveVideo", "VHS_VideoCombine"}, "lip-sync": {"SaveVideo", "VHS_VideoCombine"},
+             "foley": {"SaveAudio", "SaveAudioAdvanced"}}
+    if (node.get("class_type") not in types[stage]
+            or node.get("inputs", {}).get("filename_prefix") != "__FOLIOCASE_OUTPUT__"):
+        raise ValueError(f"Choose a supported output node for {stage} with the __FOLIOCASE_OUTPUT__ prefix.")
+    return row, graph, fps, step
+
+
+def bind(graph, values):
+    bound, used = {}, set()
+    for key, node in graph.items():
+        if not isinstance(node.get("inputs"), dict) or not node.get("class_type"):
+            raise ValueError("Supply an API-format ComfyUI workflow.")
+        inputs = {}
+        for name, value in node["inputs"].items():
+            if isinstance(value, str) and value.startswith("__FOLIOCASE_"):
+                if value not in values:
+                    raise ValueError(f"Unbound ComfyUI workflow marker: {value}.")
+                used.add(value)
+                value = values[value]
+            inputs[name] = value
+        bound[key] = {**node, "inputs": inputs}
+    return bound, used
+
+
+def verified_result(take):
+    result = read_json(take / "result.json")
+    if result["request_sha256"] != sha256(take / "request.json"):
+        raise ValueError("The saved motion request has changed.")
+    verify_files(take, result["files"])
+    return result
+
+
+def assess(take, stage, evidence):
+    result = verified_result(take)
+    if evidence.get("sha256") != result["files"][OUTPUT[stage]]["sha256"]:
+        raise ValueError("Review the exact delivered picture or Foley SHA-256.")
+    verdict = evidence.get("verdict")
+    if verdict not in {"pass", "fail"} or (verdict == "pass" and any(evidence.get(key) is not True for key in QA[stage])):
+        raise ValueError(f"Approval for {stage} requires explicit checks for {', '.join(QA[stage])}.")
+    return {"evidence": evidence, "result_sha256": sha256(take / "result.json")}
+
+
+def accepted(base, stage):
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        take = base / f"take-{attempt}"
+        review_path = take / "review.json"
+        if not review_path.is_file():
+            continue
+        raw = review_path.read_bytes()
+        receipt = json.loads(raw)
+        if receipt["evidence"].get("verdict") != "pass":
+            continue
+        if receipt != assess(take, stage, receipt["evidence"]):
+            raise ValueError(f"The approved {stage} review has changed.")
+        return take / OUTPUT[stage], receipt["evidence"]["sha256"], hashlib.sha256(raw).hexdigest()
+    shot_folder = base.parent if stage == "animate" else base.parent.parent
+    raise ValueError(f"{shot_folder.name} needs a reviewed {stage} take.")
+
+
+def stage_path(folder, shot, stage):
+    series = folder / shot["shot"]
+    animate = series / "animate"
+    if stage == "animate":
+        return animate, None
+    raw, digest, _ = accepted(animate, "animate")
+    lips = series / "lip-sync" / digest[:24]
+    if stage == "lip-sync":
+        if not shot["speech"]:
+            raise ValueError("The selected shot has no planned solo dialogue interval.")
+        return lips, raw
+    if not shot["foley"]:
+        raise ValueError("The selected shot has no planned Foley contact.")
+    picture, sha, _ = accepted(lips, "lip-sync") if shot["speech"] else accepted(animate, "animate")
+    return series / "foley" / sha[:24], picture
+
+
+def selected(plan, shot_id):
+    shot = next((row for row in plan["shots"] if row["shot"] == shot_id), None)
+    if shot is None:
+        raise ValueError("Choose a planned generated shot.")
+    return shot
+
+
+def require_attempt(base, stage, attempt, correction):
+    if not 1 <= attempt <= MAX_ATTEMPTS or len(correction) > 400:
+        raise ValueError("Use attempt 1 or 2 and a correction of at most 400 characters.")
+    if attempt == 1:
+        if correction:
+            raise ValueError("Use corrections for a failed or rejected take.")
+        return
+    previous = base / f"take-{attempt - 1}"
+    failure = previous / "failure.json"
+    review_path = previous / "review.json"
+    rejected = False
+    if failure.is_file():
+        rejected = read_json(failure).get("request_sha256") == sha256(previous / "request.json")
+    elif review_path.is_file():
+        receipt = read_json(review_path)
+        rejected = (receipt["evidence"].get("verdict") == "fail" and receipt == assess(previous, stage, receipt["evidence"]))
+    if not correction.strip() or not rejected:
+        raise ValueError("The next take requires a confirmed failure or rejection and a correction.")
+
+
+def submit(take, request, graph, inputs, node, stage, port, wait):
+    kind = "audio" if stage == "foley" else "video"
+    with requests.Session() as session:
+        comfy = ComfyUI(port, session)
+        job = take / "job.json"
+        if not job.exists():
+            starting = take / "submitting"
+            if starting.exists():
+                raise ValueError("Submission is unresolved. Check this prompt in the local ComfyUI queue.")
+            for key, (path, mime) in inputs.items():
+                raw = path.read_bytes()
+                if hashlib.sha256(raw).hexdigest() != request["inputs"][key]:
+                    raise ValueError("A media input changed before upload.")
+                comfy.upload(f"foliocase-{request['inputs'][key]}{path.suffix}", raw, mime)
+            try:
+                starting.touch(exist_ok=False)
+            except FileExistsError:
+                raise ValueError("This take is being submitted. Repeat the same request to resume.") from None
+            keys.publish_file(job, metadata={"prompt_id": comfy.submit(graph)})
+        return comfy.output(read_json(job)["prompt_id"], node, kind, wait)
+
+
+def render(path, shot_id, stage, profiles, *, port=8188, wait=300, attempt=1, correction=""):
+    if stage not in STAGES or not 1 <= port <= 65535 or not 1 <= wait <= 1800:
+        raise ValueError("Choose a supported stage, loopback port and wait time.")
+    bundle, folder, keyframes, plan = context(path)
+    shot = selected(plan, shot_id)
+    base, picture = stage_path(folder, shot, stage)
+    correction = correction.strip()
+    require_attempt(base, stage, attempt, correction)
+    row, graph, fps, step = profile(Path(profiles).resolve(), shot, stage)
+    frames = shot["end_frame"] - shot["start_frame"]
+    take = base / f"take-{attempt}"
+    take.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".stage-", dir=take) as work:
+        work = Path(work)
+        inputs = {"KEYFRAME": (keyframes / shot["image"], "image/png")} if stage == "animate" else {"VIDEO": (picture, "video/mp4")}
+        if stage == "lip-sync":
+            voice = work / "dialogue.wav"
+            media.dialogue_slice(bundle / "input" / "voice.wav", voice, shot)
+            inputs["AUDIO"] = (voice, "audio/wav")
+        hashes = {key: sha256(file) for key, (file, _) in inputs.items()}
+        if stage == "animate" and hashes["KEYFRAME"] != shot["image_sha256"]:
+            raise ValueError("The approved keyframe changed before submission.")
+        if stage != "animate" and hashes["VIDEO"][:24] != base.name:
+            raise ValueError("The approved input picture changed before submission.")
+        request = {"version": VERSION, "plan_sha256": sha256(folder / "plan.json"), "shot": shot_id, "stage": stage,
+                   "tier": shot["tier"], "attempt": attempt, "inputs": hashes, "engine": row["engine"],
+                   "workflow_sha256": fingerprint(graph), "node": row["output_node"], "fps": fps, "step": step,
+                   "port": port, "correction": correction}
+        duration = frames + (12 if stage == "animate" else 0)
+        native = (duration * fps + FPS - 1) // FPS
+        native = 1 + (native - 1 + step - 1) // step * step
+        prompts = {"animate": shot["prompt"],
+                   "lip-sync": "Match the original visible character's mouth to the supplied solo dialogue and preserve staging.",
+                   "foley": shot["foley_prompt"] + " Literal synchronized effects only. No music or speech."}
+        prompt = " ".join(filter(None, (prompts[stage], correction)))
+        values = {"__FOLIOCASE_PROMPT__": prompt, "__FOLIOCASE_NEGATIVE__": "music, singing, speech, voices" if stage == "foley" else "",
+                  "__FOLIOCASE_FPS__": fps, "__FOLIOCASE_FRAMES__": native,
+                  "__FOLIOCASE_SECONDS__": native / fps if stage == "animate" else frames / FPS,
+                  "__FOLIOCASE_SEED__": int(fingerprint(request)[:8], 16),
+                  "__FOLIOCASE_OUTPUT__": f"foliocase-{fingerprint(request)[:24]}",
+                  **{f"__FOLIOCASE_{key}__": f"foliocase-{hashes[key]}{file.suffix}" for key, (file, _) in inputs.items()}}
+        bound, used = bind(graph, values)
+        required = {"OUTPUT", *inputs}
+        required.update({"PROMPT", "FRAMES", "FPS", "SEED"} if stage == "animate" else
+                        {"PROMPT", "NEGATIVE", "SECONDS"} if stage == "foley" else set())
+        if any(f"__FOLIOCASE_{key}__" not in used for key in required):
+            raise ValueError(f"The {stage} graph must bind: {', '.join(sorted(required))}.")
+        if stage == "lip-sync" and attempt > 1 and not ({"__FOLIOCASE_PROMPT__", "__FOLIOCASE_SEED__"} & used):
+            previous = read_json(base / f"take-{attempt - 1}" / "request.json")
+            if previous["workflow_sha256"] == request["workflow_sha256"]:
+                raise ValueError("Adjust the lip-sync graph before retrying a take without a prompt or seed control.")
+        request_path = take / "request.json"
+        try:
+            with request_path.open("x", encoding="utf-8") as stream:
+                json.dump(request, stream, ensure_ascii=False, indent=2)
+        except FileExistsError:
+            if read_json(request_path) != request:
+                raise ValueError("This take belongs to different inputs or a different graph.") from None
+        if (take / "result.json").is_file():
+            verified_result(take)
+            return take / OUTPUT[stage]
+        if (take / "failure.json").is_file():
+            raise ValueError("This take has a confirmed failure. Use a corrective take.")
+        try:
+            raw = submit(take, request, bound, inputs, row["output_node"], stage, port, wait)
+            source = work / "raw"
+            source.write_bytes(raw)
+            output = work / OUTPUT[stage]
+            if stage == "foley":
+                technical = media.conform_foley(source, output, frames, work)
+                samples = {}
+            else:
+                technical = media.conform_video(source, output, frames, animate=stage == "animate", allow_hold=shot["allow_hold"])
+                samples = media.review_frames(output, work, frames)
+        except (ExecutionError, subprocess.CalledProcessError) as error:
+            keys.publish_file(take / "failure.json", metadata={"request_sha256": sha256(request_path), "reason": str(error)})
+            raise
+        except ValueError as error:
+            if (work / "raw").exists():
+                keys.publish_file(take / "failure.json", metadata={"request_sha256": sha256(request_path), "reason": str(error)})
+            raise
+        context(path)  # Re-check the approved frame and voice before recording the candidate.
+        if stage_path(folder, shot, stage)[0] != base:
+            raise ValueError("The accepted input picture changed during rendering. Start this stage from the current review.")
+        files = file_manifest(work, (OUTPUT[stage], *samples))
+        for name in files:
+            (work / name).replace(take / name)
+        keys.publish_file(take / "result.json", metadata={"request_sha256": sha256(request_path), "technical": technical,
+                          "review_frames": samples, "files": files})
+    return take / OUTPUT[stage]
+
+
+def review(path, shot_id, stage, attempt, evidence):
+    _, folder, _, plan = context(path)
+    if stage not in STAGES or not 1 <= attempt <= MAX_ATTEMPTS:
+        raise ValueError("Choose a supported stage and take number.")
+    base, _ = stage_path(folder, selected(plan, shot_id), stage)
+    take = base / f"take-{attempt}"
+    receipt = assess(take, stage, read_json(Path(evidence)))
+    keys.publish_file(take / "review.json", metadata=receipt)
+    return take / "review.json"
+
+
+def assembly_input(path):
+    bundle, folder, _, plan = context(path)
+    parent = bundle_plan(bundle)
+    tracks = []
+    for shot in plan["shots"]:
+        stage = "lip-sync" if shot["speech"] else "animate"
+        base, _ = stage_path(folder, shot, stage)
+        video, digest, review_sha = accepted(base, stage)
+        item = {"kind": "motion", "shot": shot["shot"], "tier": shot["tier"], "start_frame": shot["start_frame"],
+                "end_frame": shot["end_frame"], "picture": video.relative_to(folder).as_posix(),
+                "picture_sha256": digest, "review_sha256": review_sha}
+        if shot["foley"]:
+            base, _ = stage_path(folder, shot, "foley")
+            audio, audio_sha, audio_review = accepted(base, "foley")
+            item.update(foley=audio.relative_to(folder).as_posix(), foley_sha256=audio_sha, foley_review_sha256=audio_review,
+                        foley_start_sample=shot["start_frame"] * SAMPLES_PER_FRAME)
+        tracks.append(item)
+    cards = [{"kind": "preserved_card", **card} for card in plan["preserved_cards"]]
+    payload = {"version": VERSION, "plan_sha256": sha256(folder / "plan.json"), "bundle_sha256": plan["bundle_sha256"],
+               "fps": FPS, "frames": plan["frames"], "sample_rate": SAMPLE_RATE,
+               "voice_sha256": parent["files"]["voice.wav"]["sha256"],
+               "source_picture_sha256": parent["files"]["picture.mp4"]["sha256"],
+               "shots": sorted([*tracks, *cards], key=lambda row: row["start_frame"])}
+    manifest = folder / f"assembly-input-{fingerprint(payload)[:24]}.json"
+    if manifest.exists() and read_json(manifest) != payload:
+        raise ValueError("The saved assembly handoff has changed.")
+    if not manifest.exists():
+        keys.publish_file(manifest, metadata=payload)
+    return manifest
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    prepare_parser = commands.add_parser("plan")
+    prepare_parser.add_argument("bundle", type=Path)
+    prepare_parser.add_argument("--directions", type=Path)
+    for mode in ("render", "review", "assembly-input"):
+        child = commands.add_parser(mode)
+        child.add_argument("plan", type=Path)
+        if mode in {"render", "review"}:
+            child.add_argument("--shot", required=True)
+            child.add_argument("--stage", choices=STAGES, default="animate")
+            child.add_argument("--attempt", type=int, default=1)
+        if mode == "render":
+            child.add_argument("--profiles", required=True, type=Path)
+            child.add_argument("--port", type=int, default=8188)
+            child.add_argument("--wait", type=int, default=300)
+            child.add_argument("--correction", default="")
+        if mode == "review":
+            child.add_argument("--evidence", required=True, type=Path)
+    args = parser.parse_args()
+    try:
+        if args.command == "plan":
+            result = prepare(args.bundle, args.directions)
+        elif args.command == "render":
+            require_media_tools()
+            result = render(args.plan, args.shot, args.stage, args.profiles, port=args.port, wait=args.wait,
+                            attempt=args.attempt, correction=args.correction)
+        elif args.command == "review":
+            result = review(args.plan, args.shot, args.stage, args.attempt, args.evidence)
+        else:
+            result = assembly_input(args.plan)
+    except (OSError, ValueError, KeyError, AttributeError, subprocess.SubprocessError, requests.RequestException) as error:
+        parser.exit(1, f"TakeLab motion: {error}\n")
+    print(result)
+
+
+if __name__ == "__main__":
+    main()

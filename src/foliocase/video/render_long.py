@@ -63,7 +63,7 @@ def chapter_page_turns(chapters):
 def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=(), *, outro_path=None, narrator=None,
                       sound_cache=None, outro_voice=None, brand_ranges=None, music_report=None, sfx_report=None,
                       duration_report=None, trial=False, resolve_visuals=None, voice_timing=None, card_cache=None,
-                      motion=None, on_scene_rendered=None):
+                      motion=None, on_scene_rendered=None, take_lab_export=None, take_lab_delivery=None):
     """Render the Long. ``motion`` (a MotionRenderer) gives 2.5D shots their clips; in its plan-only mode this
     stops after the picture plan, collects the clips to render and returns None."""
     scenes = episode["script"]["scenes"]
@@ -293,6 +293,9 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
             blocked=blocked, cut=planned_cut, frame_rate=FRAME_RATE, editorial=editorial, disclosure=new_disclosure,
         )
         chapter_window = chapter_overlay_window(clip_duration, labels, blocked=blocked, cut=planned_cut) if new_chapter else None
+        scene_media = take_lab_delivery.scene_media(work_dir, scene_id, audio_path, plan_records[str(scene_id)],
+                                                     FRAME_RATE, pace) if take_lab_delivery else {}
+        reviewed_foley = "scene_foley" in scene_media
         with (narrator.track(audio_path, shots, work_dir, pace=pace) if narrator else nullcontext()) as avatar_track:
             avatar_composited = render_scene_clip(
                 str(pictures[0][1]), audio_path, clip_path, clip_duration,
@@ -304,12 +307,15 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
                 **({"watermark": watermark} if idx == 1 and watermark else {}),
                 **({"watermark_label": episode["content_profile"]["channel_name"]}
                    if idx == 1 and watermark and episode.get("content_profile") else {}),
+                **scene_media,
             )
         if avatar_composited:
             avatar_scene_ids.append(scene_id)
         rendered_duration = media_duration(clip_path)
         if on_scene_rendered is not None:
             on_scene_rendered(scene_id, audio_path, clip_path, plan_records[str(scene_id)], FRAME_RATE)
+        if take_lab_export:
+            take_lab_export.capture(work_dir, scene_id, audio_path, clip_path, plan_records[str(scene_id)], FRAME_RATE, pace)
         hook_break = bumper if idx == 1 else None
         if idx == 1:
             try:
@@ -330,7 +336,7 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
             before_duration = media_duration(before)
             after_duration = media_duration(after)
             resumed = cursor + before_duration + intro_duration
-        if sound_cache is not None and (not story_first or scene.get("sfx")) and not any(
+        if not reviewed_foley and sound_cache is not None and (not story_first or scene.get("sfx")) and not any(
             beat["sfx_triggers"] for beat in beats
         ):
             cue = plan_scene_sound(
@@ -348,7 +354,8 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
         if cinematic_profile:
             limits = (cut,) if hook_break else ()
             effects, moods = cinematic.timed_cues(beats, speech, performance, playback_time, scene_id=scene_id, limits=limits)
-            cinematic_sounds.extend(effects)
+            if not reviewed_foley:
+                cinematic_sounds.extend(effects)
             mood_cues.extend(moods)
             if scene.get("emotion_phase"):
                 chapter_events[-1].setdefault("emotion_curve", []).append({
@@ -473,17 +480,20 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
     scene_effects.sort(key=lambda effect: effect[1])
     if music_report is None:
         music_report = []
+    picture_options = {"normalize_picture": True} if take_lab_delivery else {}
     try:
         music_credit = assemble_long_video(clip_paths, episode, cursor, final_mp4, tracks, chapter_starts, scene_effects,
                                            chapter_music=chapter_music, quiet_windows=quiet_windows,
-                                           music_report=music_report, **({"mood_cues": mood_cues} if mood_cues else {}))
+                                           music_report=music_report, **({"mood_cues": mood_cues} if mood_cues else {}),
+                                           **picture_options)
     except subprocess.CalledProcessError:
         if not (scene_effects or quiet_windows or mood_cues or len(tracks) > 1):
             raise
         print("[Warn] Scene-aware mix failed. Reassembling with the primary background track.", flush=True)
         quiet_windows.clear()
         music_report.clear()
-        music_credit = assemble_long_video(clip_paths, episode, cursor, final_mp4, tracks[:1], music_report=music_report)
+        music_credit = assemble_long_video(clip_paths, episode, cursor, final_mp4, tracks[:1], music_report=music_report,
+                                           **picture_options)
         if sting:
             next(row for row in brand_events if row["type"] == "opening_sting").update(
                 status="skipped", reason="Scene-aware mix failed",
@@ -518,6 +528,8 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
             shot["fallback_reason"] = reason
         if motion is not None and shot["shot_id"] in motion.shot_modes:
             shot["picture_mode"] = motion.shot_modes[shot["shot_id"]]
+        if take_lab_delivery and shot["scene_id"] == take_lab_delivery.scene_id and "evidence" not in shot:
+            shot["picture_mode"] = "takelab"
     visual_changes = sum(map(len, shot_plans)) - 1
     changes_per_minute = round(visual_changes * 60 / max(.01, cursor - intro_duration - outro_duration), 2)
     storyboard = {

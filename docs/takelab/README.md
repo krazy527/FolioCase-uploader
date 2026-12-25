@@ -151,6 +151,124 @@ python -m foliocase.trials.takelab_keyframes audit PATH_TO_BUNDLE --shot shot-00
 
 An explicit `audit` run sends the keyframe and shot description to the chosen Gemini model when the earlier checks pass. It needs `GEMINI_API_KEY`. OCR or identity rejection skips the vision request. Use `review` to load evidence produced elsewhere. The gate rejects visible text, failed visual verdicts and identity scores below 0.72. It holds a take when required evidence is absent. The motion manifest is available only after all generated shots qualify. It pins the approved picture and review digests for the next stage.
 
+### Run Phase 3 motion, lip-sync and Foley locally
+
+Start with a private bundle whose generated shots passed Phase 2. Plans preserve the scene's 24 fps clock and keep card spans for assembly. The default picture tier is `narration_fast`. To select a hero or dialogue tier, supply a JSON file keyed by shot ID. The dialogue window uses zero-based frames relative to the shot and an exclusive end. `speech: false` is available for a dialogue-tier reaction or profile where the speaker's mouth is out of view. For visible dialogue choose an interval containing only the intended speaker.
+
+```json
+{
+  "shot-001": {
+    "tier": "dialogue_14b",
+    "action": "The courier looks up, speaks, then relaxes their shoulders.",
+    "speech": {"speaker": "courier", "start_frame": 4, "end_frame": 25},
+    "foley": true,
+    "foley_prompt": "A wooden latch clicks as the hand releases it."
+  }
+}
+```
+
+```powershell
+$env:PYTHONPATH = 'src'
+python -m foliocase.trials.takelab_motion plan PATH_TO_BUNDLE --directions DIRECTIONS.json
+```
+
+Configure profiles for the stages the shot uses. Paths are relative to the profile JSON. `engine` records the pinned checkpoint and graph environment revision, `fps` describes the generation clock and `frame_step` supports models that need a length of `1 + frame_step × k`. Use the values required by the installed graph. The following example selects a Wan dialogue graph, a LatentSync graph and an MMAudio graph. Use `hero_14b` or `narration_fast` keys when those tiers appear in the plan. [ComfyUI media routes](https://docs.comfy.org/development/comfyui-server/comms_routes) · [LatentSync](https://github.com/bytedance/LatentSync) · [MMAudio](https://github.com/hkchengrex/MMAudio)
+
+```json
+{
+  "dialogue_14b": {"workflow": "wan-dialogue.json", "output_node": "20", "engine": "PINNED_WAN_REVISION", "fps": 16, "frame_step": 4},
+  "lip-sync": {"workflow": "latentsync.json", "output_node": "21", "engine": "PINNED_LATENTSYNC_REVISION"},
+  "foley": {"workflow": "mmaudio.json", "output_node": "22", "engine": "PINNED_MMAUDIO_REVISION"}
+}
+```
+
+Bind the following `__FOLIOCASE_<KEY>__` input values in each trusted local ComfyUI API graph. `OUTPUT` goes on the selected output node's `filename_prefix`. Video graphs save one MP4 through `SaveVideo` or `VHS_VideoCombine`. The Foley graph saves one FLAC or WAV through `SaveAudio` or `SaveAudioAdvanced`.
+
+| Stage | Required marker keys and QA |
+| --- | --- |
+| `animate` | `KEYFRAME`, `PROMPT`, `FRAMES`, `FPS`, `SEED`, `OUTPUT`. The request adds half a second and rounds to the model's frame step. Conformance checks that at least 10 extra frames exist on the delivery clock, then retains the planned picture span. |
+| `lip-sync` | `VIDEO`, `AUDIO`, `OUTPUT`. The graph receives only the accepted motion clip plus an exactly timed dry WAV with silence outside the chosen speaker interval. Configure any 25 fps and 16 kHz model-specific processing inside the graph and review the conformed result at 24 fps. |
+| `foley` | `VIDEO`, `PROMPT`, `NEGATIVE`, `SECONDS`, `OUTPUT`. The graph sees the accepted final clip. Prompt and negative text limit the requested track to visible sound effects. The runner conforms to 48 kHz stereo and keeps the stem separate. |
+
+```powershell
+python -m foliocase.trials.takelab_motion render MOTION_PLAN.json --shot shot-001 --stage animate --profiles PROFILES.json
+python -m foliocase.trials.takelab_motion review MOTION_PLAN.json --shot shot-001 --stage animate --evidence MOTION_REVIEW.json
+```
+
+The runner checks frame count, unintended black and freezes. It outputs a silent 1920 × 1080 H.264 clip on the 24 fps `1/24000` clock and extracts up to three frames for continuity review. An authored `allow_hold: true` keeps a planned still pose eligible for review. See `result.json` beside the clip for the digest and test results. Evidence for an animated take uses `{"sha256":"DELIVERED_SHA256","verdict":"pass","continuity":true,"motion":true}`. Lip-sync approval also requires `"lip_sync":true` after watching the mouth against the dry dialogue. Foley approval uses `"sync":true,"foley_only":true` after checking the contact and listening for any voices or music. Use `"verdict":"fail"` when a take needs repair. A confirmed rejection or execution failure allows one corrective `--attempt 2 --correction "SHORT_FIX"`. A lip-sync graph with fixed controls needs an edited graph for that retry. Repeating the exact render resumes its saved prompt or reuses the verified output.
+
+Repeat `render` and `review` with `--stage lip-sync` and `--stage foley` where the plan calls for them. Lip-sync waits for reviewed motion. Foley waits for reviewed final picture. Then run:
+
+```powershell
+python -m foliocase.trials.takelab_motion assembly-input MOTION_PLAN.json
+```
+
+The assembly manifest pins the silent clips, review receipts, preserved card ranges, dry voice identity and optional Foley start samples. This is a private scene handoff for the mixer and assembler. The current runner uses a deliberately configured local ComfyUI service. Live Wan/LTX, LatentSync, MMAudio and Modal throughput still need a measured pilot.
+
+### Run Phase 4 audio mixing and mastering locally
+
+Use the `assembly-input-*.json` path from Phase 3. The mixer checks the current approved picture and Foley reviews before reading the saved dry narration. Every output track has exactly 2,000 stereo samples per picture frame at 48 kHz. Reviewed Foley starts on the locked shot boundary at a default gain of −12 dB. The dry stem keeps the source samples, padding and pauses. This runs on CPU with the FolioCase Python dependencies and FFmpeg.
+
+```powershell
+$env:PYTHONPATH = 'src'
+python -m foliocase.trials.takelab_audio PATH_TO_ASSEMBLY_INPUT.json
+python -m foliocase.trials.takelab_audio PATH_TO_ASSEMBLY_INPUT.json --settings mix-settings.json
+```
+
+The default mix uses dry narration and approved Foley. To include locally authorized beds or evaluate a room, supply authored frame windows and existing files. Paths are relative to the settings file. The following settings illustrate a scene of at least 120 frames.
+
+```json
+{
+  "target_lufs": -14.0,
+  "foley_gain_db": -12,
+  "duck_melody": true,
+  "beds": {
+    "melody": {"file": "stems/melody.wav", "start_frame": 0, "end_frame": 120},
+    "rhythm": {"file": "stems/drums-and-bass.wav", "start_frame": 0, "end_frame": 120},
+    "ambience": {"file": "stems/interior-tone.wav", "start_frame": 12, "end_frame": 110, "gain_db": -27}
+  },
+  "rooms": [
+    {"file": "irs/interior_room.wav", "start_frame": 24, "end_frame": 108, "gain_db": -18}
+  ]
+}
+```
+
+- Optional bed windows default to the entire scene. A file plays once from its beginning, bounded by its authored window. Melody and rhythm fade over the final 1.5 seconds, capped at half the played region. Each bed has a gain in −60 to 0 dB. The default is −18 dB for melody and rhythm and −27 dB for ambience. Leave windows clear where the scene calls for silence.
+- Give melody and drums/bass as separate assets to evaluate the speech duck. The dry narration drives a 200 Hz RMS envelope with a 40 ms attack and 180 ms release. It attenuates the melody around 2.5 kHz by up to 5.5 dB. Set `duck_melody` to `false` for the bypass take. The baseline applies to pre-separated stems. Automatic Demucs separation and A/B listening on the selected score are pending.
+- Use a local room impulse response of up to two seconds and an explicit window for the intended dialogue and tail. Choose the cathedral, outdoor or interior response for that window. The mixer convolves the dry samples within that window into `room.wav` with a short tail fade and retains the original dry samples in `voice.wav`. Room windows are disjoint. Omit `rooms` for a dry comparison.
+- The default listening master uses the existing FolioCase target of −13.5 LUFS and its −15 to −12 LUFS window. Set `target_lufs` to `-14` for the proposed A/B with a −15 to −13 LUFS window. Keep the other settings identical when comparing the two targets. Both use an oversampled limiter and a measured −1 dBTP ceiling. A silent scene or one that cannot meet the loudness window is labeled in `mix.json`.
+
+The command prints `mix.json` under `motion/<motion-revision>/audio/<mix-revision>/`. It records the assembly and source digests, Foley sample ranges and reviews, mastering measurements, mono loss, and the output file inventory. `voice.wav`, `foley.wav`, `melody.wav`, `rhythm.wav`, `ambience.wav` and `room.wav` are aligned float PCM stems. `premaster.wav` is their unmastered sum for Phase 5 assembly and mastering across the combined soundtrack, including the outro. `master_audio.wav` is the measured 24-bit PCM scene copy for listening. The final mux needs its own encoded loudness and true-peak measurements. Repeating the same inputs verifies and reuses the saved revision. A different source checksum or mix setting selects a new revision.
+
+### Run Phase 5 assembly and delivery checks locally
+
+Pass the current Phase 3 `assembly-input-*.json` and its Phase 4 `mix.json`. The assembler rechecks approved media and source digests before placing every shot. Preserved cards come from the original scene picture at their locked frame ranges. The output is a private scene candidate for review.
+
+```powershell
+$env:PYTHONPATH = 'src'
+python -m foliocase.trials.takelab_assemble PATH_TO_ASSEMBLY_INPUT.json PATH_TO_MIX.json
+python -m foliocase.trials.takelab_assemble PATH_TO_ASSEMBLY_INPUT.json PATH_TO_MIX.json --settings delivery.json
+```
+
+All delivery settings are optional. The following sample marks frames `[6,30)` of an approved shot and adds local assets. File paths are relative to the settings file.
+
+```json
+{
+  "latin_font": "fonts/DejaVuSans-Bold.ttf",
+  "hindi_font": "fonts/NotoSansDevanagari-Bold.ttf",
+  "titles": [{"shot": "shot-001", "text": "Courier at the gate", "start_frame": 6, "end_frame": 30}],
+  "outro": {"video": "outro.mp4", "audio": "outro_locked_a.wav"},
+  "captions": "scene.srt"
+}
+```
+
+- Author up to five titles, one per approved motion shot. Type the exact reviewed text. Frame numbers are absolute within the scene, with exclusive ends. When omitted, the title uses the whole shot. The local renderer draws a transparent, safe-area title with a short fade where the window permits. Default fonts come from FolioCase's Linux renderer. On Windows, supply local font paths. Devanagari requires a shaping-capable Pillow build with libraqm. Check names, dates and layout at playback.
+- An optional outro follows the final scene frame. The separate `audio` file takes precedence over embedded outro audio. Omitting it uses the embedded stream, or silence for a picture-only outro. The scene premaster and outro are joined before mastering, and a source mismatch greater than one frame requires fixing the outro pair. A supplied UTF-8 SRT is validated within the scene and saved as a sidecar for review.
+- Compatible H.264 clips use packet-verified stream copy. The assembler encodes sections that need a title or source-card conformance and, when headers or timestamps prevent safe concat, normalizes the join to BT.709 SDR. Untagged input in this fallback is interpreted as limited-range BT.709. Work runs in a temporary directory with a disk-space check. The receipt records the concat method and the affected sections.
+- The MP4 has 1920 × 1080 picture at 24 fps and stereo 48 kHz AAC at a 320 kb/s encoder setting. QA checks decoded frame count, presentation and decode order, unchanged picture packets through mux, AAC priming and padding, effective A/V endpoints, and measured encoded loudness and true peak. It checks every picture frame for black. Preserved cards and explicit `"allow_black": [[START_FRAME, END_FRAME]]` scene ranges cover intentional black. Use authored ranges only where the editor intends black. The silent-scene premaster remains available for a larger cut that can pass the loudness gate.
+
+The command prints `receipt.json` under `motion/<motion-revision>/assembly/<delivery-revision>/`. The receipt pins `preview.mp4`, optional `captions.srt`, the input revisions and encoded QA. Repeating the exact inputs verifies and reuses the saved files. This scene path uses local title compositing. The selected Remotion template and show LUT still need playback validation. Use Phase 6 to place the verified scene in a full FolioCase preview.
+
 ## 3–4 · Assemble picture and audio
 
 `03_audio_master.py`, `generate_irs.py`, `04_assemble_fast.py`, `dark_cinematic_v2.cube` and `TitleCard.tsx` are the selected stage responsibilities.
@@ -163,6 +281,27 @@ An explicit `audit` run sends the keyframe and shot description to the chosen Ge
 ## 5 · Preview, release and retention
 
 The proposal's `05_youtube_upload.py` and `youtube_receipt.json` describe an idempotent release stage. Use the existing FolioCase release mechanism and receipt, with the accepted manifest as provenance.
+
+### Run Phase 6 with a saved buffered episode
+
+Select an eligible episode by its existing ID and one of its scene numbers. Capture the scene from the native Long renderer with the same voice settings intended for the preview. This export records the paced narration, native shot plan and scene fingerprint under `output/trials/takelab/`. It stops after the selected scene and gives you the bundle path. This local CLI uses the normal M2 Drive credentials and configured rendering providers.
+
+```powershell
+python src/m2_render_upload.py --mode preview --episode EPISODE_ID --takelab-export-scene SCENE_NUMBER
+```
+
+Use that bundle for Phases 2 through 5. Keep the bundle, approved shot takes, mix and assembly files together. When the scene passes playback review, use the Phase 5 receipt to generate both cuts and save the standard Drive Preview.
+
+```powershell
+python src/m2_render_upload.py --mode preview --episode EPISODE_ID --takelab-preview-delivery PATH_TO_RECEIPT.json
+```
+
+- M2 verifies the current shot approvals, scene fingerprint, source voice, frame plan and exact delivery digests before adopting the scene. If the voice, scene or shot plan changes, export a fresh source bundle.
+- The Long uses the TakeLab picture on the locked scene timeline and the reviewed Foley stem when present. Native documentary cards, overlays, captions, narration, soundtrack and bookends continue through FolioCase's renderer. The full Short follows its own native edit. The Phase 5 scene listening mix and optional scene outro are for local review. M2 masters the full cuts and checks encoded loudness and true peak for both before saving the preview.
+- Review the Long, Short, thumbnail and selected title in the existing Drive Preview. Use its exact approval code through the normal portal approval flow. The code binds the two media files and the checksummed TakeLab provenance. A different delivery gets a fresh code. Approval consumes the saved Drive files directly. Release uses the existing upload receipt and the saved Long ID on retry, then uploads the Short.
+- While a TakeLab delivery is selected, a missing or stale preview holds the episode for a rebuilt preview. To return the episode to native picture, use `python src/m2_render_upload.py --mode preview --episode EPISODE_ID --takelab-native-preview` before any release approval. Then review the newly saved package and use its code. Keep the private bundle and receipts while the candidate is pending review or needed for recovery.
+
+The local fixtures cover both cuts at the packaging boundary and simulated approval, upload order and retry. A live saved-episode walkthrough is still needed for provider behavior, review of the two full cuts on a phone, and end-to-end Drive delivery. The local receipt path is passed on the machine that has the motion bundle.
 
 1. Private pilots write through the existing `FolioCase/trials/` path or a virtualenv/local fixture under existing `output/trials/` conventions. A paid cloud pilot is a separate opt-in integration exercise. The stock FolioCase Trial remains the free-resource route.
 2. M2 creates the actual Drive Preview from final Long and Short bytes. `preview_sha256` is FolioCase's approval identity. Keep cloud plan and clip hashes as linked provenance. A changed output or metadata choice needs a new preview and decision.
