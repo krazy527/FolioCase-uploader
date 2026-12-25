@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 import shutil
 from zipfile import ZipFile
@@ -91,3 +92,29 @@ def test_hosted_capture_and_preview_only_invoke_m2_preview(tmp_path, monkeypatch
     cloud.m2(tmp_path, "ep_cloud_p1", "--takelab-export-scene", 2)
     cloud.m2(tmp_path, "ep_cloud_p1", "--takelab-preview-delivery", Path("receipt.json"))
     assert [args[2:6] for args, _ in calls] == [["--mode", "preview", "--episode", "ep_cloud_p1"]] * 2
+
+
+@pytest.mark.parametrize("number", [1, "1"])
+def test_capture_accepts_actions_numeric_input_and_reaches_export(tmp_path, monkeypatch, number):
+    bundle = scene(tmp_path)
+    calls = []
+
+    def export(work, episode, flag, scene_number):
+        calls.append((episode, flag, scene_number))
+        shutil.copytree(bundle, work / takelab.OUTPUT_ROOT / episode / "scene-1" / "fixture")
+
+    monkeypatch.setenv("R2_BUCKET", "private")
+    monkeypatch.setattr(cloud, "r2", object)
+    monkeypatch.setattr(cloud, "m2", export)
+    monkeypatch.setattr(cloud, "publish", lambda *args: "saved-state")
+    request = cloud.parse_request(json.dumps({"step": "capture", "episode": "ep_cloud_p1", "scene": number,
+                                             "stage": "animate", "attempt": number}))
+    assert cloud.dispatch(request) == "saved-state"
+    assert calls == [("ep_cloud_p1", "--takelab-export-scene", 1)]
+    assert type(request["attempt"]) is int
+
+
+@pytest.mark.parametrize("number", [True, 1.5, "1.5", "one"])
+def test_hosted_request_rejects_non_integer_attempt(number):
+    with pytest.raises(ValueError, match="attempt must be a whole number"):
+        cloud.parse_request(json.dumps({"step": "capture", "attempt": number}))

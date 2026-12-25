@@ -187,8 +187,20 @@ def dispatch(request, worker=None):
 def parse_request(value):
     request = {"state": "", "episode": "", "scene": 0, "shot": "", "stage": "animate", "attempt": 1,
                "evidence": "", "correction": "", **json.loads(value)}
-    if request["step"] not in GPU_STEPS | CPU_STEPS or request["stage"] not in motion.STAGES or request["attempt"] not in (1, 2):
-        raise ValueError("Unknown hosted step, motion stage or attempt.")
+    # Actions can serialize dispatch numbers as strings in the runner environment.
+    for field in ("scene", "attempt"):
+        number = request[field]
+        if isinstance(number, str) and re.fullmatch(r"[0-9]+", number):
+            number = int(number)
+        if type(number) is not int:
+            raise ValueError(f"Hosted {field} must be a whole number.")
+        request[field] = number
+    if request["step"] not in GPU_STEPS | CPU_STEPS:
+        raise ValueError("Unknown hosted step.")
+    if request["stage"] not in motion.STAGES:
+        raise ValueError("Unknown motion stage.")
+    if request["attempt"] not in (1, 2):
+        raise ValueError("Hosted attempt must be 1 or 2.")
     return request
 
 
