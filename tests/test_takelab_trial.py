@@ -70,7 +70,7 @@ def test_offline_scene_bundle_reuses_source_and_verifies_picture_only_delivery(t
     picture = tmp_path / "plate.mp4"
     ffmpeg("-f", "lavfi", "-i", "sine=frequency=389:sample_rate=44100:duration=2.45", str(voice))
     ffmpeg("-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25", "-frames:v", "63", "-c:v", "libx264",
-           "-threads", "2", str(picture))
+           "-threads", "2", "-vf", "scale=out_range=pc", "-pix_fmt", "yuv420p", "-color_range", "pc", str(picture))
     original = takelab.fingerprint(EPISODE)
     native = {"scene_id": 1, "frames": 63, "shots": [{"number": 1, "start_frame": 0, "end_frame": 63}]}
     options = {"output_root": tmp_path / "trials", "native_plan": native, "native_fps": 25}

@@ -170,11 +170,11 @@ def export_scene(episode, scene_id, voice, picture, *, output_root=OUTPUT_ROOT, 
             raise ValueError("The normalized voice does not fill the planned frame grid.")
 
         output_picture = inputs / "picture.mp4"
-        filters = (f"fps={FPS}:round=up,scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=increase,"
+        filters = (f"fps={FPS}:round=up,scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=increase:out_range=tv,"
                    f"crop={WIDTH}:{HEIGHT},setsar=1")
         ffmpeg("-nostdin", "-xerror", "-i", str(picture), "-map", "0:v:0", "-an", "-vf", filters,
                "-frames:v", str(frames), "-c:v", "libx264", "-preset", "veryfast", "-threads", "2", "-pix_fmt",
-               "yuv420p", "-video_track_timescale", "24000", str(output_picture))
+               "yuv420p", "-color_range", "tv", "-video_track_timescale", "24000", str(output_picture))
         verify_picture(output_picture, frames, silent=True)
         if (sha256(voice), sha256(picture)) != (sources["voice_sha256"], sources["picture_sha256"]):
             raise ValueError("A source changed during TakeLab export. Retry with the saved media.")
