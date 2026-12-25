@@ -42,8 +42,18 @@ def cli():
     parser.add_argument("--trial-episode", default="", help="Render an episode from the private trial folder.")
     parser.add_argument("--trial-art", choices=("reuse", "klein", "schnell", "dev", "cards"), default="reuse")
     parser.add_argument("--trial-scene", type=int, help="Render one scene privately in Long and Short formats.")
+    takelab_export = parser.add_mutually_exclusive_group()
+    takelab_export.add_argument("--trial-takelab", action="store_true",
+                                help="Export a local TakeLab comparison bundle for the selected Trial scene.")
+    takelab_export.add_argument("--trial-takelab-drive", action="store_true",
+                                help="Save a TakeLab comparison bundle for the selected scene in private Drive Trials.")
     parser.add_argument("--hf-voice-episode", default="", help="Generate missing HF tracks for this episode ID.")
     args = parser.parse_args()
+    if (args.trial_takelab or args.trial_takelab_drive) and (
+            args.mode != "trial" or args.trial_scene is None or args.trial_scene < 1):
+        parser.error("TakeLab export requires --mode trial and a positive --trial-scene.")
+    if args.trial_takelab_drive and not args.trial_episode.strip():
+        parser.error("Select a saved --trial-episode for TakeLab Drive export.")
     if args.mode == "preview" and (args.approve_preview or args.hf_voice_episode):
         parser.error("Drive Preview cannot approve a release or run a standalone HF recovery.")
     if args.episode and (args.mode == "trial" or args.indic_worker or args.hf_voice_episode):
@@ -71,7 +81,10 @@ def cli():
             parser.error("Trial rendering has its own voice and preview path.")
         from foliocase.trials.trial_pipeline import render_trial
         require_media_tools()
-        render_trial(args.trial_episode.strip(), args.trial_art, args.trial_scene)
+        options = {"takelab": True} if args.trial_takelab else {}
+        if args.trial_takelab_drive:
+            options["takelab_drive"] = True
+        render_trial(args.trial_episode.strip(), args.trial_art, args.trial_scene, **options)
         raise SystemExit(0)
     if args.trial_episode or args.trial_art != "reuse" or args.trial_scene is not None:
         parser.error("Trial inputs require --mode trial.")

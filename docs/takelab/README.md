@@ -109,6 +109,48 @@ The selected `setup_models_volume.py`, `comfy_builders.py`, `post_processors.py`
 6. Run MMAudio on the accepted, trimmed clip and align its output to the final local frames. Save a separate Foley file with bounded duration and a model and input receipt. Reuse it only when its exact accepted picture matches. Audit muted voices/music, attack placement, repeats across edits and overlap with FolioCase authored cues. Use the cue's owning stage and retain optional stems when approval requires comparison.
 7. Upload verified bytes, then commit per-shot manifests. A failed worker can be retried without re-rendering confirmed unrelated shots. A corrupt or partial object has no complete manifest. Confirm no scheduled work remains after cancellation before counting an aborted run as complete.
 
+### Run Phase 2 keyframes locally
+
+Use an extracted [private scene bundle](#run-the-private-scene-adapter). `plan` preserves the source frame timeline, reuses authored shot prompts and character IDs when available, splits generated shots at 4.5 seconds and keeps existing card intervals outside generation. Older bundles still work with their scene prompt as the fallback. Work is written under the bundle's `keyframes/` directory.
+
+```powershell
+$env:PYTHONPATH = 'src'
+python -m foliocase.trials.takelab_keyframes plan PATH_TO_BUNDLE
+```
+
+Run a trusted ComfyUI graph on the loopback server with the chosen FLUX.1 checkpoint, style LoRA, PuLID and any region conditioning installed. Export it in **API format**. In that JSON set the positive text input to `__FOLIOCASE_PROMPT__`, sampler seed to `__FOLIOCASE_SEED__` and the selected `SaveImage` node's filename prefix to `__FOLIOCASE_OUTPUT__`. The optional negative text marker is `__FOLIOCASE_NEGATIVE__`. For each approved reference, set the corresponding image input to `__FOLIOCASE_REF_<character-id>__`. Configure one opaque 1280 × 720 PNG from the selected output node. Pass the actual checkpoint, LoRA and workflow environment revision as `--engine`. The adapter records that revision and the workflow digest. Your graph controls the model and node versions. [ComfyUI local server routes](https://docs.comfy.org/development/comfyui-server/comms_routes)
+
+```powershell
+python -m foliocase.trials.takelab_keyframes render PATH_TO_BUNDLE --shot shot-001 --workflow API_GRAPH.json --output-node SAVE_IMAGE_NODE_ID --engine PINNED_ENGINE_REVISION --reference courier=PORTRAIT.png
+```
+
+Use one `--reference CHARACTER=PATH` per approved portrait. A planned cast entry requires all its declared references. The local adapter submits one take, saves its prompt ID and resumes polling that ID on a timeout. The same completed request reuses its checked PNG. For a verified rejection or confirmed execution failure, increment `--attempt` and specify `--correction`. A shot has at most four takes. If the connection fails before a prompt ID is saved, check the local queue before retrying a submission.
+
+Read `image_sha256` from the take's `keyframe.json`. Save the evidence for that exact image using this format. Record the actual OCR and vision engine revisions. Use identity scores per supplied reference. Shots with no references can omit `identity`. Include `reviewer` when an editor also reviewed the frame.
+
+```json
+{
+  "image_sha256": "REPLACE_WITH_KEYFRAME_SHA256",
+  "reviewer": "Editor name",
+  "ocr": {"engine": "PaddleOCR revision", "text": []},
+  "identity": {"engine": "OpenCLIP revision", "scores": {"courier": 0.84}},
+  "visual": {"engine": "Vision audit revision", "verdict": "pass"}
+}
+```
+
+```powershell
+python -m foliocase.trials.takelab_keyframes review PATH_TO_BUNDLE --shot shot-001 --attempt 1 --evidence AUDIT.json
+python -m foliocase.trials.takelab_keyframes motion-input PATH_TO_BUNDLE
+```
+
+The optional `audit` command runs PaddleOCR first, then OpenCLIP where references apply, then a selected Gemini vision model for props, faces, wardrobe, screen direction and anatomy. Use a separate Python environment with the FolioCase requirements and compatible PaddlePaddle, PaddleOCR 3, PyTorch and OpenCLIP packages. Supply local OCR model directories and OpenCLIP ViT-L-14 weights. Use the same `--reference` inputs as the render. For multiple faces pass `--regions` with a JSON mapping from character ID to `[left, top, right, bottom]` coordinates normalized to 0–1. For one face the crop is optional. [PaddleOCR local models](https://www.paddleocr.ai/latest/en/version3.x/pipeline_usage/OCR.html) · [OpenCLIP checkpoint loading](https://github.com/mlfoundations/open_clip#loading-models)
+
+```powershell
+python -m foliocase.trials.takelab_keyframes audit PATH_TO_BUNDLE --shot shot-001 --attempt 1 --ocr-detection LOCAL_DETECTION_DIR --ocr-recognition LOCAL_RECOGNITION_DIR --clip-weights LOCAL_CLIP_WEIGHTS --reference courier=PORTRAIT.png --vision-model GEMINI_MODEL_ID
+```
+
+An explicit `audit` run sends the keyframe and shot description to the chosen Gemini model when the earlier checks pass. It needs `GEMINI_API_KEY`. OCR or identity rejection skips the vision request. Use `review` to load evidence produced elsewhere. The gate rejects visible text, failed visual verdicts and identity scores below 0.72. It holds a take when required evidence is absent. The motion manifest is available only after all generated shots qualify. It pins the approved picture and review digests for the next stage.
+
 ## 3–4 · Assemble picture and audio
 
 `03_audio_master.py`, `generate_irs.py`, `04_assemble_fast.py`, `dark_cinematic_v2.cube` and `TitleCard.tsx` are the selected stage responsibilities.
@@ -134,7 +176,29 @@ The proposal's `05_youtube_upload.py` and `youtube_receipt.json` describe an ide
 3. **Matched private comparison.** Compare the current FolioCase baseline, TakeLab finishing and the selected v2 candidate at matched loudness. Keep the same narration, cut durations and canonical refs. Review audio-only, silent picture with captions, full playback, phone and headphones. Log timestamp, scene or shot, issue, expected behavior, keep/adjust/block, active retake minutes and owner.
 4. **Full Drive Preview.** After one scene passes, test multiple reels and both cuts. Check vertical crop and separate Short performance. Validate the existing story approvals, cache/receipt persistence and release fixtures before any production toggle. Rollback routes a new render to the prior picture engine and keeps the saved approvals and receipts.
 
-The current FolioCase baseline can render one saved Trial scene with `python src/m2_render_upload.py --mode trial --trial-episode TRIAL_ID --trial-scene SCENE_NUMBER --trial-art reuse`. That command renders both ratios with the installed FolioCase picture engine. Use the [TakeLab offline reel](#first-offline-reel) for the side-by-side test of the supplied picture. The selected cloud mode is an implementation milestone.
+### Run the private scene adapter
+
+In the portal, choose **M2 → Private Trial**, select a saved episode and one scene, then set **Trial output** to **Drive preview and TakeLab bundle**. In GitHub Actions use `mode=trial`, `trial_episode`, `trial_scene` and `trial_takelab=true`. The workflow uses its existing Drive credentials. It saves the verified ZIP under `FolioCase/trials/<episode>/takelab/` using the Trial folder's existing access. Identical ZIP bytes reuse the saved file. Download and extract the ZIP into its own directory, then use the `finish` command below with that directory as the bundle. For this route, the laptop only needs the external TakeLab checkout and its CPU dependencies.
+
+The local M2 Trial entry point can export one saved FolioCase scene. Use it from the repository root with the usual FolioCase Drive credentials and FFmpeg. `TRIAL_ID` can be a prepared Trial or the ID of a saved buffered episode that the Trial path can copy. An entry still in Content queue goes through ordinary Trial preparation first.
+
+```powershell
+python src/m2_render_upload.py --mode trial --trial-episode TRIAL_ID --trial-scene SCENE_NUMBER --trial-art reuse --trial-takelab
+```
+
+Use `--trial-takelab-drive` instead of `--trial-takelab` when the destination is the private Drive Trial ZIP folder.
+
+The command prints a bundle path under `output/trials/takelab/<episode>/scene-<number>/<revision>/`. The adapter works from the scene clip before the intro and outro are added. The bundle has a 24 fps silent picture, the dry 48 kHz voice with end padding as needed, and the source-shot frame and sample mapping in `render_plan.json`. FolioCase's native picture cuts remain in the supplied clip. TakeLab uses a timed scene beat to finish it. The bundle turns off TakeLab score, room and Foley so the result can be compared with the existing FolioCase mix. An existing matching Drive Trial preview is reused and kept intact.
+
+If the saved `episode.json`, isolated scene voice and matching scene-only picture are already available locally, compile without Drive or TTS. From the repo root in PowerShell:
+
+```powershell
+$env:PYTHONPATH = 'src'
+python -m foliocase.trials.takelab export PATH_TO_EPISODE_JSON --scene SCENE_NUMBER --voice PATH_TO_DRY_VOICE --picture PATH_TO_SCENE_CLIP
+python -m foliocase.trials.takelab finish PATH_TO_PRINTED_BUNDLE --checkout PATH_TO_TAKELAB --python PATH_TO_TAKELAB_VENV_PYTHON
+```
+
+The external Python environment needs TakeLab's CPU requirements. `finish` launches its local compositor, verifies the exported file digests, and prints the silent candidate `results/<engine-revision>/picture.mp4`. The same result directory keeps the TakeLab delivery and `receipt.json`. Repeating the same bundle and engine verifies and reuses the result. The candidate is for private comparison. Import into a production cut, automated Drive preview packaging for the candidate and Modal inference are subsequent milestones.
 
 | Quality to demonstrate | Evidence |
 | --- | --- |

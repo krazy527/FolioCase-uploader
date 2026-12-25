@@ -63,7 +63,7 @@ def chapter_page_turns(chapters):
 def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=(), *, outro_path=None, narrator=None,
                       sound_cache=None, outro_voice=None, brand_ranges=None, music_report=None, sfx_report=None,
                       duration_report=None, trial=False, resolve_visuals=None, voice_timing=None, card_cache=None,
-                      motion=None):
+                      motion=None, on_scene_rendered=None):
     """Render the Long. ``motion`` (a MotionRenderer) gives 2.5D shots their clips; in its plan-only mode this
     stops after the picture plan, collects the clips to render and returns None."""
     scenes = episode["script"]["scenes"]
@@ -308,6 +308,8 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
         if avatar_composited:
             avatar_scene_ids.append(scene_id)
         rendered_duration = media_duration(clip_path)
+        if on_scene_rendered is not None:
+            on_scene_rendered(scene_id, audio_path, clip_path, plan_records[str(scene_id)], FRAME_RATE)
         hook_break = bumper if idx == 1 else None
         if idx == 1:
             try:

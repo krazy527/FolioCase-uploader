@@ -173,6 +173,50 @@ class TrialTests(unittest.TestCase):
         self.assertEqual([call.args[4] for call in uploads.call_args_list], ["variant"] * 6)
         self.assertEqual(writes.call_args.args[-1], "variant")
 
+    def test_takelab_export_keeps_the_cached_trial_preview(self):
+        row = {**episode(), "generation_mode": "trial"}
+        required = {"episode.mp4", "captions.srt", "thumbnail.jpg", trial.STORYBOARD_FILE,
+                    "short.mp4", trial.SHORT_STORYBOARD_FILE}
+        outputs = {name: {"md5Checksum": name} for name in required}
+        outputs["preview.json"] = {"id": "saved-manifest"}
+        manifest = {"source_sha256": "baseline", "checksums": {name: name for name in required}}
+        native_plan = {"scene_id": 1}
+
+        def render(selected, audio, *_args, **kwargs):
+            self.assertEqual([scene["scene_id"] for scene in selected["script"]["scenes"]], [1])
+            self.assertEqual(audio, ["dry.wav"])
+            kwargs["on_scene_rendered"](1, "dry.wav", "scene.mp4", native_plan, 25)
+            return "episode.mp4", "captions.srt", [], ""
+
+        with patch.object(trial, "get_drive_service", return_value="drive"), \
+                patch.object(trial, "trial_state", return_value=("root", "state", {})), \
+                patch.object(trial, "find_folder", side_effect=["trials", "trial-episode"]), \
+                patch.object(trial, "get_or_create_folder", side_effect=["renders", "variant"]), \
+                patch.object(trial, "read_json", side_effect=lambda _, name, __: row if name == "episode.json" else manifest), \
+                patch.object(trial, "list_file_metadata", return_value=outputs), \
+                patch.object(trial, "list_files_in_folder", return_value={}), \
+                patch.object(trial.review, "preview_source", return_value={}), \
+                patch.object(trial.review, "digest", return_value="baseline"), \
+                patch.object(trial, "synthesize_batch", AsyncMock(return_value=["dry.wav", "cta.wav", "outro.wav"])), \
+                patch.object(trial, "prepare_render_assets", return_value=(None, None, ())), \
+                patch.object(trial, "render_long_video", side_effect=render), \
+                patch.object(trial, "build_vertical_short") as shorts, \
+                patch.object(trial, "upload_review_asset") as uploads, \
+                patch.object(trial, "upsert_json") as writes, \
+                patch("foliocase.trials.takelab.export_scene", return_value=Path("bundle")) as export, \
+                patch("foliocase.trials.takelab_drive.save_bundle", return_value="scene-1.zip") as save:
+            trial.render_trial(row["episode_id"], "cards", 1, takelab_drive=True)
+
+        self.assertEqual(export.call_args.args, (row, 1, "dry.wav", "scene.mp4"))
+        self.assertEqual(export.call_args.kwargs["native_plan"], native_plan)
+        self.assertEqual(export.call_args.kwargs["native_fps"], 25)
+        self.assertEqual(export.call_args.kwargs["output_root"].name, "takelab")
+        self.assertEqual(save.call_args.args[:3], ("drive", "trial-episode", Path("bundle")))
+        self.assertEqual(Path(save.call_args.args[3]), export.call_args.kwargs["output_root"].parent)
+        shorts.assert_not_called()
+        uploads.assert_not_called()
+        writes.assert_not_called()
+
     def test_production_selector_skips_a_trial_copied_into_its_buffer(self):
         row = {**episode(), "generation_mode": "trial", "status": "buffered"}
         with patch.object(render_queue, "archive_records", return_value=[]), \

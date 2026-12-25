@@ -1,6 +1,6 @@
 # Status
 
-What is implemented, how it was verified and what still needs live acceptance. Updated 23 December 2026. Implementation and live verification are tracked separately: a local fixture or private audition covers only the evidence it names. Future work is in the [roadmap](ROADMAP.md) and test procedures in [testing](TESTING.md).
+What is implemented, how it was verified and what still needs live acceptance. Updated 25 December 2026. Implementation and live verification are tracked separately: a local fixture or private audition covers only the evidence it names. Future work is in the [roadmap](ROADMAP.md) and test procedures in [testing](TESTING.md).
 
 ## Summary
 
@@ -14,6 +14,8 @@ What is implemented, how it was verified and what still needs live acceptance. U
 | Original fiction (genre profile, Story Bible, story review, fiction Short, fiction QA, M3 cohorts) | First implementation of phases B-H | Fixtures and an encoded local Short | Phase A private pilot and Phase I public pilot pending |
 | Portal (settings, library, Actions console, formats, presets, story review, series, cast) | Yes | 101 web tests, typecheck, lint, build | Deployed OAuth and permissions checklist per installation |
 | CI and media guard | `tests.yml` on push and pull request; FFmpeg 6+ guard in M2 and the media tests | Workflow file checked locally | First CI run on GitHub |
+| TakeLab private scene adapter | Opt-in M2 Trial export to local disk or a private Drive ZIP from Actions and the portal, plus local verified picture import | Local fixtures cover frame/sample mapping and cached preview isolation. The Drive test double reused the same ZIP, and real offline TakeLab verified a 72-frame candidate from the extracted bundle with zero GPU tasks. | First deployed saved-scene Trial, cloud motion and matched playback review pending |
+| TakeLab keyframes | Private shot plan, local ComfyUI queue adapter, optional PaddleOCR/OpenCLIP/Gemini audit and exact-image review gate | Local HTTP fixture covers PNG transfer, take resume, rejection, correction and motion manifest. Model doubles cover ordered audit and early rejection. | Real ComfyUI FLUX and PuLID graph, live audit models and saved episode playback pending |
 | Custom sound cues (Freesound CC0, ElevenLabs) | Yes | Mocked providers, encoded normalisation | Live provider keys and a listening check |
 | Story sounds, climax, memory echo, ending card; story narrator tones; fiction without presenter or waveform | Yes | Unit tests, an encoded music-dip check, an encoded ending card and a fiction Long render | Re-render of *Teesri Thaap* from re-imported JSON and a listening check |
 | Visual continuity (head count, expression, style lock, Gemini prompt review, Gemini image check with one regeneration) | Yes, for Story Bible episodes buffered from 23 December 2026 | Mocked Gemini and image provider | First live episode with `GEMINI_API_KEY`; compare the flagged frames by eye |

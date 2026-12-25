@@ -323,7 +323,12 @@ def trial_artwork(drive, folder, episode, brand, work_dir, choice, *, originals=
     return sources
 
 
-def render_trial(episode_id="", art="reuse", scene_id=None):
+def render_trial(episode_id="", art="reuse", scene_id=None, *, takelab=False, takelab_drive=False):
+    if takelab_drive and not episode_id:
+        raise ValueError("Select the saved Trial episode to export to Drive.")
+    takelab = takelab or takelab_drive
+    if takelab and (type(scene_id) is not int or scene_id < 1):
+        raise ValueError("Select one private Trial scene for TakeLab export.")
     if episode_id and not EPISODE_ID.fullmatch(episode_id):
         raise ValueError("Enter a valid episode ID for the trial preview.")
     drive = get_drive_service()
@@ -344,6 +349,7 @@ def render_trial(episode_id="", art="reuse", scene_id=None):
     verify_plan(episode)
     cost.bind(episode_id, drive, folder)
 
+    takelab_bundle = None
     with tempfile.TemporaryDirectory(prefix="foliocase_trial_") as work_dir:
         script = episode["script"]
         # A single-scene audition inherits its share of the full episode.
@@ -392,11 +398,13 @@ def render_trial(episode_id="", art="reuse", scene_id=None):
         manifest = read_json(drive, "preview.json", rendered) if "preview.json" in output else {}
         required = {"episode.mp4", "captions.srt", "thumbnail.jpg", STORYBOARD_FILE, "short.mp4", SHORT_STORYBOARD_FILE}
         checksums = manifest.get("checksums", {})
-        if (manifest.get("source_sha256") == signature and required <= output.keys() and required <= checksums.keys()
-                and all(checksums[name] == output[name].get("md5Checksum") for name in required)):
+        cached_preview = (manifest.get("source_sha256") == signature and required <= output.keys()
+                          and required <= checksums.keys()
+                          and all(checksums[name] == output[name].get("md5Checksum") for name in required))
+        if cached_preview:
             cost.cache_hit("preview")
             print("Reusing the cached trial preview.", flush=True)
-        else:
+        if takelab or not cached_preview:
             files = list_files_in_folder(drive, folder)
             story = validated_short_story(script)
             cinematic = cinematic_enabled(script)
@@ -440,12 +448,27 @@ def render_trial(episode_id="", art="reuse", scene_id=None):
                         download_file(drive, files[name], str(path))
                 return {key: value["asset"] for key, value in sources.items() if isinstance(value, dict)}
 
+            render_options = {}
+            if takelab:
+                from foliocase.trials.takelab import export_scene
+
+                def export_takelab(rendered_scene, voice, picture, native_plan, fps):
+                    nonlocal takelab_bundle
+                    storage = {"output_root": Path(work_dir) / "takelab"} if takelab_drive else {}
+                    takelab_bundle = export_scene(episode, rendered_scene, voice, picture, native_plan=native_plan,
+                                                  native_fps=fps, **storage)
+                    if not takelab_drive:
+                        print(f"TakeLab Trial bundle: {takelab_bundle}", flush=True)
+
+                render_options["on_scene_rendered"] = export_takelab
+
             video, captions, chapters, _ = render_long_video(
                 episode, scene_audio, work_dir, intro, tracks, outro_path=outro, outro_voice=outro_voice,
                 sound_cache=sound_cache, music_report=music, sfx_report=effects,
                 duration_report=runtime, trial=True, resolve_visuals=resolve_trial_visuals,
-                card_cache=card_cache, narrator=narrator,
+                card_cache=card_cache, narrator=narrator, **render_options,
             )
+        if not cached_preview:
             thumbnail = str(Path(work_dir, "thumbnail.jpg"))
             build_noir_thumbnail(str(Path(work_dir, script["thumbnail_image_file"])), thumbnail,
                                  episode["book_title"], episode["category"], script.get("thumbnail_hook"),
@@ -476,8 +499,17 @@ def render_trial(episode_id="", art="reuse", scene_id=None):
                                                "duration": runtime, "art": sources, "chapters": chapters,
                                                **({"scene_id": scene_id} if scene_id is not None else {}),
                                                "music": music, "effects": effects, **scorecard}, rendered)
+        if takelab_drive:
+            from foliocase.trials.takelab_drive import save_bundle
+
+            if takelab_bundle is None:
+                raise ValueError("The selected scene did not produce a TakeLab bundle.")
+            name = save_bundle(drive, folder, takelab_bundle, work_dir)
+            print(f"TakeLab bundle saved in the Drive Trial's takelab folder: {name}", flush=True)
     url = f"https://drive.google.com/drive/folders/{rendered}"
     print(f"Trial preview for {episode_id}: {url}", flush=True)
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
             print(f"### Private trial preview\n\n[Open {episode_id} in Drive]({url})", file=summary)
+            if takelab_drive:
+                print(f"\nTakeLab scene {scene_id} ZIP is in this episode's Drive Trial folder under `takelab`.", file=summary)

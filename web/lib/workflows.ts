@@ -22,6 +22,7 @@ export const workflows = {
       background_music: "text",
       trial_episode: "text",
       trial_scene: "text",
+      trial_takelab: "boolean",
       trial_art: ["reuse", "klein", "schnell", "dev", "cards"],
       voice_provider: ["auto", "edge-tts", "hf-parallel", "hf-indic-parler"],
       narrator_avatar: ["auto", "male", "female", "off"],
@@ -72,6 +73,10 @@ export function workflowInputIssue(workflow: keyof typeof workflows, inputs: Rec
     if (inputs.refresh_scene && !/^[1-9]\d*$/.test(String(inputs.refresh_scene))) return "Enter a positive scene number.";
   }
   if (workflow === "m2_render_upload.yml") {
+    if (inputs.trial_takelab === true && (!trial || !episodeIdPattern.test(String(inputs.trial_episode)) ||
+        !/^[1-9]\d*$/.test(String(inputs.trial_scene)))) {
+      return "Choose Private Trial, a saved episode and one scene for TakeLab export.";
+    }
     if (inputs.episode && !episodeIdPattern.test(String(inputs.episode))) return "Choose a valid buffered episode.";
     if (inputs.episode && (trial || inputs.hf_voice_only_episode || inputs.retry_captions_episode)) {
       return "Use the episode target for Production, Drive Preview or saved preview approval.";

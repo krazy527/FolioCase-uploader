@@ -60,6 +60,7 @@ export function PipelineRunForm({ stage, initialEpisode = "" }: { stage: Stage; 
   const [music, setMusic] = useState("");
   const [editorial, setEditorial] = useState("report");
   const [art, setArt] = useState("reuse");
+  const [trialOutput, setTrialOutput] = useState("preview");
   const [cloudflare, setCloudflare] = useState("access");
   const [advanced, setAdvanced] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -82,7 +83,7 @@ export function PipelineRunForm({ stage, initialEpisode = "" }: { stage: Stage; 
     (task !== "approve" || !!detail.data?.approvals.some((option) => option.code === approval));
   const scenes = detail.data?.scenes ?? [];
 
-  function clearTarget() { setEpisodeId(""); setTarget(""); setApproval(""); }
+  function clearTarget() { setEpisodeId(""); setTarget(""); setApproval(""); setTrialOutput("preview"); }
   function changeTask(value: string) {
     setTask(value);
     setLocation("");
@@ -114,7 +115,8 @@ export function PipelineRunForm({ stage, initialEpisode = "" }: { stage: Stage; 
     } else {
       if (productionSettings) Object.assign(inputs, { mode: task, episode, voice_provider: voice, narrator_avatar: avatar });
       if (task === "trial") Object.assign(inputs, { mode: "trial", trial_episode: episode,
-        ...(section !== "audition" ? { trial_scene: target, trial_art: art, narrator_avatar: avatar } : {}) });
+        ...(section !== "audition" ? { trial_scene: target, trial_art: art, narrator_avatar: avatar,
+          ...(selected && target && trialOutput === "takelab" ? { trial_takelab: true } : {}) } : {}) });
       if (allowMusic && music) inputs.background_music = music;
       if (task === "hf") inputs.hf_voice_only_episode = episode;
       if (task === "captions") inputs.retry_captions_episode = episode;
@@ -143,7 +145,7 @@ export function PipelineRunForm({ stage, initialEpisode = "" }: { stage: Stage; 
       options={[
         ["", optionalEpisode ? (task === "trial" ? (stage === "m1" ? "Next pending book" : "Latest private trial") : "Next eligible episode") : "Select an episode"],
         ...items.map((item) => [item.episode, item.title === item.episode ? item.episode : `${item.title} · ${item.episode}`]),
-      ]} onChange={(value) => { setEpisodeId(value); setTarget(""); setApproval(""); }} />}
+      ]} onChange={(value) => { clearTarget(); setEpisodeId(value); }} />}
     {listing.error && section !== "audition" && <Notice tone="error">{listing.error}</Notice>}
     {section === "buffer" && selected?.id && ["prod", "preview", "refresh"].includes(task) && <RunEstimatePanel folderId={selected.id} />}
     {task === "selected" && <p className="muted small">M1 will process only this pending episode now. Imported narration stays as written. Check Buffer for story approval before artwork.</p>}
@@ -166,8 +168,10 @@ export function PipelineRunForm({ stage, initialEpisode = "" }: { stage: Stage; 
       options={[["", "All artwork"], ["thumbnail", "Thumbnail"], ["short_1", "Short image 1"], ["short_2", "Short image 2"], ["short_3", "Short image 3"],
         ...scenes.map(({ id, chapter }) => [`scene:${id}`, `Scene ${id}${chapter ? ` · ${chapter}` : ""}`])]} />}
     {stage === "m2" && task === "trial" && section !== "audition" && <>
-      {selected && <WorkflowSelect label="Trial scene" value={target} onChange={setTarget}
+      {selected && <WorkflowSelect label="Trial scene" value={target} onChange={(value) => { setTarget(value); setTrialOutput("preview"); }}
         options={[["", "Whole episode"], ...scenes.map(({ id, chapter }) => [String(id), `Scene ${id}${chapter ? ` · ${chapter}` : ""}`])]} />}
+      {selected && target && <WorkflowSelect label="Trial output" value={trialOutput} onChange={setTrialOutput}
+        options={[["preview", "Drive preview"], ["takelab", "Drive preview and TakeLab bundle"]]} />}
       <WorkflowSelect label="Trial artwork" value={art} options={artworkChoices} onChange={setArt} />
     </>}
     {task === "approve" && selected && detail.data?.previewFolderId &&

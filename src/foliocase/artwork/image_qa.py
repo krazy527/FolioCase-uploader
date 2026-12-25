@@ -93,18 +93,22 @@ def qa_prompt(prompt, visual, people, period=""):
     return "\n".join(lines)
 
 
-def parse_verdict(result):
+def parse_verdict(result, *, strict=False):
     if not isinstance(result, dict) or result.get("verdict") not in ("pass", "fail"):
         raise ValueError("verdict must be pass or fail")
+    if strict and not isinstance(result.get("problems"), list):
+        raise ValueError("The visual audit must include a findings list.")
     problems = []
     for row in result.get("problems") or []:
         if isinstance(row, dict) and row.get("kind") in PROBLEMS:
             problems.append({"kind": row["kind"], "detail": " ".join(str(row.get("detail") or "").split())[:200]})
+    if strict and ((result["verdict"] == "fail") != bool(problems) or len(problems) != len(result.get("problems") or [])):
+        raise ValueError("The visual audit verdict and its findings do not agree.")
     verdict = "fail" if result["verdict"] == "fail" and problems else "pass"
     return {"verdict": verdict, "problems": problems[:5] if verdict == "fail" else []}
 
 
-def ask_vision(prompt, image, *, models=GEMINI_MODELS, opener=urllib.request.urlopen):
+def ask_vision(prompt, image, *, models=GEMINI_MODELS, opener=urllib.request.urlopen, strict=False):
     """One Gemini vision request; tries the second model on a provider failure."""
     key = os.environ.get("GEMINI_API_KEY", "").strip()
     body = json.dumps({
@@ -125,7 +129,8 @@ def ask_vision(prompt, image, *, models=GEMINI_MODELS, opener=urllib.request.url
             usage = payload.get("usageMetadata") or {}
             cost.tokens(row, usage.get("promptTokenCount"), usage.get("candidatesTokenCount"), prompt=prompt)
             parts = payload["candidates"][0]["content"]["parts"]
-            return parse_verdict(json.loads("".join(part.get("text", "") for part in parts if not part.get("thought"))))
+            return parse_verdict(json.loads("".join(part.get("text", "") for part in parts if not part.get("thought"))),
+                                 strict=strict)
         except QA_ERRORS as error:
             if isinstance(error, urllib.error.HTTPError):
                 error.close()

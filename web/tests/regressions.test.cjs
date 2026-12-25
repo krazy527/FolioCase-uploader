@@ -274,13 +274,19 @@ test('Drive episode and scene choices dispatch only inputs for the selected acti
       assert.deepEqual(m2.requests[index + 2].payload.inputs, { mode: 'trial', trial_episode: episode,
         trial_scene: scene, trial_art: 'reuse', narrator_avatar: 'auto' });
     }
+    set(m2, 'Trial output', 'takelab');
+    await run(m2);
+    assert.deepEqual(m2.requests[4].payload.inputs, { mode: 'trial', trial_episode: episode,
+      trial_scene: '3', trial_art: 'reuse', narrator_avatar: 'auto', trial_takelab: true });
+    set(m2, 'Trial scene', '');
+    assert.equal(field(m2, 'Trial output'), undefined);
     set(m2, 'Render action', 'approve');
     set(m2, 'Episode', episode);
     await run(m2);
-    assert.equal(m2.requests.length, 4);
+    assert.equal(m2.requests.length, 5);
     set(m2, 'Saved preview title', code);
     await run(m2);
-    assert.deepEqual(m2.requests[4], { url: '/api/episodes', payload: { action: 'approvePreview', id: driveFolder, code } });
+    assert.deepEqual(m2.requests[5], { url: '/api/episodes', payload: { action: 'approvePreview', id: driveFolder, code } });
 
     const m1 = form('m1');
     set(m1, 'Draft action', 'refresh');
@@ -1475,6 +1481,7 @@ test('M1 and M2 workflow modes dispatch separately and reject conflicting option
     [m2, { mode: 'trial', trial_episode: id, background_music: 'file:music-fixture-01' }],
     ...['auto', 'male', 'female', 'off'].map(narrator_avatar => [m2, { narrator_avatar }]),
     ...['reuse', 'klein', 'schnell', 'dev', 'cards'].map(trial_art => [m2, { mode: 'trial', trial_episode: id, trial_scene: '3', trial_art }]),
+    [m2, { mode: 'trial', trial_episode: id, trial_scene: '3', trial_takelab: true }],
     [m2, { mode: 'trial', trial_episode: 'meera-grounded' }], [m2, { hf_voice_only_episode: id }],
     [m2, { approve_preview: 'a'.repeat(64) }], [m2, { retry_captions_episode: id }],
     ['m0_init.yml', {}], ['m3_autonomous_loop.yml', {}], ['editorial_pilots.yml', { action: 'draft' }],
@@ -1489,6 +1496,10 @@ test('M1 and M2 workflow modes dispatch separately and reject conflicting option
     [m1, { mode: 'trial', refresh_episode: id }], [m1, { review_episode: id, cloudflare_check: 'access' }],
     [m1, { refresh_episode: id, refresh_scene: '1', refresh_asset: 'thumbnail' }], [m1, { refresh_asset: 'short_1' }],
     [m2, { trial_scene: '1' }], [m2, { mode: 'trial', approve_preview: 'a'.repeat(64) }],
+    [m2, { mode: 'prod', trial_takelab: true }], [m2, { mode: 'preview', trial_takelab: true }],
+    [m2, { mode: 'trial', trial_episode: id, trial_takelab: true }],
+    [m2, { mode: 'trial', trial_scene: '3', trial_takelab: true }],
+    [m2, { mode: 'trial', trial_episode: 'meera', trial_scene: '3', trial_takelab: true }],
     [m2, { hf_voice_only_episode: id, retry_captions_episode: id }],
     [m2, { mode: 'trial', trial_episode: 'meera-grounded', trial_art: 'cards' }],
     [m2, { mode: 'trial', episode: id }], [m2, { mode: 'preview', approve_preview: 'a'.repeat(64) }],
