@@ -7,6 +7,8 @@ from PIL import Image
 import pytest
 
 from foliocase.audio import takelab_mix
+from foliocase.audio.media_mix import select_cinematic_effects
+from foliocase.audio.scene_sfx import replace_stock_foley
 from foliocase.publishing import episode_release, production_review as review, takelab_preview
 from foliocase.trials import takelab
 from foliocase.video import render_clips
@@ -131,7 +133,8 @@ def test_preview_selection_refuses_to_overwrite_a_started_release_or_new_script(
 
 
 @pytest.mark.skipif(unsupported_media_tools() is not None, reason="requires FFmpeg and FFprobe")
-def test_native_scene_uses_verified_picture_and_foley_with_original_card(tmp_path):
+@pytest.mark.parametrize("interpolate", [False, True])
+def test_native_scene_uses_verified_picture_and_foley_with_original_card(tmp_path, interpolate):
     still, card = tmp_path / "scene.png", tmp_path / "card.png"
     Image.new("RGB", (1280, 720), (190, 20, 20)).save(still)
     Image.new("RGB", (1280, 720), (20, 180, 20)).save(card)
@@ -150,7 +153,8 @@ def test_native_scene_uses_verified_picture_and_foley_with_original_card(tmp_pat
     shots = [(VisualShot(1, 0, 14, "wide"), still, "wide"),
              (VisualShot(2, 14, 25, "wide", card={"type": "quote"}), card, "wide")]
     render_clips.render_scene_clip(str(still), str(voice), str(target), 1, pictures=shots,
-                                  scene_picture=picture, scene_picture_frames=24, scene_foley=foley)
+                                  scene_picture=picture, scene_picture_frames=24, scene_foley=foley,
+                                  scene_picture_interpolate=interpolate)
     stream = takelab_media.streams(target, count=True)[0]
     assert stream["avg_frame_rate"] == "25/1" and stream["nb_read_frames"] == "25"
     raw = takelab_media.run_ffmpeg("-i", target, "-vf", "select='eq(n,7)+eq(n,20)',scale=1:1", "-fps_mode", "vfr",
@@ -161,3 +165,35 @@ def test_native_scene_uses_verified_picture_and_foley_with_original_card(tmp_pat
     assert np.max(np.abs(samples[9_000:15_000])) > .1
     assert np.max(np.abs(samples[29_000:35_000])) > .1
     assert np.max(np.abs(samples[18_000:24_000])) < .002
+
+
+def test_foley_replaces_only_its_explicit_stock_effect_inside_the_shot():
+    windows = [(2.0, 4.0, ["footsteps", "room_tone"])]
+    cue = {"status": "planned", "kind": "footsteps", "start": 13.0, "origin": "inferred"}
+    playback = lambda at, **_: at + 10
+    kept = [{**cue, "start": 14.0}, {**cue, "kind": "room_tone"}, {**cue, "kind": "knock"},
+            {**cue, "origin": "authored"}, {**cue, "priority": "story"}]
+    for row in [cue, *kept]:
+        replace_stock_foley(row, windows, playback)
+    assert cue["status"] == "skipped"
+    assert all(row["status"] == "planned" for row in kept)
+
+
+def test_custom_crowd_ambience_can_share_a_beat_with_footsteps():
+    ambience = {"status": "planned", "kind": "crowd_murmur", "priority": "ambience",
+                "start_seconds": 2.0, "duration_seconds": 2.0}
+    contact = {"status": "planned", "kind": "footsteps", "priority": "action",
+               "start_seconds": 2.15, "duration_seconds": .4}
+    cache = {"crowd_murmur": ("crowd.wav", 2.0), "footsteps": ("steps.wav", .4)}
+    assert len(select_cinematic_effects([ambience, contact], cache)) == 2
+    assert ambience["status"] == contact["status"] == "used"
+
+
+@pytest.mark.parametrize("field", ["black_intervals_seconds", "silence_intervals_seconds"])
+def test_take_lab_final_preview_blocks_unexpected_black_or_silence(field):
+    good = {"integrated_lufs": -13.5, "true_peak_dbtp": -1.2}
+    checks = {"episode.mp4": good.copy(), "short.mp4": good.copy()}
+    takelab_preview.verify_final_preview(checks)
+    checks["short.mp4"][field] = [(10.0, 16.0)]
+    with pytest.raises(ValueError, match="Unexpected"):
+        takelab_preview.verify_final_preview(checks)

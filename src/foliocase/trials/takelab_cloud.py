@@ -10,6 +10,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 from uuid import uuid4
 from zipfile import ZipFile, ZipInfo
 
@@ -18,7 +19,7 @@ from foliocase.trials import takelab, takelab_assemble, takelab_audio, takelab_k
 
 STATE = re.compile(r"takelab/(ep_[A-Za-z0-9_-]+_p[1-9][0-9]*)/scene-([1-9][0-9]*)/([a-f0-9]{64})\.zip")
 GPU_STEPS = {"keyframe", "motion"}
-CPU_STEPS = {"capture", "review-keyframe", "plan-motion", "review-motion", "preview"}
+CPU_STEPS = {"capture", "review-keyframe", "plan-motion", "review-motion", "preview", "assemble"}
 MAX_ARCHIVE = 2 * 1024**3
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -98,13 +99,15 @@ def run_cpu(request, bundle, work, episode):
         motion.prepare(bundle, evidence)
     elif step == "review-motion":
         motion.review(motion_plan(bundle), request["shot"], request["stage"], request["attempt"], evidence)
-    elif step == "preview":
-        from foliocase.publishing import production_review as review
-        from foliocase.services.drive_utils import channel_drive_root, find_folder, get_drive_service
-
+    elif step in {"preview", "assemble"}:
         assembly = motion.assembly_input(motion_plan(bundle))
         mix = takelab_audio.mix(assembly)
         delivery = takelab_assemble.assemble(assembly, mix)
+        if step == "assemble":
+            return
+        from foliocase.publishing import production_review as review
+        from foliocase.services.drive_utils import channel_drive_root, find_folder, get_drive_service
+
         m2(work, episode, "--takelab-preview-delivery", delivery)
         drive = get_drive_service()
         root = channel_drive_root(drive, find_folder)
@@ -167,7 +170,22 @@ def dispatch(request, worker=None):
             get = client.generate_presigned_url("get_object", Params={"Bucket": bucket, "Key": state}, ExpiresIn=3600)
             put = client.generate_presigned_url("put_object", Params={"Bucket": bucket, "Key": pending}, ExpiresIn=3600)
             try:
-                result, status = worker(request, get, put)
+                started = time.monotonic()
+                result, status, *stats = worker(request, get, put)
+                elapsed = time.monotonic() - started
+                if stats:
+                    row = stats[0]
+                    name = f"{request['shot']} {request['stage'] if step == 'motion' else step} take {request['attempt']}"
+                    line = (f"{name} · {'warm' if row['warm'] else 'cold'} ComfyUI · {elapsed:.1f}s remote wall · "
+                            f"read {row['read_seconds']:.1f}s · startup {row['startup_seconds']:.1f}s · "
+                            f"render/QC {row['render_seconds']:.1f}s · write {row['write_seconds']:.1f}s")
+                    if "gpu_samples" in row:
+                        line += (f" · GPU mean {row['gpu_mean']:.0f}% ({row['gpu_samples']} samples during render) · "
+                                 f"peak VRAM {row['gpu_peak_memory_mib']} MiB")
+                    print(line, flush=True)
+                    if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
+                        with open(summary, "a", encoding="utf-8") as report:
+                            print(f"- {line}", file=report)
                 returned = work / "worker.zip"
                 if client.head_object(Bucket=bucket, Key=pending)["ContentLength"] > MAX_ARCHIVE:
                     raise ValueError("Hosted worker output exceeds the scene archive limit.")
@@ -201,7 +219,7 @@ def parse_request(value):
         if type(number) is not int:
             raise ValueError(f"Hosted {field} must be a whole number.")
         request[field] = number
-    if request["step"] not in GPU_STEPS | CPU_STEPS:
+    if request["step"] not in GPU_STEPS | CPU_STEPS | {"compare"}:
         raise ValueError("Unknown hosted step.")
     if request["stage"] not in motion.STAGES:
         raise ValueError("Unknown motion stage.")
@@ -214,7 +232,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--request", default=os.environ.get("TAKELAB_REQUEST", ""))
     args = parser.parse_args()
-    dispatch(parse_request(args.request))
+    request = parse_request(args.request)
+    if request["step"] == "compare":
+        raise ValueError("Run the motion comparison through the hosted Modal workflow.")
+    dispatch(request)
 
 
 if __name__ == "__main__":

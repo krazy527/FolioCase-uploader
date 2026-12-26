@@ -251,7 +251,7 @@ def select_cinematic_effects(rows, cache, *, limit=12, occupied=(), horror_score
         start = row["start_seconds"]
         end = start + row["duration_seconds"]
         kind = "horror_sting" if horror_score and row["kind"] == "boom_impact" else row["kind"]
-        group = groups.get(kind, "foley")
+        group = "ambience" if row["priority"] == "ambience" else groups.get(kind, "foley")
         reason = None
         if len(used) >= limit:  # an ear ring rides with its climax and does not spend the budget
             reason = "episode effect budget reached"

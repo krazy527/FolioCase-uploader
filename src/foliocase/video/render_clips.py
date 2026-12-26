@@ -97,7 +97,8 @@ def motion_filter(input_index):
 def render_scene_clip(img_path, audio_path, clip_path, duration, zoom_in=True, chapter=None, pace=1.0, opening=False,
                       *, chapter_fade_in=False, chapter_fade_out=False, avatar_track=None, shot_type="",
                       trial=False, pictures=(), labels=(), chapter_window=None, dialogue_avatar=False, hook_seconds=0, watermark=None, watermark_label="FolioCase",
-                      motion_clips=(), scene_picture=None, scene_picture_frames=None, scene_foley=None):
+                      motion_clips=(), scene_picture=None, scene_picture_frames=None, scene_foley=None,
+                      scene_picture_interpolate=False):
     """``motion_clips`` (aligned with ``pictures``) replaces a picture's zoom filter with its 2.5D clip."""
     frames = round(duration * FRAME_RATE)
     extra_inputs = []
@@ -140,8 +141,9 @@ def render_scene_clip(img_path, audio_path, clip_path, duration, zoom_in=True, c
             raise ValueError("A TakeLab scene replacement needs its locked frame count.")
         cards = [f"between(n,{shot.start_frame},{shot.end_frame - 1})" for shot, _, _ in pictures if shot.card]
         enabled = f":enable='not({'+'.join(cards)})'" if cards else ""
+        cadence = (f"framerate=fps={FRAME_RATE}:flags=scene_change_detect" if scene_picture_interpolate else f"fps={FRAME_RATE}")
         picture += (f"[native];[{index}:v]trim=end_frame={scene_picture_frames},setpts=PTS-STARTPTS,"
-                    f"fps={FRAME_RATE},scale=1280:720,setsar=1[reviewed];"
+                    f"{cadence},scale=1280:720,setsar=1[reviewed];"
                     f"[native][reviewed]overlay=eof_action=pass:repeatlast=0{enabled}")
     work_dir = os.path.dirname(os.path.abspath(clip_path))
     if chapter:

@@ -40,7 +40,7 @@ from foliocase.video.render_shared import (
     avatar_shots, dialogue_edit, episode_card_sources, is_character_turn, pool_artwork, scene_artwork, voice_pauses,
 )
 from foliocase.artwork.scene_direction import EMOTIONS, MUSIC_MOODS, cue_value, scene_anchor, scene_tension
-from foliocase.audio.scene_sfx import CACHE_ERRORS, plan_scene_sound, select_scene_sounds
+from foliocase.audio.scene_sfx import CACHE_ERRORS, plan_scene_sound, replace_stock_foley, select_scene_sounds
 from foliocase.audio.soundtrack import HORROR_PIANO
 from foliocase.audio.speech_audio import PCM_RATE
 from foliocase.audio.speech_tracks import cinematic_render_summary, measured_performance, narration_pace, performance_report
@@ -295,7 +295,7 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
         chapter_window = chapter_overlay_window(clip_duration, labels, blocked=blocked, cut=planned_cut) if new_chapter else None
         scene_media = take_lab_delivery.scene_media(work_dir, scene_id, audio_path, plan_records[str(scene_id)],
                                                      FRAME_RATE, pace) if take_lab_delivery else {}
-        reviewed_foley = "scene_foley" in scene_media
+        foley_windows = getattr(take_lab_delivery, "foley_windows", ()) if "scene_foley" in scene_media else ()
         with (narrator.track(audio_path, shots, work_dir, pace=pace) if narrator else nullcontext()) as avatar_track:
             avatar_composited = render_scene_clip(
                 str(pictures[0][1]), audio_path, clip_path, clip_duration,
@@ -336,7 +336,11 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
             before_duration = media_duration(before)
             after_duration = media_duration(after)
             resumed = cursor + before_duration + intro_duration
-        if not reviewed_foley and sound_cache is not None and (not story_first or scene.get("sfx")) and not any(
+        def playback_time(seconds, *, ending=False):
+            after_bumper = hook_break and (seconds > cut or seconds == cut and not ending)
+            return round(resumed + seconds - cut if after_bumper else cursor + seconds, 6)
+
+        if sound_cache is not None and (not story_first or scene.get("sfx")) and not any(
             beat["sfx_triggers"] for beat in beats
         ):
             cue = plan_scene_sound(
@@ -345,17 +349,16 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
                 hook_cut=cut if hook_break else None, resumed=resumed, sentence_starts=speech.starts,
             )
             if cue is not None:
+                replace_stock_foley(cue, foley_windows, playback_time)
                 sound_plan.append(cue)
-        def playback_time(seconds, *, ending=False):
-            after_bumper = hook_break and (seconds > cut or seconds == cut and not ending)
-            return round(resumed + seconds - cut if after_bumper else cursor + seconds, 6)
 
         cinematic_sounds.extend(authored_cues(episode, scene_id, speech, playback_time))
         if cinematic_profile:
             limits = (cut,) if hook_break else ()
             effects, moods = cinematic.timed_cues(beats, speech, performance, playback_time, scene_id=scene_id, limits=limits)
-            if not reviewed_foley:
-                cinematic_sounds.extend(effects)
+            for effect in effects:
+                replace_stock_foley(effect, foley_windows, playback_time)
+            cinematic_sounds.extend(effects)
             mood_cues.extend(moods)
             if scene.get("emotion_phase"):
                 chapter_events[-1].setdefault("emotion_curve", []).append({

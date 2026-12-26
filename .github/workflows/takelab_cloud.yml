@@ -6,7 +6,7 @@ on:
       step:
         description: Hosted operation. Preview saves the regular Drive review package.
         type: choice
-        options: [capture, keyframe, review-keyframe, plan-motion, motion, review-motion, preview]
+        options: [capture, keyframe, review-keyframe, plan-motion, motion, review-motion, preview, compare]
         required: true
       episode:
         description: Buffered episode ID (capture only).
@@ -16,7 +16,7 @@ on:
         type: number
         default: 0
       state:
-        description: Exact R2 state key from the preceding job.
+        description: Exact R2 state key. For compare, use a scene capture or keyframe state before motion planning.
         type: string
       shot:
         description: Shot ID for render or review.
@@ -47,7 +47,7 @@ concurrency:
 jobs:
   scene:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: ${{ inputs.step == 'compare' && 150 || 90 }}
     env:
       PYTHONPATH: src
       TAKELAB_REQUEST: ${{ toJSON(inputs) }}
@@ -66,7 +66,7 @@ jobs:
           sudo apt-get install -y ffmpeg fonts-dejavu-core fonts-noto-core espeak-ng
           python -m pip install -r requirements.txt 'boto3>=1.35,<2' 'modal>=1.1.4,<2'
       - name: Run selected GPU shot
-        if: inputs.step == 'keyframe' || inputs.step == 'motion'
+        if: inputs.step == 'keyframe' || inputs.step == 'motion' || inputs.step == 'compare'
         env:
           MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
           MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
@@ -74,7 +74,16 @@ jobs:
           TAKELAB_COMFY_REGISTRY_SECRET: ${{ vars.TAKELAB_COMFY_REGISTRY_SECRET }}
           TAKELAB_MODAL_VOLUME: ${{ vars.TAKELAB_MODAL_VOLUME }}
           TAKELAB_COMFY_ENTRY: ${{ vars.TAKELAB_COMFY_ENTRY || '/opt/ComfyUI/main.py' }}
+          TAKELAB_DAILY_REVIEW_MODEL: ${{ vars.TAKELAB_DAILY_REVIEW_MODEL }}
+          GEMINI_API_KEY: ${{ inputs.step == 'compare' && secrets.GEMINI_API_KEY || '' }}
         run: modal run src/foliocase/trials/takelab_modal.py
+      - name: Save private comparison videos
+        if: ${{ !cancelled() && inputs.step == 'compare' && hashFiles('output/trials/takelab-comparison/comparison.json') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: takelab-motion-comparison
+          path: output/trials/takelab-comparison/
+          retention-days: 7
       - name: Capture or create private Drive Preview
         if: inputs.step == 'capture' || inputs.step == 'preview'
         env:

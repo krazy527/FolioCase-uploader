@@ -192,6 +192,18 @@ def plan_scene_sound(scene, duration, pauses, *, cursor, chapter_open=False, pag
     return {**row, "status": "planned", "start": start, "limit": limit, "sentence": boundary + 1}
 
 
+def replace_stock_foley(cue, windows, playback_time):
+    """Replace a timed stock cue only where an approved shot explicitly provides that effect."""
+    if (not windows or cue.get("status") != "planned" or cue.get("origin") == "authored"
+            or cue.get("priority") in {"story", "ambience"} or cue.get("category") in {"ambience", "transition"}
+            or cue.get("kind") in AMBIENCE | TRANSITIONS):
+        return
+    start = cue.get("start_seconds", cue.get("start"))
+    if start is not None and any(cue.get("kind") in kinds and playback_time(left) <= start < playback_time(right, ending=True)
+                                 for left, right, kinds in windows):
+        cue.update(status="skipped", reason="replaced by reviewed TakeLab Foley for this shot")
+
+
 def select_scene_sounds(rows, cache):
     """Spend the episode budget on the clearest turns, then return them in playback order."""
     planned = sorted(

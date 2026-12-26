@@ -1,14 +1,17 @@
 """Run a bounded, resumable TakeLab scene and save a private daily M2 preview."""
 
 import base64
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import tempfile
 
 import requests
+from PIL import Image
 
 from foliocase.services import cost_receipt as cost
 from foliocase.trials import takelab, takelab_cloud as cloud, takelab_keyframes as keys, takelab_motion as motion
@@ -16,10 +19,10 @@ from foliocase.video.motion import takelab_media as media
 
 
 class SceneState:
-    def __init__(self, episode, scene, *, source=""):
+    def __init__(self, episode, scene, *, source="", checkpoint="daily-state"):
         self.client, self.bucket = cloud.r2(), os.environ["R2_BUCKET"]
         self.prefix = f"takelab/{episode}/scene-{scene}/"
-        self.pointer = self.prefix + "daily-state.json"
+        self.pointer = self.prefix + checkpoint + ".json"
         self.state = None
         self.recovery_state = None
         self.source = source
@@ -59,14 +62,15 @@ class SceneState:
         self.state = state
 
     @contextmanager
-    def bundle(self):
+    def bundle(self, state=None):
+        checkpoint = state or self.state
         with tempfile.TemporaryDirectory(prefix="foliocase-takelab-daily-") as directory:
             work = Path(directory)
             archive, bundle = work / "state.zip", work / "bundle"
-            if self.client.head_object(Bucket=self.bucket, Key=self.state)["ContentLength"] > cloud.MAX_ARCHIVE:
+            if self.client.head_object(Bucket=self.bucket, Key=checkpoint)["ContentLength"] > cloud.MAX_ARCHIVE:
                 raise ValueError("The daily state exceeds the hosted scene archive limit.")
-            self.client.download_file(self.bucket, self.state, str(archive))
-            cloud.unpack(archive, bundle, self.state)
+            self.client.download_file(self.bucket, checkpoint, str(archive))
+            cloud.unpack(archive, bundle, checkpoint)
             yield bundle, work
 
     def dispatch(self, step, worker=None, **values):
@@ -84,9 +88,13 @@ def review_media(model, prompt, assets, fields):
         raise ValueError("TakeLab review media exceeds the inline audit limit.")
     parts = [{"text": prompt}]
     for path, mime in assets:
-        parts.append({"inline_data": {"mime_type": mime, "data": base64.b64encode(path.read_bytes()).decode("ascii")}})
+        part = {"inline_data": {"mime_type": mime, "data": base64.b64encode(path.read_bytes()).decode("ascii")}}
+        if mime == "video/mp4":
+            part["videoMetadata"] = {"fps": 4}
+        parts.append(part)
     schema = {"type": "object", "properties": {"text": {"type": "array", "items": {"type": "string"}},
-               **{field: {"type": "boolean"} for field in fields}}, "required": ["text", *fields]}
+               "correction": {"type": "string"}, **{field: {"type": "boolean"} for field in fields}},
+              "required": ["text", "correction", *fields]}
     row = cost.text_attempt("Gemini", model)
     response = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
                              headers={"x-goog-api-key": os.environ["GEMINI_API_KEY"].strip()},
@@ -102,14 +110,31 @@ def review_media(model, prompt, assets, fields):
     report = json.loads("".join(part.get("text", "") for part in response_parts if not part.get("thought")))
     if (not isinstance(report, dict) or not isinstance(report.get("text"), list)
             or not all(isinstance(line, str) for line in report["text"])
-            or any(type(report.get(field)) is not bool for field in fields)):
+            or not isinstance(report.get("correction"), str) or any(type(report.get(field)) is not bool for field in fields)):
         raise ValueError("Gemini returned incomplete TakeLab review evidence.")
     return report
 
 
-def keyframe_step(state, shot_id, model, worker):
+def review_image(source, work, name):
+    target = work / f"{name}.jpg"
+    with Image.open(source) as image:
+        image.thumbnail((960, 540), Image.Resampling.LANCZOS)
+        image.convert("RGB").save(target, quality=90)
+    return target, "image/jpeg"
+
+
+def correction_for(report, fallback):
+    return (" ".join(report["correction"].replace("\0", "").split()) or fallback)[:380]
+
+
+def keyframe_step(state, shot_id, model, worker, *, next_shot=None):
+    correction = ""
+    prefetch = False
     with state.bundle() as (bundle, _):
         folder, plan = keys.prepare(bundle)
+        if next_shot:
+            _, next_take = keys.attempt_folder(folder, plan, next_shot, 1)
+            prefetch = not next_take.exists()
         attempts = [(attempt, keys.attempt_folder(folder, plan, shot_id, attempt)[1])
                     for attempt in range(1, keys.MAX_ATTEMPTS + 1)]
         ready = [(attempt, take) for attempt, take in attempts if (take / "keyframe.json").is_file()]
@@ -121,53 +146,117 @@ def keyframe_step(state, shot_id, model, worker):
                         raise ValueError(f"{shot_id} approval no longer matches its image.")
                     return
         pending = [attempt for attempt, take in ready if not (take / "review.json").exists()]
-        if not pending and (ready or any((take / "failure.json").is_file() for _, take in attempts)):
-            raise ValueError(f"{shot_id} is held by its previous take. Inspect the saved state before retrying.")
         attempt = max(pending, default=1)
+        if not pending and ready:
+            number, last = ready[-1]
+            receipt = takelab.read_json(last / "review.json")
+            correction = receipt["evidence"].get("correction", "")
+            if (number >= keys.MAX_ATTEMPTS or not correction or not keys.retryable(last)
+                    or (attempts[number][1] / "failure.json").exists()):
+                raise ValueError(f"{shot_id} is held by its previous take. Inspect the saved state before retrying.")
+            attempt = number + 1
+        elif not pending and any((take / "failure.json").is_file() for _, take in attempts):
+            raise ValueError(f"{shot_id} has a failed keyframe take. Inspect the saved state before retrying.")
     if not pending:
-        state.dispatch("keyframe", worker, shot=shot_id)
-    with state.bundle() as (bundle, _):
-        folder, plan = keys.prepare(bundle)
-        shot, take = keys.attempt_folder(folder, plan, shot_id, attempt)
-        result = keys.verified_candidate(take)
-        if result["references"]:
-            raise ValueError(f"{shot_id} needs the configured identity review for its supplied character references.")
-        report = review_media(model, "Review this generated keyframe against the following shot. Transcribe accidental "
-                              "visible text in text (empty array if none). Set visual true only if staging and main "
-                              f"story action match and there are no obvious visual defects. Shot: {shot['prompt']}",
-                              [(take / "keyframe.png", "image/png")], ("visual",))
-    state.dispatch("review-keyframe", shot=shot_id, attempt=attempt, evidence=json.dumps({"image_sha256": result["image_sha256"],
-                   "ocr": {"engine": model, "text": report["text"]},
-                   "visual": {"engine": model, "verdict": "pass" if report["visual"] else "fail"}}))
-    if not report["visual"] or any(line.strip() for line in report["text"]):
+        state.dispatch("keyframe", worker, shot=shot_id, attempt=attempt, correction=correction)
+    if prefetch:
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            audit = executor.submit(keyframe_evidence, state, state.state, shot_id, attempt, model)
+            state.dispatch("keyframe", worker, shot=next_shot)
+            evidence, approved = audit.result()
+    else:
+        evidence, approved = keyframe_evidence(state, state.state, shot_id, attempt, model)
+    state.dispatch("review-keyframe", shot=shot_id, attempt=attempt, evidence=json.dumps(evidence))
+    if not approved and attempt < keys.MAX_ATTEMPTS:
+        return keyframe_step(state, shot_id, model, worker)
+    if not approved:
         state.save(state.state, hold=True)
         raise ValueError(f"Automated keyframe review held {shot_id}. See state {state.state}.")
 
 
+def keyframe_evidence(state, checkpoint, shot_id, attempt, model):
+    with state.bundle(checkpoint) as (bundle, work):
+        folder, plan = keys.prepare(bundle)
+        shot, take = keys.attempt_folder(folder, plan, shot_id, attempt)
+        result = keys.verified_candidate(take)
+        assets = [review_image(take / "keyframe.png", work, "keyframe")]
+        identity = {}
+        for index, (name, digest) in enumerate(sorted(result["references"].items()), start=1):
+            paths = list((folder / "references").glob(f"{digest}.*"))
+            if len(paths) != 1 or takelab.sha256(paths[0]) != digest:
+                raise ValueError(f"{shot_id} needs its exact approved reference for {name} in the hosted bundle.")
+            field = f"reference_{index}"
+            identity[field] = name
+            assets.append(review_image(paths[0], work, field))
+        anchors = (" The images after the keyframe are reference portraits in this order: "
+                   + ", ".join(f"{field} = {name}" for field, name in identity.items())
+                   + ". Set each reference flag true only if the character's face, wardrobe and identity match.") if identity else ""
+        report = review_media(model, "Review the first image as the proposed keyframe. List accidental visible text in text. "
+                              "Set visual true only if framing, staging and story action match without visible defects. "
+                              "For a failure give a short, specific correction for a new take, otherwise return an empty correction. "
+                              f"Shot: {shot['prompt']}.{anchors}", assets, ("visual", *identity))
+    evidence = {"image_sha256": result["image_sha256"], "ocr": {"engine": model, "text": report["text"]},
+                "visual": {"engine": model, "verdict": "pass" if report["visual"] else "fail"}}
+    if identity:
+        evidence["identity"] = {"engine": f"{model} reference match review",
+                                "scores": {name: int(report[field]) for field, name in identity.items()}}
+    approved = keys.assess(result, evidence)["status"] == "approved"
+    if not approved:
+        evidence["correction"] = correction_for(report, "Correct the framing and staging against the shot directions and reference portraits. Remove accidental lettering.")
+    return evidence, approved
+
+
+def render_keyframes(state, shots, model, worker):
+    ids = [shot["id"] for shot in shots]
+    for shot_id, next_shot in zip(ids, [*ids[1:], None], strict=True):
+        keyframe_step(state, shot_id, model, worker, next_shot=next_shot)
+
+
 def motion_step(state, shot_id, stage, model, worker):
+    attempt, correction = 1, ""
     with state.bundle() as (bundle, _):
         path = cloud.motion_plan(bundle)
         shot = motion.selected(takelab.read_json(path), shot_id)
         base, _ = motion.stage_path(path.parent, shot, stage)
-        take = base / "take-1"
-        exists = (take / "result.json").exists()
-        if any((base / f"take-{attempt}" / "review.json").exists() for attempt in range(1, motion.MAX_ATTEMPTS + 1)):
+        reviews = [(number, takelab.read_json(take / "review.json")) for number in range(1, motion.MAX_ATTEMPTS + 1)
+                   if ((take := base / f"take-{number}") / "review.json").exists()]
+        if any(receipt["evidence"]["verdict"] == "pass" for _, receipt in reviews):
             motion.accepted(base, stage)
             return
+        if reviews:
+            number, last = reviews[-1]
+            correction = last["evidence"].get("correction", "")
+            if number >= motion.MAX_ATTEMPTS:
+                raise ValueError(f"{shot_id} has no approved {stage} take.")
+            attempt = number + 1
+        exists = (base / f"take-{attempt}" / "result.json").exists()
+        if not exists and attempt > 1 and not correction:
+            raise ValueError(f"{shot_id} needs a manual correction for its previous {stage} take.")
     if not exists:
-        state.dispatch("motion", worker, shot=shot_id, stage=stage)
+        state.dispatch("motion", worker, shot=shot_id, stage=stage, attempt=attempt, correction=correction)
     with state.bundle() as (bundle, work):
         path = cloud.motion_plan(bundle)
         shot = motion.selected(takelab.read_json(path), shot_id)
         base, upstream = motion.stage_path(path.parent, shot, stage)
-        take = base / "take-1"
+        take = base / f"take-{attempt}"
         exact = take / motion.OUTPUT[stage]
         result = motion.verified_result(take)
         checks = motion.QA[stage]
         if stage == "animate":
-            _, _, reference, _ = motion.context(path)
-            assets = [(reference / shot["image"], "image/png"), (exact, "video/mp4")]
-            direction = shot["prompt"] + ". Compare the video to the approved reference and check the motion."
+            _, folder, reference, plan = motion.context(path)
+            assets = [review_image(reference / shot["image"], work, "approved-keyframe"), (exact, "video/mp4")]
+            assets.extend(review_image(take / name, work, f"current-{index}")
+                          for index, name in enumerate(result["review_frames"], start=1))
+            direction = shot["prompt"] + ". Compare the video and its frames to the approved keyframe. Look for flicker, warping and lost action."
+            previous = next((row for row in plan["shots"] if row["end_frame"] == shot["start_frame"]), None)
+            if previous:
+                previous_base, _ = motion.stage_path(folder, previous, "animate")
+                picture, _, _ = motion.accepted(previous_base, "animate")
+                result_frames = motion.verified_result(picture.parent)["review_frames"]
+                assets.append(review_image(picture.with_name(max(result_frames, key=result_frames.get)), work, "previous-end"))
+                direction += (" The last still is the previous shot's final frame. Check continuity of any shared characters, "
+                              "wardrobe, eye lines and set while allowing the planned change of angle or subject. "
+                              f"Previous shot: {previous['prompt']}")
         else:
             video, audio = (upstream, exact) if stage == "foley" else (exact, work / "dialogue.wav")
             if stage == "lip-sync":
@@ -183,20 +272,52 @@ def motion_step(state, shot_id, stage, model, worker):
                              "Compare the original silent clip to the delivered clip with dialogue. "
                              "Check picture continuity, motion and mouth sync with the supplied voice.")
         report = review_media(model, f"Review {stage}. Set {', '.join(checks)} true only when verified. "
-                              f"List accidental readable text in text. {direction}", assets, checks)
+                              "List accidental readable text in text. On failure give a concrete correction for a new take. "
+                              f"On success leave correction empty. {direction}", assets, checks)
     approved = all(report[field] for field in checks) and not any(line.strip() for line in report["text"])
     evidence = {"sha256": result["files"][exact.name]["sha256"], "engine": model, "verdict": "pass" if approved else "fail",
                 **{field: report[field] for field in checks}}
-    state.dispatch("review-motion", shot=shot_id, stage=stage, evidence=json.dumps(evidence))
+    if not approved:
+        evidence["correction"] = correction_for(report, "Follow the approved visual and timing references. Correct any drift and eliminate accidental text.")
+    state.dispatch("review-motion", shot=shot_id, stage=stage, attempt=attempt, evidence=json.dumps(evidence))
+    if not approved and attempt < motion.MAX_ATTEMPTS and stage != "lip-sync":
+        return motion_step(state, shot_id, stage, model, worker)
     if not approved:
         state.save(state.state, hold=True)
         raise ValueError(f"Automated {stage} review held {shot_id}. See state {state.state}.")
 
 
-def run(episode, worker):
+def reviewer():
     model = os.environ.get("TAKELAB_DAILY_REVIEW_MODEL", "").strip()
     if not re.fullmatch(r"gemini-[A-Za-z0-9.-]+", model) or not os.environ.get("GEMINI_API_KEY", "").strip():
         raise ValueError("Set TAKELAB_DAILY_REVIEW_MODEL and GEMINI_API_KEY before the daily pilot.")
+    return model
+
+
+def shot_plan(state, limit):
+    with state.bundle() as (bundle, _):
+        _, plan = keys.prepare(bundle)
+        shots = plan["shots"]
+        planned = bool(list((bundle / "motion").glob("*/plan.json")))
+        if not shots or len(shots) > limit:
+            raise ValueError(f"The scene has {len(shots)} generated shots. Set a suitable scene and shot cap.")
+    return shots, planned
+
+
+def render_motion(state, model, worker, directions, planned):
+    if not planned:
+        state.dispatch("plan-motion", evidence=json.dumps(directions))
+    with state.bundle() as (bundle, _):
+        motion_shots = takelab.read_json(cloud.motion_plan(bundle))["shots"]
+    for stage in motion.STAGES:
+        for shot in motion_shots:
+            if (stage == "lip-sync" and not shot["speech"]) or (stage == "foley" and not shot["foley"]):
+                continue
+            motion_step(state, shot["shot"], stage, model, worker)
+
+
+def run(episode, worker, *, validate=None):
+    model = reviewer()
     if not re.fullmatch(r"ep_[A-Za-z0-9_-]+_p[1-9][0-9]*", episode):
         raise ValueError("Daily TakeLab needs an eligible buffered episode ID from M2 preflight.")
     scene = int(os.environ.get("TAKELAB_DAILY_SCENE", "1"))
@@ -204,9 +325,17 @@ def run(episode, worker):
     if scene < 1 or not 1 <= limit <= 60:
         raise ValueError("Choose a positive daily scene and a shot cap between 1 and 60.")
     directions = json.loads(os.environ.get("TAKELAB_DAILY_DIRECTIONS") or "{}").get(episode, {})
+    tier = os.getenv("TAKELAB_DAILY_MOTION_TIER", "narration_fast")
+    if tier not in {"narration_fast", "narration_detail"}:
+        raise ValueError("Set the daily default motion profile to narration_fast or narration_detail.")
+    if not isinstance(directions, dict) or any(not isinstance(row, dict) for row in directions.values()):
+        raise ValueError("Daily motion directions must map shot IDs to direction objects.")
     cost.start("m2-takelab-daily", "preview")
     cost.bind(episode)
-    state = SceneState(episode, scene, source=os.environ.get("TAKELAB_DAILY_SOURCE", ""))
+    source = os.environ.get("TAKELAB_DAILY_SOURCE", "")
+    if directions or tier != "narration_fast":
+        source = takelab.fingerprint([source, tier, directions])
+    state = SceneState(episode, scene, source=source)
     seed = os.environ.get("TAKELAB_DAILY_SEED_STATE", "").strip()
     if not state.resume(seed):
         if seed and seed != state.recovery_state and seed.startswith(state.prefix):
@@ -214,21 +343,63 @@ def run(episode, worker):
             state.save(seed)
         else:
             state.dispatch("capture", episode=episode, scene=scene)
-    with state.bundle() as (bundle, _):
-        _, plan = keys.prepare(bundle)
-        shots = plan["shots"]
-        planned = list((bundle / "motion").glob("*/plan.json"))
-        if not shots or len(shots) > limit:
-            raise ValueError(f"The daily scene has {len(shots)} generated shots. Set a suitable scene and shot cap.")
-        if any(shot["character_ids"] for shot in shots):
-            raise ValueError("The daily scene requires character reference scoring. Use a scene without required reference IDs.")
-    for shot in shots:
-        keyframe_step(state, shot["id"], model, worker)
-    if not planned:
-        state.dispatch("plan-motion", evidence=json.dumps(directions))
-    with state.bundle() as (bundle, _):
-        motion_shots = takelab.read_json(cloud.motion_plan(bundle))["shots"]
-    for shot in motion_shots:
-        for stage in ["animate", *(["lip-sync"] if shot["speech"] else []), *(["foley"] if shot["foley"] else [])]:
-            motion_step(state, shot["shot"], stage, model, worker)
+    shots, planned = shot_plan(state, limit)
+    if set(directions) - {shot["id"] for shot in shots}:
+        raise ValueError("Daily motion directions refer to a shot outside this scene.")
+    if tier != "narration_fast":
+        directions = {shot["id"]: {"tier": tier, **directions.get(shot["id"], {})} for shot in shots}
+    if validate:
+        validate(shots, directions)
+    render_keyframes(state, shots, model, worker)
+    render_motion(state, model, worker, directions, planned)
     state.dispatch("preview")
+
+
+def compare(seed, worker, output, *, validate=None):
+    """Use the same approved keyframes and motion seeds for two private scene assemblies."""
+    match = cloud.STATE.fullmatch(seed)
+    if not match:
+        raise ValueError("Use an exact R2 capture or keyframe state for the motion comparison.")
+    episode, scene, revision = match.groups()
+    scene = int(scene)
+    model = reviewer()
+    limit = int(os.environ.get("TAKELAB_DAILY_MAX_SHOTS", "12"))
+    if not 1 <= limit <= 12:
+        raise ValueError("Compare one scene with a generated shot cap from 1 to 12.")
+    cost.start("m2-takelab-comparison", "preview")
+    cost.bind(episode)
+    shared = SceneState(episode, scene, checkpoint=f"comparison-{revision}-keyframes")
+    if not shared.resume():
+        shared.save(seed)
+    shots, planned = shot_plan(shared, limit)
+    if planned:
+        raise ValueError("Use a state from before motion planning so both variants can start from the same keyframes.")
+    if validate:
+        validate(shots, {})
+    render_keyframes(shared, shots, model, worker)
+    approved = shared.state
+    output.mkdir(parents=True, exist_ok=True)
+    comparisons = {}
+    for tier in ("narration_fast", "narration_detail"):
+        state = SceneState(episode, scene, source=approved, checkpoint=f"comparison-{revision}-{tier}")
+        directions = {shot["id"]: {"tier": tier, "seed": int(takelab.fingerprint([approved, shot["id"]])[:8], 16)}
+                      for shot in shots}
+        try:
+            if not state.resume():
+                state.save(approved)
+            _, already_planned = shot_plan(state, limit)
+            render_motion(state, model, worker, directions, already_planned)
+            state.dispatch("assemble")
+            with state.bundle() as (bundle, _):
+                receipts = list((cloud.motion_plan(bundle).parent / "assembly").glob("*/receipt.json"))
+                if len(receipts) != 1:
+                    raise ValueError("Expected one approved assembly for the comparison variant.")
+                picture = receipts[0].with_name(cloud.takelab_assemble.MAIN_FILE)
+                shutil.copyfile(picture, output / f"{tier}.mp4")
+                comparisons[tier] = {"state": state.state, "sha256": takelab.sha256(picture)}
+        except (ValueError, cloud.HostedShotError) as error:
+            comparisons[tier] = {"state": state.state, "hold": str(error)}
+            print(f"Comparison held for {tier}: {error}", flush=True)
+        takelab.write_json(output / "comparison.json", {"approved_keyframe_state": approved, "variants": comparisons})
+    if any("hold" in row for row in comparisons.values()):
+        raise ValueError("At least one profile failed comparison QA. See the comparison report and saved state.")

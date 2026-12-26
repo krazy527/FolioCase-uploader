@@ -2,6 +2,7 @@ from contextlib import contextmanager
 from io import BytesIO
 import json
 from pathlib import Path
+from threading import Event
 from unittest.mock import Mock
 
 import pytest
@@ -33,12 +34,15 @@ def test_daily_pipeline_processes_shots_and_saves_one_preview(tmp_path, monkeypa
     monkeypatch.setenv("TAKELAB_DAILY_REVIEW_MODEL", "gemini-fixture")
     monkeypatch.setenv("TAKELAB_DAILY_MAX_SHOTS", "2")
     monkeypatch.delenv("TAKELAB_DAILY_SOURCE", raising=False)
+    monkeypatch.delenv("TAKELAB_DAILY_MOTION_TIER", raising=False)
+    monkeypatch.delenv("TAKELAB_DAILY_DIRECTIONS", raising=False)
+    monkeypatch.delenv("TAKELAB_DAILY_SEED_STATE", raising=False)
     monkeypatch.setattr(daily, "SceneState", State)
     monkeypatch.setattr(daily.cost, "start", Mock())
     monkeypatch.setattr(daily.cost, "bind", Mock())
     monkeypatch.setattr(daily.keys, "prepare", lambda _: (tmp_path, {"shots": [{"id": "shot-001", "character_ids": []}]}))
     monkeypatch.setattr(cloud, "motion_plan", lambda _: tmp_path / "motion.json")
-    monkeypatch.setattr(daily, "keyframe_step", lambda state, shot, model, worker: events.append(("keyframe", shot)))
+    monkeypatch.setattr(daily, "keyframe_step", lambda state, shot, model, worker, **_: events.append(("keyframe", shot)))
     monkeypatch.setattr(daily, "motion_step", lambda state, shot, stage, model, worker: events.append((stage, shot)))
     daily.takelab.write_json(tmp_path / "motion.json", {"shots": [{"shot": "shot-001", "speech": None, "foley": True}]})
     daily.run(episode, Mock())
@@ -83,6 +87,76 @@ def test_daily_audit_refuses_missing_boolean_evidence(tmp_path, monkeypatch):
         daily.review_media("gemini-fixture", "review", [(image, "image/png")], ("visual",))
 
 
+def test_motion_review_uses_one_targeted_retake(tmp_path, monkeypatch):
+    shot = {"shot": "shot-001", "image": "image.png", "start_frame": 0, "end_frame": 48, "prompt": "Open the door"}
+    base = tmp_path / "animate"
+    events = []
+
+    class State:
+        @contextmanager
+        def bundle(self):
+            yield tmp_path, tmp_path
+
+        def dispatch(self, operation, worker=None, **options):
+            events.append((operation, options))
+            take = base / f"take-{options['attempt']}"
+            take.mkdir(parents=True, exist_ok=True)
+            if operation == "motion":
+                (take / "result.json").touch()
+            else:
+                daily.takelab.write_json(take / "review.json", {"evidence": json.loads(options["evidence"])})
+
+    monkeypatch.setattr(cloud, "motion_plan", lambda _: tmp_path / "plan.json")
+    daily.takelab.write_json(tmp_path / "plan.json", {"shots": [shot]})
+    monkeypatch.setattr(motion, "context", lambda _: (tmp_path, tmp_path, tmp_path, {"shots": [shot]}))
+    monkeypatch.setattr(motion, "stage_path", lambda *_: (base, None))
+    monkeypatch.setattr(motion, "verified_result", lambda _: {"files": {"picture.mp4": {"sha256": "picture"}}, "review_frames": {}})
+    monkeypatch.setattr(daily, "review_image", lambda source, *_: (source, "image/jpeg"))
+    monkeypatch.setattr(daily, "review_media", Mock(side_effect=[
+        {"continuity": False, "motion": True, "text": [], "correction": "Keep the door on the left."},
+        {"continuity": True, "motion": True, "text": [], "correction": ""},
+    ]))
+    daily.motion_step(State(), "shot-001", "animate", "gemini-fixture", Mock())
+    assert [step for step, _ in events] == ["motion", "review-motion", "motion", "review-motion"]
+    assert events[2][1]["correction"] == "Keep the door on the left."
+    assert json.loads(events[-1][1]["evidence"])["verdict"] == "pass"
+
+
+def test_keyframe_review_keeps_its_snapshot_while_prefetching_the_next_shot(tmp_path, monkeypatch):
+    started, generated = Event(), Event()
+    events = []
+    shots = [{"id": "shot-001"}, {"id": "shot-002"}]
+
+    class State:
+        state = "capture"
+
+        @contextmanager
+        def bundle(self):
+            yield tmp_path, tmp_path
+
+        def dispatch(self, step, worker=None, *, shot, **options):
+            events.append((step, shot, self.state))
+            if step == "keyframe":
+                self.state = shot
+                if shot == "shot-002":
+                    assert started.wait(3)
+                    generated.set()
+            if step == "review-keyframe":
+                assert json.loads(options["evidence"])["image_sha256"] == "first-image"
+
+    def evidence(state, checkpoint, shot, attempt, model):
+        assert (checkpoint, shot) == ("shot-001", "shot-001")
+        started.set()
+        assert generated.wait(3)
+        return {"image_sha256": "first-image"}, True
+
+    monkeypatch.setattr(daily.keys, "prepare", lambda _: (tmp_path, {"shots": shots}))
+    monkeypatch.setattr(daily, "keyframe_evidence", evidence)
+    daily.keyframe_step(State(), "shot-001", "gemini-fixture", Mock(), next_shot="shot-002")
+    assert events == [("keyframe", "shot-001", "capture"), ("keyframe", "shot-002", "shot-001"),
+                      ("review-keyframe", "shot-001", "shot-002")]
+
+
 def test_takelab_route_disables_native_render_but_preserves_manual_approval():
     workflow = Path(".github/workflows/m2_render_upload.yml").read_text(encoding="utf-8")
     daily_job = workflow.split("\n  takelab-daily-preview:\n", 1)[1]
@@ -124,9 +198,13 @@ def test_m2_preflight_routes_only_eligible_video(monkeypatch, tmp_path, style, c
         assert output.read_text().splitlines() == expected
 
 
-def test_motion_pilot_profile_binds_the_hosted_graph():
-    config = Path("docker/takelab-comfy/motion-pilot/profiles.json")
-    profile, graph, fps, step = motion.profile(config, {"tier": "narration_fast"}, "animate")
+@pytest.mark.parametrize(("tier", "filename", "size"), [
+    ("narration_fast", "profiles.json", (512, 288)),
+    ("narration_detail", "profiles-detail.json", (832, 480)),
+])
+def test_motion_pilot_profile_binds_the_hosted_graph(tier, filename, size):
+    config = Path("docker/takelab-comfy/motion-pilot") / filename
+    profile, graph, fps, step = motion.profile(config, {"tier": tier}, "animate")
     markers = {"PROMPT": "A figure walks through a quiet room", "KEYFRAME": "key.png", "FPS": fps,
                "FRAMES": 97, "SEED": 42, "OUTPUT": "preview"}
     substitutions = {f"__FOLIOCASE_{name}__": value for name, value in markers.items()}
@@ -134,3 +212,48 @@ def test_motion_pilot_profile_binds_the_hosted_graph():
     assert used == set(substitutions)
     assert fps == 24 and (97 - 1) % step == 0
     assert bound[profile["output_node"]]["inputs"]["filename_prefix"] == "preview"
+    node = next(row for row in bound.values() if row["class_type"] == "LTXVImgToVideo")
+    assert (node["inputs"]["width"], node["inputs"]["height"]) == size
+
+
+def test_private_comparison_matches_seeds_and_never_dispatches_a_drive_preview(tmp_path, monkeypatch):
+    seed = "takelab/ep_daily_p1/scene-1/" + "a" * 64 + ".zip"
+    calls = []
+
+    class State:
+        def __init__(self, episode, scene, *, checkpoint, source=""):
+            self.state = None
+            self.checkpoint = checkpoint
+
+        def resume(self):
+            return None
+
+        def save(self, value):
+            self.state = value
+
+        @contextmanager
+        def bundle(self):
+            yield tmp_path, tmp_path
+
+        def dispatch(self, step):
+            calls.append((self.checkpoint, step))
+
+    monkeypatch.setattr(daily, "reviewer", lambda: "gemini-fixture")
+    monkeypatch.setattr(daily, "SceneState", State)
+    monkeypatch.setattr(daily.cost, "start", Mock())
+    monkeypatch.setattr(daily.cost, "bind", Mock())
+    monkeypatch.setattr(daily, "shot_plan", lambda *_: ([{"id": "shot-001"}], False))
+    monkeypatch.setattr(daily, "keyframe_step", lambda *args, **options: None)
+    render = Mock()
+    monkeypatch.setattr(daily, "render_motion", render)
+    monkeypatch.setattr(cloud, "motion_plan", lambda _: tmp_path / "plan.json")
+    receipt = tmp_path / "assembly" / "fixture" / "receipt.json"
+    receipt.parent.mkdir(parents=True)
+    receipt.touch()
+    receipt.with_name("preview.mp4").write_bytes(b"fixture")
+    daily.compare(seed, Mock(), tmp_path / "compare")
+    assert [step for _, step in calls] == ["assemble", "assemble"]
+    control, detail = [call.args[3]["shot-001"] for call in render.call_args_list]
+    assert (control["tier"], detail["tier"]) == ("narration_fast", "narration_detail")
+    assert control["seed"] == detail["seed"]
+    assert len(list((tmp_path / "compare").glob("*.mp4"))) == 2

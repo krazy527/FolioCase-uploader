@@ -349,12 +349,27 @@ R2 stores the original and successive scene states. Use the latest state key to 
 | --- | --- |
 | `FOLIOCASE_TAKELAB_DAILY` | `true` enables hosted Video previews. A new Video preview stays queued while the flag is unset. Image and 2.5D episodes use their regular M2 route. |
 | `TAKELAB_DAILY_REVIEW_MODEL` | `gemini-3.8-flash` if your key has access, or another Gemini model with image/video input and structured JSON output. The selected scene's generated images and clips go to Gemini for QA. [Gemini 3.8 Flash](https://ai.google.dev/gemini-api/docs/models/gemini-3.8-flash) |
-| `TAKELAB_DAILY_SCENE` | Scene number, default `1`. The pilot accepts shots without required character reference IDs. |
-| `TAKELAB_DAILY_MAX_SHOTS` | Generated-shot cap per scene, default `12`. A shot can also have optional lip-sync and Foley stages. The route permits one fresh take per stage. |
-| `TAKELAB_DAILY_DIRECTIONS` | Optional JSON mapping episode IDs to the existing Phase 3 directions object. Default motion is `narration_fast` without authored lip-sync or Foley stages. |
+| `TAKELAB_DAILY_SCENE` | Scene number, default `1`. Shots with cast IDs need approved references and compatible keyframe graphs on the Modal Volume. |
+| `TAKELAB_DAILY_MAX_SHOTS` | Generated-shot cap per scene, default `12`. An automated visual rejection can trigger one corrected take. Technical failures and lip-sync failures hold with a checkpoint for review. |
+| `TAKELAB_DAILY_MOTION_TIER` | `narration_fast` at 512 × 288 or `narration_detail` at 832 × 480. Both use the same installed LTX weights. The detailed profile costs more compute and uses scene-change-aware interpolation at the native Long's 25 fps boundary. |
+| `TAKELAB_DAILY_DIRECTIONS` | Optional JSON mapping episode IDs to the Phase 3 shot directions. A shot's `tier` overrides the default, so a detailed profile can be limited to hero shots. `foley_replaces` names stock effect kinds explicitly covered by that shot's reviewed Foley. |
 | `TAKELAB_DAILY_SEED_STATE` | Optional exact R2 key for the selected episode and scene. Use an existing pilot state when starting, or a corrected state to resume a held run. Remove the variable after the state is accepted. |
 
-The standard motion setup provides `narration_fast`. Optional authored Foley, lip-sync and other motion tiers require their corresponding profiles, nodes and models. The route reuses accepted takes from its R2 checkpoint. Use a corrected state from the manual hosted workflow to resume a held scene. The first complete hosted motion preview still needs live acceptance, including generation quality, runtime and cost.
+The worker keeps ComfyUI and loaded model state alive between shots while its container stays warm. It can generate one independent keyframe ahead while Gemini reviews the current keyframe. The review reads the immutable state for that image and is then applied to the latest state by its exact digest. The Actions summary separates read/unpack, server startup, render/technical QC and pack/write time, and reports sampled GPU utilization and peak VRAM when available. Remote wall seconds include overhead and differ from Modal's billed time. Each successful shot still checkpoints to R2. Review compares adjacent shot frames where they meet. TakeLab Drive Preview holds on unexpected black or silence detected by final media QC as well as the existing loudness checks.
+
+For cast shots, add approved image files to the Volume. Map them by character ID in `keyframes.json` under `references`. Set `character_workflows` to an object keyed by the comma-separated, sorted cast IDs for each combination. Each entry has `workflow`, `output_node`, and `engine`, with the graph binding the relevant `__FOLIOCASE_REF_<character-id>__` markers. An existing single reference-enabled graph can also be used for one cast set. The built-in FLUX Schnell graph handles reference-free shots. The daily visual review checks the exact reference images used by each configured graph.
+
+### Compare the two motion profiles
+
+Run **TakeLab - Private hosted scene → compare** once with the exact R2 key from `capture` or a keyframe checkpoint before motion planning. The workflow shares reviewed keyframes, shot timings and seeds across both variants and returns private scene MP4s in the `takelab-motion-comparison` Actions artifact. A rejected variant has a hold record with its checkpoint. Comparison uses separate checkpoints and leaves the production Drive Preview and YouTube queue untouched. Compare faces, cuts, motion and voice timing at playback speed. Use the Actions receipt with Modal usage to measure cost per accepted scene.
+
+### Audio routing
+
+The Long and Short keep their existing FolioCase voice and music paths. ElevenLabs, Indic Parler or other configured TTS creates narration and spoken character lines. Background music comes from the selected FolioCase music source and is timed and ducked by FFmpeg on the runner. Stock SFX and room or street textures use cached assets, licensed recordings or existing local recipes. A described crowd murmur can use the custom sound cue path, with an approved recording or the configured sound provider. Treat intelligible background dialogue as a separate voice cue.
+
+Optional generated Foley and lip-sync use their own configured ComfyUI profiles on Modal. The standard motion installer provides picture motion and leaves those optional model installs separate. Reviewed Foley replaces only explicitly matched stock cue kinds inside its shot. Authored story cues, background ambience and cues in other shots stay in the mix. FFmpeg places the stems and masters the output. The first full hosted motion comparison and Drive Preview still need live acceptance.
+
+### Preview and release handoff
 
 1. Private pilots write through the existing `FolioCase/trials/` path or a virtualenv/local fixture under existing `output/trials/` conventions. A paid cloud pilot is a separate opt-in integration exercise. The stock FolioCase Trial remains the free-resource route.
 2. M2 creates the actual Drive Preview from final Long and Short bytes. `preview_sha256` is FolioCase's approval identity. Keep cloud plan and clip hashes as linked provenance. A changed output or metadata choice needs a new preview and decision.

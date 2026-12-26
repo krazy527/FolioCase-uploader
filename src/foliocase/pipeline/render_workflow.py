@@ -495,7 +495,7 @@ def main(*, motion_plan=False, takelab_export_scene=None, takelab_delivery_path=
                     # The render may have added referenced base artwork to Drive.
                     source = review.preview_source(drive, ep_folder_id, state_id, episode, brand)
                 if take_lab_delivery:
-                    takelab_preview.verify_final_audio(qa)
+                    takelab_preview.verify_final_preview(qa)
                     preview_metadata[review.TAKELAB_METADATA] = take_lab_delivery.provenance
                     takelab_preview.save_selection(drive, ep_folder_id, episode, take_lab_delivery.provenance)
                 elif takelab_native:

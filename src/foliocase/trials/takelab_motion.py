@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 
@@ -17,7 +18,7 @@ from foliocase.video.motion import takelab_media as media
 
 
 VERSION = 1
-TIERS = ("hero_14b", "dialogue_14b", "narration_fast")
+TIERS = ("hero_14b", "dialogue_14b", "narration_fast", "narration_detail")
 STAGES = ("animate", "lip-sync", "foley")
 MAX_ATTEMPTS = 2
 QA = {"animate": ("continuity", "motion"), "lip-sync": ("continuity", "motion", "lip_sync"),
@@ -26,7 +27,9 @@ OUTPUT = {"animate": "picture.mp4", "lip-sync": "picture.mp4", "foley": "foley.w
 
 
 def direction(shot, prompt, settings):
-    if not isinstance(settings, dict) or set(settings) - {"tier", "action", "speech", "foley", "foley_prompt", "allow_hold"}:
+    if not isinstance(settings, dict) or set(settings) - {
+        "tier", "action", "speech", "foley", "foley_prompt", "foley_replaces", "allow_hold", "seed",
+    }:
         raise ValueError(f"Unexpected motion direction for {shot['shot']}.")
     tier = settings.get("tier", "narration_fast")
     if tier not in TIERS:
@@ -49,8 +52,17 @@ def direction(shot, prompt, settings):
         raise ValueError("Provide a concise motion direction and Foley cue description.")
     if foley and not sound.strip():
         raise ValueError(f"Describe the visible Foley contact for {shot['shot']}.")
+    replaces = settings.get("foley_replaces", [])
+    if (not isinstance(replaces, list) or len(replaces) > 8 or (replaces and not foley)
+            or any(not isinstance(kind, str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,47}", kind) for kind in replaces)):
+        raise ValueError("Foley replacements must name the stock effect kinds covered by that shot.")
+    seed = settings.get("seed")
+    if seed is not None and (type(seed) is not int or not 0 <= seed < 2**32):
+        raise ValueError("Use a 32-bit unsigned motion seed.")
     return {**shot, "tier": tier, "prompt": f"{prompt} {action.strip()}", "speech": spoken or None,
-            "allow_hold": hold, "foley": foley, "foley_prompt": sound.strip()}
+            "allow_hold": hold, "foley": foley, "foley_prompt": sound.strip(),
+            **({"foley_replaces": sorted(set(replaces))} if replaces else {}),
+            **({"seed": seed} if seed is not None else {})}
 
 
 def prepare(bundle, directions=None):
@@ -100,6 +112,13 @@ def profile(path, shot, stage):
     if type(fps) is not int or not 12 <= fps <= 60 or type(step) is not int or not 1 <= step <= 16:
         raise ValueError("Choose a supported model frame rate and frame step.")
     graph = read_json(path.parent / row["workflow"])
+    if "generation_size" in row:
+        size = row["generation_size"]
+        nodes = [node for node in graph.values() if node.get("class_type") == "LTXVImgToVideo"]
+        if (stage != "animate" or len(nodes) != 1 or not isinstance(size, list) or len(size) != 2
+                or any(type(value) is not int or not 64 <= value <= 1536 or value % 32 for value in size)):
+            raise ValueError("A generation size needs one LTXVImgToVideo node and dimensions on the 32-pixel grid.")
+        nodes[0]["inputs"].update(width=size[0], height=size[1])
     node = graph.get(row["output_node"], {})
     types = {"animate": {"SaveVideo", "VHS_VideoCombine"}, "lip-sync": {"SaveVideo", "VHS_VideoCombine"},
              "foley": {"SaveAudio", "SaveAudioAdvanced"}}
@@ -255,6 +274,8 @@ def render(path, shot_id, stage, profiles, *, port=8188, wait=300, attempt=1, co
                    "tier": shot["tier"], "attempt": attempt, "inputs": hashes, "engine": row["engine"],
                    "workflow_sha256": fingerprint(graph), "node": row["output_node"], "fps": fps, "step": step,
                    "port": port, "correction": correction}
+        if stage == "animate" and "seed" in shot:
+            request["seed"] = (shot["seed"] + attempt - 1) % 2**32
         duration = frames + (12 if stage == "animate" else 0)
         native = (duration * fps + FPS - 1) // FPS
         native = 1 + (native - 1 + step - 1) // step * step
@@ -265,7 +286,7 @@ def render(path, shot_id, stage, profiles, *, port=8188, wait=300, attempt=1, co
         values = {"__FOLIOCASE_PROMPT__": prompt, "__FOLIOCASE_NEGATIVE__": "music, singing, speech, voices" if stage == "foley" else "",
                   "__FOLIOCASE_FPS__": fps, "__FOLIOCASE_FRAMES__": native,
                   "__FOLIOCASE_SECONDS__": native / fps if stage == "animate" else frames / FPS,
-                  "__FOLIOCASE_SEED__": int(fingerprint(request)[:8], 16),
+                  "__FOLIOCASE_SEED__": request.get("seed", int(fingerprint(request)[:8], 16)),
                   "__FOLIOCASE_OUTPUT__": f"foliocase-{fingerprint(request)[:24]}",
                   **{f"__FOLIOCASE_{key}__": f"foliocase-{hashes[key]}{file.suffix}" for key, (file, _) in inputs.items()}}
         bound, used = bind(graph, values)
@@ -346,6 +367,8 @@ def assembly_input(path):
             audio, audio_sha, audio_review = accepted(base, "foley")
             item.update(foley=audio.relative_to(folder).as_posix(), foley_sha256=audio_sha, foley_review_sha256=audio_review,
                         foley_start_sample=shot["start_frame"] * SAMPLES_PER_FRAME)
+            if shot.get("foley_replaces"):
+                item["foley_replaces"] = shot["foley_replaces"]
         tracks.append(item)
     cards = [{"kind": "preserved_card", **card} for card in plan["preserved_cards"]]
     payload = {"version": VERSION, "plan_sha256": sha256(folder / "plan.json"), "bundle_sha256": plan["bundle_sha256"],

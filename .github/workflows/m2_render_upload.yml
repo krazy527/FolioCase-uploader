@@ -539,6 +539,7 @@ jobs:
           TAKELAB_DAILY_SOURCE: ${{ needs.production-review.outputs.takelab_source }}
           TAKELAB_DAILY_SCENE: ${{ vars.TAKELAB_DAILY_SCENE || '1' }}
           TAKELAB_DAILY_MAX_SHOTS: ${{ vars.TAKELAB_DAILY_MAX_SHOTS || '12' }}
+          TAKELAB_DAILY_MOTION_TIER: ${{ vars.TAKELAB_DAILY_MOTION_TIER || 'narration_fast' }}
           TAKELAB_DAILY_REVIEW_MODEL: ${{ vars.TAKELAB_DAILY_REVIEW_MODEL }}
           TAKELAB_DAILY_DIRECTIONS: ${{ vars.TAKELAB_DAILY_DIRECTIONS }}
           TAKELAB_DAILY_SEED_STATE: ${{ vars.TAKELAB_DAILY_SEED_STATE }}

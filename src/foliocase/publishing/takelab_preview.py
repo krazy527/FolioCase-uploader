@@ -72,6 +72,14 @@ def verify_final_audio(checks):
             raise ValueError(f"{name} failed final TakeLab Preview audio QC ({loudness} LUFS, {peak} dBTP).")
 
 
+def verify_final_preview(checks):
+    verify_final_audio(checks)
+    for name in ("episode.mp4", "short.mp4"):
+        for field, label in (("black_intervals_seconds", "black picture"), ("silence_intervals_seconds", "silence")):
+            if intervals := checks[name].get(field):
+                raise ValueError(f"{name} failed final TakeLab Preview QC. Unexpected {label} at {intervals} seconds.")
+
+
 class SceneDelivery:
     def __init__(self, episode, receipt_path):
         path = Path(receipt_path).resolve()
@@ -101,9 +109,12 @@ class SceneDelivery:
             raise ValueError("The Phase 5 scene length disagrees with the approved assembly.")
         self.source = source
         self.frames = assembly_data["frames"]
+        self.detail_motion = any(shot.get("tier") == "narration_detail" for shot in assembly_data["shots"])
         self.picture = path.with_name(takelab_assemble.MAIN_FILE)
         media.locked_video(self.picture, delivery["picture"]["frames"])
         self.foley = mixes[0].with_name("foley.wav") if any("foley" in shot for shot in assembly_data["shots"]) else None
+        self.foley_windows = [(row["start_frame"] / takelab.FPS, row["end_frame"] / takelab.FPS, row["foley_replaces"])
+                              for row in assembly_data["shots"] if "foley" in row and row.get("foley_replaces")]
         self.foley_sha256 = takelab.read_json(mixes[0])["files"]["foley.wav"]["sha256"] if self.foley else None
         self.provenance = {"scene_id": self.scene_id, "source_revision": bundle["revision"],
                            "delivery_receipt_sha256": receipt_sha, "assembly_sha256": request["assembly_sha256"],
@@ -127,6 +138,8 @@ class SceneDelivery:
         picture = Path(work_dir) / "takeLab-preview-input.mp4"
         self.copy_locked(self.picture, picture, self.provenance["picture_sha256"])
         options = {"scene_picture": picture, "scene_picture_frames": frames}
+        if self.detail_motion and fps != takelab.FPS:
+            options["scene_picture_interpolate"] = True
         if self.foley:
             foley = Path(work_dir) / "takeLab-foley-input.wav"
             self.copy_locked(self.foley, foley, self.foley_sha256)
