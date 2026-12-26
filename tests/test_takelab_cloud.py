@@ -118,3 +118,15 @@ def test_capture_accepts_actions_numeric_input_and_reaches_export(tmp_path, monk
 def test_hosted_request_rejects_non_integer_attempt(number):
     with pytest.raises(ValueError, match="attempt must be a whole number"):
         cloud.parse_request(json.dumps({"step": "capture", "attempt": number}))
+
+
+@pytest.mark.parametrize(("step", "limit"), [
+    ("keyframe", 4), ("review-keyframe", 4), ("motion", 2), ("review-motion", 2),
+])
+def test_hosted_take_limits_match_generation_and_review(step, limit):
+    for attempt in range(1, limit + 1):
+        request = cloud.parse_request(json.dumps({"step": step, "attempt": str(attempt)}))
+        assert request["attempt"] == attempt
+    for attempt in (0, limit + 1):
+        with pytest.raises(ValueError, match="attempt must be between"):
+            cloud.parse_request(json.dumps({"step": step, "attempt": attempt}))

@@ -27,11 +27,11 @@ on:
         options: [animate, lip-sync, foley]
         default: animate
       attempt:
-        description: Take number (1 or 2).
+        description: Take number (1–4 for keyframes, 1–2 for motion).
         type: number
         default: 1
       correction:
-        description: Short corrective direction for a second take.
+        description: Short corrective direction for a retry.
         type: string
       evidence:
         description: Exact review evidence JSON, or authored directions JSON for plan-motion.

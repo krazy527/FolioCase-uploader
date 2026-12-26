@@ -223,8 +223,10 @@ def parse_request(value):
         raise ValueError("Unknown hosted step.")
     if request["stage"] not in motion.STAGES:
         raise ValueError("Unknown motion stage.")
-    if request["attempt"] not in (1, 2):
-        raise ValueError("Hosted attempt must be 1 or 2.")
+    is_keyframe = request["step"] in {"keyframe", "review-keyframe"}
+    limit = keys.MAX_ATTEMPTS if is_keyframe else motion.MAX_ATTEMPTS
+    if not 1 <= request["attempt"] <= limit:
+        raise ValueError(f"Hosted {request['step']} attempt must be between 1 and {limit}.")
     return request
 
 
