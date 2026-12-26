@@ -3,7 +3,7 @@ from io import BytesIO
 import json
 from pathlib import Path
 from threading import Event
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 import pytest
 
@@ -80,11 +80,23 @@ def test_daily_audit_refuses_missing_boolean_evidence(tmp_path, monkeypatch):
     image = tmp_path / "keyframe.png"
     image.write_bytes(b"image")
     monkeypatch.setenv("GEMINI_API_KEY", "fixture")
+    monkeypatch.setenv("TAKELAB_DAILY_REVIEW_FALLBACK_MODEL", "gemini-backup")
     response = Mock(ok=True)
     response.json.return_value = {"candidates": [{"content": {"parts": [{"text": '{"text": [], "visual": "yes"}'}]}}]}
     monkeypatch.setattr(daily.requests, "post", Mock(return_value=response))
     with pytest.raises(ValueError, match="incomplete TakeLab review"):
         daily.review_media("gemini-fixture", "review", [(image, "image/png")], ("visual",))
+    daily.requests.post.assert_called_once()
+
+
+def test_invalid_backup_reviewer_stops_before_capture(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "fixture")
+    monkeypatch.setenv("TAKELAB_DAILY_REVIEW_MODEL", "gemini-primary")
+    monkeypatch.setenv("TAKELAB_DAILY_REVIEW_FALLBACK_MODEL", "gemini-invalid/extra")
+    monkeypatch.setattr(daily, "SceneState", Mock())
+    with pytest.raises(ValueError, match="TAKELAB_DAILY_REVIEW_FALLBACK_MODEL"):
+        daily.run("ep_daily_p1", Mock())
+    daily.SceneState.assert_not_called()
 
 
 def test_daily_audit_retries_transient_gemini_errors(tmp_path, monkeypatch):
@@ -99,6 +111,77 @@ def test_daily_audit_retries_transient_gemini_errors(tmp_path, monkeypatch):
     monkeypatch.setattr(daily.time, "sleep", Mock())
     assert daily.review_media("gemini-fixture", "review", [(image, "image/png")], ("visual",))["visual"] is True
     assert post.call_count == 2
+
+
+def test_daily_review_outage_resumes_saved_keyframe_with_actual_reviewer(tmp_path, monkeypatch):
+    shot = {"id": "shot-001", "prompt": "Open the door"}
+    take = tmp_path / shot["id"] / "take-1"
+    take.mkdir(parents=True)
+    (take / "request.json").write_text("{}")
+    daily.Image.new("RGB", (64, 36)).save(take / "keyframe.png")
+    digest = daily.takelab.sha256(take / "keyframe.png")
+    daily.takelab.write_json(take / "keyframe.json", {
+        "image_sha256": digest, "request_sha256": daily.takelab.sha256(take / "request.json"), "references": {},
+    })
+    state = Mock(state="saved")
+
+    @contextmanager
+    def bundle(checkpoint=None):
+        assert checkpoint in (None, "saved")
+        yield tmp_path, tmp_path
+
+    state.bundle = bundle
+    monkeypatch.setattr(daily.keys, "prepare", lambda _: (tmp_path, {"shots": [shot]}))
+    monkeypatch.setenv("GEMINI_API_KEY", "fixture")
+    monkeypatch.delenv("TAKELAB_DAILY_REVIEW_FALLBACK_MODEL", raising=False)
+    busy = Mock(ok=False, status_code=503, headers={})
+    post, sleep = Mock(return_value=busy), Mock()
+    monkeypatch.setattr(daily.requests, "post", post)
+    monkeypatch.setattr(daily.time, "sleep", sleep)
+    with pytest.raises(ValueError, match="HTTP 503.*saved checkpoint"):
+        daily.keyframe_step(state, shot["id"], "gemini-primary", Mock())
+    assert post.call_count == 5
+    assert sleep.call_args_list == [call(5), call(15), call(30), call(60)]
+    state.dispatch.assert_not_called()
+    state.save.assert_not_called()
+
+    monkeypatch.setenv("TAKELAB_DAILY_REVIEW_FALLBACK_MODEL", "gemini-backup")
+    ready = Mock(ok=True)
+    report = {"visual": True, "text": [], "correction": "", "engine": "untrusted"}
+    ready.json.return_value = {"candidates": [{"content": {"parts": [{"text": json.dumps(report)}]}}]}
+    post.reset_mock()
+    post.side_effect = [busy, daily.requests.Timeout(), ready]
+    attempts = Mock(return_value=None)
+    monkeypatch.setattr(daily.cost, "text_attempt", attempts)
+    daily.keyframe_step(state, shot["id"], "gemini-primary", Mock())
+    assert attempts.call_args_list == [call("Gemini", "gemini-primary", retry=False),
+                                       call("Gemini", "gemini-primary", retry=True),
+                                       call("Gemini", "gemini-backup", retry=True)]
+    assert "/gemini-backup:" in post.call_args.args[0]
+    assert all(item.kwargs["json"] == post.call_args.kwargs["json"] for item in post.call_args_list)
+    state.dispatch.assert_called_once()
+    assert state.dispatch.call_args.args == ("review-keyframe",)
+    evidence = json.loads(state.dispatch.call_args.kwargs["evidence"])
+    assert evidence["image_sha256"] == digest
+    assert evidence["ocr"]["engine"] == evidence["visual"]["engine"] == "gemini-backup"
+
+
+@pytest.mark.parametrize(("status", "hint", "delays"), [(403, "10", []), (503, "301", []), (429, "45", [45])])
+def test_daily_review_obeys_retry_hint_and_budget(monkeypatch, status, hint, delays):
+    monkeypatch.setenv("GEMINI_API_KEY", "fixture")
+    monkeypatch.setenv("TAKELAB_DAILY_REVIEW_FALLBACK_MODEL", "gemini-backup")
+    error = Mock(ok=False, status_code=status, headers={"Retry-After": hint})
+    post = Mock(side_effect=[error, Mock(ok=True)])
+    monkeypatch.setattr(daily.requests, "post", post)
+    sleep = Mock()
+    monkeypatch.setattr(daily.time, "sleep", sleep)
+    if delays:
+        daily.request_review("gemini-fixture", {})
+    else:
+        with pytest.raises(ValueError, match=f"HTTP {status}"):
+            daily.request_review("gemini-fixture", {})
+    assert post.call_count == 1 + len(delays)
+    assert sleep.call_args_list == [call(delay) for delay in delays]
 
 
 def test_motion_review_uses_one_targeted_retake(tmp_path, monkeypatch):
@@ -127,13 +210,14 @@ def test_motion_review_uses_one_targeted_retake(tmp_path, monkeypatch):
     monkeypatch.setattr(motion, "verified_result", lambda _: {"files": {"picture.mp4": {"sha256": "picture"}}, "review_frames": {}})
     monkeypatch.setattr(daily, "review_image", lambda source, *_: (source, "image/jpeg"))
     monkeypatch.setattr(daily, "review_media", Mock(side_effect=[
-        {"continuity": False, "motion": True, "text": [], "correction": "Keep the door on the left."},
-        {"continuity": True, "motion": True, "text": [], "correction": ""},
+        {"continuity": False, "motion": True, "text": [], "correction": "Keep the door on the left.", "engine": "gemini-fixture"},
+        {"continuity": True, "motion": True, "text": [], "correction": "", "engine": "gemini-backup"},
     ]))
     daily.motion_step(State(), "shot-001", "animate", "gemini-fixture", Mock())
     assert [step for step, _ in events] == ["motion", "review-motion", "motion", "review-motion"]
     assert events[2][1]["correction"] == "Keep the door on the left."
     assert json.loads(events[-1][1]["evidence"])["verdict"] == "pass"
+    assert json.loads(events[-1][1]["evidence"])["engine"] == "gemini-backup"
 
 
 def test_keyframe_review_keeps_its_snapshot_while_prefetching_the_next_shot(tmp_path, monkeypatch):
@@ -179,6 +263,14 @@ def test_takelab_route_disables_native_render_but_preserves_manual_approval():
     assert "GOOGLE_YT_REFRESH_TOKEN" not in daily_job
     assert "outputs.takelab_requested != 'true'" in native_job
     assert '--review-preflight --approve-preview "$PREVIEW_APPROVAL"' in workflow
+    assert "vars.TAKELAB_DAILY_REVIEW_FALLBACK_MODEL" in daily_job
+
+
+@pytest.mark.parametrize("job", ["render-trial", "production-review"])
+def test_m2_lightweight_jobs_install_takelab_import_dependencies(job):
+    workflow = Path(".github/workflows/m2_render_upload.yml").read_text(encoding="utf-8")
+    steps = workflow.split(f"\n  {job}:\n", 1)[1].split("\n\n  ", 1)[0]
+    assert "numpy" in steps or "-r requirements.txt" in steps
 
 
 @pytest.mark.parametrize(("style", "channel_default", "enabled", "requested"), [

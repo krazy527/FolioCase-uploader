@@ -98,7 +98,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg fonts-dejavu-core fonts-noto-core unzip
-          python -m pip install google-api-python-client==2.154.0 google-auth==2.36.0 Pillow==11.0.0 requests 'edge-tts>=7.3.0' 'gTTS>=2.5,<3'
+          python -m pip install google-api-python-client==2.154.0 google-auth==2.36.0 Pillow==11.0.0 requests 'edge-tts>=7.3.0' 'gTTS>=2.5,<3' 'numpy>=1.26,<3'
           bash scripts/install_rhubarb.sh || echo 'Rhubarb unavailable. The preview can use speaker labels.'
       - name: Render to the private Drive trial folder
         env:
@@ -541,6 +541,7 @@ jobs:
           TAKELAB_DAILY_MAX_SHOTS: ${{ vars.TAKELAB_DAILY_MAX_SHOTS || '12' }}
           TAKELAB_DAILY_MOTION_TIER: ${{ vars.TAKELAB_DAILY_MOTION_TIER || 'narration_fast' }}
           TAKELAB_DAILY_REVIEW_MODEL: ${{ vars.TAKELAB_DAILY_REVIEW_MODEL }}
+          TAKELAB_DAILY_REVIEW_FALLBACK_MODEL: ${{ vars.TAKELAB_DAILY_REVIEW_FALLBACK_MODEL }}
           TAKELAB_DAILY_DIRECTIONS: ${{ vars.TAKELAB_DAILY_DIRECTIONS }}
           TAKELAB_DAILY_SEED_STATE: ${{ vars.TAKELAB_DAILY_SEED_STATE }}
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}

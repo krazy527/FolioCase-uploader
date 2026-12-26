@@ -15,12 +15,14 @@ import requests
 from PIL import Image
 
 from foliocase.services import cost_receipt as cost
+from foliocase.services.retry_timing import retry_after_seconds
 from foliocase.trials import takelab, takelab_cloud as cloud, takelab_keyframes as keys, takelab_motion as motion
 from foliocase.video.motion import takelab_media as media
 
 
-REVIEW_ATTEMPTS = 4
-REVIEW_RETRY_STATUSES = {429, 500, 502, 503, 504}
+REVIEW_BACKOFF = (5, 15, 30, 60)
+REVIEW_BUDGET_SECONDS = 300
+REVIEW_RETRY_STATUSES = {408, 429, 500, 502, 503, 504}
 
 
 class SceneState:
@@ -88,6 +90,53 @@ class SceneState:
         self.save(saved)
 
 
+def fallback_reviewer():
+    model = os.environ.get("TAKELAB_DAILY_REVIEW_FALLBACK_MODEL", "").strip()
+    if model and not re.fullmatch(r"gemini-[A-Za-z0-9.-]+", model):
+        raise ValueError("Set TAKELAB_DAILY_REVIEW_FALLBACK_MODEL to a Gemini model ID or leave it blank.")
+    return model
+
+
+def request_review(model, body):
+    """Retry only provider outages, keeping the same media and evidence requirements."""
+    backup = fallback_reviewer() or model
+    headers = {"x-goog-api-key": os.environ["GEMINI_API_KEY"].strip()}
+    deadline = time.monotonic() + REVIEW_BUDGET_SECONDS
+    engine = model
+    for attempt, backoff in enumerate((*REVIEW_BACKOFF, None), start=1):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            reason = "review time budget exhausted"
+            break
+        row = cost.text_attempt("Gemini", engine, retry=attempt > 1)
+        hint = None
+        try:
+            response = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{engine}:generateContent",
+                                     headers=headers, json=body, timeout=(min(15, remaining), min(120, remaining)))
+        except requests.RequestException:
+            reason = "network error"
+        else:
+            if response.ok:
+                return response.json(), engine, row
+            reason = f"HTTP {response.status_code}"
+            if response.status_code not in REVIEW_RETRY_STATUSES:
+                raise ValueError(f"Gemini could not audit the TakeLab shot with {engine} ({reason}).")
+            hint = retry_after_seconds(response.headers)
+        if backoff is None:
+            break
+        delay = max(backoff, hint or 0)
+        if delay >= deadline - time.monotonic():
+            reason += ", retry delay exceeds remaining review budget"
+            break
+        next_engine = backup if attempt >= 2 else model
+        print(f"[Warn] TakeLab review {attempt}/{len(REVIEW_BACKOFF) + 1} with {engine} failed ({reason}). "
+              f"Retrying with {next_engine} in {delay:.1f}s.", flush=True)
+        time.sleep(delay)
+        engine = next_engine
+    raise ValueError(f"Gemini could not audit the TakeLab shot with {engine} ({reason}). "
+                     "Rerun the same episode and scene to resume review from the saved checkpoint.")
+
+
 def review_media(model, prompt, assets, fields):
     if sum(path.stat().st_size for path, _ in assets) > 12 * 1024**2:
         raise ValueError("TakeLab review media exceeds the inline audit limit.")
@@ -100,31 +149,8 @@ def review_media(model, prompt, assets, fields):
     schema = {"type": "object", "properties": {"text": {"type": "array", "items": {"type": "string"}},
                "correction": {"type": "string"}, **{field: {"type": "boolean"} for field in fields}},
               "required": ["text", "correction", *fields]}
-    row = cost.text_attempt("Gemini", model)
-    for attempt in range(1, REVIEW_ATTEMPTS + 1):
-        try:
-            response = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                                     headers={"x-goog-api-key": os.environ["GEMINI_API_KEY"].strip()},
-                                     json={"contents": [{"parts": parts}], "generationConfig": {
-                                         "responseMimeType": "application/json", "responseJsonSchema": schema,
-                                         "maxOutputTokens": 2048, "temperature": 0}}, timeout=(15, 120))
-        except requests.RequestException:
-            if attempt == REVIEW_ATTEMPTS:
-                raise ValueError("Gemini could not audit the TakeLab shot (network error).") from None
-            time.sleep(2 ** (attempt - 1))
-            continue
-        if response.ok or response.status_code not in REVIEW_RETRY_STATUSES:
-            break
-        if attempt == REVIEW_ATTEMPTS:
-            break
-        delay = 2 ** (attempt - 1)
-        retry_after = response.headers.get("Retry-After", "")
-        if retry_after.isdigit():
-            delay = min(int(retry_after), 30)
-        time.sleep(delay)
-    if not response.ok:
-        raise ValueError(f"Gemini could not audit the TakeLab shot (HTTP {response.status_code}).")
-    payload = response.json()
+    payload, engine, row = request_review(model, {"contents": [{"parts": parts}], "generationConfig": {
+        "responseMimeType": "application/json", "responseJsonSchema": schema, "maxOutputTokens": 2048, "temperature": 0}})
     usage = payload.get("usageMetadata", {})
     cost.tokens(row, usage.get("promptTokenCount"), usage.get("candidatesTokenCount"), prompt=prompt)
     response_parts = payload["candidates"][0]["content"]["parts"]
@@ -133,7 +159,7 @@ def review_media(model, prompt, assets, fields):
             or not all(isinstance(line, str) for line in report["text"])
             or not isinstance(report.get("correction"), str) or any(type(report.get(field)) is not bool for field in fields)):
         raise ValueError("Gemini returned incomplete TakeLab review evidence.")
-    return report
+    return {**report, "engine": engine}
 
 
 def review_image(source, work, name):
@@ -216,10 +242,11 @@ def keyframe_evidence(state, checkpoint, shot_id, attempt, model):
                               "Set visual true only if framing, staging and story action match without visible defects. "
                               "For a failure give a short, specific correction for a new take, otherwise return an empty correction. "
                               f"Shot: {shot['prompt']}.{anchors}", assets, ("visual", *identity))
-    evidence = {"image_sha256": result["image_sha256"], "ocr": {"engine": model, "text": report["text"]},
-                "visual": {"engine": model, "verdict": "pass" if report["visual"] else "fail"}}
+    engine = report["engine"]
+    evidence = {"image_sha256": result["image_sha256"], "ocr": {"engine": engine, "text": report["text"]},
+                "visual": {"engine": engine, "verdict": "pass" if report["visual"] else "fail"}}
     if identity:
-        evidence["identity"] = {"engine": f"{model} reference match review",
+        evidence["identity"] = {"engine": f"{engine} reference match review",
                                 "scores": {name: int(report[field]) for field, name in identity.items()}}
     approved = keys.assess(result, evidence)["status"] == "approved"
     if not approved:
@@ -296,7 +323,7 @@ def motion_step(state, shot_id, stage, model, worker):
                               "List accidental readable text in text. On failure give a concrete correction for a new take. "
                               f"On success leave correction empty. {direction}", assets, checks)
     approved = all(report[field] for field in checks) and not any(line.strip() for line in report["text"])
-    evidence = {"sha256": result["files"][exact.name]["sha256"], "engine": model, "verdict": "pass" if approved else "fail",
+    evidence = {"sha256": result["files"][exact.name]["sha256"], "engine": report["engine"], "verdict": "pass" if approved else "fail",
                 **{field: report[field] for field in checks}}
     if not approved:
         evidence["correction"] = correction_for(report, "Follow the approved visual and timing references. Correct any drift and eliminate accidental text.")
@@ -312,6 +339,7 @@ def reviewer():
     model = os.environ.get("TAKELAB_DAILY_REVIEW_MODEL", "").strip()
     if not re.fullmatch(r"gemini-[A-Za-z0-9.-]+", model) or not os.environ.get("GEMINI_API_KEY", "").strip():
         raise ValueError("Set TAKELAB_DAILY_REVIEW_MODEL and GEMINI_API_KEY before the daily pilot.")
+    fallback_reviewer()  # Validate configuration before dispatching any GPU work.
     return model
 
 

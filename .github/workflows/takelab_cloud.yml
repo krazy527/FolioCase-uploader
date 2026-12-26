@@ -75,6 +75,7 @@ jobs:
           TAKELAB_MODAL_VOLUME: ${{ vars.TAKELAB_MODAL_VOLUME }}
           TAKELAB_COMFY_ENTRY: ${{ vars.TAKELAB_COMFY_ENTRY || '/opt/ComfyUI/main.py' }}
           TAKELAB_DAILY_REVIEW_MODEL: ${{ vars.TAKELAB_DAILY_REVIEW_MODEL }}
+          TAKELAB_DAILY_REVIEW_FALLBACK_MODEL: ${{ vars.TAKELAB_DAILY_REVIEW_FALLBACK_MODEL }}
           GEMINI_API_KEY: ${{ inputs.step == 'compare' && secrets.GEMINI_API_KEY || '' }}
         run: modal run src/foliocase/trials/takelab_modal.py
       - name: Save private comparison videos
