@@ -7,7 +7,7 @@ import { ChannelDictionary } from "@/components/channel-dictionary";
 import { PresetEditor } from "@/components/preset-editor";
 import { Loading, Notice, PageHeader, TabList, TabPanel, useApi, useTabs } from "@/components/ui";
 import {
-  creativeModes, futureVideoStyles, presets, releaseModes, thumbnailStyles, videoStyles, type ChannelProfile, type VideoStyle,
+  creativeModes, presets, releaseModes, thumbnailStyles, videoStyles, type ChannelProfile, type VideoStyle,
 } from "@/lib/channel-profile";
 import { enabledGenres, label, storyCatalog } from "@/lib/story-profile";
 
@@ -201,11 +201,10 @@ export default function ChannelPage() {
               <label key={key} className="field-label">{title}<select value={profile.content[key]}
                 onChange={(e) => update("content", { ...profile.content, [key]: e.target.value as VideoStyle })}>
                 {Object.entries(videoStyles).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
-                {Object.entries(futureVideoStyles).map(([value, name]) => <option key={value} value={value} disabled>{name}</option>)}
               </select></label>)}
             <p className="muted small">The style is saved into each episode at its first preview, so changing it here never invalidates an
-              approved preview. Episodes that already had a preview keep still images. 2.5D needs no new artwork: it separates each picture
-              into depth layers. Labels, captions, the narrator portrait and all sound stay the same.</p>
+              approved preview. 2.5D separates each picture into depth layers. Video (TakeLab) uses hosted AI motion for one Long scene
+              and saves a Drive Preview for approval. It requires the hosted TakeLab motion setup.</p>
           </section>
           <section className="panel form-panel">
             <div className="panel-heading"><div><h2>Image style</h2><p>Appended to every image prompt for a consistent channel look.</p></div></div>

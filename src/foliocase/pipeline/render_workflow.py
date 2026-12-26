@@ -149,6 +149,8 @@ def main(*, motion_plan=False, takelab_export_scene=None, takelab_delivery_path=
     state_id, buffer_id, archive_id, brand, (ep_folder_id, episode) = inputs
     take_lab_export, take_lab_delivery = None, None
     if takelab_run:
+        if os.environ.get("TAKELAB_DAILY_EPISODE") and video_style(episode) != "video":
+            raise ValueError("The buffered episode's Video (TakeLab) style changed after M2 preflight.")
         if takelab_export_scene is not None:
             take_lab_export = takelab_preview.SceneExport(episode, takelab_export_scene)
         if takelab_delivery_path is not None:
@@ -160,7 +162,7 @@ def main(*, motion_plan=False, takelab_export_scene=None, takelab_delivery_path=
     forced_preview = preview_only()
     private = forced_preview or publication_mode(brand) == "private"
     continuing = receipt.get("youtube_video_id") and not receipt.get("approved_preview_sha256")
-    review_enabled = (not continuing or private) and (forced_preview or episode.get(review.TAKELAB_SELECTION)
+    review_enabled = (not continuing or private) and (forced_preview or video_style(episode) == "video" or episode.get(review.TAKELAB_SELECTION)
                                                       or review.review_required() or needs_preview(brand, episode))
     fallback_review = not continuing and review.review_voice_fallback()
     if motion_plan:
@@ -179,6 +181,8 @@ def main(*, motion_plan=False, takelab_export_scene=None, takelab_delivery_path=
             return
         if not (review_enabled or fallback_review):
             source = None
+    if not motion_plan and video_style(episode) == "video" and not continuing and not (take_lab_export or take_lab_delivery):
+        raise ValueError("Use the hosted TakeLab workflow to create a Video preview.")
     print(f"Processing {episode['episode_id']}.")
     if receipt.get("short_status") in {"uploaded", "failed"}:
         finalize_episode(drive, state_id, episode, ep_folder_id, buffer_id, archive_id)

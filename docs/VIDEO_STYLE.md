@@ -1,4 +1,4 @@
-# Video style: image, 2.5D and (later) video
+# Video style: Image, 2.5D and Video (TakeLab)
 
 Design for choosing how an episode's picture is made. Status on 24 December 2026: phases 1–3 are **implemented**
 (the setting, depth parallax for the Long and the Short, and parallel render shards). Layered characters (phases 4–7)
@@ -27,7 +27,7 @@ the reference for every phase; [STATUS](STATUS.md) records what has shipped.
 | `image` | Each shot is one still image with a slow push or pan, as today (`scene_picture_filter` in `video/render_clips.py`). | Scene images | In production; default for Story Bible fiction and for every episode previewed before this feature |
 | `2.5d`: depth parallax | The same still, split into near, middle and far layers that move at different speeds as the camera moves, with rain, dust, lamp flicker or fog where the scene calls for it. Characters do not move on their own. | Scene images and a depth model | Implemented; **default for new book episodes** |
 | `2.5d`: layered | Characters are separate cutouts on an empty location plate. They breathe, blink, change expression with the story, lip-sync their own dialogue, gesture, and react to story sounds. The camera frames the speaker. | A Story Bible, approved character sheets and location plates | Planned (prototype only) |
-| `video` | AI image-to-video clips. | A provider evaluation and cost model | Later; shown in the portal as *Coming later* |
+| `video` | Hosted AI image-to-video clips in the selected Long scene. | Modal motion model and Gemini review | Opt-in pilot, with [hosted setup and Drive Preview approval](takelab/README.md#use-takelab-on-the-daily-m2-schedule) |
 
 **Unchanged in every style:**
 - corner labels, including the typewriter labels, the chapter card and the ending card
@@ -45,6 +45,7 @@ style = episode.video_style
         or (channel video_style_fiction if the episode has a Story Bible else channel video_style_books)
         (defaults: books "2.5d", fiction "image")
 if style == "image":                                   image
+elif style == "video":                                 hosted TakeLab preview for one Long scene
 elif Story Bible and approved layered assets cover the scene:
                                                        layered   (phase 5; not built yet)
 elif the depth engine is available:                    depth
@@ -66,7 +67,7 @@ Two channel defaults in `brand.json` → `content`, one per kind of episode:
 
 - Each takes `"image"` or `"2.5d"`.
 - Set in **Channel settings → Images → Video style**, with one select per kind. Each select shows *Image*, *2.5D*
-  and *Video (coming later, disabled)*.
+  and *Video (TakeLab)*. Video uses the configured cloud motion profile.
 - The portal rejects any other value, as it does for the other content fields.
 - Files: `web/lib/channel-profile.ts` (defaults and validation) and `web/app/channel/page.tsx`.
 - When the depth engine is unavailable on a runner (dependencies or model missing), "2.5d" renders as image and the
@@ -82,10 +83,10 @@ style, use the Buffer override; it then needs a new preview.
 
 ### Episode override
 
-`episode.json` → `video_style`: `"image"` or `"2.5d"`; when it is absent, the channel default is pinned at the
+`episode.json` → `video_style`: `"image"`, `"2.5d"` or `"video"`. When it is absent, the channel default is pinned at the
 first preview.
 - Set in **Buffer** with a *Video style* select next to the shot-lock controls. An unpinned episode shows *Channel
-  default · set at first preview*; choosing *Image* or *2.5D* pins it. The `setVideoStyle` action in
+  default · set at first preview*. Choosing a style pins it. The `setVideoStyle` action in
   `web/app/api/drive/route.ts` saves it (`web/lib/video-style.ts`) and refuses once a release has started.
 - Use it to try 2.5D on one episode before switching the channel.
 - Changing it changes the preview fingerprint, so the episode needs a new Drive Preview before release.
@@ -461,7 +462,7 @@ In these cases the render job renders motion clips itself, with a process pool o
 
 | Place | Change |
 | --- | --- |
-| Channel settings → Images | Done: *Video style* for book episodes (default 2.5D) and for Story Bible fiction (default Image): Image, 2.5D, Video (coming later, disabled) |
+| Channel settings → Images | *Video style* for book episodes (default 2.5D) and for Story Bible fiction (default Image). Video (TakeLab) selects the hosted preview pilot. |
 | Buffer | Done: *Video style* override per episode. Phase 4: *Prepare 2.5D assets* for Story Bible episodes |
 | Buffer → Cast | Phase 4: *2.5D sheets and plates*: the staging per character (poses and counts, expressions), preview, retake, approve |
 | Preview panel | Done: *Video style* with the shots per mode, the clips made by parallel jobs and each still-image fallback with its reason |
@@ -498,7 +499,7 @@ Each phase can be released on its own. Phases 1–3 were implemented together on
 | 5. Layered compositor | Slots, framing, poses, expressions, lip sync, reactions, grading; pilot on one imported Story Bible episode. |
 | 6. Layered Short | Characters re-laid out in the vertical frame instead of a crop. |
 | 7. Wardrobe variants | Extra sheets for the clothes a scene's staging flags; those scenes stop falling back to depth. |
-| Later | Props, series reuse of sheets, and the `video` style. |
+| Later | Props, series reuse of sheets and full-episode TakeLab motion. |
 
 Following the [quality plan](QUALITY_PLAN.md), compare one book episode in image and in depth parallax on the
 scorecard soon after phase 2, to confirm the books default; pilot one Story Bible episode in layered before turning on
@@ -524,7 +525,7 @@ regressions:
 
 **Unit tests**
 - Resolver precedence (episode or pinned value, then the channel default for the episode's kind), the defaults
-  (books 2.5D, fiction image), pinning at the first preview, and validation; `video` rejected.
+  (books 2.5D, fiction image), pinning at the first preview and validation. The hosted Video route has separate coverage in `tests/test_takelab_daily.py`.
 - Staging: JSON fields validated against the vocabulary and the shot's cast; the AI pass validated, retried once and
   pinned; the keyword fallback; pose union and the six-pose cap; a flagged wardrobe sends the scene to depth.
 - Preview fingerprint unchanged for `image`, changed for `2.5d` and by a retaken layered asset.

@@ -188,6 +188,8 @@ jobs:
     outputs:
       render: ${{ steps.preview.outputs.render }}
       episode_id: ${{ steps.preview.outputs.episode_id }}
+      takelab_requested: ${{ steps.preview.outputs.takelab_requested }}
+      takelab_source: ${{ steps.preview.outputs.takelab_source }}
     steps:
       - name: Start cost receipt clock
         run: |
@@ -206,6 +208,7 @@ jobs:
           GOOGLE_DRIVE_REFRESH_TOKEN: ${{ secrets.GOOGLE_DRIVE_REFRESH_TOKEN }}
           GOOGLE_YT_REFRESH_TOKEN: ${{ inputs.mode != 'preview' && secrets.GOOGLE_YT_REFRESH_TOKEN || '' }}
           FOLIOCASE_REVIEW_REQUIRED: ${{ vars.FOLIOCASE_REVIEW_REQUIRED }}
+          FOLIOCASE_TAKELAB_DAILY: ${{ vars.FOLIOCASE_TAKELAB_DAILY }}
           PREVIEW_APPROVAL: ${{ inputs.approve_preview }}
           HF_AUDIO_EPISODE: ${{ inputs.hf_voice_only_episode }}
         run: |
@@ -335,7 +338,7 @@ jobs:
     # 2.5D episodes: plan the picture-only clips with the render's own timing, so shards can make them in parallel.
     # Logs here are public: they carry clip and frame counts only.
     needs: [production-review, elevenlabs-voice, hf-voice]
-    if: ${{ !cancelled() && inputs.mode != 'trial' && !inputs.trial_takelab && inputs.trial_episode == '' && inputs.trial_scene == '' && (inputs.trial_art == '' || inputs.trial_art == 'reuse') && inputs.retry_captions_episode == '' && inputs.approve_preview == '' && inputs.hf_voice_only_episode == '' && (needs.production-review.result == 'skipped' || needs.production-review.outputs.render == 'true') && (inputs.voice_provider != 'hf-parallel' || needs.hf-voice.result == 'success') && vars.FOLIOCASE_MOTION_SHARDS != '0' }}
+    if: ${{ !cancelled() && needs.production-review.outputs.takelab_requested != 'true' && inputs.mode != 'trial' && !inputs.trial_takelab && inputs.trial_episode == '' && inputs.trial_scene == '' && (inputs.trial_art == '' || inputs.trial_art == 'reuse') && inputs.retry_captions_episode == '' && inputs.approve_preview == '' && inputs.hf_voice_only_episode == '' && (needs.production-review.result == 'skipped' || needs.production-review.outputs.render == 'true') && (inputs.voice_provider != 'hf-parallel' || needs.hf-voice.result == 'success') && vars.FOLIOCASE_MOTION_SHARDS != '0' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     continue-on-error: true
@@ -436,7 +439,7 @@ jobs:
 
   render-and-upload:
     needs: [production-review, elevenlabs-voice, hf-voice, motion-plan, motion-shards]
-    if: ${{ !cancelled() && inputs.mode != 'trial' && !inputs.trial_takelab && inputs.trial_episode == '' && inputs.trial_scene == '' && (inputs.trial_art == '' || inputs.trial_art == 'reuse') && inputs.retry_captions_episode == '' && inputs.approve_preview == '' && inputs.hf_voice_only_episode == '' && (needs.production-review.result == 'skipped' || needs.production-review.outputs.render == 'true') && (inputs.voice_provider != 'hf-parallel' || needs.hf-voice.result == 'success') }}
+    if: ${{ !cancelled() && needs.production-review.outputs.takelab_requested != 'true' && inputs.mode != 'trial' && !inputs.trial_takelab && inputs.trial_episode == '' && inputs.trial_scene == '' && (inputs.trial_art == '' || inputs.trial_art == 'reuse') && inputs.retry_captions_episode == '' && inputs.approve_preview == '' && inputs.hf_voice_only_episode == '' && (needs.production-review.result == 'skipped' || needs.production-review.outputs.render == 'true') && (inputs.voice_provider != 'hf-parallel' || needs.hf-voice.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -511,3 +514,61 @@ jobs:
           FREESOUND_API_KEY: ${{ secrets.FREESOUND_API_KEY }}
           ELEVENLABS_PAID_API_KEY: ${{ secrets.ELEVENLABS_PAID_API_KEY }}
         run: python src/m2_render_upload.py
+
+  takelab-daily-preview:
+    needs: [production-review, elevenlabs-voice, hf-voice]
+    if: ${{ !cancelled() && vars.FOLIOCASE_TAKELAB_DAILY == 'true' && needs.production-review.result == 'success' && needs.production-review.outputs.takelab_requested == 'true' && (inputs.voice_provider != 'hf-parallel' || needs.hf-voice.result == 'success') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install daily preview dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-dejavu-core fonts-noto-core espeak-ng
+          python -m pip install -r requirements.txt 'modal>=1.1.4,<2' 'boto3>=1.35,<2'
+      - name: Render and review one scene for Drive Preview
+        env:
+          PYTHONPATH: src
+          TAKELAB_DAILY_EPISODE: ${{ needs.production-review.outputs.episode_id }}
+          TAKELAB_DAILY_SOURCE: ${{ needs.production-review.outputs.takelab_source }}
+          TAKELAB_DAILY_SCENE: ${{ vars.TAKELAB_DAILY_SCENE || '1' }}
+          TAKELAB_DAILY_MAX_SHOTS: ${{ vars.TAKELAB_DAILY_MAX_SHOTS || '12' }}
+          TAKELAB_DAILY_REVIEW_MODEL: ${{ vars.TAKELAB_DAILY_REVIEW_MODEL }}
+          TAKELAB_DAILY_DIRECTIONS: ${{ vars.TAKELAB_DAILY_DIRECTIONS }}
+          TAKELAB_DAILY_SEED_STATE: ${{ vars.TAKELAB_DAILY_SEED_STATE }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET || vars.R2_BUCKET }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+          TAKELAB_COMFY_IMAGE: ${{ vars.TAKELAB_COMFY_IMAGE }}
+          TAKELAB_COMFY_REGISTRY_SECRET: ${{ vars.TAKELAB_COMFY_REGISTRY_SECRET }}
+          TAKELAB_MODAL_VOLUME: ${{ vars.TAKELAB_MODAL_VOLUME }}
+          TAKELAB_COMFY_ENTRY: ${{ vars.TAKELAB_COMFY_ENTRY || '/opt/ComfyUI/main.py' }}
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          GOOGLE_DRIVE_REFRESH_TOKEN: ${{ secrets.GOOGLE_DRIVE_REFRESH_TOKEN }}
+          FOLIOCASE_ELEVENLABS_READY_FOLDER: ${{ needs.elevenlabs-voice.outputs.folder_id }}
+          FOLIOCASE_ELEVENLABS_READY_VOICE: ${{ needs.elevenlabs-voice.outputs.voice_id }}
+          FOLIOCASE_ELEVENLABS_READY_MODEL: ${{ needs.elevenlabs-voice.outputs.model }}
+          FOLIOCASE_ELEVENLABS_CONFIGURED: ${{ needs.elevenlabs-voice.outputs.configured }}
+          FOLIOCASE_ELEVENLABS_COMMERCIAL: ${{ needs.elevenlabs-voice.outputs.commercial }}
+          FOLIOCASE_HF_VOICE_RESULT: ${{ needs.hf-voice.result }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          POLLINATIONS_API_KEY: ${{ secrets.POLLINATIONS_API_KEY }}
+          GEMINI_TTS_FREE_API_KEY: ${{ secrets.GEMINI_TTS_FREE_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          FREESOUND_API_KEY: ${{ secrets.FREESOUND_API_KEY }}
+          ELEVENLABS_PAID_API_KEY: ${{ secrets.ELEVENLABS_PAID_API_KEY }}
+        run: |
+          test -n "$TAKELAB_DAILY_EPISODE"
+          modal run src/foliocase/trials/takelab_modal.py

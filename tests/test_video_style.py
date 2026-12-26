@@ -40,7 +40,7 @@ def test_channel_defaults_pin_once_before_the_first_preview():
     assert vs.channel_default(fiction(), {}) == "image"
     assert vs.channel_default(books(), brand) == "image"
     assert vs.channel_default(fiction(), brand) == "2.5d"
-    assert vs.channel_default(books(), {"content": {"video_style_books": "video"}}) == "2.5d"
+    assert vs.channel_default(books(), {"content": {"video_style_books": "video"}}) == "video"
     # Unpinned episodes keep still images, so a preview made before this feature keeps its fingerprint.
     assert vs.video_style(books()) == "image"
     episode = books()

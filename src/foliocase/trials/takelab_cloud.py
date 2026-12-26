@@ -23,6 +23,12 @@ MAX_ARCHIVE = 2 * 1024**3
 ROOT = Path(__file__).resolve().parents[3]
 
 
+class HostedShotError(RuntimeError):
+    def __init__(self, status, state):
+        super().__init__(f"GPU stage {status}. Resume from {state}.")
+        self.state = state
+
+
 def pack(bundle, archive):
     plan = takelab.bundle_plan(bundle)
     with ZipFile(archive, "w") as output:
@@ -173,7 +179,7 @@ def dispatch(request, worker=None):
                 client.delete_object(Bucket=bucket, Key=pending)
             saved = publish(client, bucket, bundle, work, state)
             if status != "complete":
-                raise RuntimeError(f"GPU stage {status}. Resume from {saved}.")
+                raise HostedShotError(status, saved)
             return saved
         archive = work / "input.zip"
         if client.head_object(Bucket=bucket, Key=state)["ContentLength"] > MAX_ARCHIVE:

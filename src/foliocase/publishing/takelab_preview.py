@@ -49,7 +49,8 @@ def check_selection(drive, folder, episode):
     if (upload.get("youtube_video_id") or upload.get("approved_preview_sha256")
             or upload.get("short_status") in {"uploaded", "failed"}):
         raise ValueError("The episode's release started while preparing this preview.")
-    if any(latest.get(key) != episode.get(key) for key in ("episode_id", "script", "creator_edit_id", TAKELAB_SELECTION)):
+    if any(latest.get(key) != episode.get(key)
+           for key in ("episode_id", "script", "creator_edit_id", "video_style", TAKELAB_SELECTION)):
         raise ValueError("The buffered episode or its TakeLab selection changed during rendering.")
     return latest
 

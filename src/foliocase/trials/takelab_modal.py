@@ -72,9 +72,9 @@ def shot(request, get_url, put_url):
         existing_submissions = set(bundle.rglob("submitting"))
         command = [sys.executable, COMFY, "--listen", "127.0.0.1", "--port", "8188",
                    "--output-directory", str(work / "comfy-output"), "--input-directory", str(work / "comfy-input")]
-        config = CONFIG / "extra_model_paths.yaml"
-        if config.is_file():
-            command += ["--extra-model-paths-config", str(config)]
+        configs = [CONFIG / "extra_model_paths.yaml", CONFIG / "extra_motion_model_paths.yaml"]
+        if paths := [str(config) for config in configs if config.is_file()]:
+            command += ["--extra-model-paths-config", *paths]
         with subprocess.Popen(command, cwd=Path(COMFY).parent) as process:
             try:
                 wait_ready(process)
@@ -125,4 +125,13 @@ if IMAGE and VOLUME:
 def main():
     if not IMAGE or not VOLUME:
         raise ValueError("Configure TAKELAB_COMFY_IMAGE and TAKELAB_MODAL_VOLUME for the GPU job.")
-    cloud.dispatch(cloud.parse_request(os.environ["TAKELAB_REQUEST"]), run_shot.remote)
+    if episode := os.getenv("TAKELAB_DAILY_EPISODE"):
+        from foliocase.trials import takelab_daily
+
+        volume_files = {entry.path.lstrip("/") for entry in modal.Volume.from_name(VOLUME).listdir("/")}
+        missing = {"keyframes.json", "profiles.json"} - volume_files
+        if missing:
+            raise ValueError(f"Prepare the daily Modal Volume files first: {', '.join(sorted(missing))}.")
+        takelab_daily.run(episode, run_shot.remote)
+    else:
+        cloud.dispatch(cloud.parse_request(os.environ["TAKELAB_REQUEST"]), run_shot.remote)

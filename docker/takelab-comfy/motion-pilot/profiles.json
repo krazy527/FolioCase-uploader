@@ -1,0 +1,9 @@
+{
+  "narration_fast": {
+    "workflow": "ltx-2b-i2v.json",
+    "output_node": "12",
+    "engine": "ltx-video-2b-v0.9.5@8984fa25007f376c1a299016d0957a37a2f797bb+t5xxl-fp16@6af2a98e3f615bdfa612fbd85da93d1ed5f69ef5+comfy@f2bb3230b796f6a486894fc3b597db2c0b9538c9",
+    "fps": 24,
+    "frame_step": 8
+  }
+}

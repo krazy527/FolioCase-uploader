@@ -1,0 +1,4 @@
+take_lab_motion_pilot:
+  base_path: /takelab-config
+  checkpoints: checkpoints
+  text_encoders: text_encoders

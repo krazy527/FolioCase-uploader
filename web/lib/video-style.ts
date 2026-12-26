@@ -16,11 +16,13 @@ export function videoStyleLocked(episode: unknown): boolean {
 /** episode.json with a new style, or an error once a release has started. A change needs a new preview. */
 export function updateVideoStyle(episode: unknown, style: unknown): { episode?: Record<string, unknown>; error?: string } {
   const saved = record(episode);
-  if (!isVideoStyle(style)) return { error: "Choose Image or 2.5D." };
+  if (!isVideoStyle(style)) return { error: "Choose Image, 2.5D, or Video (TakeLab)." };
   if (videoStyleLocked(saved)) {
     return { error: "This episode's release has started. Its video style is locked to the approved preview." };
   }
-  return { episode: { ...saved, video_style: style } };
+  const updated: Record<string, unknown> = { ...saved, video_style: style };
+  if (saved.video_style === "video" && style !== "video") delete updated.takelab_preview;
+  return { episode: updated };
 }
 
 export type VideoStyleReport = { title: string; lines: string[]; fallbacks: string[] };
@@ -40,10 +42,14 @@ export function videoStyleReport(metadata: unknown): VideoStyleReport | null {
   const report = record(record(metadata).video_style);
   if (!isVideoStyle(report.style)) return null;
   const lines = [cutLine("Long", report.long), cutLine("Short", report.short)].filter((line): line is string => !!line);
+  const scene = record(record(metadata).takelab).scene_id;
+  if (report.style === "video" && typeof scene === "number") lines.unshift(`TakeLab motion in Long scene ${scene}`);
   const fallbacks = [
     ...(typeof report.fallback === "string" ? [`Whole episode: ${report.fallback}`] : []),
     ...(["long", "short"] as const).flatMap((cut) => Object.entries(record(record(report[cut]).fallbacks))
       .map(([shot, reason]) => `${shot}: ${String(reason)}`)),
   ];
-  return { title: report.style === "2.5d" ? "2.5D" : "Image", lines, fallbacks };
+  return { title: videoStyleTitles[report.style], lines, fallbacks };
 }
+
+const videoStyleTitles: Record<VideoStyle, string> = { image: "Image", "2.5d": "2.5D", video: "Video (TakeLab)" };

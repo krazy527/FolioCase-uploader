@@ -2182,8 +2182,8 @@ test('video styles match the renderer and the channel defaults validate', () => 
   const choose = (books, fiction) => mergeProfile({}, { ...profile, content: { ...profile.content, video_style_books: books, video_style_fiction: fiction } });
   assert.equal(choose('image', '2.5d').content.video_style_fiction, '2.5d');
   assert.equal(viewProfile(choose('image', 'image')).content.video_style_books, 'image');
-  assert.throws(() => choose('video', 'image'), /Image or 2\.5D/);
-  assert.throws(() => choose('2.5d', ''), /Image or 2\.5D/);
+  assert.equal(choose('video', 'image').content.video_style_books, 'video');
+  assert.throws(() => choose('2.5d', ''), /Video \(TakeLab\)/);
   assert.equal(viewProfile({}).content.video_style_books, '2.5d');
 });
 
@@ -2195,7 +2195,10 @@ test('an episode video style can change until its release starts', () => {
   assert.equal(changed.episode.video_style, '2.5d');
   assert.equal(episode.video_style, undefined);
   assert.equal(pinnedVideoStyle(changed.episode), '2.5d');
-  assert.match(updateVideoStyle(episode, 'video').error, /Image or 2\.5D/);
+  assert.equal(updateVideoStyle(episode, 'video').episode.video_style, 'video');
+  const takeLab = { ...episode, video_style: 'video', takelab_preview: { scene_id: 1 } };
+  assert.equal(updateVideoStyle(takeLab, 'video').episode.takelab_preview, takeLab.takelab_preview);
+  assert.equal(updateVideoStyle(takeLab, 'image').episode.takelab_preview, undefined);
   for (const upload of [{ youtube_video_id: 'v' }, { approved_preview_sha256: 'a' }, { short_status: 'failed' }]) {
     assert.equal(videoStyleLocked({ ...episode, youtube_upload: upload }), true);
     assert.match(updateVideoStyle({ ...episode, youtube_upload: upload }, 'image').error, /release has started/);
@@ -2206,7 +2209,9 @@ test('an episode video style can change until its release starts', () => {
 test('the preview shows how many shots used 2.5D and why any kept the still image', () => {
   const { videoStyleReport } = load('lib/video-style.ts');
   assert.equal(videoStyleReport({}), null);
-  assert.equal(videoStyleReport({ video_style: { style: 'video' } }), null);
+  assert.deepEqual(videoStyleReport({ video_style: { style: 'video' }, takelab: { scene_id: 1 } }), {
+    title: 'Video (TakeLab)', lines: ['TakeLab motion in Long scene 1'], fallbacks: [],
+  });
   const report = videoStyleReport({ video_style: {
     style: '2.5d',
     long: { modes: { depth: 40, image: 1 }, clips_from_shards: 33, fallbacks: { s004_sh02: 'depth render failed (timeout)' } },

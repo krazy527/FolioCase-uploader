@@ -1,4 +1,4 @@
-"""Which way an episode's picture is made: ``image`` (stills with a camera move) or ``2.5d``.
+"""Choose stills with a camera move, 2.5D parallax or a TakeLab Video scene.
 
 Two channel defaults in brand.json content: ``video_style_books`` for episodes without a Story Bible (default 2.5d,
 depth parallax needs no new art) and ``video_style_fiction`` for Story Bible episodes (default image until layered
@@ -9,8 +9,7 @@ never invalidates an approved preview. An episode that already had a preview bef
 pinned value stays ``image``: its preview fingerprint is unchanged. See docs/VIDEO_STYLE.md.
 """
 
-STYLES = ("image", "2.5d")
-FUTURE_STYLES = ("video",)
+STYLES = ("image", "2.5d", "video")
 DEFAULTS = {"books": "2.5d", "fiction": "image"}
 # Bump when 2.5D clips would look different, so a 2.5D preview is rebuilt (image previews are unaffected).
 MOTION_ENGINE_VERSION = 1

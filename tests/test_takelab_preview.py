@@ -57,11 +57,13 @@ def test_selected_takelab_preview_holds_on_stale_or_changed_receipts(monkeypatch
 
 
 @pytest.mark.parametrize("saved_long", [None, "existing-long"])
-def test_takelab_release_uses_saved_approval_and_uploads_long_before_short(monkeypatch, saved_long):
+@pytest.mark.parametrize("style", ["image", "video"])
+def test_takelab_release_uses_saved_approval_and_uploads_long_before_short(monkeypatch, saved_long, style):
     monkeypatch.delenv("FOLIOCASE_M2_MODE", raising=False)
     provenance = {"scene_id": 2, "delivery_receipt_sha256": "receipt"}
     saved = preview_package(provenance)
-    episode = {"episode_id": "ep_preview_p1", "script": {}, "category": "fiction", review.TAKELAB_SELECTION: provenance}
+    episode = {"episode_id": "ep_preview_p1", "script": {}, "category": "fiction", "video_style": style,
+               review.TAKELAB_SELECTION: provenance}
     if saved_long:
         episode["youtube_upload"] = {"youtube_video_id": saved_long, "publish_at": "2027-01-01T12:00:00Z",
                                      "approved_preview_sha256": saved["preview_sha256"], review.TAKELAB_METADATA: provenance}
@@ -99,6 +101,19 @@ def test_takelab_release_uses_saved_approval_and_uploads_long_before_short(monke
     receipt = episode["youtube_upload"]
     assert receipt["approved_preview_sha256"] == saved["preview_sha256"]
     assert receipt[review.TAKELAB_METADATA] == provenance and receipt["short_video_id"] == "short-id"
+
+
+def test_video_needs_takelab_provenance_even_with_an_exact_native_approval(monkeypatch):
+    monkeypatch.setenv("FOLIOCASE_M2_MODE", "prod")
+    episode = {"episode_id": "ep_preview_p1", "script": {}, "video_style": "video"}
+    inputs = ("state", "buffer", "archive", {}, ("episode-folder", episode))
+    saved = preview_package(None)
+    with (patch.object(review, "existing_preview", return_value=("preview-folder", saved)),
+          patch.object(review, "preview_source", return_value="current"),
+          patch.object(episode_release, "release_preview") as release):
+        with pytest.raises(ValueError, match="Approval code is stale"):
+            episode_release.pending_review("drive", inputs, saved["preview_sha256"])
+        release.assert_not_called()
 
 
 def test_preview_selection_refuses_to_overwrite_a_started_release_or_new_script():

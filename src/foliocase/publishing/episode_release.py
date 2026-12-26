@@ -27,7 +27,7 @@ from foliocase.publishing.publishing_schedule import next_long_slot, policy, sho
 from foliocase.pipeline.render_queue import m2_input, preview_only
 from foliocase.audio.voice_catalog import CATALOG_PATH
 from foliocase.publishing.youtube_captions import CAPTIONS_FILE, attach_hinglish
-from foliocase.video.video_style import pin_video_style
+from foliocase.video.video_style import STYLES, channel_default, pin_video_style, releasing, video_style
 
 
 def record_narration(receipt, output, voice, levels):
@@ -282,11 +282,14 @@ def pending_review(drive, inputs, approval_code="", *, takelab_variant=None, tak
                                    **({"avatar_mode": avatar_mode} if avatar_mode else {}))
     if takelab_export:
         return True, source
+    video = video_style(episode) == "video"
+    if video and takelab_native:
+        raise ValueError("Choose Image or 2.5D in Buffer before building a native preview.")
     selected = episode.get(review.TAKELAB_SELECTION)
     requested = None if takelab_native else (takelab_variant if takelab_variant is not None else selected)
     current = preview and preview["source_sha256"] == source
     if current:
-        current = preview["metadata"].get(review.TAKELAB_METADATA) == requested
+        current = (not video or bool(requested)) and preview["metadata"].get(review.TAKELAB_METADATA) == requested
         if (takelab_variant is not None or takelab_native) and selected != requested:
             current = False
     if current and not (approval_code or approved):
@@ -314,7 +317,7 @@ def pending_review(drive, inputs, approval_code="", *, takelab_variant=None, tak
     approved_preview = review.preview_for_approval(preview, approval_code) if current else None
     if approval_code and not approved_preview:
         raise ValueError("Approval code is stale or belongs to another episode. Run M2 with a blank approval code.")
-    if selected and not current and takelab_variant is None and not takelab_native:
+    if selected and not current and takelab_variant is None and not takelab_native and not video:
         raise ValueError("The selected TakeLab preview is stale or incomplete. Rebuild it in Drive Preview or select native playback.")
     if current and "thumbnail.jpg" in preview["assets"] and approved_preview is not preview:
         default_title = preview["metadata"]["long"]["title"]
@@ -342,20 +345,32 @@ def review_preflight(approval_code):
     if not inputs and approval_code:
         raise ValueError("No eligible buffered episode for this approval code.")
     render = False
+    takelab = False
+    source = None
     if inputs:
-        brand, (_, episode) = inputs[-2:]
+        brand, (episode_folder, episode) = inputs[-2:]
         receipt = episode.get("youtube_upload") or {}
-        configured_review = (preview_only() or episode.get(review.TAKELAB_SELECTION) or needs_preview(brand, episode)
+        takelab = video_style(episode) == "video"
+        if episode.get("video_style") not in STYLES and not releasing(episode) and channel_default(episode, brand) == "video":
+            _, preview = review.existing_preview(drive, episode_folder)
+            takelab = not preview
+        configured_review = (takelab or preview_only() or episode.get(review.TAKELAB_SELECTION) or needs_preview(brand, episode)
                              or review.review_required() or review.review_voice_fallback())
         continuing = receipt.get("youtube_video_id") and not receipt.get("approved_preview_sha256")
+        takelab = bool(takelab and not continuing)
         if approval_code or receipt.get("approved_preview_sha256") or (
             configured_review and (not continuing or preview_only() or publication_mode(brand) == "private")
         ):
-            render = pending_review(drive, inputs, approval_code)[0]
+            render, source = pending_review(drive, inputs, approval_code)
         else:
             render = True
+        if render and takelab and os.environ.get("FOLIOCASE_TAKELAB_DAILY") != "true":
+            raise ValueError("Video requires the hosted TakeLab motion setup and FOLIOCASE_TAKELAB_DAILY=true.")
     if os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
             print(f"render={'true' if render else 'false'}", file=output)
             if render:
                 print(f"episode_id={inputs[-1][1]['episode_id']}", file=output)
+                if takelab:
+                    print("takelab_requested=true", file=output)
+                    print(f"takelab_source={source}", file=output)

@@ -55,13 +55,13 @@ export const defaults = {
   },
 };
 
-// Mirrors src/foliocase/video/video_style.py STYLES; "video" (AI image-to-video) is listed but not selectable yet.
+// Mirrors src/foliocase/video/video_style.py STYLES.
 export const videoStyles = {
   image: "Image · still pictures with a slow camera move",
   "2.5d": "2.5D · depth parallax with gentle atmosphere",
+  video: "Video (TakeLab) · AI motion for one Long scene",
 } as const;
 export type VideoStyle = keyof typeof videoStyles;
-export const futureVideoStyles = { video: "Video · AI image-to-video (coming later)" } as const;
 export const isVideoStyle = (value: unknown): value is VideoStyle => typeof value === "string" && Object.hasOwn(videoStyles, value);
 
 // Mirrors src/foliocase/publishing/thumbnail_styles.py STYLE_LABELS; a web test keeps them equal.
@@ -224,7 +224,7 @@ export function mergeProfile(previous: unknown, input: unknown): JsonObject {
   if (typeof content.lock_shots_after_preview !== "boolean") throw new InvalidProfile("Choose whether to lock shots after the first preview.");
   if (typeof content.narrator_avatar_fiction !== "boolean") throw new InvalidProfile("Choose whether fiction shows the narrator portrait.");
   if (!isVideoStyle(content.video_style_books) || !isVideoStyle(content.video_style_fiction)) {
-    throw new InvalidProfile("Choose Image or 2.5D for book and fiction episodes.");
+    throw new InvalidProfile("Choose Image, 2.5D, or Video (TakeLab) for book and fiction episodes.");
   }
   if (content.thumbnail_style !== "auto" && !Object.hasOwn(thumbnailStyles, String(content.thumbnail_style))) {
     throw new InvalidProfile("Choose a thumbnail layout.");
