@@ -12,6 +12,7 @@ from foliocase.drafting import cinematic
 from foliocase.editorial.claim_trace import TRACE_GUIDANCE, claim_trace_report, normalize_trace, numbered_trace_scenes, trace_issues
 from foliocase.drafting.episode_opening import (
     COLD_OPEN_GUIDANCE, OPENING_MODES, SPOKEN_HINDI_GUIDANCE, STORY_OPENING_GUIDANCE, STORY_OPENING_MODES,
+    adds_spoken_scaffolding, story_disclosure,
 )
 from foliocase.artwork.scene_direction import anchor_offset
 from foliocase.audio.scene_sfx import sfx_anchor_index
@@ -20,7 +21,7 @@ from foliocase.audio.scene_sfx import sfx_anchor_index
 REVIEW_FILE = "editorial_review.json"
 DECISION_FILE = "editorial_decision.json"
 REVIEW_MODES = ("report", "revise", "enforce")
-REVIEW_VERSION = 5
+REVIEW_VERSION = 6
 MAX_ISSUES = 12
 MAX_REVISED_SCENES = 4
 SEVERITIES = {"minor": 0, "major": 1, "blocker": 2}
@@ -74,8 +75,14 @@ def review_response_schema(*, trace=True, verification=False):
     return response_object(**fields)
 
 
-def revision_response_schema(*, metadata=False):
-    fields = {"scenes": _REVISED_SCENES}
+def revision_response_schema(*, metadata=False, disclosure=False):
+    scenes = _REVISED_SCENES
+    if disclosure:
+        row = scenes["items"]
+        scenes = {**scenes, "items": {**row, "properties": {
+            **row["properties"], "story_disclosure": {"type": "string", "enum": ["original_example"]},
+        }}}
+    fields = {"scenes": scenes}
     if metadata:
         fields["metadata"] = response_object(optional=dict.fromkeys(sorted(REVIEW_METADATA_FIELDS), _TEXT))
     return response_object(**fields)
@@ -260,6 +267,11 @@ def normalize_issues(result, sources):
             "issue": item["issue"].strip(), "suggested_fix": item["suggested_fix"].strip(),
             "evidence": recorded,
         }
+        if adds_spoken_scaffolding("", record["suggested_fix"]):
+            record["suggested_fix"] = (
+                "Recheck the exact assertion and verify the source or remove the unsupported detail. Use on-screen framing for original illustrations."
+                if kind == "evidence" else "Keep the scene in the action and make the next choice or consequence clear."
+            )
         if is_claim_blocker(record):
             record["severity"] = "blocker"
         if item.get("related_scene_ids"):
@@ -285,7 +297,7 @@ def editor_prompt(payload, boundaries):
     performance_guidance = f"""
 For a cinematic scene, identify the decision or consequence that earns its next beat. Flag repetitive or
 missing micro-hooks, unclear speaker handoffs, and direct explanation that can be carried by action.
-Check that original examples are identified before their dialogue. Keep sourced real accounts, sensitive
+Check that original examples have on-screen disclosure at entry. Keep sourced real accounts, sensitive
 explanations and disclaimers clear even during a dramatic moment. Treat dramatic acting as subjective direction.
 {cinematic.GROUNDED_DELIVERY_GUIDANCE}
 For a pacing, pause, or emphasis issue, use kind delivery with minor severity and the scene ID. Quote
@@ -311,8 +323,11 @@ Audio balance, pronunciation and the recorded performance require listening to t
 {SPOKEN_HINDI_GUIDANCE}
 {performance_guidance}
 Apply those rules as a reviewer. Read only the marked opening sentences first. Flag a missing
-concrete stake or curiosity, a textbook hypothetical, or an unlabeled invented example. In a
-story_first draft, story_disclosure paired with its matching visual_basis is an on-screen label.
+concrete stake or curiosity, a textbook hypothetical, or an unlabeled invented example.
+story_disclosure paired with its matching visual_basis is an on-screen label. A general principle,
+viewer question, callback or a recommendation is not an invented event. Judge the spoken action
+instead of inferring a fictional event from the visual prompt. Keep evidence findings tied to an
+actual assertion. Never suggest adding a spoken hypothetical label or asking listeners to imagine.
 Check that it covers the original story or example and that the bridge does not attribute its
 events to the book. An implied opening question can work when the ending clearly resolves it.
 Check the following bridge and the end of the script to confirm a new listener gets the context
@@ -328,7 +343,8 @@ and why the next chapter follows. Where a new person, timeline, place, or exampl
 that the narration gives the one cue needed to orient them. A smooth action continuing across the
 cut can already be clear; it does not need a recap. For an unclear change, suggest one natural
 Hindi bridge for the start of the incoming scene, grounded in the actual preceding beat.
-Flag unmarked original examples or speculation, unsupported attributions/factual claims, and rights
+Use the example trace for original-example framing. In issues, flag unsupported assertions,
+speculation about real people, misattributions, and rights
 questions for detailed retellings. A public-domain flag is only a claim, not rights proof. Use
 blocker only for a material issue that should stop production, especially a factual or rights
 problem. Never claim to have researched the book; only use the supplied excerpts as evidence.
@@ -438,7 +454,7 @@ def revision_payload(result):
     return {"scenes": result} if isinstance(result, list) else result
 
 
-def validate_revision(result, target_ids, *, metadata_required=False):
+def validate_revision(result, target_ids, *, metadata_required=False, disclosure_ids=()):
     result = revision_payload(result)
     if not isinstance(result, dict):
         raise ValueError('Return a JSON object with a "scenes" array')
@@ -449,6 +465,9 @@ def validate_revision(result, target_ids, *, metadata_required=False):
     for scene in scenes:
         if type(scene["scene_id"]) is not int or not short_text(scene.get("narration"), 1000):
             raise ValueError("Revised scenes need a valid ID and narration")
+        if "story_disclosure" in scene and (scene["scene_id"] not in disclosure_ids
+                                            or scene["story_disclosure"] != "original_example"):
+            raise ValueError("On-screen example disclosure must target a reviewed illustrative scene.")
         fields = scene.get("asset_review")
         if not isinstance(fields, list) or any(not isinstance(field, str) or field not in ASSET_FIELDS for field in fields):
             raise ValueError("Unexpected asset review field")
@@ -478,7 +497,7 @@ def affected_assets(scene, narration):
     return fields
 
 
-def apply_revision(script, revisions, validate_draft):
+def apply_revision(script, revisions, validate_draft, *, disclosure_ids=()):
     revisions = revision_payload(revisions)
     candidate = dict(script)
     candidate["scenes"] = list(script["scenes"])
@@ -496,13 +515,19 @@ def apply_revision(script, revisions, validate_draft):
             narration = strip_outro_tagline(narration)
         fields = sorted(set(entry["asset_review"]) | affected_assets(original, narration))
         reason = short_text(entry.get("reason"), 300)
-        if set(fields) - {"sfx"}:
+        revised = {**original, "narration": narration}
+        if (scene_id in disclosure_ids and original.get("visual_basis") == "illustrative"
+                and entry.get("story_disclosure") == "original_example"):
+            revised["story_disclosure"] = "original_example"
+        if adds_spoken_scaffolding(original["narration"], narration):
+            status, reason = "rejected", "The edit adds a spoken hypothetical cue or classroom framing."
+        elif set(fields) - {"sfx"}:
             status = "needs_asset_review"
-        elif original["narration"] == narration:
+        elif original == revised:
             status = "unchanged"
         else:
-            candidate["scenes"][idx] = {**original, "narration": narration}
-            if cinematic.enabled(script):
+            candidate["scenes"][idx] = revised
+            if cinematic.enabled(script) and original["narration"] != narration:
                 cinematic.reconcile_scene(candidate, candidate["scenes"][idx], scene_indices.keys())
             if "sfx" in fields:
                 candidate["scenes"][idx]["sfx"] = {"disabled_reason": "editorial_revision"}
@@ -574,7 +599,7 @@ def trace_gap_keys(trace):
     }
 
 
-def build_review(package, book, progress, mode, validate_draft, *, revise=True):
+def build_review(package, book, progress, mode, validate_draft, *, revise=True, recheck=False):
     payload = review_input(package, book)
     fingerprint = review_fingerprint(payload)
     report = {
@@ -592,7 +617,8 @@ def build_review(package, book, progress, mode, validate_draft, *, revise=True):
 
     try:
         result = progress.run("editorial_review", editor_prompt(payload, boundaries) + "\n" + TRACE_GUIDANCE, validate,
-                              timeout=145, max_output_tokens=10500, gemini_schema=review_response_schema())
+                              timeout=145, max_output_tokens=10500, reuse_saved=not recheck,
+                              gemini_schema=review_response_schema())
     except RuntimeError:
         report.update(status="unavailable", summary="The configured providers did not return a valid editorial review.")
         store_claim_trace(report, claim_trace_report(package, sources))
@@ -688,6 +714,15 @@ def repair_blockers(package, book, report, progress, validate_draft, *, claims_o
         return script, report
 
     blockers = [issue for issue in report["issues"] if issue["severity"] == "blocker"]
+    example_roots = broken_example_roots(report)
+    example_ids = {example_roots.get(issue["scene_id"], issue["scene_id"])
+                   for issue in blockers if is_example_blocker(issue)}
+    example_starts = {row["scene_id"] for row in report.get("claim_trace", {}).get("scenes", [])
+                      if row["example"].get("sentence") == 1 and not any(claim["sentence"] == 1 for claim in row["claims"])}
+    disclosure_ids = sorted(scene["scene_id"] for scene in script["scenes"]
+                            if scene["scene_id"] in target_ids and scene["scene_id"] in example_ids
+                            and scene["scene_id"] in example_starts
+                            and scene.get("visual_basis") == "illustrative" and not story_disclosure(scene))
     payload = review_input(package, book)
     attempt = {"input_sha256": report["final_sha256"], "target_scenes": target_ids}
     report = {**report, "blocker_repair": attempt}
@@ -697,10 +732,10 @@ def repair_blockers(package, book, report, progress, validate_draft, *, claims_o
             "editorial_blocker_revision",
             revision_prompt(payload, blockers, target_ids, include_episode_metadata=True),
             lambda answer: validate_revision(
-                answer, target_ids, metadata_required=bool(episode_blockers),
+                answer, target_ids, metadata_required=bool(episode_blockers), disclosure_ids=disclosure_ids,
             ),
             timeout=100, max_output_tokens=5000, reuse_saved=not fresh_attempt,
-            gemini_schema=revision_response_schema(metadata=bool(episode_blockers)),
+            gemini_schema=revision_response_schema(metadata=bool(episode_blockers), disclosure=bool(disclosure_ids)),
             prompt_additions=(
                 "For this blocker repair, replace the earlier instruction to preserve disputed claims. "
                 "Remove unsupported specifics, implied motives, or unsafe advice while keeping the scene's "
@@ -708,15 +743,16 @@ def repair_blockers(package, book, report, progress, validate_draft, *, claims_o
                 "corrections. Never invent an event, source, quote, citation, or permission. Adding "
                 "'allegedly' does not justify an unsupported claim. If the disputed content cannot be "
                 "removed or safely corrected within the scene, return the original and explain why. "
-                "For an original example, establish the fictional setup in spoken narration before "
-                "its first invented beat. Keep established book events and real claims distinct; "
-                "do not relabel them as invented to clear a blocker.",
+                "Leave audience questions, advice and principles alone when they have been mistaken for an invented scene. "
+                "For a real original illustration, keep the narration inside the action and return "
+                f"story_disclosure: original_example only for these eligible scene IDs: {disclosure_ids}. "
+                "Omit that field if the spoken content does not stage an invented event. Keep real claims and book events distinct.",
             ),
         )
     except RuntimeError:
         attempt["status"] = "revision_unavailable"
         return script, report
-    candidate, changes = apply_revision(script, revisions, validate_draft)
+    candidate, changes = apply_revision(script, revisions, validate_draft, disclosure_ids=disclosure_ids)
     attempt["revisions"] = changes
     changed_ids = {entry["scene_id"] for entry in changes if entry["status"] == "applied"}
     metadata_changed = any(
@@ -734,7 +770,6 @@ def repair_blockers(package, book, report, progress, validate_draft, *, claims_o
 
     candidate_payload = review_input({**package, "script": candidate}, book)
     boundaries = chapter_boundaries(candidate_payload["script"]["scenes"])
-    example_roots = broken_example_roots(report)
     checked = [issue for issue in blockers
                if (
                    issue["scene_id"] is None and metadata_changed
@@ -775,7 +810,7 @@ def repair_blockers(package, book, report, progress, validate_draft, *, claims_o
                 if resolution == "removed" and scene_id in changed_ids and status == "not_present":
                     continue
                 raise ValueError(
-                    "Resolve an original example as framed with a verified spoken cue, or as removed from an edited scene"
+                    "Resolve an original example with verified framing, or as removed from an edited scene"
                 )
             if resolution != "removed" and (resolution != "supported"
                                              or verified_evidence(check, sources)["status"] == "unverified"):
@@ -796,7 +831,7 @@ def repair_blockers(package, book, report, progress, validate_draft, *, claims_o
             "or resolution: supported with source_id and an exact supplied passage for a corrected claim. "
             "Adding a qualification to an unsupported allegation does not resolve it. "
             "For a trace issue of kind original_example use resolution: framed if the final trace proves "
-            "an on-screen disclosure in a story_first draft, a spoken introduction, or a verified "
+            "an on-screen disclosure, an existing spoken introduction, or a verified "
             "continuation from either. Use removed if the invented material was removed. "
             "A clearly labeled fictional example does not need a factual citation.\n"
             + json.dumps(checked, ensure_ascii=False, sort_keys=True)

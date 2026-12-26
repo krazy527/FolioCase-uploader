@@ -176,8 +176,7 @@ def merge_book_cast(characters, locked_cast):
 
 def evidence_guidance(book, *, story_first=False):
     if book.get("pilot_format") == "original_mystery":
-        return ("This is original fiction. Keep the supplied premise and on-screen disclosure." if story_first
-                else "This is original fiction. Keep the supplied fictional premise and spoken disclosure.")
+        return "This is original fiction. Keep the supplied premise and on-screen disclosure."
     excerpts = [source for source in source_excerpts(book) if source["excerpt"]]
     if excerpts:
         return (
@@ -192,8 +191,7 @@ def evidence_guidance(book, *, story_first=False):
         " For a fictional work, analyze or retell its established plot only within the supplied rights scope."
         if selection.retelling_allowed(book) else ""
     )
-    framing = ("visual disclosure card whenever the example is shown, including in the Short. "
-               if story_first else "clear spoken label that it is hypothetical. Carry that label into the hook and Short if they use it. ")
+    framing = "visual disclosure card when the example starts in the Long or Short. "
     return (
         "No source excerpts are available. Build the episode around a well-established idea from the "
         "book or a question it invites. If attribution is uncertain, frame the idea as FolioCase's "

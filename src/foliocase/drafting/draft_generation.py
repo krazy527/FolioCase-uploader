@@ -173,22 +173,17 @@ def generate_hinglish_script(book, brand, *, service=None, folder_id=None, selec
         + json.dumps(manual_notes, ensure_ascii=False),
     ) if manual_notes else ()
     if pilot:
-        editorial_rule = pilot["brief"]
-        if story_first:
-            editorial_rule = editorial_rule.replace(
-                "Introduce this as a fictional example in Scene 2",
-                "Show the original-example disclosure on screen from the opening",
-            ).replace("Introduce it as original fiction in Scene 2.", "Show the original-fiction card from the opening.")
+        editorial_rule = pilot["brief"].replace(
+            "Introduce this as a fictional example in Scene 2",
+            "Show the original-example disclosure on screen from the opening",
+        ).replace("Introduce it as original fiction in Scene 2.", "Show the original-fiction card from the opening.")
         pilot_art = ("For literal scenes from this original story, including its thumbnail, use visual_basis "
-                     "fictional_scene." if not story_first or opening_mode == "fiction" else
+                     "fictional_scene." if opening_mode == "fiction" else
                      "For the tiffin example, including its thumbnail, use visual_basis illustrative.")
         angle_guidance += (
             "Follow this pilot brief wherever the usual book-recap directions differ. " + editorial_rule,
             pilot_art + " Assign these scenes recurring setting and character IDs from the story's "
-            "Visual Bible. Use metaphor only for abstract explanation. " + (
-                "Use the appropriate story_disclosure on fictional scenes." if story_first else
-                "Put this exact spoken label near the beginning of Scene 2: " + pilot["label"]
-            ),
+            "Visual Bible. Use metaphor only for abstract explanation. Use the appropriate story_disclosure on fictional scenes.",
         )
     legacy = progress.state["length_mode"] == "legacy"
     chapter_rule = "Use 6-8 chapters" if legacy else "Use the planned chapters"
@@ -215,12 +210,12 @@ Return only JSON. Scene fields: scene_id (int), chapter, narration, visual_promp
 Give concrete visual directions with contrast and a focal subject. Include no typography in the image.
 Identify recurring characters via their IDs in the character_ids array. Use [] for abstract scenes.
 """.strip()
+    common += ("\nKeep the narrator inside the action. Skip spoken prompts like सोचिए, समझिए, कल्पना कीजिए and "
+               "काल्पनिक. For an enacted original example set story_disclosure=original_example with visual_basis=illustrative. "
+               "For original fiction use story_disclosure=original_fiction with visual_basis=fictional_scene. "
+               "General explanations, audience questions and generic artwork do not need a fiction label.")
     if story_first:
-        common += ("\nFor an authored illustration set story_disclosure=original_example with "
-                   "visual_basis=illustrative on its scenes. For original fiction use "
-                   "story_disclosure=original_fiction with visual_basis=fictional_scene. "
-                   "Generic artwork for a factual passage does not need story_disclosure. "
-                   "Use natural daylight, warm interiors, neutral light or darkness as the beat calls for.")
+        common += " Use natural daylight, warm interiors, neutral light or darkness as the beat calls for."
     outline = None
     if not progress.state.get("length_fallback"):
         outline_handoff = "what changes in Scene 12 to lead into Scene 13" if legacy else (
@@ -375,9 +370,6 @@ and English names and terms in Roman letters. Keep the exact book title where it
             chosen = (outline or {}).get(field)
             if isinstance(chosen, str) and chosen in choices:
                 first[field] = chosen
-    if pilot and not story_first and pilot["label"] not in first["scenes"][1]["narration"]:
-        context = first["scenes"][1]
-        context["narration"] = f'{pilot["label"]} {context["narration"]}'
     first["thumbnail_hook"] = normalize_thumbnail_hook(first.get("thumbnail_hook"))
     first["short_cta"] = DEFAULT_SHORT_CTA
     character_ids = {char["id"] for char in first["characters"]}
@@ -480,17 +472,17 @@ First-half script for continuity: {json.dumps(context, ensure_ascii=False)}
             first["ending_invitation"] = choice
         else:
             first["ending_invitation"] = "quiet" if scenes[-1].get("music_mood") in {"quiet", "reflective"} else "warm"
-        if opening_mode == "idea" and scenes[0].get("visual_basis") == "illustrative":
-            scenes[0]["story_disclosure"] = "original_example"
-        if opening_mode == "fiction":
-            for scene in scenes:
-                if pilot and scene.get("visual_basis") == "fictional_scene":
-                    scene["story_disclosure"] = "original_fiction"
-                elif not pilot and scene.get("visual_basis") == "book_event":
-                    scene["story_disclosure"] = "book_fiction"
+    if story_first and opening_mode == "idea" and scenes[0].get("visual_basis") == "illustrative":
+        scenes[0]["story_disclosure"] = "original_example"
+    if opening_mode == "fiction" and (pilot or story_first):
         for scene in scenes:
-            if not story_disclosure(scene):
-                scene.pop("story_disclosure", None)
+            if pilot and scene.get("visual_basis") == "fictional_scene":
+                scene["story_disclosure"] = "original_fiction"
+            elif not pilot and scene.get("visual_basis") == "book_event":
+                scene["story_disclosure"] = "book_fiction"
+    for scene in scenes:
+        if not story_disclosure(scene):
+            scene.pop("story_disclosure", None)
     scene_list(first, 1, scene_count, character_ids)
     if problem := opening_issue(scenes[0], opening_mode, **({"flexible": True} if story_first else {})):
         raise ValueError(problem)

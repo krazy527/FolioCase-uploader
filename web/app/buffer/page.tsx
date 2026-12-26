@@ -14,10 +14,10 @@ import { EpisodeHistoryPanel } from "@/components/episode-history-panel";
 import { AutoRepairPanel, type RepairTarget } from "@/components/auto-repair-panel";
 import { VisualChecks } from "@/components/visual-checks";
 import { assetVisualChecks, sceneVisualChecks } from "@/lib/visual-checks";
+import { isExampleFramingFinding, narrationText, sceneWithSegments, type Scene, type SceneFinding } from "@/lib/scene-repair";
 import type { CastReview } from "@/lib/cast-approval";
 import type { ProductionPlan } from "@/lib/production-plan";
 import { Loading, Notice, PageHeader, postJson, StatusPill, TabList, TabPanel, useApi, useTabs } from "@/components/ui";
-import { narrationText, sceneWithSegments, type Scene, type SceneFinding } from "@/lib/scene-repair";
 import { formatDate } from "@/lib/format-date";
 import { videoStyles, type VideoStyle } from "@/lib/channel-profile";
 import { pinnedVideoStyle, videoStyleLocked } from "@/lib/video-style";
@@ -139,6 +139,7 @@ export default function BufferPage() {
   } : {};
   // Scene findings an automatic pass can try: editable narration, a stated issue and a quote that still matches.
   const repairTargets: RepairTarget[] = plan ? [] : issues.flatMap((issue, itemIndex) => {
+    if (isExampleFramingFinding(issue)) return [];
     const scene = scenes.find((row) => row.scene_id === issue.scene_id);
     const text = String(issue.issue || issue.summary || "");
     const quotedLine = typeof (issue.claim_trace as { spoken?: unknown } | undefined)?.spoken === "string"
@@ -242,7 +243,11 @@ export default function BufferPage() {
                     {Object.entries(videoStyles).map(([value, name]) => <option key={value} value={value}>{name.split(" · ")[0]}</option>)}
                   </select></label>
                 {(!data.episode.content_profile?.preset || data.episode.content_profile.preset === "book_narration") &&
-                  <button className="button secondary" disabled={saving || dirty} onClick={() => void action({ action: "requestAdvisoryReview" }, "Advisory review dispatched. Reopen this episode after M1 finishes.")}>Request second review</button>}
+                  (checkpoint?.claim_hold === true
+                    ? <button className="button secondary" disabled={saving || dirty || styleLocked}
+                        onClick={() => void action({ action: "requestEvidenceReview" }, "Evidence recheck queued for the saved narration. Reopen this episode after M1 finishes.")}>Recheck evidence</button>
+                    : <button className="button secondary" disabled={saving || dirty}
+                        onClick={() => void action({ action: "requestAdvisoryReview" }, "Advisory review dispatched. Reopen this episode after M1 finishes.")}>Request second review</button>)}
                 {checkpoint?.status === "held" && checkpoint.claim_hold !== true &&
                   <button className="button primary" disabled={saving || dirty || !data.review || !checkpoint.script_sha256} onClick={() => void action({ action: "approveEpisode" }, "Editorial approval written for the current review fingerprint.")}>✓ Approve hold</button>}
               </div>
@@ -252,7 +257,7 @@ export default function BufferPage() {
               <button type="button" className="text-link" onClick={() => tabs.select("story")}>Open story review →</button></Notice>}
             {awaitingCast && tabs.active !== "cast" && <Notice>Character portraits are waiting for approval before scene art.{" "}
               <button type="button" className="text-link" onClick={() => tabs.select("cast")}>Open cast →</button></Notice>}
-            {checkpoint?.claim_hold === true && <Notice tone="error">This draft needs a completed evidence review. Resolve the flagged claim or let the pending provider retry run.</Notice>}
+            {checkpoint?.claim_hold === true && <Notice tone="error">This draft is held for evidence review. Recheck the saved narration after any edits.</Notice>}
             {duration?.status === "needs_review" && <Notice tone="error">
               {duration.reason || "This episode needs a runtime review."}{typeof measuredSeconds === "number" && ` Measured ${(measuredSeconds / 60).toFixed(1)} minutes.`} The episode is eligible again after narration, voice settings or brand clips change.
             </Notice>}
@@ -310,15 +315,21 @@ export default function BufferPage() {
                   <button className="button compact secondary" disabled={saving || dirty || !!locks[String(scene.scene_id)]}
                     title={locks[String(scene.scene_id)] ? "Unlock the scene to refresh its artwork" : undefined}
                     onClick={() => void action({ action: "refreshScene", scene: scene.scene_id }, `Scene ${scene.scene_id} image refresh dispatched.`)}>↻ Refresh image</button></div>
-                {sceneIssues.map((issue, itemIndex) => <div className={`finding ${issue.severity === "blocker" ? "blocker" : ""}`} key={`${issue.id || itemIndex}`}>
-                  <b>{String(issue.severity || "finding")} · {String(issue.kind || "editorial")}</b><span>{String(issue.issue || issue.summary || "Editorial finding")}</span>{typeof issue.suggested_fix === "string" && <small>Suggested: {issue.suggested_fix}</small>}
-                  {issue.scene_id === scene.scene_id && repairButton(scene, {
+                {sceneIssues.map((issue, itemIndex) => {
+                  const exampleFraming = isExampleFramingFinding(issue);
+                  return <div className={`finding ${issue.severity === "blocker" ? "blocker" : ""}`} key={`${issue.id || itemIndex}`}>
+                  <b>{String(issue.severity || "finding")} · {String(issue.kind || "editorial")}</b>
+                  <span>{exampleFraming ? "Check whether this scene actually stages an invented event." : String(issue.issue || issue.summary || "Editorial finding")}</span>
+                  {exampleFraming ? <small>Use on-screen disclosure for a genuine original example. Recheck the evidence above.</small>
+                    : typeof issue.suggested_fix === "string" && <small>Suggested: {issue.suggested_fix}</small>}
+                  {!exampleFraming && issue.scene_id === scene.scene_id && repairButton(scene, {
                     key: `editorial-${scene.scene_id}-${itemIndex}`, label: `${issue.severity || "Finding"} · ${issue.kind || "editorial"}`,
                     issue: String(issue.issue || issue.summary || ""), suggestion: typeof issue.suggested_fix === "string" ? issue.suggested_fix : "",
                     quotedLine: typeof (issue.claim_trace as { spoken?: unknown } | undefined)?.spoken === "string"
                       ? (issue.claim_trace as { spoken: string }).spoken : undefined,
                   })}
-                </div>)}
+                </div>;
+                })}
                 <div className="scene-content">
                   <div className="scene-fields">
                     <label className="field-label">Narration{plan && " · locked"}<textarea disabled={saving} readOnly={!!plan} rows={5} value={String(scene.narration || "")} onChange={(event) => {

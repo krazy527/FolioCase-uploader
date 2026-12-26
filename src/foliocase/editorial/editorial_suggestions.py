@@ -119,6 +119,9 @@ handoffs, repeated explanations, conversational delivery, and whether the spoken
 For an evidence concern, name what needs verifying. Use only supplied excerpts to judge whether a specific claim is
 supported. A title or catalog summary is context, not evidence. Keep real events separate from invented examples.
 Suggest precise, small edits. When proposing spoken words, use Devanagari Hindi with familiar Roman-script English terms.
+Open inside a specific action, choice or consequence. Never suggest spoken framing such as सोचिए, समझिए, मान लीजिए,
+कल्पना कीजिए or काल्पनिक. A viewer question or general advice needs no fiction label. For a genuine original example,
+suggest on-screen disclosure and keep the narrator inside the beat.
 Return only JSON with summary and suggestions (at most six, strongest first). Each suggestion has scene_id (an existing
 number, or null for episode-level findings), category (one of {', '.join(CATEGORIES)}), priority (high, medium, low),
 observation and suggested_change. Keep the summary and each text under 650 characters. Use [] if there are no new findings.

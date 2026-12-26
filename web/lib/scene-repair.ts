@@ -27,6 +27,23 @@ export function narrationText(text: string) {
   return text.trim().replace(/\s+/g, " ");
 }
 
+export function addsSpokenScaffolding(before: string, after: string) {
+  const cues = /(?<![\p{L}\p{M}\p{N}_])(?:सोचिए|सोचिये|सोचो|समझिए|समझिये|समझो|मान\s+(?:लीजिए|लीजिये|लो|लें)|कल्पना\s+(?:कीजिए|कीजिये|करो|करें)|काल्पनिक|कल्पित|sochiye|sochie|samajhiye|samjhiye|kalpanik|imagine|suppose|fictional|hypothetical)(?![\p{L}\p{M}\p{N}_])/giu;
+  const phrases = (text: string) => narrationText(text.normalize("NFKC").toLowerCase()).match(cues) ?? [];
+  const available = new Map<string, number>();
+  for (const phrase of phrases(before)) available.set(phrase, (available.get(phrase) ?? 0) + 1);
+  for (const phrase of phrases(after)) {
+    const count = available.get(phrase) ?? 0;
+    if (!count) return true;
+    available.set(phrase, count - 1);
+  }
+  return false;
+}
+
+export function isExampleFramingFinding(finding: Record<string, unknown>) {
+  return (finding.claim_trace as { kind?: string } | undefined)?.kind === "original_example";
+}
+
 export function applyScenePatches(original: string[], patches: unknown, quotedLine = ""): string[] | null {
   if (!Array.isArray(patches) || patches.length > 2) return null;
   const edits: { segment: number; start: number; end: number; replacement: string }[] = [];
@@ -97,6 +114,7 @@ export function repairRequest(scene: Scene, finding: SceneFinding, context: { pr
   return {
     sceneId: scene.scene_id, chapter: scene.chapter, issue: finding.issue.slice(0, 2_000),
     quotedLine: finding.quotedLine, episode: context.episode, visualBasis: scene.visual_basis,
+    storyDisclosure: scene.story_disclosure,
     hookSentenceCount: scene.hook_sentence_count,
     protectedLines: [...beats.filter((beat) => beat.purpose === "qualification").map((beat) => beat.text), scene.visual_anchor],
     suggestedFix: finding.suggestion, instruction: context.instruction ?? "", segments: repairSegments(scene),

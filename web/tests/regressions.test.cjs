@@ -368,6 +368,26 @@ test('advisory dispatch targets the saved episode and performs no Drive write', 
   assert.deepEqual(calls, [['m1_write_buffer.yml', { review_episode: 'ep_saved_p1' }]]);
 });
 
+test('evidence recheck opens the saved hold in report mode without editing the narration', async () => {
+  const calls = [];
+  const draft = { episode_id: 'ep_saved_p1', status: 'awaiting_visuals', editorial_review: { claim_hold: true } };
+  const { POST } = load('app/api/drive/route.ts', {
+    '@/lib/api-auth': { requireUser: async () => ({ response: null }), apiError: (error) => { throw error; } },
+    '@/lib/github': { dispatchWorkflow: async (...args) => { calls.push(args); } },
+    '@/lib/drive': {
+      folioCaseRoot: async () => 'root', findFolder: async (name) => ({ id: name }), listFiles: async () => [{ id: 'episode' }],
+      getNamedJson: async () => ({ data: draft }), putFile: () => { throw new Error('Evidence recheck must not edit Drive'); },
+    },
+  });
+  const request = () => new Request('http://localhost/api/drive', { method: 'POST', body: JSON.stringify({
+    action: 'requestEvidenceReview', id: 'episode', episodeName: 'ep_wrong_p1',
+  }) });
+  assert.equal((await POST(request())).status, 202);
+  draft.youtube_upload = { approved_preview_sha256: 'preview' };
+  assert.equal((await POST(request())).status, 409);
+  assert.deepEqual(calls, [['m1_write_buffer.yml', { review_episode: 'ep_saved_p1', editorial_review: 'report' }]]);
+});
+
 test('scene repair sends the finding and editor direction, tries a fallback model, and returns only the proposal', async () => {
   const { POST } = load('app/api/scene-repair/route.ts', {
     '@/lib/api-auth': { requireUser: async () => ({ response: null }) },
@@ -377,14 +397,16 @@ test('scene repair sends the finding and editor direction, tries a fallback mode
   process.env.GEMINI_API_KEY = 'fallback-key';
   const calls = [];
   const packet = { sceneId: 2, issue: 'Unlabeled example', instruction: 'Keep the dialogue intact.',
+    storyDisclosure: 'original_example',
     segments: [{ text: 'फोन बजा।', speaker: 'narrator' }, { text: 'क्या हुआ?', speaker: 'meera' }] };
+  let after = 'तभी फोन बजा।';
   global.fetch = async (url, init) => {
     calls.push([url, init]);
     if (calls.length === 1) return new Response(null, { status: 503 });
     return Response.json({ candidates: [{ finishReason: 'STOP', content: { parts: [
       { thought: true, text: 'internal' },
-      { text: JSON.stringify({ patches: [{ segment: 1, before: 'फोन बजा।', after: 'एक काल्पनिक मिसाल में फोन बजा।' }],
-        summary: 'Added a fiction cue.' }) },
+      { text: JSON.stringify({ patches: [{ segment: 1, before: 'फोन बजा।', after }],
+        summary: 'Tightened the action.' }) },
     ] } }] });
   };
   const generate = (body = packet) => POST(new Request('http://localhost/api/scene-repair', {
@@ -396,13 +418,14 @@ test('scene repair sends the finding and editor direction, tries a fallback mode
     const response = await generate();
     assert.equal(response.status, 200);
     assert.deepEqual(await response.json(), { model: 'gemini-3.8-flash',
-      segments: ['एक काल्पनिक मिसाल में फोन बजा।', 'क्या हुआ?'], summary: 'Added a fiction cue.' });
+      segments: ['तभी फोन बजा।', 'क्या हुआ?'], summary: 'Tightened the action.' });
     assert.equal(calls.length, 2);
     for (const [, init] of calls) {
       assert.equal(init.headers['x-goog-api-key'], 'dedicated-key');
       const request = JSON.parse(init.body);
       const scene = JSON.parse(request.contents[0].parts[0].text);
       assert.equal(scene.issue, packet.issue);
+      assert.equal(scene.storyDisclosure, packet.storyDisclosure);
       assert.equal(scene.instruction, packet.instruction);
       assert.deepEqual(scene.segments, packet.segments);
       assert.equal(request.generationConfig.responseJsonSchema.properties.patches.items.properties.segment.maximum, 2);
@@ -412,6 +435,8 @@ test('scene repair sends the finding and editor direction, tries a fallback mode
     const fallback = await generate();
     assert.equal(fallback.status, 200);
     assert.equal(calls.at(-1)[1].headers['x-goog-api-key'], 'fallback-key');
+    after = 'सोचिए, एक काल्पनिक कहानी में फोन बजा।';
+    assert.equal((await generate()).status, 422);
   } finally {
     if (before[0] === undefined) delete process.env.GEMINI_IDEATION_API_KEY; else process.env.GEMINI_IDEATION_API_KEY = before[0];
     if (before[1] === undefined) delete process.env.GEMINI_API_KEY; else process.env.GEMINI_API_KEY = before[1];

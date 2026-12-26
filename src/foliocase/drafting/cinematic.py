@@ -222,7 +222,7 @@ def scene_beats(script, scene, excerpt=None):
     mode, basis = script.get("opening_mode"), scene.get("visual_basis")
     fiction = mode == "fiction" and basis in ("fictional_scene", "book_event")
     example = basis == "illustrative" and mode != "fiction"
-    established = script.get("story_first") is True and story_disclosure(scene) == "original_example"
+    established = story_disclosure(scene) == "original_example"
     for item in raw:
         identifier, words = item.get("beat_id"), clean_narration(item.get("text"))
         if (not isinstance(identifier, str) or not ID.fullmatch(identifier) or identifier in seen
@@ -302,7 +302,7 @@ def scene_beats(script, scene, excerpt=None):
                            "inline_cues": [cue for cue in item["inline_cues"] if phrase_span(cut, cue["after"])]})
         cursor = end + 1
     # Preserve the old spoken disclosure contract when no visual disclosure was authored.
-    visual_example = script.get("story_first") and story_disclosure(scene) == "original_example"
+    visual_example = story_disclosure(scene) == "original_example"
     if example and not visual_example and (not result or not LABEL.search(result[0]["text"])):
         result = [{**item, "speaker": "narrator"} for item in result]
     return result if " ".join(item["text"] for item in result) == text(excerpt) else []
@@ -318,7 +318,7 @@ def short_story(script):
         if scene.get("visual_basis") != "illustrative":
             continue
         # A standalone excerpt that removes the spoken framing can sound like testimony.
-        if LABEL.search(scene["narration"]) and not LABEL.search(segment["narration"]):
+        if not story_disclosure(scene) and LABEL.search(scene["narration"]) and not LABEL.search(segment["narration"]):
             return []
     return story
 

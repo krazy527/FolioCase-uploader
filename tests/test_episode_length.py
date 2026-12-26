@@ -52,9 +52,11 @@ class PlanningTests(unittest.TestCase):
             scene = {"hook_sentence_count": 2, "narration": cue + action}
             self.assertEqual(opening_issue(scene, "idea"), "")
             self.assertIn("source-supported", opening_issue(scene, "documented"))
-        self.assertIn("mark the original example", opening_issue(
+        self.assertIn("on-screen disclosure", opening_issue(
             {"hook_sentence_count": 2, "narration": action.strip()}, "idea",
         ))
+        self.assertEqual(opening_issue({"hook_sentence_count": 2, "narration": action.strip(),
+                                        "visual_basis": "illustrative", "story_disclosure": "original_example"}, "idea"), "")
 
     def test_profiles_limit_scene_count_and_repeated_beats(self):
         for minutes, sizes, profile in ((8, [3] * 4, "Compact"), (11.5, [3] * 6, "Standard"),

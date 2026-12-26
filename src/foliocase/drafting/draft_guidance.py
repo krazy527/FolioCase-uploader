@@ -131,7 +131,7 @@ a concrete hook, a turn, and one payoff. Choose three distinct scenes in chronol
 from the complete episode. Copy one or two consecutive complete sentences verbatim from each
 selected scene, 6-34 words per beat and 36-78 words total. Each beat must contain Devanagari.
 Choose sentences a listener can follow without the long-video intro or any missing setup. Keep
-any hypothetical example label and exact factual attribution. The uploader adds its own CTA.
+the source scene's on-screen example disclosure and exact factual attribution. The uploader adds its own CTA.
 """.strip()
 OUTLINE_EVIDENCE_GUIDANCE = """
 Return hook_evidence and evidence_gaps arrays, and an evidence array inside each scene entry.

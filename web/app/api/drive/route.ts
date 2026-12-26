@@ -137,7 +137,7 @@ export async function POST(request: NextRequest) {
     const body = await request.json();
     const action = body.action as string;
     const { buffer, state } = await folders();
-    if (action === "saveEpisode" || action === "approveEpisode" || action === "refreshScene" || action === "requestAdvisoryReview" ||
+    if (action === "saveEpisode" || action === "approveEpisode" || action === "refreshScene" || action === "requestAdvisoryReview" || action === "requestEvidenceReview" ||
         action === "approveStory" || action === "approveCast" || action === "retakePortrait" || action === "setShotLocks" ||
         action === "setVideoStyle" || action === "recheckStory" || action === "setClueLine") {
       const id = body.id;
@@ -209,14 +209,20 @@ export async function POST(request: NextRequest) {
         await dispatchWorkflow("m1_write_buffer.yml", { episode: episodeId });
         return NextResponse.json({ ok: true }, { status: 202 });
       }
-      if (action === "requestAdvisoryReview") {
+      if (action === "requestAdvisoryReview" || action === "requestEvidenceReview") {
         const saved = await getNamedJson(id, "episode.json");
         const episodeId = saved?.data?.episode_id;
         if (typeof episodeId !== "string" || !/^ep_[A-Za-z0-9_-]+_p[1-9]\d*$/.test(episodeId) ||
             saved?.data?.generation_mode === "trial") {
           return NextResponse.json({ error: "Choose a saved production episode." }, { status: 400 });
         }
-        await dispatchWorkflow("m1_write_buffer.yml", { review_episode: episodeId });
+        if (action === "requestEvidenceReview" && (saved?.data?.editorial_review?.claim_hold !== true ||
+            !["buffered", "awaiting_visuals"].includes(saved?.data?.status) || saved?.data?.youtube_upload?.youtube_video_id ||
+            saved?.data?.youtube_upload?.approved_preview_sha256)) {
+          return NextResponse.json({ error: "Choose an unreleased draft with an evidence hold." }, { status: 409 });
+        }
+        await dispatchWorkflow("m1_write_buffer.yml", { review_episode: episodeId,
+          ...(action === "requestEvidenceReview" ? { editorial_review: "report" } : {}) });
         return NextResponse.json({ ok: true }, { status: 202 });
       }
       if (action === "saveEpisode") {

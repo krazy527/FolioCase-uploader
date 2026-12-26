@@ -8,7 +8,7 @@ from foliocase.editorial import buffer_editorial
 from foliocase.pipeline import render_queue
 from foliocase.pipeline import m1_write_buffer as m1
 from foliocase.pipeline import m2_render_upload as m2
-from foliocase.editorial.claim_trace import claim_trace_report, current_claim_trace, normalize_trace, trace_issues
+from foliocase.editorial.claim_trace import claim_trace_report, current_claim_trace, normalize_trace, trace_input_sha256, trace_issues
 
 
 def make_episode(lines, *, mode="documented", book_title="Test Book", author="Test Author"):
@@ -228,7 +228,7 @@ class TraceResumeTests(unittest.TestCase):
         self.assertNotEqual(report["claim_trace"]["input_sha256"], updated["claim_trace"]["input_sha256"])
         self.assertEqual(updated["claim_trace"]["scenes"][0]["claims"], [])
 
-    def test_one_verified_spoken_label_can_clear_a_chain_without_rewriting_the_other_scenes(self):
+    def test_one_verified_screen_label_clears_a_chain_without_rewriting_the_narration(self):
         first = "एक दुकानदार ने पुरानी रसीद निकाली।"
         closing = "कंपनी ने 20 प्रतिशत मुनाफ़े की गारंटी दी।"
         lines = [first, *["अगले दिन उसने फिर रसीद देखी।"] * 5, closing]
@@ -241,10 +241,7 @@ class TraceResumeTests(unittest.TestCase):
         gap = row(7, claim(closing, kind="finance", status="gap"))
         original = answer(unframed, *continuations, gap)
         _, report = review.build_review(episode, {}, reviewed(original), "report", lambda _: None)
-        revised_line = "एक काल्पनिक मिसाल में, " + first
-        framed = row(1, example={"status": "labeled", "sentence": 1, "label_sentence": 1,
-                                 "label": "एक काल्पनिक मिसाल में", "spoken": first})
-        checks = [{"id": index, "resolved": True, "reason": "The example now has an opening cue.",
+        checks = [{"id": index, "resolved": True, "reason": "The example now has an on-screen disclosure.",
                    "resolution": "framed"} for index in range(1, 7)]
         progress = Mock()
 
@@ -252,22 +249,66 @@ class TraceResumeTests(unittest.TestCase):
             if stage == "editorial_blocker_revision":
                 self.assertEqual(review.blocker_repair_targets(report, claims_only=True), [1, 7])
                 result = {"scenes": [
-                    {"scene_id": 1, "narration": revised_line, "reason": "Framed", "asset_review": []},
+                    {"scene_id": 1, "narration": first, "story_disclosure": "original_example", "reason": "Framed", "asset_review": []},
                     {"scene_id": 7, "narration": closing, "reason": "No verified correction", "asset_review": []},
                 ]}
             else:
-                with self.assertRaisesRegex(ValueError, "verified spoken cue"):
+                with self.assertRaisesRegex(ValueError, "verified framing"):
                     validate({**answer(row(1), *continuations, gap), "blocker_checks": checks})
-                result = {**answer(framed, *continuations, gap), "blocker_checks": checks}
+                result = {**original, "blocker_checks": checks}
             validate(result)
             return result
 
         progress.run.side_effect = run
         revised, verified = review.repair_blockers(episode, {}, report, progress, lambda _: None, claims_only=True)
-        self.assertEqual([scene["narration"] for scene in revised["scenes"]], [revised_line, *lines[1:]])
+        self.assertEqual([scene["narration"] for scene in revised["scenes"]], lines)
+        self.assertEqual(revised["scenes"][0]["story_disclosure"], "original_example")
+        self.assertEqual(verified["claim_trace"]["scenes"][0]["example"]["label_origin"], "on_screen")
         self.assertEqual(verified["claim_trace"]["counts"]["unlabeled_examples"], 0)
         self.assertEqual([issue["scene_id"] for issue in verified["issues"]], [7])
         self.assertTrue(review.has_claim_blockers(verified))
+
+    def test_revision_rejects_new_spoken_prompts_but_accepts_a_direct_edit(self):
+        original = make_episode(["रोहन ने सैलरी का दसवाँ हिस्सा अलग रखा।"], mode="idea")["script"]
+        for lead in ("सोचिए, ", "समझिए, ", "एक काल्पनिक मिसाल में, ", "मान लीजिए, "):
+            candidate, changes = review.apply_revision(original, {"scenes": [{
+                "scene_id": 1, "narration": lead + original["scenes"][0]["narration"], "asset_review": [],
+            }]}, lambda _: None)
+            self.assertEqual(candidate, original)
+            self.assertEqual(changes[0]["status"], "rejected")
+        direct = "सैलरी आते ही रोहन ने उसका दसवाँ हिस्सा अलग रखा।"
+        candidate, changes = review.apply_revision(original, {"scenes": [{
+            "scene_id": 1, "narration": direct, "asset_review": [],
+        }]}, lambda _: None)
+        self.assertEqual(candidate["scenes"][0]["narration"], direct)
+        self.assertEqual(changes[0]["status"], "applied")
+
+    def test_explicit_disclosure_is_fingerprinted_without_invalidating_legacy_reviews(self):
+        episode = make_episode(["एक दुकानदार ने रसीद निकाली।"], mode="idea")
+        scene = episode["script"]["scenes"][0]
+        scene["story_disclosure"] = "original_example"
+        episode["editorial_review"] = {"claim_trace": {"version": 1,
+            "input_sha256": trace_input_sha256(episode, include_legacy_disclosure=False)}}
+        self.assertTrue(current_claim_trace(episode))
+        episode["editorial_review"]["claim_trace"] = claim_trace_report(episode, [], [])
+        self.assertTrue(current_claim_trace(episode))
+        del scene["story_disclosure"]
+        self.assertFalse(current_claim_trace(episode))
+
+    def test_held_evidence_recheck_verifies_saved_narration_without_retrying_edits(self):
+        episode = make_episode(["तो क्या आप आज से अपनी कमाई का दसवाँ हिस्सा अलग रखने के लिए तैयार हैं?"])
+        episode.update(status="awaiting_visuals", editorial_review={"status": "held", "claim_hold": True})
+        folders = {"FolioCase": "root", "buffer": "buffer", episode["episode_id"]: "episode", "state": "state"}
+        with (
+            patch.object(buffer_editorial, "get_drive_service", return_value=None),
+            patch.object(buffer_editorial, "find_folder", side_effect=lambda service, name, *parents: folders.get(name)),
+            patch.object(buffer_editorial, "read_json", return_value=episode),
+            patch.object(buffer_editorial, "optional_drive_json", return_value={}),
+            patch.object(buffer_editorial, "apply_editorial_review", return_value=True) as run,
+        ):
+            buffer_editorial.review_saved_episode(episode["episode_id"])
+        self.assertEqual(run.call_args.args[-1], "report")
+        self.assertEqual(run.call_args.kwargs, {"saved": True, "recheck": True})
 
     def test_buffer_check_reuses_traced_art_changes_and_skips_edited_narration(self):
         old = make_episode(["रिपोर्ट में यह पुराना ब्योरा है।"])

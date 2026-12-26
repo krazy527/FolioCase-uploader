@@ -283,7 +283,7 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
         artwork = [(shot.start_frame / FRAME_RATE, shot.end_frame / FRAME_RATE,
                     None if shot.card else scene.get("visual_basis")) for shot in visual_shots]
         changes, previous_basis = artwork_transitions(artwork, previous_basis, cut=planned_cut)
-        disclosure = story_disclosure(scene) if story_first else None
+        disclosure = story_disclosure(scene)
         new_disclosure = disclosure if disclosure != previous_disclosure else None
         previous_disclosure = disclosure
         editorial = editorial_candidates(scene, speech.sentences, sources, art_changes=() if disclosure else changes,

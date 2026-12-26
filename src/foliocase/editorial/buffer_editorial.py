@@ -32,7 +32,7 @@ EDITORIAL_RETRY_DELAY_SECONDS = 24 * 60 * 60
 
 
 def apply_editorial_review(service, folder_id, package, book, mode, *, trial=False, saved=False,
-                           brand=None, recent_example_names=(), retry_unchanged=False):
+                           brand=None, recent_example_names=(), retry_unchanged=False, recheck=False):
     previous_review = package.get("editorial_review", {})
 
     def validate_draft(script):
@@ -49,7 +49,7 @@ def apply_editorial_review(service, folder_id, package, book, mode, *, trial=Fal
                 raise ValueError(problem)
 
     correction = draft_correction(package, book)
-    if correction and not decision_matches(
+    if correction and not saved and not decision_matches(
         optional_drive_json(service, DECISION_FILE, folder_id), previous_review.get("script_sha256", ""),
     ):
         candidate = corrected_script(package, correction)
@@ -85,13 +85,13 @@ def apply_editorial_review(service, folder_id, package, book, mode, *, trial=Fal
         report = None
 
     progress = None
-    if reuse_review(report, fingerprint, mode):
+    if not recheck and reuse_review(report, fingerprint, mode):
         cost.cache_hit("text")
         print("Reusing saved editorial review.", flush=True)
     else:
         progress = ScriptProgress(service, folder_id, trial=True) if trial else ScriptProgress(service, folder_id)
         if saved:
-            script, report = build_review(package, book, progress, mode, validate_draft, revise=False)
+            script, report = build_review(package, book, progress, mode, validate_draft, revise=False, recheck=recheck)
         else:
             script, report = build_review(package, book, progress, mode, validate_draft)
         upsert_json(service, REVIEW_FILE, report, folder_id)
@@ -294,8 +294,18 @@ def review_saved_episode(episode_id, *, retry_held=False):
                                   retry_unchanged=True):
             print("Editorial hold cleared. The next production run can prepare this draft's visuals.", flush=True)
         return
+    if (location == "buffer" and package.get("status") in {"buffered", "awaiting_visuals"}
+            and not package.get("youtube_upload") and checkpoint.get("claim_hold")):
+        if not book.get("editorial_sources"):
+            book["editorial_sources"] = package.get("documentary_sources", [])
+        print("Rechecking evidence on the saved narration.", flush=True)
+        if apply_editorial_review(service, folder, package, book, "report", saved=True, recheck=True):
+            print("Evidence review completed. The draft can follow the normal buffer flow.", flush=True)
+            if package.get("status") == "buffered" and state:
+                prepare_title_packaging(service, folder, package, read_json(service, "brand.json", state))
+        return
     if location == "buffer" and package.get("status") == "buffered" and not package.get("youtube_upload"):
-        if not current_claim_trace(package) or package.get("editorial_review", {}).get("claim_hold"):
+        if not current_claim_trace(package):
             if not book.get("editorial_sources"):
                 book["editorial_sources"] = package.get("documentary_sources", [])
             print("Refreshing the primary claim review for the changed buffered draft.", flush=True)

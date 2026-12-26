@@ -1,6 +1,8 @@
 """Shared opening and language rules for writing, review, and the intro cut."""
 
+from collections import Counter
 import re
+import unicodedata
 
 from foliocase.video.caption_timing import speech_sentences
 
@@ -18,6 +20,20 @@ EXPLICIT_EXAMPLE_CUE = (
     r"|(?:यह\s+|ये\s+|इस\s+)?(?:कहानी|किस्सा|मिसाल)\s+(?:(?:हमने|मैंने)\s+)?(?:गढ़[ीा]\s+(?:है|हुआ है|हुई है)|काल्पनिक\s+है))"
 )
 EXAMPLE_LABEL = re.compile(rf"^\W*{EXPLICIT_EXAMPLE_CUE}")
+SPOKEN_SCAFFOLDING = re.compile(
+    r"(?<![\w\u0900-\u097f])(?:सोचिए|सोचिये|सोचो|समझिए|समझिये|समझो|"
+    r"मान\s+(?:लीजिए|लीजिये|लो|लें)|कल्पना\s+(?:कीजिए|कीजिये|करो|करें)|काल्पनिक|कल्पित|"
+    r"sochiye|sochie|samajhiye|samjhiye|kalpanik|imagine|suppose|fictional|hypothetical)(?![\w\u0900-\u097f])",
+    re.IGNORECASE,
+)
+
+
+def adds_spoken_scaffolding(before, after):
+    def cues(text):
+        return Counter(" ".join(match.split()) for match in SPOKEN_SCAFFOLDING.findall(
+            unicodedata.normalize("NFKC", text).casefold()))
+
+    return bool(cues(after) - cues(before))
 
 SPOKEN_HINDI_GUIDANCE = """
 Write for one Hindi-speaking listener. Use everyday Hindi in Devanagari and familiar English
@@ -27,6 +43,9 @@ For example, say “US financial regulator SEC” in a Hindi sentence instead of
 needed. Say what changed before explaining why. Read the lines aloud in your head and simplify
 stacked clauses, formal translations and unfamiliar names. Keep stage directions out of narration.
 Use this same spoken wording in the audio and captions.
+Enter the action, decision or consequence directly. Avoid spoken classroom framing such as
+सोचिए, समझिए, मान लीजिए, कल्पना कीजिए and काल्पनिक. Mark genuine invented scenes with an on-screen
+disclosure and keep supported attribution and required disclaimers in their appropriate places.
 """.strip()
 
 COLD_OPEN_GUIDANCE = """
@@ -49,15 +68,13 @@ OPENING_MODES = {
         "is unavailable. Keep invented examples out of the documented cold open."
     ),
     "idea": (
-        "Use an original, clearly labeled illustrative example. Vary the short spoken cue to suit the story; "
-        "for example, ‘इस कल्पित कहानी में’ or ‘ये कहानी हमने गढ़ी है—’. Weave it into the first line and "
-        "go straight to the decision or consequence; do not use a stock intro across episodes or a separate preamble. "
-        "Make the fiction clear before the first invented beat. Keep illustrative events and figures separate from "
+        "Open directly inside an original example's decision or consequence. Use visual_basis=illustrative "
+        "with story_disclosure=original_example for the on-screen introduction. Keep illustrative events and figures separate from "
         "claims about the author, book, or real events."
     ),
     "fiction": (
         "Open inside one character's choice or predicament within the supplied fictional setting "
-        "and scope. Keep the fictional framing clear and honor the pilot's spoken disclosure when supplied."
+        "and scope. Mark its fictional framing on screen using story_disclosure and its matching visual basis."
     ),
 }
 
@@ -83,8 +100,8 @@ def opening_issue(scene, mode, *, flexible=False):
         if not DEVANAGARI_LETTER.search(hook) or not DEVANAGARI_LETTER.search(bridge):
             return "The hook and its context bridge need conversational Devanagari Hindi."
         return ""
-    if mode == "idea" and not EXAMPLE_LABEL.match(hook):
-        return "Clearly mark the original example in the opening line before its first invented beat; vary the wording naturally."
+    if mode == "idea" and story_disclosure(scene) != "original_example" and not EXAMPLE_LABEL.match(hook):
+        return "Mark the original example for on-screen disclosure and begin inside the action."
     if not DEVANAGARI_LETTER.search(hook) or not DEVANAGARI_LETTER.search(bridge):
         return "The hook and its following context bridge both need spoken Devanagari Hindi."
     if not hook.rstrip("""”’"')""").endswith("?") or hook.count("?") != 1:

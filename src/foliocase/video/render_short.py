@@ -337,7 +337,7 @@ def build_vertical_short(episode, files_map, drive, audio_paths, cta_path, work_
         if not is_cta:
             blocked = [tuple(frame / SHORT_FRAME_RATE for frame in card_range)] if card_range else []
             changes, previous_basis = artwork_transitions(artwork, previous_basis)
-            disclosure = story_disclosure(scene) if script.get("story_first") else None
+            disclosure = story_disclosure(scene)
             new_disclosure = disclosure if disclosure != previous_disclosure else None
             previous_disclosure = disclosure
             editorial = editorial_candidates(

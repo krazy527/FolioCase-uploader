@@ -102,7 +102,7 @@ def validated_short_bridge(script, story):
         return None
     if script.get("opening_mode") == "idea" and not EXAMPLE_LABEL.match(story[0]["narration"]):
         first = next((scene for scene in script["scenes"] if scene["scene_id"] == story[0]["scene_id"]), {})
-        if not script.get("story_first") or story_disclosure(first) != "original_example":
+        if story_disclosure(first) != "original_example":
             return None
     question = bridge.get("question")
     if not isinstance(question, str):
