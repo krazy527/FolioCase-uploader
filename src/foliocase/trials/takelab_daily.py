@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import shutil
 import tempfile
+import time
 
 import requests
 from PIL import Image
@@ -16,6 +17,10 @@ from PIL import Image
 from foliocase.services import cost_receipt as cost
 from foliocase.trials import takelab, takelab_cloud as cloud, takelab_keyframes as keys, takelab_motion as motion
 from foliocase.video.motion import takelab_media as media
+
+
+REVIEW_ATTEMPTS = 4
+REVIEW_RETRY_STATUSES = {429, 500, 502, 503, 504}
 
 
 class SceneState:
@@ -96,11 +101,27 @@ def review_media(model, prompt, assets, fields):
                "correction": {"type": "string"}, **{field: {"type": "boolean"} for field in fields}},
               "required": ["text", "correction", *fields]}
     row = cost.text_attempt("Gemini", model)
-    response = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                             headers={"x-goog-api-key": os.environ["GEMINI_API_KEY"].strip()},
-                             json={"contents": [{"parts": parts}], "generationConfig": {
-                                 "responseMimeType": "application/json", "responseJsonSchema": schema,
-                                 "maxOutputTokens": 2048, "temperature": 0}}, timeout=(15, 120))
+    for attempt in range(1, REVIEW_ATTEMPTS + 1):
+        try:
+            response = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                                     headers={"x-goog-api-key": os.environ["GEMINI_API_KEY"].strip()},
+                                     json={"contents": [{"parts": parts}], "generationConfig": {
+                                         "responseMimeType": "application/json", "responseJsonSchema": schema,
+                                         "maxOutputTokens": 2048, "temperature": 0}}, timeout=(15, 120))
+        except requests.RequestException:
+            if attempt == REVIEW_ATTEMPTS:
+                raise ValueError("Gemini could not audit the TakeLab shot (network error).") from None
+            time.sleep(2 ** (attempt - 1))
+            continue
+        if response.ok or response.status_code not in REVIEW_RETRY_STATUSES:
+            break
+        if attempt == REVIEW_ATTEMPTS:
+            break
+        delay = 2 ** (attempt - 1)
+        retry_after = response.headers.get("Retry-After", "")
+        if retry_after.isdigit():
+            delay = min(int(retry_after), 30)
+        time.sleep(delay)
     if not response.ok:
         raise ValueError(f"Gemini could not audit the TakeLab shot (HTTP {response.status_code}).")
     payload = response.json()

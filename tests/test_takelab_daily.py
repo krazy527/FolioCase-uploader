@@ -87,6 +87,20 @@ def test_daily_audit_refuses_missing_boolean_evidence(tmp_path, monkeypatch):
         daily.review_media("gemini-fixture", "review", [(image, "image/png")], ("visual",))
 
 
+def test_daily_audit_retries_transient_gemini_errors(tmp_path, monkeypatch):
+    image = tmp_path / "keyframe.png"
+    image.write_bytes(b"image")
+    monkeypatch.setenv("GEMINI_API_KEY", "fixture")
+    busy = Mock(ok=False, status_code=503, headers={})
+    ready = Mock(ok=True, status_code=200, headers={})
+    ready.json.return_value = {"candidates": [{"content": {"parts": [{"text": '{"text": [], "correction": "", "visual": true}'}]}}]}
+    post = Mock(side_effect=[busy, ready])
+    monkeypatch.setattr(daily.requests, "post", post)
+    monkeypatch.setattr(daily.time, "sleep", Mock())
+    assert daily.review_media("gemini-fixture", "review", [(image, "image/png")], ("visual",))["visual"] is True
+    assert post.call_count == 2
+
+
 def test_motion_review_uses_one_targeted_retake(tmp_path, monkeypatch):
     shot = {"shot": "shot-001", "image": "image.png", "start_frame": 0, "end_frame": 48, "prompt": "Open the door"}
     base = tmp_path / "animate"
