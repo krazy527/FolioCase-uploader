@@ -246,7 +246,7 @@ if IMAGE and VOLUME:
                     .add_local_dir(str(cloud.ROOT / "docker/takelab-comfy/motion-pilot"), PROFILES_MOUNT))
 
     @app.cls(image=worker_image, gpu="L40S", timeout=1200, max_containers=1, scaledown_window=60,
-             env={"TAKELAB_COMFY_ENTRY": COMFY},
+             env={"TAKELAB_COMFY_ENTRY": COMFY, "TAKELAB_COMFY_IMAGE": IMAGE, "TAKELAB_MODAL_VOLUME": VOLUME},
              volumes={CONFIG_MOUNT: modal.Volume.from_name(VOLUME).with_mount_options(read_only=True)})
     class Worker:
         @modal.enter()

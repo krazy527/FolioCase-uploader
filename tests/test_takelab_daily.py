@@ -257,3 +257,9 @@ def test_private_comparison_matches_seeds_and_never_dispatches_a_drive_preview(t
     assert (control["tier"], detail["tier"]) == ("narration_fast", "narration_detail")
     assert control["seed"] == detail["seed"]
     assert len(list((tmp_path / "compare").glob("*.mp4"))) == 2
+
+
+def test_modal_worker_class_is_defined_in_its_own_container():
+    source = Path("src/foliocase/trials/takelab_modal.py").read_text(encoding="utf-8")
+    env_line = next(line for line in source.splitlines() if line.strip().startswith("env={\"TAKELAB_COMFY_ENTRY\""))
+    assert "TAKELAB_COMFY_IMAGE" in env_line and "TAKELAB_MODAL_VOLUME" in env_line
