@@ -2,14 +2,16 @@ from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
+from pathlib import Path
 from threading import Thread
+from unittest.mock import Mock
 from urllib.parse import urlsplit
 
 from PIL import Image
 import pytest
 
 from foliocase.artwork import image_qa, keyframe_qa
-from foliocase.trials import takelab, takelab_keyframes as keys
+from foliocase.trials import takelab, takelab_keyframes as keys, takelab_daily as daily, takelab_cloud as cloud
 
 
 def private_bundle(root, frames, shots=()):
@@ -23,6 +25,60 @@ def private_bundle(root, frames, shots=()):
                        "revision": takelab.fingerprint(source), "frames": frames, "fps": 24, "source_shots": list(shots),
                        "files": takelab.file_manifest(inputs, takelab.INPUT_FILES)})
     return root
+
+
+def test_held_keyframe_diagnostics_and_scoped_recovery(tmp_path, monkeypatch, capsys):
+    bundle = private_bundle(tmp_path / "scene", 180)
+    folder, plan = keys.prepare(bundle)
+    for shot, approved in [("shot-001", True), ("shot-002", False)]:
+        for attempt in range(1, 2 if approved else 5):
+            _, take = keys.attempt_folder(folder, plan, shot, attempt)
+            take.mkdir(parents=True)
+            takelab.write_json(take / "request.json", {"correction": "previous"})
+            (take / "keyframe.png").write_bytes(shot.encode())
+            data = {"shot": shot, "attempt": attempt, "references": {}, "plan_sha256": takelab.sha256(folder / "plan.json"),
+                    "request_sha256": takelab.sha256(take / "request.json"), "image_sha256": takelab.sha256(take / "keyframe.png")}
+            takelab.write_json(take / "keyframe.json", data)
+            evidence = {"image_sha256": data["image_sha256"], "ocr": {"engine": "test", "text": []},
+                        "visual": {"engine": "test", "verdict": "pass" if approved else "fail"}, "correction": "Fix framing"}
+            takelab.write_json(take / "review.json", keys.assess(data, evidence))
+    archive = tmp_path / "held.zip"
+    held = cloud.pack(bundle, archive)
+    original = archive.read_bytes()
+    client = Mock()
+    client.get_object.side_effect = lambda **_: {"Body": io.BytesIO(json.dumps(
+        {"hold": True, "state": held, "source": "same"}).encode())}
+    client.head_object.return_value = {"ContentLength": len(original)}
+    client.download_file.side_effect = lambda bucket, key, path: Path(path).write_bytes(original)
+    uploads = {}
+    client.upload_file.side_effect = lambda path, bucket, key: uploads.update({key: Path(path).read_bytes()})
+    monkeypatch.setattr(cloud, "r2", lambda: client)
+    monkeypatch.setenv("R2_BUCKET", "fixture")
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    state = daily.SceneState("ep_private_p1", 1, source="same")
+    with pytest.raises(ValueError, match="takelab_retry_shot=shot-002"):
+        state.resume()
+    assert "Fix framing" in capsys.readouterr().out
+    with pytest.raises(ValueError, match="unchanged"):
+        daily.SceneState("ep_private_p1", 1, source="edited").resume(retry_shot="shot-002")
+    assert state.resume(retry_shot="shot-002") == held
+    state.dispatch = Mock()
+    with pytest.raises(ValueError, match="rejected"):
+        daily.recover_keyframe(state, "shot-001", "", None)
+    with pytest.raises(ValueError, match="already tried"):
+        daily.recover_keyframe(state, "shot-002", "previous", None)
+    assert not uploads
+    daily.recover_keyframe(state, "shot-002", "", None)
+    state.dispatch.assert_called_once_with("keyframe", None, shot="shot-002", attempt=4, correction="Fix framing")
+    client.put_object.assert_not_called()
+    assert archive.read_bytes() == original and held not in uploads
+    fork = tmp_path / "fork.zip"
+    fork.write_bytes(uploads[state.state])
+    cloud.unpack(fork, tmp_path / "new", state.state)
+    new_folder, _ = keys.prepare(tmp_path / "new")
+    assert not (new_folder / "shot-002/take-4").exists()
+    for name in ("shot-001/take-1/review.json", "shot-002/take-3/review.json"):
+        assert (new_folder / name).read_bytes() == (folder / name).read_bytes()
 
 
 def test_plan_retains_source_cuts_and_leaves_cards_out_of_motion(tmp_path):

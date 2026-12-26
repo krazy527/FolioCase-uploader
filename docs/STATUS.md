@@ -51,6 +51,8 @@ Rollback: new fiction episodes opt in through `content_submission.story_profile`
 
 ## Local verification
 
+**Daily keyframe recovery, 26 December 2026.** The M2 workflow and `trials/takelab_daily.py` now report rejected checks and support a [targeted keyframe retry](takelab/README.md#recover-a-rejected-daily-keyframe). The archive fixture in `test_takelab_keyframes.py` verified a held scene, unchanged approved review, a replacement request and rejection of stale or repeated inputs. The suite passed 584 tests and 70 subtests with five skips. No live GPU or model requests or spend. Hosted recovery of the held shot still needs verification. Leave the retry inputs blank to disable replacement. Existing archives require no migration.
+
 On 26 December 2026 the default Python suite passed 579 tests and 70 subtests with Python 3.11, FFmpeg, DejaVu and Noto Sans Devanagari. Four adaptive replay tests were opt-in and one demo needed eSpeak NG. A short physical pytest temporary directory kept the nested TakeLab filenames within Windows path limits. Both compatibility launchers printed help.
 
 The documentation refresh checked the implementation at `c3fff08` on 18 December 2026.

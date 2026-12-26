@@ -34,7 +34,7 @@ class SceneState:
         self.recovery_state = None
         self.source = source
 
-    def resume(self, seed=""):
+    def resume(self, seed="", *, retry_shot=""):
         try:
             result = self.client.get_object(Bucket=self.bucket, Key=self.pointer)
         except self.client.exceptions.ClientError as error:
@@ -46,6 +46,11 @@ class SceneState:
         state = receipt["state"]
         self.validate(state)
         self.recovery_state = receipt.get("recovery_state")
+        if retry_shot:
+            if not receipt.get("hold") or not self.source or receipt.get("source") != self.source:
+                raise ValueError("Retry requires a held checkpoint for the unchanged preview source.")
+            self.state = state
+            return state
         if self.source and receipt.get("source") and receipt["source"] != self.source:
             return None
         if receipt.get("hold"):
@@ -53,6 +58,14 @@ class SceneState:
                 self.recovery_state = seed
                 self.save(seed)
                 return seed
+            with self.bundle(state) as (bundle, _):
+                if not list((bundle / "motion").glob("*/plan.json")):
+                    folder, plan = keys.prepare(bundle)
+                    for shot in plan["shots"]:
+                        _, take = keys.attempt_folder(folder, plan, shot["id"], keys.MAX_ATTEMPTS)
+                        if (take / "review.json").is_file() and keys.retryable(take):
+                            describe_rejection(shot["id"], keys.MAX_ATTEMPTS, takelab.read_json(take / "review.json"))
+                            raise ValueError(f"Run M2 Drive Preview with takelab_retry_shot={shot['id']} for the same episode.")
             raise ValueError(f"Daily TakeLab is held at {state}. Use a corrected state in TAKELAB_DAILY_SEED_STATE to resume.")
         self.state = state
         return state
@@ -174,6 +187,42 @@ def correction_for(report, fallback):
     return (" ".join(report["correction"].replace("\0", "").split()) or fallback)[:380]
 
 
+def describe_rejection(shot, attempt, receipt):
+    # Keep provider text on one line and out of Actions workflow commands.
+    detail = {"issues": receipt["issues"], "missing": receipt["missing"],
+              "correction": receipt["evidence"].get("correction", "")}
+    message = json.dumps(detail, ensure_ascii=False).replace("##[", "# [")
+    print(f"[TakeLab] {shot} take {attempt} rejected. {message}", flush=True)
+
+
+def recover_keyframe(state, shot, correction, worker):
+    """Fork the held archive. Keep the daily pointer unchanged until the replacement is saved."""
+    with state.bundle() as (bundle, work):
+        if list((bundle / "motion").glob("*/plan.json")):
+            raise ValueError("A planned motion scene cannot be retried as a keyframe.")
+        folder, plan = keys.prepare(bundle)
+        for attempt in range(1, keys.MAX_ATTEMPTS + 1):
+            _, take = keys.attempt_folder(folder, plan, shot, attempt)
+            if (take / "failure.json").exists() or not (take / "review.json").is_file() or not keys.retryable(take):
+                raise ValueError(f"{shot} needs a full set of rejected keyframes for recovery.")
+            candidate = keys.verified_candidate(take)
+            if (candidate["shot"] != shot or candidate["attempt"] != attempt
+                    or candidate["plan_sha256"] != takelab.sha256(folder / "plan.json")):
+                raise ValueError("The rejected keyframe belongs to a different shot or plan.")
+            receipt = takelab.read_json(take / "review.json")
+            describe_rejection(shot, attempt, receipt)
+        direction = correction or receipt["evidence"].get("correction", "").strip()
+        if not direction or len(direction) > 400 or "\0" in direction:
+            raise ValueError("Supply a targeted takelab_correction of up to 400 characters.")
+        if direction == takelab.read_json(take / "request.json").get("correction"):
+            raise ValueError("That direction was already tried. Supply a different takelab_correction.")
+        # Only the scratch copy changes. The original R2 archive retains all rejected takes.
+        take.rename(work / "rejected-take")
+        parent = cloud.publish(state.client, state.bucket, bundle, work, state.state)
+    state.state = parent
+    state.dispatch("keyframe", worker, shot=shot, attempt=keys.MAX_ATTEMPTS, correction=direction)
+
+
 def keyframe_step(state, shot_id, model, worker, *, next_shot=None):
     correction = ""
     prefetch = False
@@ -218,7 +267,8 @@ def keyframe_step(state, shot_id, model, worker, *, next_shot=None):
         return keyframe_step(state, shot_id, model, worker)
     if not approved:
         state.save(state.state, hold=True)
-        raise ValueError(f"Automated keyframe review held {shot_id}. See state {state.state}.")
+        raise ValueError(f"Automated keyframe review held {shot_id}. See state {state.state}. "
+                         f"Retry in M2 Drive Preview with takelab_retry_shot={shot_id}.")
 
 
 def keyframe_evidence(state, checkpoint, shot_id, attempt, model):
@@ -248,9 +298,11 @@ def keyframe_evidence(state, checkpoint, shot_id, attempt, model):
     if identity:
         evidence["identity"] = {"engine": f"{engine} reference match review",
                                 "scores": {name: int(report[field]) for field, name in identity.items()}}
-    approved = keys.assess(result, evidence)["status"] == "approved"
+    receipt = keys.assess(result, evidence)
+    approved = receipt["status"] == "approved"
     if not approved:
         evidence["correction"] = correction_for(report, "Correct the framing and staging against the shot directions and reference portraits. Remove accidental lettering.")
+        describe_rejection(shot_id, attempt, receipt)
     return evidence, approved
 
 
@@ -386,7 +438,14 @@ def run(episode, worker, *, validate=None):
         source = takelab.fingerprint([source, tier, directions])
     state = SceneState(episode, scene, source=source)
     seed = os.environ.get("TAKELAB_DAILY_SEED_STATE", "").strip()
-    if not state.resume(seed):
+    retry = os.getenv("TAKELAB_RETRY_SHOT", "").strip()
+    correction = os.getenv("TAKELAB_CORRECTION", "").strip()
+    if retry or correction:
+        if seed or not re.fullmatch(r"shot-[0-9]{3,}", retry) or os.getenv("FOLIOCASE_M2_MODE") != "preview":
+            raise ValueError("Use Drive Preview with a held shot ID and leave TAKELAB_DAILY_SEED_STATE blank.")
+        if not state.resume(retry_shot=retry):
+            raise ValueError("No held checkpoint for this episode and scene.")
+    elif not state.resume(seed):
         if seed and seed != state.recovery_state and seed.startswith(state.prefix):
             state.recovery_state = seed
             state.save(seed)
@@ -399,6 +458,8 @@ def run(episode, worker, *, validate=None):
         directions = {shot["id"]: {"tier": tier, **directions.get(shot["id"], {})} for shot in shots}
     if validate:
         validate(shots, directions)
+    if retry:
+        recover_keyframe(state, retry, correction, worker)
     render_keyframes(state, shots, model, worker)
     render_motion(state, model, worker, directions, planned)
     state.dispatch("preview")

@@ -364,6 +364,16 @@ The worker keeps ComfyUI and loaded model state alive between shots while its co
 
 For cast shots, add approved image files to the Volume. Map them by character ID in `keyframes.json` under `references`. Set `character_workflows` to an object keyed by the comma-separated, sorted cast IDs for each combination. Each entry has `workflow`, `output_node`, and `engine`, with the graph binding the relevant `__FOLIOCASE_REF_<character-id>__` markers. An existing single reference-enabled graph can also be used for one cast set. The built-in FLUX Schnell graph handles reference-free shots. The daily visual review checks the exact reference images used by each configured graph.
 
+### Recover a rejected daily keyframe
+
+Actions logs show the shot, take, failed checks and suggested correction for each rejected keyframe. An ordinary run that encounters an existing four-take hold reads the saved review from R2 and prints the latest rejection. No manual ZIP download is needed. The log contains the correction, so keep private information out of correction text.
+
+1. Open **M2 → Run workflow** on the updated branch. Select **preview** and the same buffered episode. Keep its source, scene, tier and directions unchanged. Leave approval and `TAKELAB_DAILY_SEED_STATE` empty.
+2. Set `takelab_retry_shot` to the held ID, for example `shot-005`. Leave `takelab_correction` blank to use the last review suggestion, or enter a specific new direction of up to 400 characters. A repeated direction stops before GPU dispatch.
+3. The job verifies the four rejected reviews and their exact images, then creates a new R2 revision with a replacement fourth take. The original archive stays intact. Approved shots and their reviews are reused. The replacement must pass the usual checks before the scene can proceed to motion and Drive Preview.
+
+Each recovery dispatch can incur GPU and review charges. A rejected replacement holds again. If review was interrupted after the replacement was saved, resume with both retry inputs empty. These inputs apply only to creative keyframe rejections before motion planning. Technical and motion holds still require separate recovery.
+
 ### Compare the two motion profiles
 
 Run **TakeLab - Private hosted scene → compare** once with the exact R2 key from `capture` or a keyframe checkpoint before motion planning. The workflow shares reviewed keyframes, shot timings and seeds across both variants and returns private scene MP4s in the `takelab-motion-comparison` Actions artifact. A rejected variant has a hold record with its checkpoint. Comparison uses separate checkpoints and leaves the production Drive Preview and YouTube queue untouched. Compare faces, cuts, motion and voice timing at playback speed. Use the Actions receipt with Modal usage to measure cost per accepted scene.

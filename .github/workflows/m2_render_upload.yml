@@ -12,6 +12,14 @@ on:
         description: 'Buffer episode for Production, Drive Preview or approval. Blank uses the queue.'
         type: string
         required: false
+      takelab_retry_shot:
+        description: 'Drive Preview only. Retry one held keyframe, e.g. shot-005. Keep the same episode.'
+        type: string
+        required: false
+      takelab_correction:
+        description: 'Optional new direction for the held shot. Blank uses the last review suggestion.'
+        type: string
+        required: false
       background_music:
         description: 'Use horror_piano, an exact Drive bgm_library MP3 filename, or auto. Blank keeps the episode choice.'
         type: string
@@ -211,7 +219,13 @@ jobs:
           FOLIOCASE_TAKELAB_DAILY: ${{ vars.FOLIOCASE_TAKELAB_DAILY }}
           PREVIEW_APPROVAL: ${{ inputs.approve_preview }}
           HF_AUDIO_EPISODE: ${{ inputs.hf_voice_only_episode }}
+          RETRY_SHOT: ${{ inputs.takelab_retry_shot }}
+          RETRY_CORRECTION: ${{ inputs.takelab_correction }}
         run: |
+          if [[ -n "$RETRY_SHOT$RETRY_CORRECTION" && ( "$FOLIOCASE_M2_MODE" != preview || -z "$FOLIOCASE_M2_EPISODE" || -z "$RETRY_SHOT" || -n "$PREVIEW_APPROVAL" ) ]]; then
+            echo 'TakeLab recovery requires preview mode, an episode and a held shot. Leave approval empty.'
+            exit 1
+          fi
           if [ -n "$PREVIEW_APPROVAL" ] && [ -n "$HF_AUDIO_EPISODE" ]; then
             echo 'Choose either preview approval or HF audio only.'
             exit 1
@@ -544,6 +558,8 @@ jobs:
           TAKELAB_DAILY_REVIEW_FALLBACK_MODEL: ${{ vars.TAKELAB_DAILY_REVIEW_FALLBACK_MODEL }}
           TAKELAB_DAILY_DIRECTIONS: ${{ vars.TAKELAB_DAILY_DIRECTIONS }}
           TAKELAB_DAILY_SEED_STATE: ${{ vars.TAKELAB_DAILY_SEED_STATE }}
+          TAKELAB_RETRY_SHOT: ${{ inputs.takelab_retry_shot }}
+          TAKELAB_CORRECTION: ${{ inputs.takelab_correction }}
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}
           R2_BUCKET: ${{ secrets.R2_BUCKET || vars.R2_BUCKET }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
