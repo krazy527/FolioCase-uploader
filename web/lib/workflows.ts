@@ -19,6 +19,8 @@ export const workflows = {
     inputs: {
       mode: ["prod", "preview", "trial"],
       episode: "text",
+      takelab_retry_shot: "text",
+      takelab_correction: "text",
       background_music: "text",
       trial_episode: "text",
       trial_scene: "text",
@@ -73,6 +75,12 @@ export function workflowInputIssue(workflow: keyof typeof workflows, inputs: Rec
     if (inputs.refresh_scene && !/^[1-9]\d*$/.test(String(inputs.refresh_scene))) return "Enter a positive scene number.";
   }
   if (workflow === "m2_render_upload.yml") {
+    if (inputs.takelab_retry_shot || inputs.takelab_correction) {
+      if (inputs.mode !== "preview" || !inputs.episode || !/^shot-\d{3,}$/.test(String(inputs.takelab_retry_shot))) {
+        return "Choose Drive Preview, a buffered episode and a held shot such as shot-005.";
+      }
+      if (String(inputs.takelab_correction || "").length > 400) return "Keep the correction within 400 characters.";
+    }
     if (inputs.trial_takelab === true && (!trial || !episodeIdPattern.test(String(inputs.trial_episode)) ||
         !/^[1-9]\d*$/.test(String(inputs.trial_scene)))) {
       return "Choose Private Trial, a saved episode and one scene for TakeLab export.";

@@ -164,6 +164,17 @@ def retryable(take):
     return report.get("status") == "rejected" and report == assess(candidate, report.get("evidence", {}))
 
 
+def take_seed(plan, shot_id, attempt, folder):
+    original = int(fingerprint([plan, shot_id, attempt])[:8], 16)
+    recovery = folder / shot_id / "recovery.json"
+    if attempt != MAX_ATTEMPTS or not recovery.is_file():
+        return original
+    seed = read_json(recovery)["seed"]
+    if type(seed) is not int or not 0 <= seed < 2**32:
+        raise ValueError("Invalid recovery seed.")
+    return seed
+
+
 def render(bundle, shot_id, workflow, output_node, engine, references, *, attempt=1, correction="", port=8188, wait=180):
     folder, plan = prepare(bundle)
     shot, take = attempt_folder(folder, plan, shot_id, attempt)
@@ -179,7 +190,7 @@ def render(bundle, shot_id, workflow, output_node, engine, references, *, attemp
 
     graph = read_json(Path(workflow))
     images = references_for(shot, references)
-    seed = int(fingerprint([plan, shot_id, attempt])[:8], 16)
+    seed = take_seed(plan, shot_id, attempt, folder)
     request = {"shot": shot_id, "attempt": attempt, "plan_sha256": sha256(folder / "plan.json"),
                "workflow": fingerprint(graph), "engine": engine, "output_node": output_node, "port": port,
                "seed": seed, "correction": correction, "references": {key: value["sha256"] for key, value in images.items()}}
@@ -228,7 +239,7 @@ def render(bundle, shot_id, workflow, output_node, engine, references, *, attemp
     try:
         image_format(raw, keyframe=True)
     except (OSError, ValueError) as error:
-        publish_file(take / "failure.json", metadata={"prompt_id": prompt_id, "reason": str(error),
+        publish_file(take / "failure.json", metadata={"prompt_id": prompt_id, "reason": str(error), "invalid_image": True,
                      "request_sha256": sha256(request_path)})
         raise
     digest = hashlib.sha256(raw).hexdigest()
@@ -258,6 +269,10 @@ def assess(candidate, evidence):
         missing.append("Visual audit")
     elif visual["verdict"] == "fail":
         issues.append("Visual audit failed")
+    if visual.get("wrong_identity") is True:
+        issues.append("Wrong identity")
+    if visual.get("blank") is True:
+        issues.append("Blank image")
     if candidate["references"]:
         identity = evidence.get("identity") or {}
         if not isinstance(identity, dict):
@@ -309,10 +324,57 @@ def audit(bundle, shot_id, attempt, *, detection, recognition, references, weigh
     return report
 
 
+def check_picture(path):
+    image_format(path.read_bytes(), keyframe=True)
+    with Image.open(path) as image:
+        low, high = image.convert("L").getextrema()
+        if high - low < 4:
+            raise ValueError("Blank keyframe")
+
+
+def creator_option(folder, shot, attempt):
+    """A verified private preview candidate. Never change the original review verdict."""
+    take = folder / shot["id"] / f"take-{attempt}"
+    candidate = verified_candidate(take)
+    review = read_json(take / "review.json")
+    evidence = review["evidence"]
+    if (candidate["shot"] != shot["id"] or candidate["attempt"] != attempt
+            or candidate["plan_sha256"] != sha256(folder / "plan.json")
+            or set(candidate["references"]) != set(shot.get("character_ids", []))
+            or review != assess(candidate, evidence)):
+        raise ValueError("Creator review needs the exact shot, references, image and review.")
+    issues = review["issues"]
+    if (take / "failure.json").exists() or set(issues) - {"Visual audit failed", "Visible text"}:
+        return None
+    if evidence.get("provider_pending") is True and not issues and review["status"] == "held":
+        reason = "Gemini unavailable, review picture and identity"
+    elif review["status"] == "rejected" and not review["missing"]:
+        reason = ", ".join(issues)
+        if issues == ["Visual audit failed"] and evidence["visual"].get("minor_position") is True:
+            reason = "Minor positioning"
+    else:
+        return None
+    return {"attempt": attempt, "reason": reason, "image_sha256": candidate["image_sha256"],
+            "review_sha256": sha256(take / "review.json")}
+
+
 def motion_input(bundle):
     folder, plan = prepare(bundle)
     accepted = []
     for shot in plan["shots"]:
+        marker = folder / shot["id"] / "creator-review.json"
+        if marker.is_file():
+            choice = read_json(marker)
+            attempt = choice["attempt"]
+            if (type(attempt) is not int or not 1 <= attempt <= MAX_ATTEMPTS
+                    or choice != creator_option(folder, shot, attempt)):
+                raise ValueError("The creator review selection changed.")
+            image = folder / shot["id"] / f"take-{attempt}" / "keyframe.png"
+            check_picture(image)
+            accepted.append({"shot": shot["id"], "start_frame": shot["start_frame"], "end_frame": shot["end_frame"],
+                             "image": image.relative_to(folder).as_posix(), "image_sha256": choice["image_sha256"],
+                             "review_sha256": choice["review_sha256"], "creator_review": choice["reason"]})
+            continue
         for attempt in range(1, MAX_ATTEMPTS + 1):
             take = folder / shot["id"] / f"take-{attempt}"
             decision = take / "review.json"

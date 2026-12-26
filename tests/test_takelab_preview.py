@@ -27,6 +27,17 @@ def preview_package(provenance, *, source="current"):
     })
 
 
+def test_creator_warning_visible_and_bound_to_approval(tmp_path, monkeypatch):
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    clean = preview_package({"scene_id": 1})
+    warning = "shot-005 keyframe - Visual audit failed"
+    pending = preview_package({"scene_id": 1, "creator_review": [warning]})
+    assert review.preview_for_approval(pending, clean["preview_sha256"]) is None
+    review.announce_preview("folder", {**pending, "media_checks": {}})
+    assert warning in summary.read_text(encoding="utf-8")
+
+
 def test_selected_takelab_preview_holds_on_stale_or_changed_receipts(monkeypatch):
     selected = {"scene_id": 2, "delivery_receipt_sha256": "receipt-A"}
     changed = {**selected, "delivery_receipt_sha256": "receipt-B"}

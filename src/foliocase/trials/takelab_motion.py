@@ -163,10 +163,24 @@ def assess(take, stage, evidence):
     return {"evidence": evidence, "result_sha256": sha256(take / "result.json")}
 
 
+def pending_review(take, stage):
+    result = verified_result(take)
+    if not result.get("technical") or (take / "failure.json").exists() or (take / "review.json").exists():
+        raise ValueError("Only a technically verified, unreviewed take can await creator review.")
+    return {"stage": stage, "reason": "Gemini unavailable", "result_sha256": sha256(take / "result.json"),
+            "sha256": result["files"][OUTPUT[stage]]["sha256"]}
+
+
 def accepted(base, stage):
     for attempt in range(1, MAX_ATTEMPTS + 1):
         take = base / f"take-{attempt}"
         review_path = take / "review.json"
+        pending = take / "pending-review.json"
+        if pending.exists():
+            record = pending_review(take, stage)
+            if read_json(pending) != record:
+                raise ValueError("Pending creator review no longer matches the delivered take.")
+            return take / OUTPUT[stage], record["sha256"], sha256(pending)
         if not review_path.is_file():
             continue
         raw = review_path.read_bytes()

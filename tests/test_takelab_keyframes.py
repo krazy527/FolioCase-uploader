@@ -27,7 +27,110 @@ def private_bundle(root, frames, shots=()):
     return root
 
 
-def test_held_keyframe_diagnostics_and_scoped_recovery(tmp_path, monkeypatch, capsys):
+def reviewed_take(folder, plan, number, *, text=False, blank=False, wrong=False, minor=False, pending=False):
+    shot, take = keys.attempt_folder(folder, plan, "shot-001", number)
+    take.mkdir(parents=True)
+    image = Image.new("RGB", (keys.WIDTH, keys.HEIGHT), "#151422")
+    if not blank:
+        image.paste("orange", (20, 20, 420, 420))
+    image.save(take / "keyframe.png")
+    takelab.write_json(take / "request.json", {})
+    candidate = {"shot": shot["id"], "attempt": number, "references": {}, "plan_sha256": takelab.sha256(folder / "plan.json"),
+                 "request_sha256": takelab.sha256(take / "request.json"), "image_sha256": takelab.sha256(take / "keyframe.png")}
+    takelab.write_json(take / "keyframe.json", candidate)
+    evidence = {"image_sha256": candidate["image_sha256"]}
+    if pending:
+        evidence["provider_pending"] = True
+    else:
+        evidence.update(ocr={"engine": "fixture", "text": ["lettering"] if text else []},
+                        visual={"engine": "fixture", "verdict": "fail", "wrong_identity": wrong, "minor_position": minor})
+    takelab.write_json(take / "review.json", keys.assess(candidate, evidence))
+    return take
+
+
+def test_daily_held_creative_choice_resumes_without_gpu_and_keeps_rejection(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    bundle = private_bundle(tmp_path / "bundle", 48)
+    folder, plan = keys.prepare(bundle)
+    reviewed_take(folder, plan, 1, text=True)
+    reviewed_take(folder, plan, 2)
+    reviewed_take(folder, plan, 3, wrong=True)
+    reviewed_take(folder, plan, 4, text=True)
+    archive = tmp_path / "held.zip"
+    held = cloud.pack(bundle, archive)
+    files = {held: archive.read_bytes()}
+    client = Mock()
+    client.get_object.return_value = {"Body": io.BytesIO(json.dumps({"state": held, "hold": True, "source": "same"}).encode())}
+    client.head_object.return_value = {"ContentLength": archive.stat().st_size}
+    client.download_file.side_effect = lambda bucket, key, path: Path(path).write_bytes(files[key])
+    client.upload_file.side_effect = lambda path, bucket, key: files.update({key: Path(path).read_bytes()})
+    monkeypatch.setattr(cloud, "r2", lambda: client)
+    monkeypatch.setenv("R2_BUCKET", "private")
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    state = daily.SceneState("ep_private_p1", 1, source="same")
+    state.daily_preview = True
+    assert state.resume() == held
+    state.dispatch = Mock()
+    for _ in range(2):
+        daily.keyframe_step(state, "shot-001", "gemini-test", Mock())
+    state.dispatch.assert_not_called()
+    assert state.state != held and len(files) == 2
+    with state.bundle() as (saved, _):
+        manifest = takelab.read_json(keys.motion_input(saved))
+        selected = manifest["shots"][0]
+        assert selected["creator_review"] == "Visual audit failed" and "take-2" in selected["image"]
+        motion_plan = daily.motion.prepare(saved)
+        assert daily.motion.context(motion_plan)[-1]["shots"][0]["creator_review"] == "Visual audit failed"
+        root, _ = keys.prepare(saved)
+        chosen = root / selected["image"]
+        assert takelab.read_json(chosen.with_name("review.json"))["status"] == "rejected"
+        chosen.write_bytes(b"changed")
+        with pytest.raises(ValueError, match="changed"):
+            keys.motion_input(saved)
+    with Image.open("output/trials/takelab-review/shot-001.jpg") as sheet:
+        assert sheet.size == (1024, 704)
+
+
+@pytest.mark.parametrize("case", ["wrong", "blank", "pending", "minor"])
+def test_private_review_eligibility(tmp_path, monkeypatch, case):
+    monkeypatch.chdir(tmp_path)
+    folder, plan = keys.prepare(private_bundle(tmp_path / "scene", 48))
+    reviewed_take(folder, plan, 1, **{case: True})
+    choice = daily.creator.select(folder, plan["shots"][0], exhausted=case in {"wrong", "blank"})
+    if case in {"wrong", "blank"}:
+        assert choice is None
+    else:
+        assert choice["reason"].startswith("Minor" if case == "minor" else "Gemini unavailable")
+
+
+def test_daily_outage_records_pending_without_fabricating_visual_evidence(tmp_path, monkeypatch):
+    bundle = private_bundle(tmp_path / "scene", 48)
+    folder, plan = keys.prepare(bundle)
+    take = reviewed_take(folder, plan, 1)
+    (take / "review.json").unlink()
+    from contextlib import nullcontext
+    state = Mock(daily_preview=True)
+    state.bundle.return_value = nullcontext((bundle, tmp_path))
+    monkeypatch.setattr(daily, "review_media", Mock(side_effect=daily.ReviewUnavailable("503")))
+    evidence, approved = daily.keyframe_evidence(state, "saved", "shot-001", 1, "gemini-test")
+    assert not approved and evidence == {"image_sha256": takelab.sha256(take / "keyframe.png"), "provider_pending": True}
+    state.daily_preview = False
+    with pytest.raises(daily.ReviewUnavailable):
+        daily.keyframe_evidence(state, "saved", "shot-001", 1, "gemini-test")
+
+
+def test_repeated_text_changes_staging_without_dropping_review_detail():
+    receipt = {"issues": ["Visible text", "Visual audit failed"],
+               "evidence": {"correction": "Remove lettering on the wooden panel."}}
+    assert daily.retry_direction([receipt]) == receipt["evidence"]["correction"]
+    direction = daily.retry_direction([receipt, receipt])
+    assert "matte background" in direction and direction.endswith("wooden panel.")
+    assert daily.retry_direction([receipt], recovery=True) == direction
+    receipt["evidence"]["correction"] = "x" * 380
+    assert len(daily.retry_direction([receipt, receipt])) <= 400
+
+
+def test_held_keyframe_diagnostics_and_scoped_recovery(tmp_path, monkeypatch, capsys, comfy_server):
     bundle = private_bundle(tmp_path / "scene", 180)
     folder, plan = keys.prepare(bundle)
     for shot, approved in [("shot-001", True), ("shot-002", False)]:
@@ -69,7 +172,9 @@ def test_held_keyframe_diagnostics_and_scoped_recovery(tmp_path, monkeypatch, ca
         daily.recover_keyframe(state, "shot-002", "previous", None)
     assert not uploads
     daily.recover_keyframe(state, "shot-002", "", None)
-    state.dispatch.assert_called_once_with("keyframe", None, shot="shot-002", attempt=4, correction="Fix framing")
+    direction = state.dispatch.call_args.kwargs["correction"]
+    assert "Simplify" in direction and direction.endswith("Fix framing")
+    state.dispatch.assert_called_once_with("keyframe", None, shot="shot-002", attempt=4, correction=direction)
     client.put_object.assert_not_called()
     assert archive.read_bytes() == original and held not in uploads
     fork = tmp_path / "fork.zip"
@@ -79,6 +184,24 @@ def test_held_keyframe_diagnostics_and_scoped_recovery(tmp_path, monkeypatch, ca
     assert not (new_folder / "shot-002/take-4").exists()
     for name in ("shot-001/take-1/review.json", "shot-002/take-3/review.json"):
         assert (new_folder / name).read_bytes() == (folder / name).read_bytes()
+    port, calls, server, _ = comfy_server
+    server["pending"] = False
+    workflow = tmp_path / "graph.json"
+    takelab.write_json(workflow, {"1": {"class_type": "Example", "inputs": {
+        "text": "__FOLIOCASE_PROMPT__"}},
+        "2": {"class_type": "Sampler", "inputs": {"seed": "__FOLIOCASE_SEED__"}},
+        "3": {"class_type": "SaveImage", "inputs": {"filename_prefix": "__FOLIOCASE_OUTPUT__"}}})
+    args = (tmp_path / "new", "shot-002", workflow, "3", "fixture", {})
+    image = keys.render(*args, port=port, attempt=4, correction=direction)
+    request = takelab.read_json(image.parent / "request.json")
+    original_seed = int(takelab.fingerprint([plan, "shot-002", 4])[:8], 16)
+    assert server["seed"] == request["seed"] != original_seed
+    assert server["prompt"].endswith(direction)
+    assert keys.take_seed(plan, "shot-002", 3, new_folder) == keys.take_seed(plan, "shot-002", 3, folder)
+    assert keys.render(*args, port=port, attempt=4, correction=direction) == image
+    assert calls["/prompt"] == 1
+    with pytest.raises(ValueError, match="needs an approved keyframe"):
+        keys.motion_input(tmp_path / "new")
 
 
 def test_plan_retains_source_cuts_and_leaves_cards_out_of_motion(tmp_path):
@@ -127,7 +250,10 @@ def comfy_server():
             assert self.path == "/prompt"
             graph = json.loads(raw)["prompt"]
             assert isinstance(graph["2"]["inputs"]["seed"], int)
-            assert graph["1"]["inputs"]["reference"].startswith("foliocase-ref-")
+            state["seed"] = graph["2"]["inputs"]["seed"]
+            state["prompt"] = graph["1"]["inputs"]["text"]
+            if calls["/upload/image"]:
+                assert graph["1"]["inputs"]["reference"].startswith("foliocase-ref-")
             assert "Keep the image free of lettering" in graph["1"]["inputs"]["text"]
             self.reply({"prompt_id": f"job-{calls['/prompt']}"})
 

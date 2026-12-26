@@ -422,10 +422,17 @@ def save_preview(drive, episode_folder, episode, source, media, metadata, qa):
 def announce_preview(folder, preview):
     url = f"https://drive.google.com/drive/folders/{folder}"
     preview_sha = preview["preview_sha256"]
+    warnings = (preview.get("metadata", {}).get(TAKELAB_METADATA) or {}).get("creator_review", [])
+    for warning in warnings:
+        print(f"[TakeLab] Check before approving: {warning}", flush=True)
     print(f"Preview ready for {preview['episode_id']}. Review {url} and use approval code {preview_sha}.", flush=True)
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
             print(f"### Review {preview['episode_id']}\n\n[Open the preview package in Drive]({url})", file=summary)
+            if warnings:
+                print("\n### TakeLab checks before approval", file=summary)
+                for warning in warnings:
+                    print(f"- {html.escape(warning)}", file=summary)
             print(f"\nApproval code\n\n`{preview_sha}`", file=summary)
             if MOBILE_THUMBNAIL in preview["assets"]:
                 thumbnail = preview["assets"][MOBILE_THUMBNAIL]["id"]

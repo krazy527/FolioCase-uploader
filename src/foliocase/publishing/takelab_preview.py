@@ -120,6 +120,14 @@ class SceneDelivery:
                            "delivery_receipt_sha256": receipt_sha, "assembly_sha256": request["assembly_sha256"],
                            "mix_sha256": request["mix_sha256"], "picture_sha256": delivery["files"][self.picture.name]["sha256"],
                            "foley_sha256": self.foley_sha256}
+        warnings = []
+        for shot in takelab.read_json(motion / "plan.json")["shots"]:
+            if shot.get("creator_review"):
+                warnings.append(f"{shot['shot']} keyframe - {shot['creator_review']}")
+            for pending in sorted((motion / shot["shot"]).rglob("pending-review.json")):
+                warnings.append(f"{shot['shot']} {takelab.read_json(pending)['stage']} - Gemini unavailable")
+        if warnings:
+            self.provenance["creator_review"] = warnings
         if takelab.sha256(path) != receipt_sha:
             raise ValueError("The TakeLab receipt changed during preview intake.")
         self.used = False

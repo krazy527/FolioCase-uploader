@@ -11,6 +11,26 @@ from foliocase.publishing import episode_release, production_review as review
 from foliocase.trials import takelab_cloud as cloud, takelab_daily as daily, takelab_motion as motion
 
 
+def test_pending_motion_requires_exact_technical_result(tmp_path):
+    take = tmp_path / "take-1"
+    take.mkdir()
+    (take / "picture.mp4").write_bytes(b"fixture")
+    daily.takelab.write_json(take / "request.json", {})
+    result = {"files": daily.takelab.file_manifest(take, ["picture.mp4"]),
+              "request_sha256": daily.takelab.sha256(take / "request.json")}
+    daily.takelab.write_json(take / "result.json", result)
+    with pytest.raises(ValueError, match="technically verified"):
+        motion.pending_review(take, "animate")
+    result["technical"] = {"frames": 24}
+    daily.takelab.write_json(take / "result.json", result)
+    daily.takelab.write_json(take / "pending-review.json", motion.pending_review(take, "animate"))
+    assert motion.accepted(tmp_path, "animate")[0] == take / "picture.mp4"
+    assert not (take / "review.json").exists()
+    (take / "picture.mp4").write_bytes(b"changed")
+    with pytest.raises(ValueError, match="checksum"):
+        motion.accepted(tmp_path, "animate")
+
+
 def test_daily_pipeline_processes_shots_and_saves_one_preview(tmp_path, monkeypatch):
     episode = "ep_daily_p1"
     events = []

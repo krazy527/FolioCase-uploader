@@ -110,9 +110,16 @@ export function RenderReview({ data, section, onComparisonChange }: {
   const audioRepeats = record(preview.metadata).audio_repeats;
   const missingRights = record(record(preview.metadata).asset_rights).missing;
   const style = videoStyleReport(preview.metadata);
+  const takeLab = record(record(preview.metadata).takelab);
+  const checks = Array.isArray(takeLab.creator_review)
+    ? takeLab.creator_review.filter((item): item is string => typeof item === "string") : [];
   const comparison = useApi<Render>(variant ? url + "&variant=" + encodeURIComponent(variant) : "");
   return <>
     {!trials && code && <h3>Current preview · {code.slice(0, 12)}</h3>}
+    {checks.length > 0 && <section className="notice-warning">
+      <strong>Check Long scene {String(takeLab.scene_id)} before approving</strong>
+      <ul>{checks.map((check, i) => <li key={i}>{check}</li>)}</ul>
+    </section>}
     <Pair render={data} players={players} comparing={!!variant && comparison.data?.previewFolder?.id === variant} />
     {!!questions.length && <details>
       <summary>Review questions · {questions.length}</summary>

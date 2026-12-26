@@ -17,7 +17,7 @@ on:
         type: string
         required: false
       takelab_correction:
-        description: 'Optional new direction for the held shot. Blank uses the last review suggestion.'
+        description: 'Optional new direction for the held shot. Leave blank to adapt the prompt from prior rejections.'
         type: string
         required: false
       background_music:
@@ -590,3 +590,10 @@ jobs:
         run: |
           test -n "$TAKELAB_DAILY_EPISODE"
           modal run src/foliocase/trials/takelab_modal.py
+      - name: Save TakeLab contact sheets
+        if: ${{ !cancelled() && hashFiles('output/trials/takelab-review/*.jpg') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: takelab-keyframes-${{ github.run_id }}-${{ github.run_attempt }}
+          path: output/trials/takelab-review/*.jpg
+          retention-days: 7
