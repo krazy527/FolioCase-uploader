@@ -1,6 +1,6 @@
 # Status
 
-What is implemented, how it was verified and what still needs live acceptance. Updated 25 December 2026. Implementation and live verification are tracked separately: a local fixture or private audition covers only the evidence it names. Future work is in the [roadmap](ROADMAP.md) and test procedures in [testing](TESTING.md).
+What is implemented, how it was verified and what still needs live acceptance. Updated 26 December 2026. Implementation and live verification are tracked separately. A local fixture or private audition covers only the evidence it names. Future work is in the [roadmap](ROADMAP.md) and test procedures in [testing](TESTING.md).
 
 ## Summary
 
@@ -50,6 +50,8 @@ Creator decisions in the current workflow: channel defaults and versioned preset
 Rollback: new fiction episodes opt in through `content_submission.story_profile`. To pause the rollout, stop adding profiled entries and leave pending fiction drafts held before artwork; keep their Drive files and preset snapshots so they can resume later. Disabling a genre changes validation for saved entries that still reference it. A code rollback must account for pending profiled entries before scheduled M1 runs resume. Series records under `series/` are additive; removing a series folder only stops portrait reuse and playlist registration for later episodes.
 
 ## Local verification
+
+On 26 December 2026 the default Python suite passed 579 tests and 70 subtests with Python 3.11, FFmpeg, DejaVu and Noto Sans Devanagari. Four adaptive replay tests were opt-in and one demo needed eSpeak NG. A short physical pytest temporary directory kept the nested TakeLab filenames within Windows path limits. Both compatibility launchers printed help.
 
 The documentation refresh checked the implementation at `c3fff08` on 18 December 2026.
 
@@ -168,6 +170,8 @@ The regenerated `बारह टिफ़िन` Long measured 1:47.72 with the
 Listening feedback on the sixth episode estimated the result at about 10-15% of the intended experience (20-30% for some elements). ☐ Evaluate a credentialed production preview on phone speakers and headphones against the scorecard.
 
 ## Incident history
+
+- **Daily TakeLab review, 26 December 2026.** Production preflight passed after the NumPy fix. At `68b5112`, Gemini still returned HTTP 503 during keyframe review. The M2 Trial job now installs NumPy too. `trials/takelab_daily.py` uses longer delays and an optional second reviewer in the M2 and hosted comparison workflows. A local HTTP fixture returned 503 twice and then 200 after 20 seconds with identical request bodies. `test_takelab_daily.py` verified checkpoint reuse, reviewer identity and retry limits. Local checks made no live model or GPU requests and incurred no provider spend. Both M2 dependency sets loaded the launcher. [Resume the same Drive Preview](takelab/README.md#use-takelab-on-the-daily-m2-schedule) to confirm live review and playback. Clear `TAKELAB_DAILY_REVIEW_FALLBACK_MODEL` to return to one reviewer. Rolling back the retry changes requires no checkpoint migration.
 
 - **M1 script failure, `ep_book_009_p1` (*Never Split the Difference*), run 49269085729.** The run generated a new 20-scene script in `report` mode and failed validating the second half: a provider returned a bare JSON array where `{"scenes": [...]}` was expected (`TypeError: list indices must be integers or slices, not str`). Earlier 503s and an outline validation failure had recovered; the OpenAI outline output hit its 2,400-token cap. Fix: the validator accepts either shape with unchanged scene checks, logs bounded exception detail and the provider's incomplete reason, with regression tests. A later live run (49331097002) succeeded. Rerunning M1 production reuses the saved outline and first half.
 - **Encoded media tests on FFmpeg 4.4 (18 December 2026).** Eight render tests fail on FFmpeg 4.4 because the renderer uses options that 4.4 lacks. The full suite passed (279 tests) with FFmpeg 9.0; see [testing](TESTING.md#ffmpeg).
