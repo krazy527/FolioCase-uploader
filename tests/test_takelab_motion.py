@@ -6,6 +6,7 @@ import io
 import json
 from pathlib import Path
 from threading import Thread
+from unittest.mock import Mock
 from urllib.parse import parse_qs, urlsplit
 import wave
 
@@ -16,6 +17,7 @@ import pytest
 from foliocase.audio import takelab_mix as audio_mix
 from foliocase.publishing import takelab_preview
 from foliocase.trials import takelab, takelab_assemble, takelab_audio, takelab_keyframes as keys, takelab_motion as motion
+from foliocase.trials import takelab_daily as daily, takelab_cloud as cloud
 from foliocase.video.media_tools import ffmpeg, unsupported_media_tools
 from foliocase.video.motion import takelab_media
 
@@ -147,6 +149,66 @@ def reviewed(plan, stage, file, tmp_path):
     path = tmp_path / "evidence.json"
     takelab.write_json(path, data)
     return motion.review(plan, "shot-001", stage, 1, path)
+
+
+def test_daily_animation_hold_uses_existing_verified_takes(tmp_path, media_server, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    port, plate, counts, server, _, _ = media_server
+    server["pending"] = False
+    bundle, _, _, _ = stage_two_bundle(tmp_path, plate)
+    plan = motion.prepare(bundle)
+    profiles = write_profiles(tmp_path)
+    config = takelab.read_json(profiles)
+    config["narration_fast"] = config["dialogue_14b"]
+    takelab.write_json(profiles, config)
+    for number in (1, 2):
+        picture = motion.render(plan, "shot-001", "animate", profiles, port=port, attempt=number,
+                                correction="Keep the door still." if number == 2 else "")
+        evidence = tmp_path / "review.json"
+        takelab.write_json(evidence, {"verdict": "fail", "sha256": takelab.sha256(picture),
+                                     "continuity": number == 1, "motion": False})
+        motion.review(plan, "shot-001", "animate", number, evidence)
+    base = picture.parent.parent
+    with pytest.raises(ValueError, match="reviewed animate"):
+        motion.accepted(base, "animate")
+    archive = tmp_path / "held.zip"
+    held = cloud.pack(bundle, archive)
+    files = {held: archive.read_bytes()}
+    client = Mock()
+    client.get_object.return_value = {"Body": io.BytesIO(json.dumps({"state": held, "source": "same", "hold": True}).encode())}
+    client.head_object.return_value = {"ContentLength": archive.stat().st_size}
+    client.download_file.side_effect = lambda bucket, key, path: Path(path).write_bytes(files[key])
+    client.upload_file.side_effect = lambda path, bucket, key: files.update({key: Path(path).read_bytes()})
+    monkeypatch.setattr(cloud, "r2", lambda: client)
+    monkeypatch.setenv("R2_BUCKET", "fixture")
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    state = daily.SceneState("ep_pilot_p1", 1, source="same")
+    state.daily_preview = True
+    state.dispatch = Mock()
+    assert state.resume() == held
+    for _ in range(2):
+        daily.motion_step(state, "shot-001", "animate", "gemini-test", Mock())
+    state.dispatch.assert_not_called()
+    assert counts["/prompt"] == 2 and len(files) == 2
+    assert Path("output/trials/takelab-review/shot-001-animation.jpg").is_file()
+    with state.bundle() as (saved, _):
+        path = cloud.motion_plan(saved)
+        assembly = takelab.read_json(motion.assembly_input(path))
+        assert "take-1" in assembly["shots"][0]["picture"]
+        chosen = path.parent / assembly["shots"][0]["picture"]
+        assert takelab.read_json(chosen.with_name("review.json"))["evidence"]["verdict"] == "fail"
+        chosen.write_bytes(b"changed")
+        with pytest.raises(ValueError, match="checksum"):
+            motion.assembly_input(path)
+    for number in (1, 2):
+        review = base / f"take-{number}" / "review.json"
+        receipt = takelab.read_json(review)
+        if number == 1:
+            receipt["evidence"]["wrong_identity"] = True
+        else:
+            receipt["evidence"]["identity_preserved"] = False
+        takelab.write_json(review, receipt)
+    assert motion.animation_choice(base) is None
 
 
 def test_private_motion_lip_sync_and_foley_handoff(tmp_path, media_server):

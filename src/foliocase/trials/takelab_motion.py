@@ -171,7 +171,52 @@ def pending_review(take, stage):
             "sha256": result["files"][OUTPUT[stage]]["sha256"]}
 
 
+def animation_choice(base):
+    """Rank only fully reviewed animation takes from this exact motion plan."""
+    plan_path = base.parent.parent / "plan.json"
+    shot = selected(read_json(plan_path), base.parent.name)
+    options = []
+    for number in range(1, MAX_ATTEMPTS + 1):
+        take = base / f"take-{number}"
+        review = take / "review.json"
+        if not review.is_file() or (take / "failure.json").exists() or (take / "pending-review.json").exists():
+            return None
+        receipt = read_json(review)
+        evidence = receipt["evidence"]
+        if evidence.get("verdict") != "fail" or any(type(evidence.get(key)) is not bool for key in QA["animate"]):
+            return None
+        if receipt != assess(take, "animate", evidence):
+            raise ValueError("Animation review no longer matches its take.")
+        request = read_json(take / "request.json")
+        result = read_json(take / "result.json")
+        qc = result["technical"]
+        if (request["plan_sha256"] != sha256(plan_path) or request["shot"] != shot["shot"]
+                or request["attempt"] != number or request["stage"] != "animate"
+                or request["inputs"]["KEYFRAME"] != shot["image_sha256"]
+                or qc["frames"] != shot["end_frame"] - shot["start_frame"] or qc["fps"] != FPS
+                or qc["size"] != list(media.SIZE) or qc["time_base"] != "1/24000"
+                or (qc["freeze_detected"] and not shot["allow_hold"])):
+            raise ValueError("Animation does not match its shot or technical checks.")
+        if evidence.get("wrong_identity", False) is not False or evidence.get("identity_preserved", True) is not True:
+            continue
+        issues = [key for key in QA["animate"] if not evidence[key]]
+        if evidence.get("visible_text") or not issues:
+            # Older reviews failed despite passing both checks only when OCR found text.
+            issues.append("visible text")
+        reason = ", ".join(issues)
+        rank = (len(issues), not evidence["continuity"], -number)
+        options.append((rank, {"attempt": number, "reason": reason, "sha256": evidence["sha256"],
+                               "review_sha256": sha256(review)}))
+    return min(options)[1] if options else None
+
+
 def accepted(base, stage):
+    marker = base / "creator-review.json"
+    if stage == "animate" and marker.exists():
+        choice = animation_choice(base)
+        if not choice or read_json(marker) != choice:
+            raise ValueError("The animation selected for creator review has changed.")
+        return base / f"take-{choice['attempt']}" / OUTPUT[stage], choice["sha256"], sha256(marker)
     for attempt in range(1, MAX_ATTEMPTS + 1):
         take = base / f"take-{attempt}"
         review_path = take / "review.json"

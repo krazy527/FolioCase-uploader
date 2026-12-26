@@ -5,7 +5,39 @@ import re
 
 from PIL import Image, ImageDraw
 
-from foliocase.trials import takelab, takelab_keyframes as keys
+from foliocase.trials import takelab, takelab_keyframes as keys, takelab_motion as motion
+
+
+def animation_sheet(base, shot_id, chosen):
+    """Show start, midpoint and end frames of the two saved animation takes."""
+    if not re.fullmatch(r"shot-[0-9]{3,}", shot_id):
+        raise ValueError("Invalid animation shot ID.")
+    output = Path("output/trials/takelab-review")
+    output.mkdir(parents=True, exist_ok=True)
+    sheet = Image.new("RGB", (1200, 280 * motion.MAX_ATTEMPTS), "#141820")
+    draw = ImageDraw.Draw(sheet)
+    for number in range(1, motion.MAX_ATTEMPTS + 1):
+        take = base / f"take-{number}"
+        result = motion.verified_result(take)
+        frames = result["review_frames"]
+        y = (number - 1) * 280
+        for index, name in enumerate(sorted(frames, key=frames.get)):
+            if name not in result["files"]:
+                raise ValueError("Missing verified animation sample.")
+            with Image.open(take / name) as image:
+                image.thumbnail((392, 220), Image.Resampling.LANCZOS)
+                sheet.paste(image, (4 + 400 * index, y + 4))
+        evidence = takelab.read_json(take / "review.json")["evidence"]
+        issues = [key for key in motion.QA["animate"] if not evidence[key]]
+        if evidence.get("wrong_identity"):
+            issues.append("identity")
+        if evidence.get("visible_text") or not issues:
+            issues.append("lettering")
+        label = f"{shot_id}   /   TAKE {number}   /   Check {', '.join(issues) or 'picture'} and identity"
+        if number == chosen:
+            label += "   /   SELECTED FOR PREVIEW"
+        draw.text((12, y + 235), label, fill="#83efbf" if number == chosen else "#ecbb80", font_size=18)
+    sheet.save(output / f"{shot_id}-animation.jpg", quality=90)
 
 
 def contact_sheet(folder, shot_id, rows, chosen):

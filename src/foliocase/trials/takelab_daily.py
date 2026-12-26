@@ -66,7 +66,15 @@ class SceneState:
                 self.save(seed)
                 return seed
             with self.bundle(state) as (bundle, _):
-                if not list((bundle / "motion").glob("*/plan.json")):
+                if list((bundle / "motion").glob("*/plan.json")):
+                    if self.daily_preview and self.source and receipt.get("source") == self.source:
+                        _, folder, _, plan = motion.context(cloud.motion_plan(bundle))
+                        for shot in plan["shots"]:
+                            base, _ = motion.stage_path(folder, shot, "animate")
+                            if not (base / "creator-review.json").exists() and motion.animation_choice(base):
+                                self.state = state
+                                return state
+                else:
                     folder, plan = keys.prepare(bundle)
                     for shot in plan["shots"]:
                         _, take = keys.attempt_folder(folder, plan, shot["id"], keys.MAX_ATTEMPTS)
@@ -425,20 +433,36 @@ def render_keyframes(state, shots, model, worker):
 
 def motion_step(state, shot_id, stage, model, worker):
     attempt, correction = 1, ""
-    with state.bundle() as (bundle, _):
+    daily_animation = stage == "animate" and getattr(state, "daily_preview", False) is True
+    with state.bundle() as (bundle, work):
         path = cloud.motion_plan(bundle)
         shot = motion.selected(takelab.read_json(path), shot_id)
         base, _ = motion.stage_path(path.parent, shot, stage)
         reviews = [(number, takelab.read_json(take / "review.json")) for number in range(1, motion.MAX_ATTEMPTS + 1)
                    if ((take := base / f"take-{number}") / "review.json").exists()]
-        if (any(receipt["evidence"]["verdict"] == "pass" for _, receipt in reviews)
+        marker = base / "creator-review.json"
+        if marker.exists() and not daily_animation:
+            raise ValueError("Animation creator choices belong to daily previews only.")
+        if (marker.exists() or any(receipt["evidence"]["verdict"] == "pass" for _, receipt in reviews)
                 or any(base.glob("take-*/pending-review.json"))):
             motion.accepted(base, stage)
+            if marker.exists():
+                creator.animation_sheet(base, shot_id, takelab.read_json(marker)["attempt"])
             return
         if reviews:
             number, last = reviews[-1]
             correction = last["evidence"].get("correction", "")
             if number >= motion.MAX_ATTEMPTS:
+                if daily_animation:
+                    choice = motion.animation_choice(base)
+                    creator.animation_sheet(base, shot_id, choice and choice["attempt"])
+                    if choice:
+                        keys.publish_file(marker, metadata=choice)
+                        state.save(cloud.publish(state.client, state.bucket, bundle, work, state.state))
+                        print(f"[TakeLab] Creator review required for {shot_id} animation take "
+                              f"{choice['attempt']} ({choice['reason']}).", flush=True)
+                        return
+                    state.save(state.state, hold=True)
                 raise ValueError(f"{shot_id} has no approved {stage} take.")
             attempt = number + 1
         exists = (base / f"take-{attempt}" / "result.json").exists()
@@ -483,6 +507,9 @@ def motion_step(state, shot_id, stage, model, worker):
                          + shot["foley_prompt"]) if stage == "foley" else (
                              "Compare the original silent clip to the delivered clip with dialogue. "
                              "Check picture continuity, motion and mouth sync with the supplied voice.")
+        if daily_animation:
+            checks = (*checks, "identity_preserved")
+            direction += " Set identity_preserved false for a missing or changed required character."
         try:
             report = review_media(model, f"Review {stage}. Set {', '.join(checks)} true only when verified. "
                                   "List accidental readable text in text. On failure give a concrete correction for a new take. "
@@ -499,8 +526,14 @@ def motion_step(state, shot_id, stage, model, worker):
                 **{field: report[field] for field in checks}}
     if not approved:
         evidence["correction"] = correction_for(report, "Follow the approved visual and timing references. Correct any drift and eliminate accidental text.")
+        if daily_animation:
+            evidence["wrong_identity"] = not report["identity_preserved"]
+            evidence["visible_text"] = any(line.strip() for line in report["text"])
+            describe_rejection(f"{shot_id} animation", attempt, {
+                "issues": [key for key in checks if not report[key]] + (["Visible text"] if evidence["visible_text"] else []),
+                "missing": [], "evidence": evidence})
     state.dispatch("review-motion", shot=shot_id, stage=stage, attempt=attempt, evidence=json.dumps(evidence))
-    if not approved and attempt < motion.MAX_ATTEMPTS and stage != "lip-sync":
+    if not approved and stage != "lip-sync" and (attempt < motion.MAX_ATTEMPTS or daily_animation):
         return motion_step(state, shot_id, stage, model, worker)
     if not approved:
         state.save(state.state, hold=True)
