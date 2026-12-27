@@ -376,7 +376,11 @@ def main(*, motion_plan=False, takelab_export_scene=None, takelab_delivery_path=
             voice_mix["long"] = voice_details
             thumbnail_name = script.get("thumbnail_image_file") or "thumbnail_base.jpg"
             thumbnail_base = os.path.join(work_dir, thumbnail_name)
-            download_file(drive, files_map[thumbnail_name], thumbnail_base)
+            if takelab_episode_delivery and thumbnail_name not in files_map:
+                first_shot = json.loads(storyboard_path.read_text(encoding="utf-8"))["shots"][0]
+                thumbnail_base = str(Path(work_dir) / first_shot["asset"])
+            else:
+                download_file(drive, files_map[thumbnail_name], thumbnail_base)
             thumbnail = os.path.join(work_dir, "thumbnail.jpg")
             thumbnail_style = build_noir_thumbnail(
                 thumbnail_base, thumbnail, episode["book_title"], episode["category"], script.get("thumbnail_hook"),

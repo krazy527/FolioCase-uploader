@@ -80,8 +80,12 @@ def file_manifest(folder, names):
 
 def bundle_plan(bundle):
     plan = read_json(bundle / "render_plan.json")
-    if (plan.get("version") != VERSION or plan.get("revision") != fingerprint(plan.get("source"))
-            or set(plan.get("files", {})) != set(INPUT_FILES)):
+    source = plan.get("source") or {}
+    expected = set(INPUT_FILES)
+    if source.get("animation_cut") in {"long", "short"} and source.get("picture_sha256") is None:
+        expected.remove("picture.mp4")
+    if (plan.get("version") != VERSION or plan.get("revision") != fingerprint(source)
+            or set(plan.get("files", {})) != expected):
         raise ValueError("Invalid TakeLab Trial bundle manifest.")
     verify_files(bundle / "input", plan["files"])
     return plan
@@ -129,9 +133,12 @@ def export_scene(episode, scene_id, voice, picture, *, output_root=OUTPUT_ROOT, 
     text = str(scene.get("visual_prompt") or scene.get("narration") or "").replace("\0", "").strip()[:1600]
     if not text:
         raise ValueError("The selected scene needs a visual prompt or narration.")
-    voice, picture = Path(voice).resolve(), Path(picture).resolve()
+    voice = Path(voice).resolve()
+    picture = Path(picture).resolve() if picture is not None else None
+    if picture is None and animation_cut is None:
+        raise ValueError("A TakeLab Trial source needs a picture.")
     sources = {"version": VERSION, "episode_id": episode_id, "scene_id": scene_id, "scene_sha256": fingerprint(scene),
-               "voice_sha256": sha256(voice), "picture_sha256": sha256(picture),
+               "voice_sha256": sha256(voice), "picture_sha256": sha256(picture) if picture is not None else None,
                "native_plan_sha256": fingerprint(native_plan), "native_fps": native_fps, "keyframe_hints": 1}
     if preview_tempo is not None:
         sources["drive_preview_tempo"] = preview_tempo
@@ -176,14 +183,15 @@ def export_scene(episode, scene_id, voice, picture, *, output_root=OUTPUT_ROOT, 
         if pcm_samples(output_voice) != samples:
             raise ValueError("The normalized voice does not fill the planned frame grid.")
 
-        output_picture = inputs / "picture.mp4"
-        filters = (f"fps={FPS}:round=up,scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=increase:out_range=tv,"
-                   f"crop={WIDTH}:{HEIGHT},setsar=1")
-        ffmpeg("-nostdin", "-xerror", "-i", str(picture), "-map", "0:v:0", "-an", "-vf", filters,
-               "-frames:v", str(frames), "-c:v", "libx264", "-preset", "veryfast", "-threads", "2", "-pix_fmt",
-               "yuv420p", "-color_range", "tv", "-video_track_timescale", "24000", str(output_picture))
-        verify_picture(output_picture, frames, silent=True)
-        if (sha256(voice), sha256(picture)) != (sources["voice_sha256"], sources["picture_sha256"]):
+        if picture is not None:
+            output_picture = inputs / "picture.mp4"
+            filters = (f"fps={FPS}:round=up,scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=increase:out_range=tv,"
+                       f"crop={WIDTH}:{HEIGHT},setsar=1")
+            ffmpeg("-nostdin", "-xerror", "-i", str(picture), "-map", "0:v:0", "-an", "-vf", filters,
+                   "-frames:v", str(frames), "-c:v", "libx264", "-preset", "veryfast", "-threads", "2", "-pix_fmt",
+                   "yuv420p", "-color_range", "tv", "-video_track_timescale", "24000", str(output_picture))
+            verify_picture(output_picture, frames, silent=True)
+        if sha256(voice) != sources["voice_sha256"] or (picture is not None and sha256(picture) != sources["picture_sha256"]):
             raise ValueError("A source changed during TakeLab export. Retry with the saved media.")
 
         # The continuous supplied plate carries the native cuts, including cuts shorter than one second.
@@ -193,7 +201,7 @@ def export_scene(episode, scene_id, voice, picture, *, output_root=OUTPUT_ROOT, 
         write_json(stage / "render_plan.json", {"version": VERSION, "revision": revision, "source": sources,
                    "frames": frames, "fps": FPS, "sample_rate": SAMPLE_RATE, "samples": samples,
                    "dry_voice_samples": voice_samples, "source_shots": shots,
-                   "files": file_manifest(inputs, INPUT_FILES)})
+                   "files": file_manifest(inputs, INPUT_FILES if picture is not None else ("episode.json", "voice.wav"))})
         try:
             stage.rename(folder)
         except OSError:
@@ -221,6 +229,8 @@ def finish_scene(bundle, checkout, python=None):
     """Run the user-selected TakeLab checkout locally and return a verified picture-only candidate."""
     bundle, checkout = Path(bundle).resolve(), Path(checkout).resolve()
     plan = bundle_plan(bundle)
+    if "picture.mp4" not in plan["files"]:
+        raise ValueError("Use a TakeLab Trial containing a source picture for offline finishing.")
     entrypoint = checkout / "local_finish.py"
     if not entrypoint.is_file() or not (checkout / "styles.json").is_file():
         raise ValueError("Select a TakeLab checkout containing local_finish.py and styles.json.")

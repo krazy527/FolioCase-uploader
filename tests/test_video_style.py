@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 from PIL import Image, ImageDraw
@@ -253,6 +253,30 @@ def long_fixture(root):
         create_voice(paths[-1], 2)
     episode = {"episode_id": "fixture", "category": "Fiction", "book_title": "Fixture", "script": {"scenes": scenes}}
     return episode, paths, intro, outro
+
+
+@requires_media
+def test_full_animation_capture_never_resolves_or_renders_long_artwork(tmp_path):
+    from foliocase.publishing.takelab_preview import EpisodeExport
+    from foliocase.trials import takelab
+    from foliocase.video import render_long
+
+    episode, paths, intro, outro = long_fixture(tmp_path)
+    episode["episode_id"] = "ep_test_p1"
+    for image in tmp_path.glob("scene_*.jpg"):
+        image.unlink()
+    capture = EpisodeExport(episode, tmp_path / "sources")
+    with patch.object(render_long, "render_scene_clip", side_effect=AssertionError("unexpected scene render")):
+        result = m2.render_long_video(
+            episode, paths, str(tmp_path), str(intro), outro_path=str(outro), take_lab_export=capture,
+            resolve_visuals=Mock(side_effect=AssertionError("unexpected artwork request")),
+        )
+    assert result == (None, None, None, None)
+    assert set(capture.bundles) == {1, 2}
+    for bundle in capture.bundles.values():
+        plan = takelab.bundle_plan(Path(bundle))
+        assert set(plan["files"]) == {"episode.json", "voice.wav"}
+        assert all(row["animation_cut"] == "long" for row in plan["source_shots"])
 
 
 @requires_media

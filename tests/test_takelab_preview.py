@@ -168,6 +168,15 @@ def test_native_scene_uses_verified_picture_and_foley(tmp_path, interpolate, ful
                            "-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0", "-c:v", "libx264", "-threads", "2", picture)
     shots = [(VisualShot(1, 0, 14, "wide"), still, "wide"),
              (VisualShot(2, 14, 25, "wide", card={"type": "quote"}), card, "wide")]
+    if full_animation:
+        still.unlink()
+        card.unlink()
+        plan = {"scene_id": 2, "frames": 25, "shots": [
+            {"number": 1, "start_frame": 0, "end_frame": 14},
+            {"number": 2, "start_frame": 14, "end_frame": 25},
+        ]}
+        frames = takelab_preview.animated_storyboard_frames(tmp_path, picture, plan, 25)
+        assert len(frames) == 2
     render_clips.render_scene_clip(str(still), str(voice), str(target), 1, pictures=shots,
                                   scene_picture=picture, scene_picture_frames=24, scene_foley=foley,
                                   scene_picture_interpolate=interpolate, scene_picture_required=full_animation)

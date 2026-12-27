@@ -103,10 +103,17 @@ def render_scene_clip(img_path, audio_path, clip_path, duration, zoom_in=True, c
     frames = round(duration * FRAME_RATE)
     extra_inputs = []
     motion_clips = list(motion_clips) or [None] * max(1, len(pictures))
-    moves = picture_moves(pictures, frames, zoom_in=zoom_in, opening=opening, shot_type=shot_type)
-    if motion_clips[0]:
+    if motion_clips[0] and not scene_picture_required:
         img_path = motion_clips[0]
-    if len(pictures) > 1:
+    if scene_picture_required:
+        if not scene_picture or not isinstance(scene_picture_frames, int) or scene_picture_frames <= 0:
+            raise ValueError("A fully animated scene needs its verified picture and frame count.")
+        img_path = scene_picture
+        cadence = (f"framerate=fps={FRAME_RATE}:flags=scene_change_detect" if scene_picture_interpolate else f"fps={FRAME_RATE}")
+        picture = (f"[0:v]trim=end_frame={scene_picture_frames},setpts=PTS-STARTPTS,"
+                   f"{cadence},scale=1280:720,setsar=1")
+    elif len(pictures) > 1:
+        moves = picture_moves(pictures, frames, zoom_in=zoom_in, opening=opening, shot_type=shot_type)
         parts = []
         first_extra = 2 + chapter_fade_out
         for index, ((shot, asset, framing), move) in enumerate(zip(pictures, moves, strict=True)):
@@ -134,17 +141,17 @@ def render_scene_clip(img_path, audio_path, clip_path, duration, zoom_in=True, c
     else:
         picture = ("[0:v]scale=1280:720,setsar=1" if trial else
                    scene_picture_filter(frames, shot_type=shot_type, zoom_in=zoom_in, opening=opening))
-    if scene_picture:
+    if scene_picture and not scene_picture_required:
         index = 2 + chapter_fade_out + len(extra_inputs) // 2
         extra_inputs.extend(("-i", str(scene_picture)))
         if not isinstance(scene_picture_frames, int) or scene_picture_frames <= 0:
             raise ValueError("A TakeLab scene replacement needs its locked frame count.")
         cards = [f"between(n,{shot.start_frame},{shot.end_frame - 1})" for shot, _, _ in pictures if shot.card]
-        enabled = f":enable='not({'+'.join(cards)})'" if cards and not scene_picture_required else ""
+        enabled = f":enable='not({'+'.join(cards)})'" if cards else ""
         cadence = (f"framerate=fps={FRAME_RATE}:flags=scene_change_detect" if scene_picture_interpolate else f"fps={FRAME_RATE}")
         picture += (f"[native];[{index}:v]trim=end_frame={scene_picture_frames},setpts=PTS-STARTPTS,"
                     f"{cadence},scale=1280:720,setsar=1[reviewed];"
-                    f"[native][reviewed]overlay=eof_action={'endall:shortest=1' if scene_picture_required else 'pass:repeatlast=0'}{enabled}")
+                    f"[native][reviewed]overlay=eof_action=pass:repeatlast=0{enabled}")
     work_dir = os.path.dirname(os.path.abspath(clip_path))
     if chapter:
         write_chapter_card(os.path.join(work_dir, "chapter.ass"), chapter, chapter_window or (0, min(3.5, duration)))
@@ -192,7 +199,7 @@ def render_scene_clip(img_path, audio_path, clip_path, duration, zoom_in=True, c
         voice_output = "[takelab_audio]"
     single_card = bool(pictures and pictures[0][0].card)
     still = ("-loop", "1", "-framerate", str(FRAME_RATE)) \
-        if trial and not extra_inputs and not single_card and not motion_clips[0] else ()
+        if trial and not scene_picture_required and not extra_inputs and not single_card and not motion_clips[0] else ()
     inputs = (*still, "-i", os.path.abspath(img_path), "-i", os.path.abspath(audio_path), *effect_input, *extra_inputs)
     outputs = (
         "-map", "[video]", "-map", voice_output, "-r", str(FRAME_RATE), "-t", f"{duration:.6f}", "-c:v", "libx264",

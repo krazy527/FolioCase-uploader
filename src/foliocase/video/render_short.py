@@ -152,15 +152,20 @@ def build_vertical_short(episode, files_map, drive, audio_paths, cta_path, work_
         segment["pauses"] = pauses
         segment["captions"] = timed_captions(segment["text"], duration, pauses, short=True)
 
+    use_legacy_art = not animation_export and (
+        not animation_delivery or getattr(animation_delivery, "short_needs_legacy_art", False)
+    )
+
     def long_art(index):
         scene = scenes[index]
         path = work_dir / scene.get("image_file", f"scene_{index + 1:03d}.jpg")
-        path, reason = scene_artwork(scene, path, allow_card=script.get("story_first") or scene.get("visual_pool"))
-        if reason:
-            short_fallbacks[path.name] = reason
+        if use_legacy_art:
+            path, reason = scene_artwork(scene, path, allow_card=script.get("story_first") or scene.get("visual_pool"))
+            if reason:
+                short_fallbacks[path.name] = reason
         return path, cue_value(scene, "shot_type", SHOT_FRAMING), scene.get("visual_basis")
 
-    short_files = script.get("short_image_files") or [f"short_{index:03d}.jpg" for index in range(1, 4)]
+    short_files = (script.get("short_image_files") or [f"short_{index:03d}.jpg" for index in range(1, 4)]) if use_legacy_art else []
     vertical = []
     vertical_issues = []
     short_visuals = script.get("short_visuals") or []
@@ -293,7 +298,12 @@ def build_vertical_short(episode, files_map, drive, audio_paths, cta_path, work_
             detail = (shot // len(art)) % 2 == 1
             alignment, intent = authored.get(left, (None, None))
             if intent and "visual_id" in intent:
-                path, item = pool_artwork(scene, intent, work_dir)
+                if use_legacy_art:
+                    path, item = pool_artwork(scene, intent, work_dir)
+                else:
+                    path = None
+                    item = next((frame for frame in scene.get("visual_pool", [])
+                                 if frame["visual_id"] == intent["visual_id"]), None)
                 source, _, basis = long_art(scene_index)
                 source = path or source
                 candidate = path.name if path else None
@@ -315,7 +325,7 @@ def build_vertical_short(episode, files_map, drive, audio_paths, cta_path, work_
                 })
             picture = str(work_dir / f"short_shot_{shot_id:03d}.jpg")
             clip = str(work_dir / f"vclip_{shot_id:03d}.mp4")
-            if animation_delivery:
+            if animation_export or animation_delivery:
                 data = {"visual_type": "artwork", "picture_mode": "takelab", "asset": source.name, "visual_basis": basis}
             elif (left, right) == card_range:
                 basis = None
@@ -370,6 +380,9 @@ def build_vertical_short(episode, files_map, drive, audio_paths, cta_path, work_
                                    "end_seconds": round(offset + row["end_seconds"], 6)} for row in labels)
         cursor += duration
 
+    if animation_export:
+        animation_export.capture_short(short_audio, animation_shots, previous_frame, SHORT_FRAME_RATE)
+        return
     short_picture = work_dir / "short_raw.mp4"
     if animation_delivery:
         generated = animation_delivery.short_picture(work_dir, short_audio, animation_shots, previous_frame, SHORT_FRAME_RATE)
@@ -379,9 +392,6 @@ def build_vertical_short(episode, files_map, drive, audio_paths, cta_path, work_
         concat = work_dir / "v_concat.txt"
         concat.write_text("".join(f"file '{clip}'\n" for clip in clip_paths), encoding="utf-8")
         ffmpeg("-f", "concat", "-safe", "0", "-i", str(concat), "-c", "copy", str(short_picture))
-        if animation_export:
-            animation_export.capture_short(short_audio, short_picture, animation_shots, previous_frame, SHORT_FRAME_RATE)
-            return
     profile = episode.get("content_profile") or {}
     build_short_ass_captions(segments, work_dir / "short_captions.ass", episode["book_title"],
                              **({"channel_name": profile["channel_name"]} if profile else {}))

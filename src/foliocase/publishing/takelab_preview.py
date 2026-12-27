@@ -81,6 +81,22 @@ def short_episode(episode):
     return {**episode, "script": {**episode["script"], "scenes": [short_source(episode)]}}
 
 
+def animated_storyboard_frames(work_dir, picture, plan, fps):
+    scene_id = plan["scene_id"]
+    _, shots = takelab.map_native_shots(plan, fps, scene_id)
+    frames = [(shot["start_frame"] + shot["end_frame"] - 1) // 2 for shot in shots]
+    select = "+".join(f"eq(n\\,{frame})" for frame in frames)
+    prefix = f"takeLab-scene-{scene_id}-"
+    folder = Path(work_dir)
+    ffmpeg("-nostdin", "-xerror", "-i", str(picture), "-map", "0:v:0", "-an", "-vf", f"select={select},scale=640:360",
+           "-fps_mode", "vfr", "-frames:v", str(len(frames)), "-q:v", "2", "-start_number", "1",
+           str(folder / f"{prefix}%03d.jpg"))
+    files = [folder / f"{prefix}{index:03d}.jpg" for index in range(1, len(frames) + 1)]
+    if not all(path.is_file() for path in files):
+        raise ValueError(f"Could not sample the animated storyboard for scene {scene_id}.")
+    return files
+
+
 class EpisodeExport:
     def __init__(self, episode, destination):
         self.episode = episode
@@ -88,23 +104,25 @@ class EpisodeExport:
         self.bundles = {}
         self.full_animation = True
 
-    def capture(self, work_dir, scene_id, voice, picture, plan, fps, tempo):
+    def capture_scene(self, work_dir, scene_id, voice, plan, fps, tempo):
         paced = paced_voice(voice, Path(work_dir) / f"takeLab-source-voice-{scene_id}.wav", tempo)
-        bundle = takelab.export_scene(self.episode, scene_id, paced, picture, native_plan=plan, native_fps=fps,
+        bundle = takelab.export_scene(self.episode, scene_id, paced, None, native_plan=plan, native_fps=fps,
                                      preview_tempo=round(tempo, 6), animation_cut="long", output_root=self.destination)
         self.bundles[scene_id] = str(bundle)
+        print(f"[TakeLab] Captured Long scene {scene_id} ({len(plan['shots'])} timed shot ranges).", flush=True)
 
-    def capture_short(self, voice, picture, shots, frames, fps):
+    def capture_short(self, voice, shots, frames, fps):
         episode = short_episode(self.episode)
         scene_id = episode["script"]["scenes"][0]["scene_id"]
         plan = {"scene_id": scene_id, "frames": frames, "shots": shots}
-        bundle = takelab.export_scene(episode, scene_id, voice, picture, native_plan=plan, native_fps=fps,
+        bundle = takelab.export_scene(episode, scene_id, voice, None, native_plan=plan, native_fps=fps,
                                      preview_tempo=1.0, animation_cut="short", output_root=self.destination)
         self.bundles[scene_id] = str(bundle)
         expected = {scene["scene_id"] for scene in self.episode["script"]["scenes"]} | {scene_id}
         if self.bundles.keys() != expected:
             raise ValueError("TakeLab did not capture all Long scenes and the Short.")
         takelab.write_json(self.destination / "episode-sources.json", {"bundles": list(self.bundles.values())})
+        print(f"[TakeLab] Captured Short ({len(shots)} timed shot ranges).", flush=True)
 
 
 def validate_scene_id(episode, scene_id):
@@ -272,6 +290,10 @@ class EpisodeDelivery:
     @property
     def used(self):
         return all(scene.used for scene in self.scenes.values())
+
+    @property
+    def short_needs_legacy_art(self):
+        return self.short.source.get("picture_sha256") is not None
 
     def scene_media(self, work_dir, scene_id, voice, plan, fps, tempo):
         options = self.scenes[scene_id].scene_media(work_dir, scene_id, voice, plan, fps, tempo)

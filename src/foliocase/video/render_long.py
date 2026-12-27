@@ -181,7 +181,18 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
         shot_plans.append(shot_plan)
         plan_records[str(scene["scene_id"])] = plan_record(scene["scene_id"], count, shot_plan)
     Path(work_dir, SHOT_PLAN_FILE).write_text(json.dumps(plan_records, ensure_ascii=False, indent=2), encoding="utf-8")
-    alternate_assets = resolve_visuals(shot_plans) if resolve_visuals else {}
+    if full_animation:
+        from foliocase.publishing.takelab_preview import animated_storyboard_frames, long_animation_plan
+
+        if take_lab_export:
+            print(f"[TakeLab] Capturing narration and shot timing for {len(scenes)} Long scenes.", flush=True)
+            for scene, voice, speech in zip(scenes, audio_paths, timings, strict=True):
+                scene_id = scene["scene_id"]
+                delivery_plan = long_animation_plan(scene, plan_records[str(scene_id)], speech, FRAME_RATE)
+                take_lab_export.capture_scene(work_dir, scene_id, voice, delivery_plan, FRAME_RATE, pace)
+            return None, None, None, None
+    use_legacy_art = not full_animation or getattr(take_lab_delivery, "short_needs_legacy_art", False)
+    alternate_assets = resolve_visuals(shot_plans) if resolve_visuals and use_legacy_art else {}
     base_assets = {}
     art_fallbacks = {}
 
@@ -226,11 +237,14 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
         pictures = []
         picture_fallbacks = {}
         base_path = Path(work_dir, image_name)
-        if any(not shot.card for shot in visual_shots):
+        if not full_animation and any(not shot.card for shot in visual_shots):
             base_path, reason = scene_artwork(scene, base_path, allow_card=story_first or scene.get("visual_pool"))
             if reason:
                 picture_fallbacks[base_path.name] = reason
         for shot in visual_shots:
+            if full_animation:
+                pictures.append((shot, base_path, shot.framing))
+                continue
             if shot.intent and "visual_id" in shot.intent:
                 path, item = pool_artwork(scene, shot.intent, work_dir)
                 if not item or item["visual_id"] != shot.intent["visual_id"]:
@@ -296,10 +310,13 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
         chapter_window = chapter_overlay_window(clip_duration, labels, blocked=blocked, cut=planned_cut) if new_chapter else None
         delivery_plan = plan_records[str(scene_id)]
         if full_animation:
-            from foliocase.publishing.takelab_preview import long_animation_plan
             delivery_plan = long_animation_plan(scene, delivery_plan, speech, FRAME_RATE)
         scene_media = take_lab_delivery.scene_media(work_dir, scene_id, audio_path, delivery_plan,
                                                      FRAME_RATE, pace) if take_lab_delivery else {}
+        if full_animation:
+            stills = animated_storyboard_frames(work_dir, scene_media["scene_picture"], delivery_plan, FRAME_RATE)
+            pictures = [(shot, still, framing) for (shot, _, framing), still in zip(pictures, stills, strict=True)]
+            base_assets[str(scene_id)] = stills[0].name
         foley_windows = getattr(take_lab_delivery, "foley_windows", ()) if "scene_foley" in scene_media else ()
         with (narrator.track(audio_path, shots, work_dir, pace=pace) if narrator else nullcontext()) as avatar_track:
             avatar_composited = render_scene_clip(

@@ -423,10 +423,10 @@ def test_full_animation_requires_exact_long_and_short_deliveries(tmp_path, media
             "number": 1, "start_frame": 0, "end_frame": 38, "card": True,
             "animation": takelab_preview.animation_shot(scene, None, scene["narration"], "long"),
         }]}
-        capture.capture(tmp_path, scene_id, voice, plate, native_plans[scene_id], 25, 1)
+        capture.capture_scene(tmp_path, scene_id, voice, native_plans[scene_id], 25, 1)
     short = [{"number": 1, "start_frame": 0, "end_frame": 36,
               "animation": takelab_preview.animation_shot(ending, None, ending["narration"], "short")}]
-    capture.capture_short(voice, plate, short, 36, 24)
+    capture.capture_short(voice, short, 36, 24)
     profiles = write_profiles(tmp_path)
     config = takelab.read_json(profiles)
     config["narration_fast"] = config["dialogue_14b"]
@@ -434,6 +434,8 @@ def test_full_animation_requires_exact_long_and_short_deliveries(tmp_path, media
     receipts = []
     for source_path in takelab.read_json(capture.destination / "episode-sources.json")["bundles"]:
         bundle = Path(source_path)
+        assert set(takelab.bundle_plan(bundle)["files"]) == {"episode.json", "voice.wav"}
+        assert not (bundle / "input" / "picture.mp4").exists()
         folder, plan = keys.prepare(bundle)
         assert not plan["preserved_cards"] and len(plan["shots"]) == 1
         shot = plan["shots"][0]

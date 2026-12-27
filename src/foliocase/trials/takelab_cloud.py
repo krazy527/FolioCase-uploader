@@ -153,9 +153,12 @@ def episode_sources(client, bucket, episode, source, work):
             raise
     else:
         with result["Body"] as body:
-            return json.loads(body.read(1024 * 1024))
+            sources = json.loads(body.read(1024 * 1024))
+        print(f"[TakeLab] Loaded {len(sources)} saved episode sources.", flush=True)
+        return sources
 
     destination = work / "sources"
+    print("[TakeLab] Preparing episode narration and shot plans.", flush=True)
     m2(work, episode, "--takelab-export-episode", destination)
     index = destination / "episode-sources.json"
     if not index.is_file():
@@ -170,6 +173,7 @@ def episode_sources(client, bucket, episode, source, work):
         sources.append({"scene": identity["scene_id"], "cut": identity["animation_cut"],
                         "state": publish(client, bucket, bundle, work)})
     client.put_object(Bucket=bucket, Key=key, Body=json.dumps(sources).encode(), ContentType="application/json")
+    print(f"[TakeLab] Saved {len(sources)} episode sources. Starting shot work.", flush=True)
     return sources
 
 

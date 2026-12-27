@@ -520,7 +520,7 @@ def assembly_input(path):
     payload = {"version": VERSION, "plan_sha256": sha256(folder / "plan.json"), "bundle_sha256": plan["bundle_sha256"],
                "fps": FPS, "frames": plan["frames"], "sample_rate": SAMPLE_RATE,
                "voice_sha256": parent["files"]["voice.wav"]["sha256"],
-               "source_picture_sha256": parent["files"]["picture.mp4"]["sha256"],
+               "source_picture_sha256": parent["files"].get("picture.mp4", {}).get("sha256"),
                "shots": sorted([*tracks, *cards], key=lambda row: row["start_frame"])}
     manifest = folder / f"assembly-input-{fingerprint(payload)[:24]}.json"
     if manifest.exists() and read_json(manifest) != payload:

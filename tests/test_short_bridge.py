@@ -107,7 +107,7 @@ class ShortBridgeTests(unittest.TestCase):
             animated = {}
 
             class Capture:
-                def capture_short(self, voice, picture, shots, frames, fps):
+                def capture_short(self, voice, shots, frames, fps):
                     animated.update(voice=Path(voice).read_bytes(), shots=shots, frames=frames, fps=fps)
 
             class Delivery:
@@ -121,7 +121,11 @@ class ShortBridgeTests(unittest.TestCase):
             episode = {"episode_id": "test", "book_title": "Test book", "category": "Fiction", "script": script}
             args = (episode, {}, None, tracks[:scene_count], tracks[scene_count], directory)
             options = {"story_audio_paths": tracks[scene_count + 2:]}
-            m2.build_vertical_short(*args, **options, animation_export=Capture())
+            from foliocase.video import render_short
+
+            with patch.object(render_short, "scene_artwork", side_effect=AssertionError("unexpected artwork")), \
+                 patch.object(render_short, "render_vertical_silent_clip", side_effect=AssertionError("unexpected clip")):
+                m2.build_vertical_short(*args, **options, animation_export=Capture())
             self.assertGreaterEqual(len(animated["shots"]), 4)
             self.assertTrue(any("दुकान" in shot["animation"]["narration_anchor"] for shot in animated["shots"]))
             short = m2.build_vertical_short(*args, **options, animation_delivery=Delivery())

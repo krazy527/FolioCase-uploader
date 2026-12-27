@@ -12,7 +12,7 @@ from foliocase.trials.takelab import INPUT_FILES, bundle_plan, sha256
 def save_bundle(drive, trial_folder, bundle, work_dir):
     plan = bundle_plan(bundle)
     archive = Path(work_dir) / "takelab.zip"
-    paths = ("render_plan.json", *(f"input/{name}" for name in INPUT_FILES))
+    paths = ("render_plan.json", *(f"input/{name}" for name in INPUT_FILES if name in plan["files"]))
     with ZipFile(archive, "w") as package:
         for name in paths:
             # Stable member timestamps make an identical bundle safe to reuse across runner retries.
