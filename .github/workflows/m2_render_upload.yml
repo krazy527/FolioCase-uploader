@@ -217,6 +217,7 @@ jobs:
           GOOGLE_YT_REFRESH_TOKEN: ${{ inputs.mode != 'preview' && secrets.GOOGLE_YT_REFRESH_TOKEN || '' }}
           FOLIOCASE_REVIEW_REQUIRED: ${{ vars.FOLIOCASE_REVIEW_REQUIRED }}
           FOLIOCASE_TAKELAB_DAILY: ${{ vars.FOLIOCASE_TAKELAB_DAILY }}
+          TAKELAB_DAILY_FULL_EPISODE: 'true'
           PREVIEW_APPROVAL: ${{ inputs.approve_preview }}
           HF_AUDIO_EPISODE: ${{ inputs.hf_voice_only_episode }}
           RETRY_SHOT: ${{ inputs.takelab_retry_shot }}
@@ -533,7 +534,7 @@ jobs:
     needs: [production-review, elevenlabs-voice, hf-voice]
     if: ${{ !cancelled() && vars.FOLIOCASE_TAKELAB_DAILY == 'true' && needs.production-review.result == 'success' && needs.production-review.outputs.takelab_requested == 'true' && (inputs.voice_provider != 'hf-parallel' || needs.hf-voice.result == 'success') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 350
     permissions:
       contents: read
     steps:
@@ -546,18 +547,18 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ffmpeg fonts-dejavu-core fonts-noto-core espeak-ng
           python -m pip install -r requirements.txt 'modal>=1.1.4,<2' 'boto3>=1.35,<2'
-      - name: Render and review one scene for Drive Preview
+      - name: Render and review the animated Long and Short for Drive Preview
         env:
           PYTHONPATH: src
           TAKELAB_DAILY_EPISODE: ${{ needs.production-review.outputs.episode_id }}
+          TAKELAB_DAILY_FULL_EPISODE: 'true'
           TAKELAB_DAILY_SOURCE: ${{ needs.production-review.outputs.takelab_source }}
           TAKELAB_DAILY_SCENE: ${{ vars.TAKELAB_DAILY_SCENE || '1' }}
-          TAKELAB_DAILY_MAX_SHOTS: ${{ vars.TAKELAB_DAILY_MAX_SHOTS || '12' }}
+          TAKELAB_DAILY_MAX_SHOTS: '60'
           TAKELAB_DAILY_MOTION_TIER: ${{ vars.TAKELAB_DAILY_MOTION_TIER || 'narration_fast' }}
           TAKELAB_DAILY_REVIEW_MODEL: ${{ vars.TAKELAB_DAILY_REVIEW_MODEL }}
           TAKELAB_DAILY_REVIEW_FALLBACK_MODEL: ${{ vars.TAKELAB_DAILY_REVIEW_FALLBACK_MODEL }}
           TAKELAB_DAILY_DIRECTIONS: ${{ vars.TAKELAB_DAILY_DIRECTIONS }}
-          TAKELAB_DAILY_SEED_STATE: ${{ vars.TAKELAB_DAILY_SEED_STATE }}
           TAKELAB_RETRY_SHOT: ${{ inputs.takelab_retry_shot }}
           TAKELAB_CORRECTION: ${{ inputs.takelab_correction }}
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}

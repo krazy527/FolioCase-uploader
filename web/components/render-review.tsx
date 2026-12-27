@@ -117,7 +117,9 @@ export function RenderReview({ data, section, onComparisonChange }: {
   return <>
     {!trials && code && <h3>Current preview · {code.slice(0, 12)}</h3>}
     {checks.length > 0 && <section className="notice-warning">
-      <strong>Check Long scene {String(takeLab.scene_id)} before approving</strong>
+      <strong>{takeLab.coverage === "long_and_short"
+        ? "Check these animated shots before approving"
+        : `Check Long scene ${String(takeLab.scene_id)} before approving`}</strong>
       <ul>{checks.map((check, i) => <li key={i}>{check}</li>)}</ul>
     </section>}
     <Pair render={data} players={players} comparing={!!variant && comparison.data?.previewFolder?.id === variant} />

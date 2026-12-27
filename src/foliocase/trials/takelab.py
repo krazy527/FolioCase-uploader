@@ -114,7 +114,7 @@ def map_native_shots(native_plan, native_fps, scene_id):
 
 
 def export_scene(episode, scene_id, voice, picture, *, output_root=OUTPUT_ROOT, native_plan=None, native_fps=None,
-                 preview_tempo=None):
+                 preview_tempo=None, animation_cut=None):
     """Export only the selected scene's supplied picture and dry voice, with an immutable local manifest."""
     episode_id = episode.get("episode_id", "")
     if not isinstance(episode_id, str) or not re.fullmatch(r"ep_[A-Za-z0-9_-]+_p[1-9][0-9]*", episode_id):
@@ -135,6 +135,10 @@ def export_scene(episode, scene_id, voice, picture, *, output_root=OUTPUT_ROOT, 
                "native_plan_sha256": fingerprint(native_plan), "native_fps": native_fps, "keyframe_hints": 1}
     if preview_tempo is not None:
         sources["drive_preview_tempo"] = preview_tempo
+    if animation_cut is not None:
+        if animation_cut not in {"long", "short"} or native_plan is None:
+            raise ValueError("Animated cuts need a timed Long or Short shot plan.")
+        sources["animation_cut"] = animation_cut
     revision = fingerprint(sources)
     folder = Path(output_root).resolve() / episode_id / f"scene-{scene_id}" / revision[:24]
     if folder.exists():
@@ -146,6 +150,9 @@ def export_scene(episode, scene_id, voice, picture, *, output_root=OUTPUT_ROOT, 
     visual_people = {item.get("visual_id"): item.get("character_ids") or [] for item in scene.get("visual_pool") or []}
     for shot in shots:
         shot["character_ids"] = shot["character_ids"] or visual_people.get(shot["visual_id"], [])
+    if animation_cut is not None:
+        for shot, native_shot in zip(shots, native_plan["shots"], strict=True):
+            shot.update(native_shot["animation"], card=False)
     folder.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".takelab-", dir=folder.parent) as scratch:
         stage = Path(scratch) / "bundle"

@@ -144,6 +144,54 @@ def publish(client, bucket, bundle, work, parent=None):
     return state
 
 
+def episode_sources(client, bucket, episode, source, work):
+    key = f"takelab/{episode}/episode-sources-{source}.json"
+    try:
+        result = client.get_object(Bucket=bucket, Key=key)
+    except client.exceptions.ClientError as error:
+        if error.response["Error"]["Code"] not in {"NoSuchKey", "404", "NotFound"}:
+            raise
+    else:
+        with result["Body"] as body:
+            return json.loads(body.read(1024 * 1024))
+
+    destination = work / "sources"
+    m2(work, episode, "--takelab-export-episode", destination)
+    index = destination / "episode-sources.json"
+    if not index.is_file():
+        raise ValueError("M2 did not capture every animated cut. Check its runtime and story review.")
+    sources = []
+    for path in takelab.read_json(index)["bundles"]:
+        bundle = Path(path)
+        plan = takelab.bundle_plan(bundle)
+        identity = plan["source"]
+        if identity["episode_id"] != episode or identity.get("animation_cut") not in {"long", "short"}:
+            raise ValueError("M2 returned an unexpected animated episode source.")
+        sources.append({"scene": identity["scene_id"], "cut": identity["animation_cut"],
+                        "state": publish(client, bucket, bundle, work)})
+    client.put_object(Bucket=bucket, Key=key, Body=json.dumps(sources).encode(), ContentType="application/json")
+    return sources
+
+
+def save_animated_preview(work, episode, receipts):
+    index = work / "episode-delivery.json"
+    takelab.write_json(index, {"receipts": [str(receipt) for receipt in receipts]})
+    m2(work, episode, "--takelab-episode-delivery", index)
+    from foliocase.publishing import production_review as review
+    from foliocase.services.drive_utils import channel_drive_root, find_folder, get_drive_service
+
+    drive = get_drive_service()
+    root = channel_drive_root(drive, find_folder)
+    buffer = find_folder(drive, "buffer", root) if root else None
+    folder = find_folder(drive, episode, buffer) if buffer else None
+    _, preview = review.existing_preview(drive, folder) if folder else (None, None)
+    variant = preview["metadata"].get(review.TAKELAB_METADATA, {}) if preview else {}
+    expected = [takelab.sha256(receipt) for receipt in receipts]
+    if (variant.get("coverage") != "long_and_short"
+            or [row["delivery_receipt_sha256"] for row in variant.get("scenes", [])] != expected):
+        raise ValueError("M2 did not save the fully animated Drive Preview for the exact assembled cuts.")
+
+
 def dispatch(request, worker=None):
     step, state = request["step"], request["state"]
     if step == "capture":

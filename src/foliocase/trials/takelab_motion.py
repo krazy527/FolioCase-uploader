@@ -46,10 +46,15 @@ def direction(shot, prompt, settings):
     hold, foley = settings.get("allow_hold", False), settings.get("foley", False)
     if type(hold) is not bool or type(foley) is not bool:
         raise ValueError("allow_hold and foley must be booleans.")
-    action = settings.get("action", "Keep staging and identities consistent, with a clear natural movement and settle.")
+    if hold and shot.get("animation_cut"):
+        raise ValueError("Fully animated cuts require visible motion in each story shot.")
+    action = settings.get("action", shot.get("action", "Keep staging and identities consistent, with a clear natural movement and settle."))
     sound = settings.get("foley_prompt", "")
     if not isinstance(action, str) or not action.strip() or len(action) > 800 or not isinstance(sound, str) or len(sound) > 500:
         raise ValueError("Provide a concise motion direction and Foley cue description.")
+    if shot.get("animation_cut"):
+        action = (f"Animate this as a continuous shot. {action.strip()} Start the visible action early. "
+                  "Maintain natural motion through the cut and preserve the faces, staging and props from the keyframe.")
     if foley and not sound.strip():
         raise ValueError(f"Describe the visible Foley contact for {shot['shot']}.")
     replaces = settings.get("foley_replaces", [])
@@ -70,13 +75,18 @@ def prepare(bundle, directions=None):
     parent = bundle_plan(bundle)
     handoff = keys.motion_input(bundle)
     approved = read_json(handoff)
-    prompts = {row["id"]: row["prompt"] for row in read_json(handoff.with_name("plan.json"))["shots"]}
+    keyframe_shots = {row["id"]: row for row in read_json(handoff.with_name("plan.json"))["shots"]}
     choices = read_json(Path(directions)) if directions else {}
-    if set(choices) - set(prompts):
+    if set(choices) - set(keyframe_shots):
         raise ValueError("Motion directions refer to an unknown shot.")
+    planned = []
+    for shot in approved["shots"]:
+        keyframe = keyframe_shots[shot["shot"]]
+        story = {field: keyframe[field] for field in ("animation_cut", "action", "narration_anchor") if field in keyframe}
+        planned.append(direction({**shot, **story}, keyframe["prompt"], choices.get(shot["shot"], {})))
     plan = {"version": VERSION, "bundle_sha256": sha256(bundle / "render_plan.json"),
             "keyframes_sha256": sha256(handoff), "fps": FPS, "frames": parent["frames"],
-            "shots": [direction(shot, prompts[shot["shot"]], choices.get(shot["shot"], {})) for shot in approved["shots"]],
+            "shots": planned,
             "preserved_cards": approved["preserved_cards"]}
     folder = bundle / "motion" / fingerprint(plan)[:24]
     folder.mkdir(parents=True, exist_ok=True)
@@ -157,9 +167,14 @@ def assess(take, stage, evidence):
     result = verified_result(take)
     if evidence.get("sha256") != result["files"][OUTPUT[stage]]["sha256"]:
         raise ValueError("Review the exact delivered picture or Foley SHA-256.")
+    required = QA[stage]
+    if stage == "animate" and (cut := read_json(take / "request.json").get("animation_cut")):
+        required += ("identity_preserved", "story_action")
+        if cut == "short":
+            required += ("portrait_framing",)
     verdict = evidence.get("verdict")
-    if verdict not in {"pass", "fail"} or (verdict == "pass" and any(evidence.get(key) is not True for key in QA[stage])):
-        raise ValueError(f"Approval for {stage} requires explicit checks for {', '.join(QA[stage])}.")
+    if verdict not in {"pass", "fail"} or (verdict == "pass" and any(evidence.get(key) is not True for key in required)):
+        raise ValueError(f"Approval for {stage} requires explicit checks for {', '.join(required)}.")
     return {"evidence": evidence, "result_sha256": sha256(take / "result.json")}
 
 
@@ -234,6 +249,9 @@ def animation_choice(base):
                 or (qc["freeze_detected"] and not shot["allow_hold"])):
             raise ValueError("Animation does not match its shot or technical checks.")
         if evidence.get("wrong_identity", False) is not False or evidence.get("identity_preserved", True) is not True:
+            continue
+        if shot.get("animation_cut") and (evidence.get("story_action") is not True or evidence.get("motion") is not True
+                or evidence.get("identity_preserved") is not True or evidence.get("portrait_framing", True) is not True):
             continue
         issues = [key for key in QA["animate"] if not evidence[key]]
         if evidence.get("visible_text") or not issues:
@@ -341,7 +359,7 @@ def submit(take, request, graph, inputs, node, stage, port, wait):
         return comfy.output(read_json(job)["prompt_id"], node, kind, wait)
 
 
-def render(path, shot_id, stage, profiles, *, port=8188, wait=300, attempt=1, correction=""):
+def render(path, shot_id, stage, profiles, *, port=8188, wait=300, attempt=1, correction="", alternate_profiles=None):
     if stage not in STAGES or not 1 <= port <= 65535 or not 1 <= wait <= 1800:
         raise ValueError("Choose a supported stage, loopback port and wait time.")
     bundle, folder, keyframes, plan = context(path)
@@ -349,7 +367,32 @@ def render(path, shot_id, stage, profiles, *, port=8188, wait=300, attempt=1, co
     base, picture = stage_path(folder, shot, stage)
     correction = correction.strip()
     require_attempt(base, stage, attempt, correction)
-    row, graph, fps, step = profile(Path(profiles).resolve(), shot, stage)
+    profile_path = Path(profiles).resolve()
+    render_shot = shot
+    if stage == "animate" and attempt > 1 and shot.get("animation_cut"):
+        failure = failed_media(base, stage, 1)
+        if failure and failure[0] == "An unexpected freeze":
+            previous_request = base / "take-2" / "request.json"
+            if previous_request.exists():
+                retry_tier = read_json(previous_request)["tier"]
+            elif "hero_14b" in read_json(profile_path):
+                retry_tier = "hero_14b"
+            elif alternate_profiles and shot["tier"] == "narration_fast":
+                retry_tier = "narration_detail"
+            else:
+                retry_tier = shot["tier"]
+            if retry_tier != shot["tier"]:
+                render_shot = {**shot, "tier": retry_tier}
+                if retry_tier == "narration_detail" and alternate_profiles:
+                    profile_path = Path(alternate_profiles).resolve()
+    row, graph, fps, step = profile(profile_path, render_shot, stage)
+    portrait = False
+    if stage == "animate" and shot.get("animation_cut") == "short":
+        portrait_nodes = [node for node in graph.values() if node.get("class_type") == "LTXVImgToVideo"]
+        if len(portrait_nodes) == 1:
+            size = portrait_nodes[0]["inputs"]
+            size["width"], size["height"] = min(size["width"], size["height"]), max(size["width"], size["height"])
+            portrait = True
     frames = shot["end_frame"] - shot["start_frame"]
     take = base / f"take-{attempt}"
     take.mkdir(parents=True, exist_ok=True)
@@ -366,9 +409,11 @@ def render(path, shot_id, stage, profiles, *, port=8188, wait=300, attempt=1, co
         if stage != "animate" and hashes["VIDEO"][:24] != base.name:
             raise ValueError("The approved input picture changed before submission.")
         request = {"version": VERSION, "plan_sha256": sha256(folder / "plan.json"), "shot": shot_id, "stage": stage,
-                   "tier": shot["tier"], "attempt": attempt, "inputs": hashes, "engine": row["engine"],
+                   "tier": render_shot["tier"], "attempt": attempt, "inputs": hashes, "engine": row["engine"],
                    "workflow_sha256": fingerprint(graph), "node": row["output_node"], "fps": fps, "step": step,
                    "port": port, "correction": correction}
+        if stage == "animate" and shot.get("animation_cut"):
+            request["animation_cut"] = shot["animation_cut"]
         if stage == "animate" and "seed" in shot:
             request["seed"] = (shot["seed"] + attempt - 1) % 2**32
         duration = frames + (12 if stage == "animate" else 0)
@@ -420,7 +465,8 @@ def render(path, shot_id, stage, profiles, *, port=8188, wait=300, attempt=1, co
                 technical = media.conform_foley(source, output, frames, work)
                 samples = {}
             else:
-                technical = media.conform_video(source, output, frames, animate=stage == "animate", allow_hold=shot["allow_hold"])
+                technical = media.conform_video(source, output, frames, animate=stage == "animate",
+                                               allow_hold=shot["allow_hold"], **({"portrait": True} if portrait else {}))
                 samples = media.review_frames(output, work, frames)
         except (ExecutionError, subprocess.CalledProcessError) as error:
             keys.publish_file(take / "failure.json", metadata={"request_sha256": sha256(request_path), "reason": str(error)})

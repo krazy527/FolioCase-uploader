@@ -104,6 +104,30 @@ class ShortBridgeTests(unittest.TestCase):
             storyboard = json.loads((root / m2.SHORT_STORYBOARD_FILE).read_text())
             captions = (root / "short_captions.ass").read_text().replace(r"\N", " ")
             self.assertGreater(m2.media_duration(short), 5)
+            animated = {}
+
+            class Capture:
+                def capture_short(self, voice, picture, shots, frames, fps):
+                    animated.update(voice=Path(voice).read_bytes(), shots=shots, frames=frames, fps=fps)
+
+            class Delivery:
+                def short_picture(self, work_dir, voice, shots, frames, fps):
+                    assert animated == {"voice": Path(voice).read_bytes(), "shots": shots, "frames": frames, "fps": fps}
+                    fixture = work_dir / "animation-fixture.mp4"
+                    m2.ffmpeg("-f", "lavfi", "-i", f"testsrc2=size=1920x1080:rate={fps}",
+                              "-frames:v", str(frames), "-c:v", "libx264", "-threads", "2", str(fixture))
+                    return fixture
+
+            episode = {"episode_id": "test", "book_title": "Test book", "category": "Fiction", "script": script}
+            args = (episode, {}, None, tracks[:scene_count], tracks[scene_count], directory)
+            options = {"story_audio_paths": tracks[scene_count + 2:]}
+            m2.build_vertical_short(*args, **options, animation_export=Capture())
+            self.assertGreaterEqual(len(animated["shots"]), 4)
+            self.assertTrue(any("दुकान" in shot["animation"]["narration_anchor"] for shot in animated["shots"]))
+            short = m2.build_vertical_short(*args, **options, animation_delivery=Delivery())
+            preview = json.loads((root / m2.SHORT_STORYBOARD_FILE).read_text())
+            self.assertTrue(all(shot["picture_mode"] == "takelab" for shot in preview["shots"]))
+            self.assertGreater(m2.media_duration(short), 5)
         self.assertEqual(spoken[scene_count], short_call_to_action(script["short_bridge"]))
         self.assertEqual(storyboard["short_bridge"], script["short_bridge"])
         self.assertEqual(storyboard["shots"][-1]["scene_id"], None)

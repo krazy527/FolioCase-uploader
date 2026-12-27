@@ -144,7 +144,7 @@ def render(request, bundle):
         profiles = CONFIG / "profiles.json"
         if stage == "animate" and motion.selected(takelab.read_json(plan), shot_id)["tier"] == "narration_detail":
             profiles = BUILTIN_PROFILES / "profiles-detail.json"
-        motion.render(plan, shot_id, stage, profiles, **options)
+        motion.render(plan, shot_id, stage, profiles, alternate_profiles=BUILTIN_PROFILES / "profiles-detail.json", **options)
 
 
 def shot(server, request, get_url, put_url):
@@ -285,7 +285,8 @@ def main():
         missing = {"keyframes.json", "profiles.json"} - volume_files
         if missing:
             raise ValueError(f"Prepare the daily Modal Volume files first: {', '.join(sorted(missing))}.")
-        takelab_daily.run(episode, worker, validate=validate)
+        daily_run = takelab_daily.run_episode if os.getenv("TAKELAB_DAILY_FULL_EPISODE") == "true" else takelab_daily.run
+        daily_run(episode, worker, validate=validate)
     else:
         request = cloud.parse_request(os.environ["TAKELAB_REQUEST"])
         if request["step"] == "compare":

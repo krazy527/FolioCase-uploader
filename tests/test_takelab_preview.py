@@ -71,9 +71,13 @@ def test_selected_takelab_preview_holds_on_stale_or_changed_receipts(monkeypatch
 
 @pytest.mark.parametrize("saved_long", [None, "existing-long"])
 @pytest.mark.parametrize("style", ["image", "video"])
-def test_takelab_release_uses_saved_approval_and_uploads_long_before_short(monkeypatch, saved_long, style):
+@pytest.mark.parametrize("full_animation", [False, True])
+def test_takelab_release_uses_saved_approval_and_uploads_long_before_short(monkeypatch, saved_long, style, full_animation):
     monkeypatch.delenv("FOLIOCASE_M2_MODE", raising=False)
     provenance = {"scene_id": 2, "delivery_receipt_sha256": "receipt"}
+    if full_animation:
+        provenance = {"coverage": "long_and_short", "scenes": [{"scene_id": 1}, {"scene_id": 2}],
+                      "episode_delivery_sha256": "complete"}
     saved = preview_package(provenance)
     episode = {"episode_id": "ep_preview_p1", "script": {}, "category": "fiction", "video_style": style,
                review.TAKELAB_SELECTION: provenance}
@@ -145,7 +149,8 @@ def test_preview_selection_refuses_to_overwrite_a_started_release_or_new_script(
 
 @pytest.mark.skipif(unsupported_media_tools() is not None, reason="requires FFmpeg and FFprobe")
 @pytest.mark.parametrize("interpolate", [False, True])
-def test_native_scene_uses_verified_picture_and_foley_with_original_card(tmp_path, interpolate):
+@pytest.mark.parametrize("full_animation", [False, True])
+def test_native_scene_uses_verified_picture_and_foley(tmp_path, interpolate, full_animation):
     still, card = tmp_path / "scene.png", tmp_path / "card.png"
     Image.new("RGB", (1280, 720), (190, 20, 20)).save(still)
     Image.new("RGB", (1280, 720), (20, 180, 20)).save(card)
@@ -165,13 +170,13 @@ def test_native_scene_uses_verified_picture_and_foley_with_original_card(tmp_pat
              (VisualShot(2, 14, 25, "wide", card={"type": "quote"}), card, "wide")]
     render_clips.render_scene_clip(str(still), str(voice), str(target), 1, pictures=shots,
                                   scene_picture=picture, scene_picture_frames=24, scene_foley=foley,
-                                  scene_picture_interpolate=interpolate)
+                                  scene_picture_interpolate=interpolate, scene_picture_required=full_animation)
     stream = takelab_media.streams(target, count=True)[0]
     assert stream["avg_frame_rate"] == "25/1" and stream["nb_read_frames"] == "25"
     raw = takelab_media.run_ffmpeg("-i", target, "-vf", "select='eq(n,7)+eq(n,20)',scale=1:1", "-fps_mode", "vfr",
                                   "-pix_fmt", "rgb24", "-f", "rawvideo", "-").stdout
     generated, preserved = np.frombuffer(raw, dtype=np.uint8).reshape(2, 3)
-    assert np.argmax(generated) == 2 and np.argmax(preserved) == 1
+    assert np.argmax(generated) == 2 and np.argmax(preserved) == (2 if full_animation else 1)
     samples = takelab_mix.read_audio(target, takelab.SAMPLE_RATE)
     assert np.max(np.abs(samples[9_000:15_000])) > .1
     assert np.max(np.abs(samples[29_000:35_000])) > .1

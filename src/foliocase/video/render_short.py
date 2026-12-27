@@ -2,6 +2,7 @@
 
 from contextlib import nullcontext
 import json
+import math
 import os
 from pathlib import Path
 import subprocess
@@ -105,7 +106,8 @@ def vertical_art(source, target, *, detail=False):
 
 
 def build_vertical_short(episode, files_map, drive, audio_paths, cta_path, work_dir, bgm=None, *, narrator=None,
-                         story_audio_paths=(), card_cache=None, sound_cache=None, voice_timing=None, motion=None):
+                         story_audio_paths=(), card_cache=None, sound_cache=None, voice_timing=None, motion=None,
+                         animation_export=None, animation_delivery=None):
     """Render a standalone three-beat Short, or reuse the hook on older buffered episodes.
 
     ``motion`` (a MotionRenderer) turns artwork shots into 2.5D clips; a shot it cannot make keeps the zoom."""
@@ -198,10 +200,11 @@ def build_vertical_short(episode, files_map, drive, audio_paths, cta_path, work_
     previous_basis = previous_disclosure = None
     cursor = 0.0
     previous_frame = 0
+    animation_shots = []
     for index, segment in enumerate(segments):
         duration = segment["duration"]
         is_cta = index == len(segments) - 1
-        scene_index = segment["scene_index"]
+        scene_index = cta_scene_index if is_cta and (animation_export or animation_delivery) else segment["scene_index"]
         if is_cta:
             art = [cta_art]
         elif standalone:
@@ -214,8 +217,12 @@ def build_vertical_short(episode, files_map, drive, audio_paths, cta_path, work_
         cuts = [0.0, duration] if is_cta else short_cut_points(duration, segment["captions"])
         start_frame = previous_frame
         end_segment = round((cursor + duration) * SHORT_FRAME_RATE)
+        if is_cta and (animation_export or animation_delivery):
+            end_segment = math.ceil(media_duration(short_audio) * SHORT_FRAME_RATE)
         frames = end_segment - start_frame
         boundaries = [min(frames, round((cursor + point) * SHORT_FRAME_RATE) - start_frame) for point in cuts]
+        if is_cta:
+            boundaries[-1] = frames
         scene = scenes[scene_index]
         card = qualify_card(scene, sources, narration=segment["text"]) if not is_cta else None
         card_asset, card_range = None, None
@@ -298,9 +305,19 @@ def build_vertical_short(episode, files_map, drive, audio_paths, cta_path, work_
                     source = work_dir / candidate
                 shot_type, detail = intent["shot_type"], intent["shot_type"] in ("close_up", "detail")
             shot_id = len(clip_paths) + 1
+            if animation_export or animation_delivery:
+                from foliocase.publishing.takelab_preview import animation_shot
+                relevant = " ".join(cue.text for cue in segment["captions"]
+                                    if cue.start < right / SHORT_FRAME_RATE and cue.end > left / SHORT_FRAME_RATE)
+                animation_shots.append({
+                    "number": shot_id, "start_frame": previous_frame, "end_frame": end_frame,
+                    "framing": shot_type, "animation": animation_shot(scene, intent, relevant or segment["text"], "short"),
+                })
             picture = str(work_dir / f"short_shot_{shot_id:03d}.jpg")
             clip = str(work_dir / f"vclip_{shot_id:03d}.mp4")
-            if (left, right) == card_range:
+            if animation_delivery:
+                data = {"visual_type": "artwork", "picture_mode": "takelab", "asset": source.name, "visual_basis": basis}
+            elif (left, right) == card_range:
                 basis = None
                 render_vertical_silent_clip(str(card_asset), clip, end_frame - previous_frame, card=True)
                 data = {"visual_type": card.data["type"], "asset": card_asset.name, "anchor": card.data["anchor"],
@@ -353,9 +370,18 @@ def build_vertical_short(episode, files_map, drive, audio_paths, cta_path, work_
                                    "end_seconds": round(offset + row["end_seconds"], 6)} for row in labels)
         cursor += duration
 
-    concat = work_dir / "v_concat.txt"
-    concat.write_text("".join(f"file '{clip}'\n" for clip in clip_paths), encoding="utf-8")
-    ffmpeg("-f", "concat", "-safe", "0", "-i", str(concat), "-c", "copy", str(work_dir / "short_raw.mp4"))
+    short_picture = work_dir / "short_raw.mp4"
+    if animation_delivery:
+        generated = animation_delivery.short_picture(work_dir, short_audio, animation_shots, previous_frame, SHORT_FRAME_RATE)
+        ffmpeg("-nostdin", "-xerror", "-i", str(generated), "-an", "-vf", "crop=608:1080,scale=720:1280,setsar=1",
+               "-c:v", "libx264", "-threads", "2", "-preset", "veryfast", "-pix_fmt", "yuv420p", str(short_picture))
+    else:
+        concat = work_dir / "v_concat.txt"
+        concat.write_text("".join(f"file '{clip}'\n" for clip in clip_paths), encoding="utf-8")
+        ffmpeg("-f", "concat", "-safe", "0", "-i", str(concat), "-c", "copy", str(short_picture))
+        if animation_export:
+            animation_export.capture_short(short_audio, short_picture, animation_shots, previous_frame, SHORT_FRAME_RATE)
+            return
     profile = episode.get("content_profile") or {}
     build_short_ass_captions(segments, work_dir / "short_captions.ass", episode["book_title"],
                              **({"channel_name": profile["channel_name"]} if profile else {}))

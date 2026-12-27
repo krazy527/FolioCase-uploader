@@ -392,3 +392,86 @@ def test_motion_qc_rejects_short_and_frozen_takes(tmp_path):
         takelab_media.conform_video(source, tmp_path / "short.mp4", 36, animate=True, allow_hold=False)
     with pytest.raises(ValueError, match="freeze"):
         takelab_media.conform_video(source, tmp_path / "freeze.mp4", 36, animate=False, allow_hold=False)
+
+
+def test_portrait_animation_keeps_the_audited_crop_moving(tmp_path):
+    source, conformed = tmp_path / "portrait.mp4", tmp_path / "locked.mp4"
+    ffmpeg("-f", "lavfi", "-i", "testsrc2=size=180x320:rate=24:duration=2", "-c:v", "libx264", str(source))
+    report = takelab_media.conform_video(source, conformed, 36, animate=True, allow_hold=False, portrait=True)
+    assert report["frames"] == 36 and report["freeze_detected"] is False
+    still = tmp_path / "still.mp4"
+    ffmpeg("-f", "lavfi", "-i", "color=c=blue:s=180x320:r=24:d=2", "-c:v", "libx264", str(still))
+    with pytest.raises(ValueError, match="freeze"):
+        takelab_media.conform_video(still, tmp_path / "freeze.mp4", 36, animate=True, allow_hold=False, portrait=True)
+
+
+def test_full_animation_requires_exact_long_and_short_deliveries(tmp_path, media_server):
+    port, plate, _, server, prompts, _ = media_server
+    server["pending"] = False
+    voice = tmp_path / "story-voice.wav"
+    ffmpeg("-i", str(plate), "-map", "0:a", "-ar", "48000", "-ac", "2", "-af", "atrim=end_sample=70000", str(voice))
+    opening = {"scene_id": 1, "narration": "A courier opens a door.", "visual_prompt": "A courier beside a sealed door.",
+               "shot_plan": [{"anchor": "opens a door", "action": "The courier pushes the door inward."}]}
+    ending = {"scene_id": 2, "narration": "A witness waves him inside.", "visual_prompt": "A witness beside a desk.",
+              "shot_plan": [{"anchor": "waves him inside", "action": "The witness raises her hand and waves."}]}
+    episode = {"episode_id": "ep_full_p1", "script": {"scenes": [opening, ending]}}
+    capture = takelab_preview.EpisodeExport(episode, tmp_path / "sources")
+    native_plans = {}
+    for scene in (opening, ending):
+        scene_id = scene["scene_id"]
+        native_plans[scene_id] = {"scene_id": scene_id, "frames": 38, "shots": [{
+            "number": 1, "start_frame": 0, "end_frame": 38, "card": True,
+            "animation": takelab_preview.animation_shot(scene, None, scene["narration"], "long"),
+        }]}
+        capture.capture(tmp_path, scene_id, voice, plate, native_plans[scene_id], 25, 1)
+    short = [{"number": 1, "start_frame": 0, "end_frame": 36,
+              "animation": takelab_preview.animation_shot(ending, None, ending["narration"], "short")}]
+    capture.capture_short(voice, plate, short, 36, 24)
+    profiles = write_profiles(tmp_path)
+    config = takelab.read_json(profiles)
+    config["narration_fast"] = config["dialogue_14b"]
+    takelab.write_json(profiles, config)
+    receipts = []
+    for source_path in takelab.read_json(capture.destination / "episode-sources.json")["bundles"]:
+        bundle = Path(source_path)
+        folder, plan = keys.prepare(bundle)
+        assert not plan["preserved_cards"] and len(plan["shots"]) == 1
+        shot = plan["shots"][0]
+        take = folder / shot["id"] / "take-1"
+        take.mkdir(parents=True)
+        image = take / "keyframe.png"
+        Image.new("RGB", (1280, 720), "#062734").save(image)
+        request = take / "request.json"
+        takelab.write_json(request, {"engine": "fixture"})
+        data = {"shot": shot["id"], "attempt": 1, "references": {}, "image_sha256": takelab.sha256(image),
+                "request_sha256": takelab.sha256(request), "plan_sha256": takelab.sha256(folder / "plan.json")}
+        takelab.write_json(take / "keyframe.json", data)
+        takelab.write_json(take / "review.json", keys.assess(data, {"image_sha256": data["image_sha256"],
+                           "ocr": {"engine": "fixture", "text": []}, "visual": {"engine": "fixture", "verdict": "pass"}}))
+        plan_path = motion.prepare(bundle)
+        clip = motion.render(plan_path, shot["id"], "animate", profiles, port=port)
+        assert shot["action"] in list(prompts.values())[-1]["1"]["inputs"]["prompt"]
+        evidence = tmp_path / "animation-review.json"
+        report = {"sha256": takelab.sha256(clip), "verdict": "pass", "continuity": True,
+                  "motion": True, "story_action": True, "identity_preserved": True, "portrait_framing": True}
+        takelab.write_json(evidence, {**report, "story_action": False})
+        with pytest.raises(ValueError, match="story_action"):
+            motion.review(plan_path, shot["id"], "animate", 1, evidence)
+        takelab.write_json(evidence, report)
+        motion.review(plan_path, shot["id"], "animate", 1, evidence)
+        handoff = motion.assembly_input(plan_path)
+        receipts.append(takelab_assemble.assemble(handoff, takelab_audio.mix(handoff)))
+    manifest = tmp_path / "deliveries.json"
+    takelab.write_json(manifest, {"receipts": [str(receipt) for receipt in receipts[:2]]})
+    with pytest.raises(ValueError, match="every Long scene and the Short"):
+        takelab_preview.EpisodeDelivery(episode, manifest)
+    takelab.write_json(manifest, {"receipts": [str(receipt) for receipt in receipts]})
+    delivery = takelab_preview.EpisodeDelivery(episode, manifest)
+    assert delivery.provenance["coverage"] == "long_and_short"
+    for scene_id in (1, 2):
+        inputs = delivery.scene_media(tmp_path, scene_id, voice, native_plans[scene_id], 25, 1)
+        assert inputs["scene_picture_required"]
+    assert delivery.used
+    assert delivery.short_picture(tmp_path, voice, short, 36, 24).is_file()
+    with pytest.raises(ValueError, match="Short voice or shot plan changed"):
+        delivery.short_picture(tmp_path, voice, short, 37, 24)

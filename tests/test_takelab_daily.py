@@ -315,6 +315,70 @@ def test_takelab_route_disables_native_render_but_preserves_manual_approval():
     assert "outputs.takelab_requested != 'true'" in native_job
     assert '--review-preflight --approve-preview "$PREVIEW_APPROVAL"' in workflow
     assert "vars.TAKELAB_DAILY_REVIEW_FALLBACK_MODEL" in daily_job
+    assert "TAKELAB_DAILY_FULL_EPISODE: 'true'" in daily_job
+
+
+def test_animated_episode_resumes_completed_cuts_after_one_scene_holds(tmp_path, monkeypatch):
+    episode = "ep_story_p1"
+    completed = set()
+    started = []
+    submitted = []
+    fail_second = True
+
+    class State:
+        def __init__(self, episode_id, scene, *, source, checkpoint):
+            assert episode_id == episode and checkpoint == "animated-state"
+            self.scene = scene
+
+        def resume(self, *, retry_shot):
+            return self.scene in completed
+
+        def save(self, initial):
+            assert initial == f"source-{self.scene}"
+
+        @contextmanager
+        def bundle(self):
+            from tempfile import TemporaryDirectory
+
+            with TemporaryDirectory(dir=tmp_path) as folder:
+                bundle = Path(folder) / "bundle"
+                bundle.mkdir()
+                if self.scene in completed:
+                    path = bundle / "motion" / "revision" / "assembly" / "verified" / "receipt.json"
+                    path.parent.mkdir(parents=True)
+                    path.write_text(str(self.scene))
+                yield bundle, Path(folder)
+
+        def dispatch(self, step):
+            assert step == "assemble"
+            completed.add(self.scene)
+
+    def render(state, *_):
+        started.append(state.scene)
+        if fail_second and state.scene == 2:
+            raise ValueError("Second scene failed motion review.")
+
+    monkeypatch.setenv("TAKELAB_DAILY_SOURCE", "a" * 64)
+    monkeypatch.setenv("R2_BUCKET", "test")
+    monkeypatch.setattr(daily, "reviewer", lambda: "gemini-fixture")
+    monkeypatch.setattr(daily.cost, "start", Mock())
+    monkeypatch.setattr(daily.cost, "bind", Mock())
+    monkeypatch.setattr(cloud, "r2", Mock())
+    monkeypatch.setattr(cloud, "episode_sources", Mock(return_value=[
+        {"scene": index, "cut": cut, "state": f"source-{index}"} for index, cut in [(1, "long"), (2, "long"), (3, "short")]
+    ]))
+    monkeypatch.setattr(cloud, "save_animated_preview", lambda work, episode, paths:
+                        submitted.append([path.read_text() for path in paths]))
+    monkeypatch.setattr(daily, "SceneState", State)
+    monkeypatch.setattr(daily, "shot_plan", lambda *_: ([{"id": "shot-001"}], False))
+    monkeypatch.setattr(daily, "render_keyframes", Mock())
+    monkeypatch.setattr(daily, "render_motion", render)
+    with pytest.raises(ValueError, match="Long scene 2"):
+        daily.run_episode(episode, Mock())
+    assert started == [1, 2, 3] and completed == {1, 3} and not submitted
+    fail_second = False
+    daily.run_episode(episode, Mock())
+    assert started == [1, 2, 3, 2] and submitted == [["1", "2", "3"]]
 
 
 @pytest.mark.parametrize("job", ["render-trial", "production-review"])

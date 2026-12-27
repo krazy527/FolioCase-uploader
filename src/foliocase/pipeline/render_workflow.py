@@ -131,11 +131,13 @@ def drop_motion_clips(new_motion):
         print(f"[Warn] 2.5D shard clips were kept in Drive ({type(error).__name__}).", flush=True)
 
 
-def main(*, motion_plan=False, takelab_export_scene=None, takelab_delivery_path=None, takelab_native=False):
+def main(*, motion_plan=False, takelab_export_scene=None, takelab_delivery_path=None, takelab_native=False,
+         takelab_export_episode=None, takelab_episode_delivery=None):
     """Render, preview or release the selected episode. ``motion_plan`` writes the 2.5D shard plan instead: it never
     pins, releases or synthesizes, and besides the plan it writes only the artwork and cards the render would make
     (and then reuses) and the job's cost receipt."""
-    takelab_run = takelab_export_scene is not None or takelab_delivery_path is not None or takelab_native
+    takelab_run = (takelab_export_scene is not None or takelab_delivery_path is not None or takelab_native
+                   or takelab_export_episode is not None or takelab_episode_delivery is not None)
     if takelab_run and (motion_plan or not preview_only()):
         raise ValueError("TakeLab scene inputs are only available in Drive Preview mode.")
     drive = get_drive_service()
@@ -155,6 +157,10 @@ def main(*, motion_plan=False, takelab_export_scene=None, takelab_delivery_path=
             take_lab_export = takelab_preview.SceneExport(episode, takelab_export_scene)
         if takelab_delivery_path is not None:
             take_lab_delivery = takelab_preview.SceneDelivery(episode, takelab_delivery_path)
+        if takelab_export_episode is not None:
+            take_lab_export = takelab_preview.EpisodeExport(episode, takelab_export_episode)
+        if takelab_episode_delivery is not None:
+            take_lab_delivery = takelab_preview.EpisodeDelivery(episode, takelab_episode_delivery)
     receipt = episode.setdefault("youtube_upload", {})
     source = None
     authored = authored_episode(episode)
@@ -328,7 +334,7 @@ def main(*, motion_plan=False, takelab_export_scene=None, takelab_delivery_path=
                         raise
                     print(f"TakeLab Drive Preview source bundle: {error.args[0]}", flush=True)
                     return
-                if take_lab_export or (take_lab_delivery and not take_lab_delivery.used):
+                if (take_lab_export and not takelab_export_episode) or (take_lab_delivery and not take_lab_delivery.used):
                     raise ValueError("The selected TakeLab scene was not reached in the Long render.")
             except DurationNeedsReview as error:
                 plan = length_plan(script) or {}
@@ -348,6 +354,11 @@ def main(*, motion_plan=False, takelab_export_scene=None, takelab_delivery_path=
                 return
             if long_motion is not None:
                 style_report["long"] = long_motion.report("2.5d")
+            if takelab_export_episode:
+                build_vertical_short(render_episode, files_map, drive, audio_paths, cta_path, work_dir, bgm,
+                                     story_audio_paths=short_story_audio, card_cache=card_cache,
+                                     voice_timing=voice_timing, animation_export=take_lab_export)
+                return
             storyboard_path = Path(work_dir, STORYBOARD_FILE)
             upsert_bytes(drive, STORYBOARD_FILE, storyboard_path.read_bytes(), "application/json", ep_folder_id)
             plan_path = Path(work_dir, SHOT_PLAN_FILE)
@@ -444,6 +455,7 @@ def main(*, motion_plan=False, takelab_export_scene=None, takelab_delivery_path=
             final_short = build_vertical_short(
                 render_episode, files_map, drive, audio_paths, cta_path, work_dir, bgm, narrator=narrator,
                 story_audio_paths=short_story_audio, card_cache=card_cache, motion=short_motion,
+                **({"animation_delivery": take_lab_delivery} if takelab_episode_delivery else {}),
                 **({"sound_cache": SceneSoundCache(drive, state_id, work_dir, allow_paid=paid_sounds_allowed()), "voice_timing": voice_timing}
                    if cinematic.enabled(script) or render_episode.get("production_plan") else {}),
             )

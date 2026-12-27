@@ -203,7 +203,7 @@ export default function ChannelPage() {
                 {Object.entries(videoStyles).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
               </select></label>)}
             <p className="muted small">The style is saved into each episode at its first preview, so changing it here never invalidates an
-              approved preview. 2.5D separates each picture into depth layers. Video (TakeLab) uses hosted AI motion for one Long scene
+              approved preview. 2.5D separates each picture into depth layers. Video (TakeLab) animates the Long and Short
               and saves a Drive Preview for approval. It requires the hosted TakeLab motion setup.</p>
           </section>
           <section className="panel form-panel">

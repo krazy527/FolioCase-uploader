@@ -50,10 +50,13 @@ def cli():
     takelab_preview = parser.add_mutually_exclusive_group()
     takelab_preview.add_argument("--takelab-export-scene", type=int, help="Capture a scene on the native Drive Preview timeline.")
     takelab_preview.add_argument("--takelab-preview-delivery", type=Path, help="Use a verified Phase 5 receipt in the Drive Preview Long.")
+    takelab_preview.add_argument("--takelab-export-episode", type=Path, help="Capture all Long scenes and the Short.")
+    takelab_preview.add_argument("--takelab-episode-delivery", type=Path, help="Save a fully animated Drive Preview.")
     takelab_preview.add_argument("--takelab-native-preview", action="store_true", help="Restore native picture in a fresh Drive Preview.")
     parser.add_argument("--hf-voice-episode", default="", help="Generate missing HF tracks for this episode ID.")
     args = parser.parse_args()
-    takelab_preview_run = args.takelab_export_scene is not None or args.takelab_preview_delivery or args.takelab_native_preview
+    takelab_preview_run = (args.takelab_export_scene is not None or args.takelab_preview_delivery
+                           or args.takelab_native_preview or args.takelab_export_episode or args.takelab_episode_delivery)
     if takelab_preview_run and (args.mode != "preview" or not args.episode.strip() or args.review_preflight
                                 or args.motion_plan or args.motion_shard or args.indic_worker or args.elevenlabs_voice
                                 or args.hf_voice_shard is not None or args.hf_voice_episode):
@@ -144,7 +147,8 @@ def cli():
         require_media_tools()
         if takelab_preview_run:
             main(takelab_export_scene=args.takelab_export_scene, takelab_delivery_path=args.takelab_preview_delivery,
-                 takelab_native=args.takelab_native_preview)
+                 takelab_native=args.takelab_native_preview, takelab_export_episode=args.takelab_export_episode,
+                 takelab_episode_delivery=args.takelab_episode_delivery)
         else:
             main()
 

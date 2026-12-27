@@ -71,6 +71,7 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
     if len(audio_paths) != len(scenes):
         raise ValueError(f"Expected {len(scenes)} narration tracks for the long video, got {len(audio_paths)}")
     story_first = episode["script"].get("story_first")
+    full_animation = any(getattr(part, "full_animation", False) for part in (take_lab_delivery, take_lab_export))
     opening_mode = episode["script"].get("opening_mode")
     planned_opening = isinstance(opening_mode, str) and opening_mode in OPENING_MODES
     chapters = [scene.get("chapter", f"Part {idx}").strip() for idx, scene in enumerate(scenes, start=1)]
@@ -293,7 +294,11 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
             blocked=blocked, cut=planned_cut, frame_rate=FRAME_RATE, editorial=editorial, disclosure=new_disclosure,
         )
         chapter_window = chapter_overlay_window(clip_duration, labels, blocked=blocked, cut=planned_cut) if new_chapter else None
-        scene_media = take_lab_delivery.scene_media(work_dir, scene_id, audio_path, plan_records[str(scene_id)],
+        delivery_plan = plan_records[str(scene_id)]
+        if full_animation:
+            from foliocase.publishing.takelab_preview import long_animation_plan
+            delivery_plan = long_animation_plan(scene, delivery_plan, speech, FRAME_RATE)
+        scene_media = take_lab_delivery.scene_media(work_dir, scene_id, audio_path, delivery_plan,
                                                      FRAME_RATE, pace) if take_lab_delivery else {}
         foley_windows = getattr(take_lab_delivery, "foley_windows", ()) if "scene_foley" in scene_media else ()
         with (narrator.track(audio_path, shots, work_dir, pace=pace) if narrator else nullcontext()) as avatar_track:
@@ -315,7 +320,7 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
         if on_scene_rendered is not None:
             on_scene_rendered(scene_id, audio_path, clip_path, plan_records[str(scene_id)], FRAME_RATE)
         if take_lab_export:
-            take_lab_export.capture(work_dir, scene_id, audio_path, clip_path, plan_records[str(scene_id)], FRAME_RATE, pace)
+            take_lab_export.capture(work_dir, scene_id, audio_path, clip_path, delivery_plan, FRAME_RATE, pace)
         hook_break = bumper if idx == 1 else None
         if idx == 1:
             try:
@@ -437,7 +442,7 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
                 "reason": "No reliable hook boundary" if watermark is None else "Sting unavailable within the opening",
             }),
         })
-    if ending_card_enabled(episode):
+    if ending_card_enabled(episode) and not full_animation:
         card_path = os.path.join(work_dir, "ending_card.mp4")
         try:
             card_duration = render_title_card(card_path, episode.get("book_title"))
@@ -531,7 +536,8 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
             shot["fallback_reason"] = reason
         if motion is not None and shot["shot_id"] in motion.shot_modes:
             shot["picture_mode"] = motion.shot_modes[shot["shot_id"]]
-        if take_lab_delivery and shot["scene_id"] == take_lab_delivery.scene_id and "evidence" not in shot:
+        if take_lab_delivery and (getattr(take_lab_delivery, "full_animation", False)
+                                  or shot["scene_id"] == take_lab_delivery.scene_id and "evidence" not in shot):
             shot["picture_mode"] = "takelab"
     visual_changes = sum(map(len, shot_plans)) - 1
     changes_per_minute = round(visual_changes * 60 / max(.01, cursor - intro_duration - outro_duration), 2)

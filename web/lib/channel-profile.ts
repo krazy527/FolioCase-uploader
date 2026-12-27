@@ -59,7 +59,7 @@ export const defaults = {
 export const videoStyles = {
   image: "Image · still pictures with a slow camera move",
   "2.5d": "2.5D · depth parallax with gentle atmosphere",
-  video: "Video (TakeLab) · AI motion for one Long scene",
+  video: "Video (TakeLab) · Animated Long and Short",
 } as const;
 export type VideoStyle = keyof typeof videoStyles;
 export const isVideoStyle = (value: unknown): value is VideoStyle => typeof value === "string" && Object.hasOwn(videoStyles, value);

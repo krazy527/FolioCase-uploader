@@ -43,6 +43,9 @@ export function videoStyleReport(metadata: unknown): VideoStyleReport | null {
   if (!isVideoStyle(report.style)) return null;
   const lines = [cutLine("Long", report.long), cutLine("Short", report.short)].filter((line): line is string => !!line);
   const scene = record(record(metadata).takelab).scene_id;
+  if (report.style === "video" && record(record(metadata).takelab).coverage === "long_and_short") {
+    lines.unshift("TakeLab animation throughout the Long and Short");
+  }
   if (report.style === "video" && typeof scene === "number") lines.unshift(`TakeLab motion in Long scene ${scene}`);
   const fallbacks = [
     ...(typeof report.fallback === "string" ? [`Whole episode: ${report.fallback}`] : []),

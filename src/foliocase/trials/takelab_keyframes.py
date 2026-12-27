@@ -58,10 +58,11 @@ def prepare(bundle):
         framing = (row.get("framing") or "").replace("_", " ").strip()
         count = (end - start + MAX_SHOT_FRAMES - 1) // MAX_SHOT_FRAMES
         for part in range(count):
+            story = {field: row[field] for field in ("animation_cut", "action", "narration_anchor") if field in row}
             shots.append({"id": f"shot-{len(shots) + 1:03d}", "source_shot": row["number"],
                           "start_frame": start + (end - start) * part // count,
                           "end_frame": start + (end - start) * (part + 1) // count,
-                          "character_ids": sorted(set(people)),
+                          "character_ids": sorted(set(people)), **story,
                           "prompt": " ".join(filter(None, ("Original 2D cel-shaded film illustration.",
                                                            f"{framing.capitalize()}." if framing else "",
                                                            description, "Keep the image free of lettering.")))})

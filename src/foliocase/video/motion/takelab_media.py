@@ -41,9 +41,11 @@ def dialogue_slice(source, target, shot):
         writer.writeframes(bytes(left * 4) + spoken + bytes((end - start - right) * 4))
 
 
-def conform_video(source, target, frames, *, animate, allow_hold):
+def conform_video(source, target, frames, *, animate, allow_hold, portrait=False):
     video = next((stream for stream in streams(source) if stream["codec_type"] == "video"), None)
-    if not video or not (1.6 <= video["width"] / video["height"] <= 2.0):
+    if portrait and (not video or not .50 <= video["width"] / video["height"] <= .63):
+        raise ValueError("The configured portrait graph must deliver a portrait video stream.")
+    if not portrait and (not video or not 1.6 <= video["width"] / video["height"] <= 2.0):
         raise ValueError("A motion take needs a landscape video stream close to 16:9.")
     minimum = frames + TAIL_FRAMES if animate else frames
     counted = run_ffmpeg("-xerror", "-i", source, "-map", "0:v:0", "-an", "-vf", CLOCK + ",scale=160:90",
@@ -53,6 +55,9 @@ def conform_video(source, target, frames, *, animate, allow_hold):
     width, height = SIZE
     filters = (f"{CLOCK},scale={width}:{height}:force_original_aspect_ratio=increase:flags=lanczos,"
                f"crop={width}:{height},setsar=1")
+    if portrait:
+        filters = (f"{CLOCK},scale=608:1080:force_original_aspect_ratio=increase:flags=lanczos,"
+                   f"crop=608:1080,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1")
     run_ffmpeg("-xerror", "-i", source, "-map", "0:v:0", "-an", "-vf", filters, "-frames:v", frames,
                "-c:v", "libx264", "-preset", "veryfast", "-threads", 2, "-crf", 17, "-pix_fmt", "yuv420p",
                "-video_track_timescale", 24_000, "-map_metadata", -1, target)
@@ -61,7 +66,7 @@ def conform_video(source, target, frames, *, animate, allow_hold):
                 "nb_read_frames": str(frames)}
     if streams(target, count=True) != [expected]:
         raise ValueError("Conformed picture does not match its locked frame count and stream format.")
-    filters = "blackdetect=d=0.25:pix_th=0.05,freezedetect=n=-50dB:d=0.8"
+    filters = (("crop=608:1080," if portrait else "") + "blackdetect=d=0.25:pix_th=0.05,freezedetect=n=-50dB:d=0.8")
     report = run_ffmpeg("-xerror", "-i", target, "-map", "0:v:0", "-vf", filters, "-f", "null", "-",
                         level="info").stderr.decode(errors="replace")
     if "black_start:" in report:

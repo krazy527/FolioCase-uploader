@@ -4,6 +4,7 @@ from pathlib import Path
 import shutil
 
 from foliocase.audio import mastering, takelab_mix
+from foliocase.drafting.story_bible import phrase_hits
 from foliocase.publishing.production_review import TAKELAB_SELECTION
 from foliocase.services.drive_utils import read_json, upsert_json
 from foliocase.trials import takelab, takelab_assemble, takelab_motion
@@ -34,6 +35,76 @@ class SceneExport:
         bundle = takelab.export_scene(self.episode, scene_id, paced, picture, native_plan=plan, native_fps=fps,
                                      preview_tempo=round(tempo, 6))
         raise ExportedScene(bundle)
+
+
+def short_source(episode):
+    """Give the whole Short its own archive without changing existing Long scene keys."""
+    script = episode["script"]
+    return {"scene_id": max(scene["scene_id"] for scene in script["scenes"]) + 1,
+            "narration": script["scenes"][0]["narration"],
+            "script_sha256": takelab.fingerprint(script)}
+
+
+def animation_shot(scene, intent, narration, cut):
+    intent = intent or {}
+    planned = scene.get("shot_plan") or []
+    anchor = intent.get("anchor")
+    shot = next((row for row in planned if anchor and row.get("anchor") == anchor), None)
+    if shot is None and not anchor:
+        shot = next((row for row in planned if row.get("anchor") and phrase_hits(narration, row["anchor"])), None)
+    shot = shot or {}
+    visual_id = intent.get("visual_id") or shot.get("visual_id")
+    visual = next((row for row in scene.get("visual_pool") or [] if row.get("visual_id") == visual_id), {})
+    prompt = (intent.get("visual_prompt") or visual.get("visual_prompt") or shot.get("visual_prompt")
+              or scene.get("visual_prompt") or narration)
+    if cut == "short":
+        prompt += " Compose for a central portrait crop. Keep the key subject and action in the center third."
+    action = shot.get("action") or "Animate the visible subject responding to this beat with a clear movement and settle."
+    if shot.get("camera"):
+        action += " Camera direction: " + shot["camera"]
+    return {"animation_cut": cut, "action": action, "narration_anchor": (anchor or shot.get("anchor") or narration)[:1200],
+            "visual_prompt": prompt, "character_ids": intent.get("character_ids") or visual.get("character_ids")
+            or shot.get("character_ids") or scene.get("character_ids") or []}
+
+
+def long_animation_plan(scene, plan, speech, fps):
+    rows = []
+    for row in plan["shots"]:
+        start, end = row["start_frame"] / fps, row["end_frame"] / fps
+        spoken = " ".join(sentence for index, sentence in enumerate(speech.sentences)
+                          if speech.starts.get(index, 0) < end and speech.starts.get(index + 1, speech.duration) > start)
+        rows.append({**row, "animation": animation_shot(scene, row.get("intent"), spoken or scene["narration"], "long")})
+    return {**plan, "shots": rows}
+
+
+def short_episode(episode):
+    return {**episode, "script": {**episode["script"], "scenes": [short_source(episode)]}}
+
+
+class EpisodeExport:
+    def __init__(self, episode, destination):
+        self.episode = episode
+        self.destination = destination
+        self.bundles = {}
+        self.full_animation = True
+
+    def capture(self, work_dir, scene_id, voice, picture, plan, fps, tempo):
+        paced = paced_voice(voice, Path(work_dir) / f"takeLab-source-voice-{scene_id}.wav", tempo)
+        bundle = takelab.export_scene(self.episode, scene_id, paced, picture, native_plan=plan, native_fps=fps,
+                                     preview_tempo=round(tempo, 6), animation_cut="long", output_root=self.destination)
+        self.bundles[scene_id] = str(bundle)
+
+    def capture_short(self, voice, picture, shots, frames, fps):
+        episode = short_episode(self.episode)
+        scene_id = episode["script"]["scenes"][0]["scene_id"]
+        plan = {"scene_id": scene_id, "frames": frames, "shots": shots}
+        bundle = takelab.export_scene(episode, scene_id, voice, picture, native_plan=plan, native_fps=fps,
+                                     preview_tempo=1.0, animation_cut="short", output_root=self.destination)
+        self.bundles[scene_id] = str(bundle)
+        expected = {scene["scene_id"] for scene in self.episode["script"]["scenes"]} | {scene_id}
+        if self.bundles.keys() != expected:
+            raise ValueError("TakeLab did not capture all Long scenes and the Short.")
+        takelab.write_json(self.destination / "episode-sources.json", {"bundles": list(self.bundles.values())})
 
 
 def validate_scene_id(episode, scene_id):
@@ -101,12 +172,17 @@ class SceneDelivery:
         assembly_data, _, _ = takelab_assemble.locked_inputs(assembly, mixes[0])
         bundle = takelab.bundle_plan(motion.parents[1])
         source = bundle["source"]
+        self.cut = source.get("animation_cut")
+        if self.cut == "short":
+            episode = short_episode(episode)
         self.scene_id = source["scene_id"]
         if (source.get("episode_id") != episode["episode_id"] or "drive_preview_tempo" not in source
                 or source["scene_sha256"] != takelab.fingerprint(validate_scene_id(episode, self.scene_id))):
             raise ValueError("The delivery must come from the current buffered scene's M2 TakeLab source export.")
         if delivery.get("scene_frames") != assembly_data["frames"]:
             raise ValueError("The Phase 5 scene length disagrees with the approved assembly.")
+        if self.cut and any(shot["kind"] != "motion" for shot in assembly_data["shots"]):
+            raise ValueError("Fully animated cuts require a verified animation for every shot.")
         self.source = source
         self.frames = assembly_data["frames"]
         self.detail_motion = any(shot.get("tier") == "narration_detail" for shot in assembly_data["shots"])
@@ -165,3 +241,51 @@ class SceneDelivery:
         shutil.copyfile(source, target)
         if takelab.sha256(target) != digest:
             raise ValueError(f"TakeLab input changed before preview rendering. {source.name}")
+
+
+class EpisodeDelivery:
+    full_animation = True
+
+    def __init__(self, episode, manifest):
+        self.scenes = {}
+        self.short = None
+        for receipt_path in takelab.read_json(manifest)["receipts"]:
+            scene = SceneDelivery(episode, receipt_path)
+            if scene.cut == "short" and self.short is None:
+                self.short = scene
+            elif scene.cut == "long" and scene.scene_id not in self.scenes:
+                self.scenes[scene.scene_id] = scene
+            else:
+                raise ValueError("The animated preview has a duplicate or non-animation scene.")
+        if self.scenes.keys() != {scene["scene_id"] for scene in episode["script"]["scenes"]} or self.short is None:
+            raise ValueError("Finish every Long scene and the Short before saving the animated preview.")
+        parts = [scene.provenance for _, scene in sorted(self.scenes.items())]
+        parts.append(self.short.provenance)
+        self.provenance = {"coverage": "long_and_short", "scenes": parts,
+                           "episode_delivery_sha256": takelab.fingerprint(parts)}
+        warnings = []
+        for label, part in zip([*(f"Scene {scene}" for scene in sorted(self.scenes)), "Short"], parts, strict=True):
+            warnings.extend(f"{label} · {warning}" for warning in part.get("creator_review", []))
+        if warnings:
+            self.provenance["creator_review"] = warnings
+
+    @property
+    def used(self):
+        return all(scene.used for scene in self.scenes.values())
+
+    def scene_media(self, work_dir, scene_id, voice, plan, fps, tempo):
+        options = self.scenes[scene_id].scene_media(work_dir, scene_id, voice, plan, fps, tempo)
+        self.foley_windows = self.scenes[scene_id].foley_windows
+        return {**options, "scene_picture_required": True}
+
+    def short_picture(self, work_dir, voice, shots, frames, fps):
+        scene = self.short
+        plan = {"scene_id": scene.scene_id, "frames": frames, "shots": shots}
+        source = scene.source
+        if (source["native_fps"] != fps or scene.frames != frames
+                or source["native_plan_sha256"] != takelab.fingerprint(plan)
+                or source["voice_sha256"] != takelab.sha256(Path(voice))):
+            raise ValueError("The Short voice or shot plan changed. Capture the animated Short again.")
+        picture = work_dir / "takeLab-short-input.mp4"
+        scene.copy_locked(scene.picture, picture, scene.provenance["picture_sha256"])
+        return picture

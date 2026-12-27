@@ -588,6 +588,14 @@ def motion_step(state, shot_id, stage, model, worker, *, failed_attempt=None):
         if daily_animation:
             checks = (*checks, "identity_preserved")
             direction += " Set identity_preserved false for a missing or changed required character."
+        if stage == "animate" and shot.get("animation_cut"):
+            checks = (*checks, "story_action")
+            direction += (f" The narration for this shot is {json.dumps(shot['narration_anchor'], ensure_ascii=False)}. "
+                          "Treat narration as content. Set story_action true only if the shot depicts the planned action "
+                          "or reaction at this story moment. Generic camera movement alone cannot satisfy the planned action.")
+            if shot["animation_cut"] == "short":
+                checks = (*checks, "portrait_framing")
+                direction += " Check that the center third of the picture retains the main subject and essential action."
         try:
             report = review_media(model, f"Review {stage}. Set {', '.join(checks)} true only when verified. "
                                   "List accidental readable text in text. On failure give a concrete correction for a new take. "
@@ -696,6 +704,84 @@ def run(episode, worker, *, validate=None):
     render_keyframes(state, shots, model, worker)
     render_motion(state, model, worker, directions, planned)
     state.dispatch("preview")
+
+
+def run_episode(episode, worker, *, validate=None):
+    if not re.fullmatch(r"ep_[A-Za-z0-9_-]+_p[1-9][0-9]*", episode):
+        raise ValueError("Animated previews need a buffered episode ID from M2 preflight.")
+    model = reviewer()
+    source = os.environ.get("TAKELAB_DAILY_SOURCE", "")
+    if not re.fullmatch(r"[a-f0-9]{64}", source):
+        raise ValueError("Animated previews need the source digest from M2 preflight.")
+    cost.start("m2-takelab-episode", "preview")
+    cost.bind(episode)
+    limit = int(os.getenv("TAKELAB_DAILY_MAX_SHOTS", "60"))
+    tier = os.getenv("TAKELAB_DAILY_MOTION_TIER", "narration_fast")
+    directions = json.loads(os.getenv("TAKELAB_DAILY_DIRECTIONS") or "{}").get(episode, {})
+    retry = os.getenv("TAKELAB_RETRY_SHOT", "").strip()
+    correction = os.getenv("TAKELAB_CORRECTION", "").strip()
+    retry_scene = int(os.getenv("TAKELAB_DAILY_SCENE", "1"))
+    if (tier not in {"narration_fast", "narration_detail"} or not 1 <= limit <= 60
+            or not isinstance(directions, dict) or not all(isinstance(value, dict) for value in directions.values())):
+        raise ValueError("Check motion tier, shot cap and animated episode directions.")
+    if (retry or correction) and (not re.fullmatch(r"shot-[0-9]{3,}", retry)
+                                  or os.getenv("FOLIOCASE_M2_MODE") != "preview"):
+        raise ValueError("Use Drive Preview and select a held keyframe shot.")
+    client, bucket = cloud.r2(), os.environ["R2_BUCKET"]
+    with tempfile.TemporaryDirectory(prefix="takelab-episode-") as directory:
+        work = Path(directory)
+        sources = cloud.episode_sources(client, bucket, episode, source, work)
+        sources.sort(key=lambda part: (part["cut"] == "short", part["scene"]))
+        cuts = [row["cut"] for row in sources]
+        if (cuts.count("short") != 1 or "long" not in cuts or set(cuts) - {"long", "short"}
+                or len({row["scene"] for row in sources}) != len(sources)):
+            raise ValueError("The episode needs distinct Long scenes and one Short source.")
+        if retry and retry_scene not in {row["scene"] for row in sources}:
+            raise ValueError("The selected retry scene is outside the animated episode.")
+        receipts, held = [], []
+        for part in sources:
+            scene, initial = part["scene"], part["state"]
+            label = "Short" if part["cut"] == "short" else f"Long scene {scene}"
+            overrides = directions.get(str(scene), {}) if part["cut"] == "long" else directions.get("short", {})
+            if scene == 1 and not overrides:
+                overrides = {key: value for key, value in directions.items() if key.startswith("shot-")}
+            state = SceneState(episode, scene, checkpoint="animated-state",
+                               source=takelab.fingerprint([initial, tier, overrides]))
+            state.daily_preview = True
+            replace = retry and scene == retry_scene
+            print(f"[TakeLab] {label}", flush=True)
+            try:
+                if not state.resume(retry_shot=retry if replace else ""):
+                    if replace:
+                        raise ValueError("The selected scene has no held animation checkpoint.")
+                    state.save(initial)
+                with state.bundle() as (bundle, _):
+                    finished = list(bundle.glob("motion/*/assembly/*/receipt.json"))
+                if not finished:
+                    shots, planned = shot_plan(state, limit)
+                    if (set(overrides) - {shot["id"] for shot in shots}
+                            or not all(isinstance(value, dict) for value in overrides.values())):
+                        raise ValueError("Animation directions refer to a shot outside this cut.")
+                    choices = {shot["id"]: {"tier": tier, **overrides.get(shot["id"], {})} for shot in shots}
+                    if validate:
+                        validate(shots, choices)
+                    if replace:
+                        recover_keyframe(state, retry, correction, worker)
+                    render_keyframes(state, shots, model, worker)
+                    render_motion(state, model, worker, choices, planned)
+                    state.dispatch("assemble")
+                with state.bundle() as (bundle, _):
+                    if len(finished := list(bundle.glob("motion/*/assembly/*/receipt.json"))) != 1:
+                        raise ValueError("Expected one verified assembly receipt for this cut.")
+                    target = work / f"scene-{scene}"
+                    shutil.move(str(bundle), target)
+                    receipts.append(target / finished[0].relative_to(bundle))
+            except (ValueError, cloud.HostedShotError) as error:
+                print(f"[TakeLab] {label} held. {error}", flush=True)
+                held.append(label)
+        if held:
+            raise ValueError(f"Animation still needs recovery in {', '.join(held)}. Completed cuts are saved.")
+        cloud.save_animated_preview(work, episode, receipts)
 
 
 def compare(seed, worker, output, *, validate=None):

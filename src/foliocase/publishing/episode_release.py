@@ -292,6 +292,9 @@ def pending_review(drive, inputs, approval_code="", *, takelab_variant=None, tak
         current = (not video or bool(requested)) and preview["metadata"].get(review.TAKELAB_METADATA) == requested
         if (takelab_variant is not None or takelab_native) and selected != requested:
             current = False
+        if (video and os.getenv("TAKELAB_DAILY_FULL_EPISODE") == "true" and not (approval_code or approved)
+                and not receipt.get("youtube_video_id") and takelab_variant is None):
+            current = current and (requested or {}).get("coverage") == "long_and_short"
     if current and not (approval_code or approved):
         catalog_checksum = preview["metadata"].get("voice_catalog_checksum")
         if catalog_checksum:
