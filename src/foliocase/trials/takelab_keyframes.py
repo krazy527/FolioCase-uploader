@@ -7,10 +7,12 @@ import json
 from pathlib import Path
 import re
 import tempfile
+from urllib.error import HTTPError
 
 from PIL import Image
 import requests
 
+from foliocase.artwork import artwork_providers
 from foliocase.artwork.comfyui import ComfyUI, ExecutionError, MAX_IMAGE_BYTES
 from foliocase.trials.takelab import FPS, WIDTH, HEIGHT, bundle_plan, fingerprint, read_json, sha256, write_json
 
@@ -21,6 +23,12 @@ MAX_ATTEMPTS = 4
 IDENTITY_MINIMUM = 0.72
 NEGATIVE = "visible text, typography, subtitles, logos, watermarks, duplicate faces, broken anatomy"
 CHARACTER_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
+REFERENCE_ENGINE = artwork_providers.CLOUDFLARE_FLUX_MODEL
+MAX_PROVIDER_REFERENCES = 4
+
+
+class ReferenceGenerationError(RuntimeError):
+    """The reference-capable image provider could not deliver a keyframe."""
 
 
 def publish_file(path, *, data=None, metadata=None):
@@ -152,6 +160,12 @@ def verified_candidate(take):
     return candidate
 
 
+def drive_references(names, references):
+    if not 1 <= len(names) <= MAX_PROVIDER_REFERENCES or not set(names) <= references.keys():
+        return {}
+    return {name: references[name] for name in names}
+
+
 def retryable(take):
     failure = take / "failure.json"
     if failure.is_file():
@@ -248,6 +262,65 @@ def render(bundle, shot_id, workflow, output_node, engine, references, *, attemp
     publish_file(take / "keyframe.json", metadata={"image_sha256": digest, "request_sha256": sha256(request_path),
                  "plan_sha256": request["plan_sha256"], "shot": shot_id, "attempt": attempt,
                  "references": request["references"], "prompt_id": prompt_id})
+    return take / "keyframe.png"
+
+
+def render_with_portraits(bundle, shot_id, references, *, attempt=1, correction=""):
+    folder, plan = prepare(bundle)
+    shot, take = attempt_folder(folder, plan, shot_id, attempt)
+    correction = correction.strip()
+    if not drive_references(shot["character_ids"], references):
+        raise ValueError(f"{shot_id} requires every cast portrait and a maximum of four reference inputs.")
+    if len(correction) > 400 or "\0" in correction or (attempt == 1 and correction):
+        raise ValueError("Use a short correction only on a rejected take.")
+    if attempt > 1 and (not correction or not retryable(take.with_name(f"take-{attempt - 1}"))):
+        raise ValueError("A retry requires a confirmed rejection and a targeted correction.")
+    images = references_for(shot, references)
+    seed = take_seed(plan, shot_id, attempt, folder)
+    request = {"shot": shot_id, "attempt": attempt, "plan_sha256": sha256(folder / "plan.json"),
+               "engine": REFERENCE_ENGINE, "seed": seed, "correction": correction,
+               "references": {key: value["sha256"] for key, value in images.items()}}
+    request_path = take / "request.json"
+    if request_path.exists() and read_json(request_path) != request:
+        raise ValueError("This take belongs to different portraits or directions.")
+    if (take / "keyframe.json").exists():
+        verified_candidate(take)
+        return take / "keyframe.png"
+
+    saved_refs = folder / "references"
+    saved_refs.mkdir(exist_ok=True)
+    for row in images.values():
+        path = saved_refs / f"{row['sha256']}.{row['format'].lower()}"
+        if path.exists():
+            if sha256(path) != row["sha256"]:
+                raise ValueError("A saved cast reference failed its checksum.")
+        else:
+            publish_file(path, data=row["bytes"])
+    prompt = " ".join(filter(None, (shot["prompt"], correction)))
+    try:
+        account, headers = artwork_providers.cloudflare_account()
+        picture = artwork_providers.fetch_cloudflare_flux_image(
+            prompt, "cinematic cel-shaded illustration", WIDTH, HEIGHT, account, headers, model=REFERENCE_ENGINE,
+            seed=seed, references=tuple((key, row["bytes"]) for key, row in images.items()),
+        )
+        output = io.BytesIO()
+        with Image.open(io.BytesIO(picture)) as image:
+            image.convert("RGB").save(output, format="PNG")
+        raw = output.getvalue()
+        image_format(raw, keyframe=True)
+    except HTTPError as error:
+        status = error.code
+        error.close()
+        raise ReferenceGenerationError(f"Cloudflare could not generate {shot_id} with cast references (HTTP {status}).") from None
+    except (OSError, ValueError) as error:
+        raise ReferenceGenerationError(f"Cloudflare could not generate {shot_id} with cast references ({type(error).__name__}).") from None
+
+    take.mkdir(parents=True, exist_ok=True)
+    publish_file(request_path, metadata=request)
+    publish_file(take / "keyframe.png", data=raw)
+    publish_file(take / "keyframe.json", metadata={"image_sha256": hashlib.sha256(raw).hexdigest(),
+                 "request_sha256": sha256(request_path), "plan_sha256": request["plan_sha256"], "shot": shot_id,
+                 "attempt": attempt, "references": request["references"]})
     return take / "keyframe.png"
 
 

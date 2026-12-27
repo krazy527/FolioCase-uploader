@@ -94,16 +94,18 @@ def gpu_metrics(path):
             "gpu_peak_memory_mib": max(row[1] for row in samples)}
 
 
-def validate_volume(volume, shots, directions):
+def validate_volume(volume, shots, directions, *, drive_cast=None):
     images = json.loads(b"".join(volume.read_file("keyframes.json")))
     profiles = json.loads(b"".join(volume.read_file("profiles.json")))
     for shot in shots:
         names = shot["character_ids"]
-        missing = set(names) - images.get("references", {}).keys()
-        if missing:
-            raise ValueError(f"{shot['id']} needs approved Modal character references for {', '.join(sorted(missing))}.")
-        if names and "character_workflows" in images and ",".join(names) not in images["character_workflows"]:
-            raise ValueError(f"{shot['id']} needs a configured keyframe graph for {', '.join(names)}.")
+        if not keys.drive_references(names, drive_cast or {}):
+            missing = set(names) - images.get("references", {}).keys()
+            if missing:
+                raise ValueError(f"{shot['id']} needs a complete set of Drive portraits or Modal references. "
+                                 f"Missing Modal references for {', '.join(sorted(missing))}.")
+            if names and "character_workflows" in images and ",".join(names) not in images["character_workflows"]:
+                raise ValueError(f"{shot['id']} needs a configured keyframe graph for {', '.join(names)}.")
         row = motion.direction({**shot, "shot": shot["id"]}, shot["prompt"], directions.get(shot["id"], {}))
         stages = {row["tier"]} - {"narration_detail"}
         if row["speech"]:
@@ -275,8 +277,8 @@ def main():
     worker = Worker().run.remote
     volume = modal.Volume.from_name(VOLUME)
 
-    def validate(shots, directions):
-        validate_volume(volume, shots, directions)
+    def validate(shots, directions, **options):
+        validate_volume(volume, shots, directions, **options)
 
     if episode := os.getenv("TAKELAB_DAILY_EPISODE"):
         from foliocase.trials import takelab_daily
@@ -285,8 +287,11 @@ def main():
         missing = {"keyframes.json", "profiles.json"} - volume_files
         if missing:
             raise ValueError(f"Prepare the daily Modal Volume files first: {', '.join(sorted(missing))}.")
-        daily_run = takelab_daily.run_episode if os.getenv("TAKELAB_DAILY_FULL_EPISODE") == "true" else takelab_daily.run
-        daily_run(episode, worker, validate=validate)
+        if os.getenv("TAKELAB_DAILY_FULL_EPISODE") == "true":
+            from foliocase.trials.takelab_cast import load_episode_cast
+            takelab_daily.run_episode(episode, worker, validate=validate, load_cast=load_episode_cast)
+        else:
+            takelab_daily.run(episode, worker, validate=validate)
     else:
         request = cloud.parse_request(os.environ["TAKELAB_REQUEST"])
         if request["step"] == "compare":

@@ -324,6 +324,10 @@ def test_animated_episode_resumes_completed_cuts_after_one_scene_holds(tmp_path,
     started = []
     submitted = []
     fail_second = True
+    portrait = tmp_path / "kabir.jpg"
+    portrait.write_bytes(b"fixture portrait")
+    load_cast = Mock(return_value={"kabir": portrait})
+    validate = Mock()
 
     class State:
         def __init__(self, episode_id, scene, *, source, checkpoint):
@@ -374,11 +378,13 @@ def test_animated_episode_resumes_completed_cuts_after_one_scene_holds(tmp_path,
     monkeypatch.setattr(daily, "render_keyframes", Mock())
     monkeypatch.setattr(daily, "render_motion", render)
     with pytest.raises(ValueError, match="Long scene 2"):
-        daily.run_episode(episode, Mock())
+        daily.run_episode(episode, Mock(), load_cast=load_cast, validate=validate)
     assert started == [1, 2, 3] and completed == {1, 3} and not submitted
     fail_second = False
-    daily.run_episode(episode, Mock())
+    daily.run_episode(episode, Mock(), load_cast=load_cast, validate=validate)
     assert started == [1, 2, 3, 2] and submitted == [["1", "2", "3"]]
+    assert load_cast.call_count == 2 and validate.call_count == 4
+    assert all(call.kwargs["drive_cast"] == {"kabir": portrait} for call in validate.call_args_list)
 
 
 @pytest.mark.parametrize("job", ["render-trial", "production-review"])

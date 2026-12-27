@@ -80,6 +80,7 @@ def invalid_image_attempt(folder, plan, shot_id):
 
 class SceneState:
     daily_preview = False
+    cast_references = None
 
     def __init__(self, episode, scene, *, source="", checkpoint="daily-state"):
         self.client, self.bucket = cloud.r2(), os.environ["R2_BUCKET"]
@@ -165,6 +166,18 @@ class SceneState:
             yield bundle, work
 
     def dispatch(self, step, worker=None, **values):
+        if step == "keyframe" and self.cast_references:
+            with self.bundle() as (bundle, work):
+                folder, plan = keys.prepare(bundle)
+                attempt, correction = values.get("attempt", 1), values.get("correction", "")
+                shot, _ = keys.attempt_folder(folder, plan, values["shot"], attempt)
+                references = keys.drive_references(shot["character_ids"], self.cast_references)
+                if references:
+                    keys.render_with_portraits(bundle, values["shot"], references, attempt=attempt, correction=correction)
+                    self.save(cloud.publish(self.client, self.bucket, bundle, work, self.state))
+                    print(f"[TakeLab] {values['shot']} take {attempt} rendered with "
+                          f"{len(references)} Drive portraits.", flush=True)
+                    return
         request = cloud.parse_request(json.dumps({"step": step, "state": self.state or "", **values}))
         try:
             saved = cloud.dispatch(request, worker)
@@ -706,7 +719,7 @@ def run(episode, worker, *, validate=None):
     state.dispatch("preview")
 
 
-def run_episode(episode, worker, *, validate=None):
+def run_episode(episode, worker, *, validate=None, load_cast=None):
     if not re.fullmatch(r"ep_[A-Za-z0-9_-]+_p[1-9][0-9]*", episode):
         raise ValueError("Animated previews need a buffered episode ID from M2 preflight.")
     model = reviewer()
@@ -738,6 +751,8 @@ def run_episode(episode, worker, *, validate=None):
             raise ValueError("The episode needs distinct Long scenes and one Short source.")
         if retry and retry_scene not in {row["scene"] for row in sources}:
             raise ValueError("The selected retry scene is outside the animated episode.")
+        references = load_cast(episode, work / "cast") if load_cast else {}
+        reference_hashes = {name: takelab.sha256(path) for name, path in references.items()}
         receipts, held = [], []
         for part in sources:
             scene, initial = part["scene"], part["state"]
@@ -745,9 +760,12 @@ def run_episode(episode, worker, *, validate=None):
             overrides = directions.get(str(scene), {}) if part["cut"] == "long" else directions.get("short", {})
             if scene == 1 and not overrides:
                 overrides = {key: value for key, value in directions.items() if key.startswith("shot-")}
-            state = SceneState(episode, scene, checkpoint="animated-state",
-                               source=takelab.fingerprint([initial, tier, overrides]))
+            state_inputs = [initial, tier, overrides]
+            if reference_hashes:
+                state_inputs.append({"engine": keys.REFERENCE_ENGINE, "cast": reference_hashes})
+            state = SceneState(episode, scene, checkpoint="animated-state", source=takelab.fingerprint(state_inputs))
             state.daily_preview = True
+            state.cast_references = references
             replace = retry and scene == retry_scene
             print(f"[TakeLab] {label}", flush=True)
             try:
@@ -764,7 +782,7 @@ def run_episode(episode, worker, *, validate=None):
                         raise ValueError("Animation directions refer to a shot outside this cut.")
                     choices = {shot["id"]: {"tier": tier, **overrides.get(shot["id"], {})} for shot in shots}
                     if validate:
-                        validate(shots, choices)
+                        validate(shots, choices, **({"drive_cast": references} if references else {}))
                     if replace:
                         recover_keyframe(state, retry, correction, worker)
                     render_keyframes(state, shots, model, worker)

@@ -38,7 +38,7 @@ QA_RETRY_SEED = 7919  # a different seed for the one regeneration after a failed
 
 def upload_visuals(service, folder_id, script, brand, episode_id, *, category="", prefix="", resume=False,
                    include_short=True, scene_id=None, asset=None, defer_long=False, long_only=False, extra_art=None,
-                   skip_scene_ids=(), base_intents=None, portraits_only=False, portrait_retakes=None):
+                   skip_scene_ids=(), base_intents=None, portraits_only=False, portrait_retakes=None, portrait_ids=None):
     if asset is not None and asset not in REFRESH_ASSETS:
         raise ValueError(f"Unknown image refresh target {asset!r}.")
     if scene_id is not None and asset is not None:
@@ -234,13 +234,15 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, category=""
         if not anonymous(visual) and visual.get("visual_basis") not in ("illustrative", "metaphor")
         for char_id in (visual.get("character_ids") or []) if isinstance(char_id, str)
     }
+    if portraits_only and portrait_ids is not None:
+        chosen_ids = set(portrait_ids)
     needed_cast = [(position, character) for position, character in cast if character["id"] in chosen_ids]
     missing_appearances = chosen_ids - characters.keys()
     if missing_appearances:
         print(f"[Warn] {len(missing_appearances)} visual characters lack a saved appearance. Using scene prompts.",
               flush=True)
 
-    if selected_visual is None and not defer_long and not long_only:
+    if selected_visual is None and not defer_long and not long_only and portrait_ids is None:
         for _, character in cast:
             if character["id"] not in chosen_ids:
                 character.pop("reference", None)

@@ -1,4 +1,5 @@
 from collections import Counter
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
@@ -46,6 +47,60 @@ def reviewed_take(folder, plan, number, *, text=False, blank=False, wrong=False,
                         visual={"engine": "fixture", "verdict": "fail", "wrong_identity": wrong, "minor_position": minor})
     takelab.write_json(take / "review.json", keys.assess(candidate, evidence))
     return take
+
+
+def test_daily_dispatch_uses_four_drive_portraits_and_saves_a_reviewable_take(tmp_path, monkeypatch):
+    names = ["anvita", "hari", "kabir", "vikram"]
+    bundle = private_bundle(tmp_path / "bundle", 48, [{
+        "number": 1, "start_frame": 0, "end_frame": 48, "character_ids": names,
+        "visual_prompt": "The four characters meet in the courtroom.",
+    }])
+    portraits = {}
+    for index, name in enumerate(names):
+        path = tmp_path / f"{name}.jpg"
+        Image.new("RGB", (120, 120), (60 * index, 26, 35)).save(path)
+        portraits[name] = path
+    generated = Image.new("RGB", (keys.WIDTH, keys.HEIGHT), "#234567")
+    generated.paste("#ab3424", (40, 40, 750, 500))
+    raw = io.BytesIO()
+    generated.save(raw, format="JPEG")
+    fetch = Mock(return_value=raw.getvalue())
+    monkeypatch.setattr(keys.artwork_providers, "fetch_cloudflare_flux_image", fetch)
+    monkeypatch.setattr(keys.artwork_providers, "cloudflare_account", Mock(return_value=("account", {})))
+    monkeypatch.setenv("R2_BUCKET", "fixture")
+    monkeypatch.setattr(cloud, "r2", Mock())
+    monkeypatch.setattr(cloud, "dispatch", Mock(side_effect=AssertionError("unexpected Modal keyframe")))
+    checkpoint = "takelab/ep_private_p1/scene-1/" + "a" * 64 + ".zip"
+    monkeypatch.setattr(cloud, "publish", Mock(return_value=checkpoint))
+    state = daily.SceneState("ep_private_p1", 1)
+    state.daily_preview = True
+    state.cast_references = portraits
+
+    @contextmanager
+    def open_bundle(checkpoint=None):
+        yield bundle, tmp_path
+
+    monkeypatch.setattr(state, "bundle", open_bundle)
+    for _ in range(2):
+        state.dispatch("keyframe", Mock(), shot="shot-001", attempt=1, correction="")
+    fetch.assert_called_once()
+    assert fetch.call_args.kwargs["references"] == tuple((name, path.read_bytes()) for name, path in portraits.items())
+    folder, plan = keys.prepare(bundle)
+    _, take = keys.attempt_folder(folder, plan, "shot-001", 1)
+    request = takelab.read_json(take / "request.json")
+    assert request["engine"] == keys.REFERENCE_ENGINE
+    assert all((folder / "references" / f"{digest}.jpeg").is_file() for digest in request["references"].values())
+    report = Mock(return_value={"engine": "fixture", "text": [], "correction": "", "visual": True,
+                                "minor_position": False, "wrong_identity": False,
+                                **{f"reference_{index}": True for index in range(1, 5)}})
+    monkeypatch.setattr(daily, "review_media", report)
+    evidence, approved = daily.keyframe_evidence(state, checkpoint, "shot-001", 1, "gemini-fixture")
+    assert approved and evidence["identity"]["scores"] == dict.fromkeys(names, 1)
+    assert len(report.call_args.args[2]) == 5
+    Image.new("RGB", (120, 120), "#043763").save(portraits["kabir"])
+    with pytest.raises(ValueError, match="different portraits"):
+        state.dispatch("keyframe", Mock(), shot="shot-001", attempt=1, correction="")
+    fetch.assert_called_once()
 
 
 @pytest.mark.parametrize("invalid_last", [False, True])
