@@ -6,6 +6,7 @@ import io
 import json
 from pathlib import Path
 from threading import Thread
+from contextlib import contextmanager
 from unittest.mock import Mock
 from urllib.parse import parse_qs, urlsplit
 import wave
@@ -149,6 +150,65 @@ def reviewed(plan, stage, file, tmp_path):
     path = tmp_path / "evidence.json"
     takelab.write_json(path, data)
     return motion.review(plan, "shot-001", stage, 1, path)
+
+
+def test_daily_media_failure_retries_once_and_assembles_verified_take(tmp_path, media_server, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    port, plate, counts, server, prompts, _ = media_server
+    server["pending"] = False
+    scene, _, _, _ = stage_two_bundle(tmp_path, plate)
+    plan = motion.prepare(scene)
+    profiles = write_profiles(tmp_path)
+    config = takelab.read_json(profiles)
+    config["narration_fast"] = config["dialogue_14b"]
+    takelab.write_json(profiles, config)
+    original = takelab_media.conform_video
+    def conform(*args, **kwargs):
+        if counts["/prompt"] == 1:
+            raise ValueError("Motion output is too short. It must cover 46 frames on the 24 fps clock.")
+        return original(*args, **kwargs)
+    monkeypatch.setattr(takelab_media, "conform_video", conform)
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary.md"))
+    monkeypatch.setattr(daily, "review_media", Mock(return_value={
+        "engine": "fixture", "continuity": True, "motion": False, "identity_preserved": True,
+        "text": [], "correction": "Move the door."}))
+    monkeypatch.setattr(cloud, "publish", Mock(return_value="selected"))
+
+    class State:
+        daily_preview = True
+        client = bucket = state = None
+        @contextmanager
+        def bundle(self):
+            yield scene, tmp_path
+
+        def save(self, saved):
+            self.state = saved
+
+        def dispatch(self, step, worker=None, **values):
+            if step == "motion":
+                try:
+                    motion.render(plan, values["shot"], values["stage"], profiles, port=port,
+                                  attempt=values["attempt"], correction=values["correction"])
+                except ValueError as exc:
+                    assert "too short" in str(exc)
+                    assert daily.recoverable_motion(plan)
+                    raise cloud.HostedShotError("failed", "held") from exc
+            else:
+                report = tmp_path / "evidence.json"
+                takelab.write_json(report, json.loads(values["evidence"]))
+                motion.review(plan, values["shot"], values["stage"], values["attempt"], report)
+
+    state = State()
+    for _ in range(2):
+        daily.motion_step(state, "shot-001", "animate", "fixture", Mock())
+    assert state.state == "selected" and counts["/prompt"] == 2
+    assert prompts["job-2"]["1"]["inputs"]["frames"] > prompts["job-1"]["1"]["inputs"]["frames"]
+    assert "Motion output is too short" in (tmp_path / "summary.md").read_text()
+    assert "take-2" in takelab.read_json(motion.assembly_input(plan))["shots"][0]["picture"]
+    base = plan.parent / "shot-001" / "animate"
+    takelab.write_json(base / "take-1" / "failure.json", {"request_sha256": "changed"})
+    with pytest.raises(ValueError, match="does not match"):
+        motion.accepted(base, "animate")
 
 
 def test_daily_animation_hold_uses_existing_verified_takes(tmp_path, media_server, monkeypatch):

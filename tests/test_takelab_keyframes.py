@@ -48,14 +48,23 @@ def reviewed_take(folder, plan, number, *, text=False, blank=False, wrong=False,
     return take
 
 
-def test_daily_held_creative_choice_resumes_without_gpu_and_keeps_rejection(tmp_path, monkeypatch):
+@pytest.mark.parametrize("invalid_last", [False, True])
+def test_daily_held_creative_choice_resumes_without_gpu_and_keeps_rejection(tmp_path, monkeypatch, invalid_last):
     monkeypatch.chdir(tmp_path)
     bundle = private_bundle(tmp_path / "bundle", 48)
     folder, plan = keys.prepare(bundle)
     reviewed_take(folder, plan, 1, text=True)
     reviewed_take(folder, plan, 2)
     reviewed_take(folder, plan, 3, wrong=True)
-    reviewed_take(folder, plan, 4, text=True)
+    if invalid_last:
+        _, take = keys.attempt_folder(folder, plan, "shot-001", 4)
+        take.mkdir()
+        takelab.write_json(take / "request.json", {"shot": "shot-001", "attempt": 4})
+        takelab.write_json(take / "job.json", {"prompt_id": "test-job"})
+        takelab.write_json(take / "failure.json", {"prompt_id": "test-job", "invalid_image": True,
+                            "request_sha256": takelab.sha256(take / "request.json")})
+    else:
+        reviewed_take(folder, plan, 4, text=True)
     archive = tmp_path / "held.zip"
     held = cloud.pack(bundle, archive)
     files = {held: archive.read_bytes()}

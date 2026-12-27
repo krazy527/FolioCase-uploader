@@ -171,6 +171,40 @@ def pending_review(take, stage):
             "sha256": result["files"][OUTPUT[stage]]["sha256"]}
 
 
+def failed_media(base, stage, number):
+    """Return a safe diagnosis only for a confirmed failure of this exact request."""
+    take = base / f"take-{number}"
+    if not (take / "failure.json").is_file():
+        return None
+    series = base.parent if stage == "animate" else base.parent.parent
+    plan = series.parent / "plan.json"
+    shot = selected(read_json(plan), series.name)
+    request = read_json(take / "request.json")
+    failure = read_json(take / "failure.json")
+    inputs = request["inputs"]
+    if (failure.get("request_sha256") != sha256(take / "request.json")
+            or request["plan_sha256"] != sha256(plan) or request["shot"] != shot["shot"]
+            or request["stage"] != stage or request["attempt"] != number
+            or (inputs["KEYFRAME"] != shot["image_sha256"] if stage == "animate" else inputs["VIDEO"][:24] != base.name)
+            or any((take / name).exists() for name in ("result.json", "review.json", "pending-review.json"))):
+        raise ValueError("Motion failure does not match the planned take.")
+    reason = failure.get("reason", "")
+    # Never print arbitrary provider errors, command lines or signed URLs.
+    for prefix, advice in (
+        ("An unexpected freeze", "Keep natural subject movement visible throughout the shot, without a static hold."),
+        ("A black interval", "Keep the scene continuously lit without cuts or fades to black."),
+        ("Motion output is too short", "Maintain continuous action for the full shot duration."),
+        ("A motion take needs a landscape video stream close to 16:9", None),
+        ("Conformed picture does not match its locked frame count and stream format", None),
+        ("Could not extract the continuity review frames", None),
+        ("Foley output is more than one frame shorter than the accepted picture", "Cover the complete duration of the picture."),
+        ("Foley has no audible samples", "Generate clearly audible synchronized effects."),
+    ):
+        if reason.startswith(prefix):
+            return prefix, advice
+    return "Worker execution or media processing failed", None
+
+
 def animation_choice(base):
     """Rank only fully reviewed animation takes from this exact motion plan."""
     plan_path = base.parent.parent / "plan.json"
@@ -179,7 +213,9 @@ def animation_choice(base):
     for number in range(1, MAX_ATTEMPTS + 1):
         take = base / f"take-{number}"
         review = take / "review.json"
-        if not review.is_file() or (take / "failure.json").exists() or (take / "pending-review.json").exists():
+        if failed_media(base, "animate", number):
+            continue
+        if not review.is_file() or (take / "pending-review.json").exists():
             return None
         receipt = read_json(review)
         evidence = receipt["evidence"]
@@ -336,6 +372,11 @@ def render(path, shot_id, stage, profiles, *, port=8188, wait=300, attempt=1, co
         if stage == "animate" and "seed" in shot:
             request["seed"] = (shot["seed"] + attempt - 1) % 2**32
         duration = frames + (12 if stage == "animate" else 0)
+        if attempt > 1 and (base / "take-1" / "failure.json").exists():
+            diagnosis, _ = failed_media(base, stage, 1)
+            if diagnosis == "Motion output is too short" or diagnosis.startswith("Foley output is more than"):
+                duration += FPS // 2
+                request["duration_frames"] = duration
         native = (duration * fps + FPS - 1) // FPS
         native = 1 + (native - 1 + step - 1) // step * step
         prompts = {"animate": shot["prompt"],
@@ -344,7 +385,7 @@ def render(path, shot_id, stage, profiles, *, port=8188, wait=300, attempt=1, co
         prompt = " ".join(filter(None, (prompts[stage], correction)))
         values = {"__FOLIOCASE_PROMPT__": prompt, "__FOLIOCASE_NEGATIVE__": "music, singing, speech, voices" if stage == "foley" else "",
                   "__FOLIOCASE_FPS__": fps, "__FOLIOCASE_FRAMES__": native,
-                  "__FOLIOCASE_SECONDS__": native / fps if stage == "animate" else frames / FPS,
+                  "__FOLIOCASE_SECONDS__": native / fps if stage == "animate" else duration / FPS,
                   "__FOLIOCASE_SEED__": request.get("seed", int(fingerprint(request)[:8], 16)),
                   "__FOLIOCASE_OUTPUT__": f"foliocase-{fingerprint(request)[:24]}",
                   **{f"__FOLIOCASE_{key}__": f"foliocase-{hashes[key]}{file.suffix}" for key, (file, _) in inputs.items()}}

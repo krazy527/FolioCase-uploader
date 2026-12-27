@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 
 import modal
 import requests
@@ -167,7 +168,9 @@ def shot(server, request, get_url, put_url):
         except TimeoutError:
             status = "timed out and its worker queue stopped"
         except (ValueError, OSError, subprocess.SubprocessError, requests.RequestException) as error:
-            print(f"Shot failed inside the worker: {type(error).__name__}", flush=True)
+            frame = traceback.extract_tb(error.__traceback__)[-1]
+            print(f"Shot failed inside the worker: {type(error).__name__} in "
+                  f"{Path(frame.filename).name}:{frame.lineno} ({frame.name})", flush=True)
             status = "failed"
         except BaseException:
             server.stop()

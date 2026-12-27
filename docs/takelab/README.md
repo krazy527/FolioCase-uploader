@@ -351,7 +351,7 @@ R2 stores the original and successive scene states. Use the latest state key to 
 | `TAKELAB_DAILY_REVIEW_MODEL` | `gemini-3.8-flash` if your key has access, or another Gemini model with image/video input and structured JSON output. The selected scene's generated images and clips go to Gemini for QA. [Gemini 3.8 Flash](https://ai.google.dev/gemini-api/docs/models/gemini-3.8-flash) |
 | `TAKELAB_DAILY_REVIEW_FALLBACK_MODEL` | Optional second Gemini model with the same media and JSON capabilities. Daily previews and private comparisons switch to it after two transient failures on the primary. Leave blank to keep all attempts on the primary. |
 | `TAKELAB_DAILY_SCENE` | Scene number, default `1`. Shots with cast IDs need approved references and compatible keyframe graphs on the Modal Volume. |
-| `TAKELAB_DAILY_MAX_SHOTS` | Generated-shot cap per scene, default `12`. Each shot allows up to four keyframe takes and two animation takes, including the first attempt. Technical failures and lip-sync failures hold with a checkpoint for review. |
+| `TAKELAB_DAILY_MAX_SHOTS` | Generated-shot cap per scene, default `12`. Each shot allows up to four keyframe takes and two animation takes, including failed attempts. An exhausted shot without eligible media and a lip-sync failure both hold the checkpoint. |
 | `TAKELAB_DAILY_MOTION_TIER` | `narration_fast` at 512 × 288 or `narration_detail` at 832 × 480. Both use the same installed LTX weights. The detailed profile costs more compute and uses scene-change-aware interpolation at the native Long's 25 fps boundary. |
 | `TAKELAB_DAILY_DIRECTIONS` | Optional JSON mapping episode IDs to the Phase 3 shot directions. A shot's `tier` overrides the default, so a detailed profile can be limited to hero shots. `foley_replaces` names stock effect kinds explicitly covered by that shot's reviewed Foley. |
 | `TAKELAB_DAILY_SEED_STATE` | Optional exact R2 key for the selected episode and scene. Use an existing pilot state when starting, or a corrected state to resume a held run. Remove the variable after the state is accepted. |
@@ -372,6 +372,15 @@ Start **M2 → Drive Preview** on the same episode with its source, scene, tier 
 - Blank or corrupt images and known identity mismatches are ineligible. The runner retries invalid generated images within the existing take limit. If no suitable take remains, it holds. Older visual audits may lack explicit identity checks. Verify the characters yourself, especially when Gemini was unavailable.
 - After two failed creative animation reviews, the same daily preview can reuse saved clips from a held scene. It verifies both takes against the motion plan and keyframe, excludes known identity mismatches and prefers fewer issues, then better continuity. Check the start, middle and end frames in the animation JPG and watch the full clip in Drive. Older reviews may lack an identity check. Lip-sync and Foley holds still apply.
 - Open **Actions → run → Artifacts → takelab-keyframes** for side-by-side JPGs with the shot ID, take numbers, findings and selected image. These artifacts are available for seven days for runs with flagged images, including failed jobs that produced sheets. Check the actual moving scene and audio in Drive before using the preview approval code. The workflow never grants approval on your behalf.
+
+### Recover a daily worker failure
+
+Use a fresh M2 Drive Preview on the same episode, scene, tier and directions. Leave seed, retry shot, correction and approval empty. The runner reads the latest R2 checkpoint and checks its source. The Actions summary lists confirmed motion failures by shot, stage and take. The worker also logs where an exception occurred without printing raw commands or signed URLs.
+
+- A confirmed invalid keyframe can use the remaining attempts. If the last image is invalid, an earlier eligible reviewed image can still be selected for creator review.
+- A short animation or Foley take gets an extra half-second of source generation on the second attempt. The delivered duration stays locked. Black frames, frozen video and silent Foley get targeted corrections. The first failure can be recovered in the same run or from a held checkpoint.
+- A technically failed take can never supply preview media. If the other animation take passed local checks and has a creative rejection, it remains eligible for creator review subject to the identity checks above.
+- Both technical attempts failing, an unresolved submission, a changed request, an unknown worker error or a fixed lip-sync graph need investigation. Inspect the Actions summary and worker location before changing the graph or supplying a corrected state. Repeating the same held run does not grant more attempts.
 
 ### Recover a rejected daily keyframe
 

@@ -30,6 +30,54 @@ class ReviewUnavailable(ValueError):
     """Transient provider errors exhausted the retry budget."""
 
 
+def motion_failures(base, shot_id, stage):
+    failures = {}
+    for number in range(1, motion.MAX_ATTEMPTS + 1):
+        if failure := motion.failed_media(base, stage, number):
+            reason, correction = failure
+            line = f"{shot_id} {stage} take {number} excluded. {reason}. {correction or 'Check worker and graph logs.'}"
+            print(f"[TakeLab] {line}", flush=True)
+            if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
+                with open(summary, "a", encoding="utf-8") as report:
+                    print(f"- {line}", file=report)
+            failures[number] = correction
+    return failures
+
+
+def recoverable_motion(path):
+    _, folder, _, plan = motion.context(path)
+    for stage in motion.STAGES:
+        for shot in plan["shots"]:
+            if (stage == "lip-sync" and not shot["speech"]) or (stage == "foley" and not shot["foley"]):
+                continue
+            base, _ = motion.stage_path(folder, shot, stage)
+            if ((base / "creator-review.json").exists() or any(base.glob("take-*/pending-review.json"))
+                    or any(takelab.read_json(p)["evidence"]["verdict"] == "pass" for p in base.glob("take-*/review.json"))):
+                motion.accepted(base, stage)
+                continue
+            failures = motion_failures(base, shot["shot"], stage)
+            if failures.get(1) and not (base / "take-2").exists() and stage != "lip-sync":
+                return True
+            return stage == "animate" and motion.animation_choice(base) is not None
+    return False
+
+
+INVALID_IMAGE_CORRECTION = "Render a complete, nonblank scene with visible subjects and clear lighting."
+
+
+def invalid_image_attempt(folder, plan, shot_id):
+    for number in range(keys.MAX_ATTEMPTS, 0, -1):
+        _, take = keys.attempt_folder(folder, plan, shot_id, number)
+        if not take.exists():
+            continue
+        failure = take / "failure.json"
+        if (failure.is_file() and not (take / "keyframe.json").exists()
+                and takelab.read_json(failure).get("invalid_image") is True and keys.retryable(take)):
+            return number
+        break
+    return 0
+
+
 class SceneState:
     daily_preview = False
 
@@ -67,19 +115,21 @@ class SceneState:
                 return seed
             with self.bundle(state) as (bundle, _):
                 if list((bundle / "motion").glob("*/plan.json")):
-                    if self.daily_preview and self.source and receipt.get("source") == self.source:
-                        _, folder, _, plan = motion.context(cloud.motion_plan(bundle))
-                        for shot in plan["shots"]:
-                            base, _ = motion.stage_path(folder, shot, "animate")
-                            if not (base / "creator-review.json").exists() and motion.animation_choice(base):
-                                self.state = state
-                                return state
+                    if (self.daily_preview and self.source and receipt.get("source") == self.source
+                            and recoverable_motion(cloud.motion_plan(bundle))):
+                        self.state = state
+                        return state
                 else:
                     folder, plan = keys.prepare(bundle)
                     for shot in plan["shots"]:
                         _, take = keys.attempt_folder(folder, plan, shot["id"], keys.MAX_ATTEMPTS)
                         if (take.parent / "creator-review.json").exists():
                             continue
+                        if self.daily_preview and self.source and receipt.get("source") == self.source:
+                            failed = invalid_image_attempt(folder, plan, shot["id"])
+                            if failed and (failed < keys.MAX_ATTEMPTS or creator.select(folder, shot, exhausted=True)):
+                                self.state = state
+                                return state
                         if (take / "review.json").is_file() and keys.retryable(take):
                             describe_rejection(shot["id"], keys.MAX_ATTEMPTS, takelab.read_json(take / "review.json"))
                             if (self.daily_preview and self.source and receipt.get("source") == self.source
@@ -288,14 +338,19 @@ def generate_keyframe(state, shot_id, worker, attempt, correction):
             state.dispatch("keyframe", worker, shot=shot_id, attempt=attempt, correction=correction)
             return attempt
         except cloud.HostedShotError:
-            if getattr(state, "daily_preview", False) is not True or attempt >= keys.MAX_ATTEMPTS:
+            if getattr(state, "daily_preview", False) is not True:
                 raise
-            with state.bundle() as (bundle, _):
-                _, failed = keys.attempt_folder(*keys.prepare(bundle), shot_id, attempt)
-                failure = failed / "failure.json"
-                if not failure.exists() or not takelab.read_json(failure).get("invalid_image") or not keys.retryable(failed):
+            with state.bundle() as (bundle, work):
+                folder, plan = keys.prepare(bundle)
+                if invalid_image_attempt(folder, plan, shot_id) != attempt:
                     raise
-            correction = "Render a complete, nonblank scene with visible subjects and clear lighting."
+                print(f"[TakeLab] {shot_id} keyframe take {attempt} excluded. Invalid image.", flush=True)
+                if attempt == keys.MAX_ATTEMPTS:
+                    shot, _ = keys.attempt_folder(folder, plan, shot_id, attempt)
+                    if select_for_creator(state, bundle, work, folder, shot, True):
+                        return None
+                    raise
+            correction = INVALID_IMAGE_CORRECTION
             attempt += 1
 
 
@@ -311,7 +366,8 @@ def keyframe_step(state, shot_id, model, worker, *, next_shot=None):
             if not daily:
                 raise ValueError("Creator review choices belong to a daily preview only.")
             choice = takelab.read_json(marker)
-            exhausted = (marker.parent / f"take-{keys.MAX_ATTEMPTS}/review.json").exists()
+            exhausted = ((marker.parent / f"take-{keys.MAX_ATTEMPTS}/review.json").exists()
+                         or invalid_image_attempt(folder, plan, shot_id) == keys.MAX_ATTEMPTS)
             if choice != creator.select(folder, shot, exhausted=exhausted):
                 raise ValueError("The creator review selection changed.")
             return
@@ -332,7 +388,14 @@ def keyframe_step(state, shot_id, model, worker, *, next_shot=None):
                     return
         pending = [attempt for attempt, take in ready if not (take / "review.json").exists()]
         attempt = max(pending, default=1)
-        if not pending and ready:
+        failed = invalid_image_attempt(folder, plan, shot_id) if daily and not pending else 0
+        if failed:
+            if failed == keys.MAX_ATTEMPTS:
+                if select_for_creator(state, bundle, work, folder, shot, True):
+                    return
+                raise ValueError(f"{shot_id} has no eligible keyframe after {failed} takes.")
+            attempt, correction = failed + 1, INVALID_IMAGE_CORRECTION
+        elif not pending and ready:
             number, last = ready[-1]
             if daily and select_for_creator(state, bundle, work, folder, shot, number == keys.MAX_ATTEMPTS):
                 return
@@ -352,6 +415,8 @@ def keyframe_step(state, shot_id, model, worker, *, next_shot=None):
             raise ValueError(f"{shot_id} has a failed keyframe take. Inspect the saved state before retrying.")
     if not pending:
         attempt = generate_keyframe(state, shot_id, worker, attempt, correction)
+        if attempt is None:
+            return
     if prefetch:
         with ThreadPoolExecutor(max_workers=1) as executor:
             audit = executor.submit(keyframe_evidence, state, state.state, shot_id, attempt, model)
@@ -431,7 +496,7 @@ def render_keyframes(state, shots, model, worker):
         keyframe_step(state, shot_id, model, worker, next_shot=next_shot)
 
 
-def motion_step(state, shot_id, stage, model, worker):
+def motion_step(state, shot_id, stage, model, worker, *, failed_attempt=None):
     attempt, correction = 1, ""
     daily_animation = stage == "animate" and getattr(state, "daily_preview", False) is True
     with state.bundle() as (bundle, work):
@@ -449,9 +514,17 @@ def motion_step(state, shot_id, stage, model, worker):
             if marker.exists():
                 creator.animation_sheet(base, shot_id, takelab.read_json(marker)["attempt"])
             return
-        if reviews:
-            number, last = reviews[-1]
-            correction = last["evidence"].get("correction", "")
+        failures = motion_failures(base, shot_id, stage) if getattr(state, "daily_preview", False) is True else {}
+        if failed_attempt and failed_attempt not in failures:
+            raise ValueError(f"{shot_id} {stage} has no confirmed failure. Check the worker before resubmitting.")
+        if reviews or failures:
+            number = max([*failures, *(n for n, _ in reviews)])
+            if number in failures:
+                correction = failures[number]
+                if number < motion.MAX_ATTEMPTS and (not correction or stage == "lip-sync"):
+                    raise ValueError(f"{shot_id} {stage} needs a worker or graph correction. See the Actions summary.")
+            else:
+                correction = reviews[-1][1]["evidence"].get("correction", "")
             if number >= motion.MAX_ATTEMPTS:
                 if daily_animation:
                     choice = motion.animation_choice(base)
@@ -469,7 +542,12 @@ def motion_step(state, shot_id, stage, model, worker):
         if not exists and attempt > 1 and not correction:
             raise ValueError(f"{shot_id} needs a manual correction for its previous {stage} take.")
     if not exists:
-        state.dispatch("motion", worker, shot=shot_id, stage=stage, attempt=attempt, correction=correction)
+        try:
+            state.dispatch("motion", worker, shot=shot_id, stage=stage, attempt=attempt, correction=correction)
+        except cloud.HostedShotError:
+            if getattr(state, "daily_preview", False) is not True or (failed_attempt and attempt <= failed_attempt):
+                raise
+            return motion_step(state, shot_id, stage, model, worker, failed_attempt=attempt)
     with state.bundle() as (bundle, work):
         path = cloud.motion_plan(bundle)
         shot = motion.selected(takelab.read_json(path), shot_id)
@@ -528,8 +606,9 @@ def motion_step(state, shot_id, stage, model, worker):
         evidence["correction"] = correction_for(report, "Follow the approved visual and timing references. Correct any drift and eliminate accidental text.")
         if daily_animation:
             evidence["wrong_identity"] = not report["identity_preserved"]
+        if getattr(state, "daily_preview", False) is True:
             evidence["visible_text"] = any(line.strip() for line in report["text"])
-            describe_rejection(f"{shot_id} animation", attempt, {
+            describe_rejection(f"{shot_id} {stage}", attempt, {
                 "issues": [key for key in checks if not report[key]] + (["Visible text"] if evidence["visible_text"] else []),
                 "missing": [], "evidence": evidence})
     state.dispatch("review-motion", shot=shot_id, stage=stage, attempt=attempt, evidence=json.dumps(evidence))

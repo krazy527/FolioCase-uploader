@@ -18,6 +18,9 @@ def animation_sheet(base, shot_id, chosen):
     draw = ImageDraw.Draw(sheet)
     for number in range(1, motion.MAX_ATTEMPTS + 1):
         take = base / f"take-{number}"
+        if failure := motion.failed_media(base, "animate", number):
+            draw.text((12, (number - 1) * 280 + 120), f"TAKE {number} excluded: {failure[0]}", font_size=18)
+            continue
         result = motion.verified_result(take)
         frames = result["review_frames"]
         y = (number - 1) * 280
