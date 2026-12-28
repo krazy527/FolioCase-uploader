@@ -1,25 +1,16 @@
 "use client";
 
 import { useState } from "react";
-import { elevenLabsModels } from "@/lib/elevenlabs-model";
 import { AppShell } from "@/components/app-shell";
 import { Loading, Notice, PageHeader, useApi } from "@/components/ui";
 import { formatDate } from "@/lib/format-date";
+import { runtimeVariable } from "@/lib/runtime-variables";
 
 type SettingsData = {
   variables: Array<{ name: string; value: string }>;
   secrets: Array<{ name: string; configured: boolean; updated_at: string | null }>;
 };
 
-const variableHelp: Record<string, string> = {
-  FOLIOCASE_REVIEW_REQUIRED: "Require a rendered preview before production release",
-  FOLIOCASE_REVIEW_ON_VOICE_FALLBACK: "Require approval when the chosen voice changes",
-  FOLIOCASE_NARRATOR_AVATAR: "Default narrator avatar mode",
-  FOLIOCASE_ELEVENLABS_MODEL: "Default ElevenLabs synthesis model",
-  FOLIOCASE_ELEVENLABS_NONCOMMERCIAL: "Allow the unfunded ElevenLabs key for non-commercial use",
-  ELEVENLABS_VOICE_ID: "Default ElevenLabs voice ID",
-  ELEVENLABS_VOICE_IDS: "Optional voice ID map used by narrator selection",
-};
 
 export default function SettingsPage() {
   const { data, error, loading, refresh, setData } = useApi<SettingsData>("/api/settings");
@@ -53,18 +44,18 @@ export default function SettingsPage() {
       <section className="section-block">
         <div className="section-heading"><div><div className="eyebrow">ACTIONS VARIABLES</div><h2>Runtime toggles</h2></div></div>
         <div className="settings-list panel">{data.variables.map((item) => {
-          const isBoolean = ["FOLIOCASE_REVIEW_REQUIRED", "FOLIOCASE_REVIEW_ON_VOICE_FALLBACK", "FOLIOCASE_ELEVENLABS_NONCOMMERCIAL"].includes(item.name);
-          const options = isBoolean ? ["false", "true"] : item.name === "FOLIOCASE_ELEVENLABS_MODEL" ? elevenLabsModels : null;
+          const help = runtimeVariable(item.name)?.help ?? "";
+          const options = runtimeVariable(item.name)?.choices ?? null;
           const value = item.value || options?.[0] || "";
           function update(value: string) {
             setData((current) => current && ({ ...current, variables: current.variables.map((variable) =>
               variable.name === item.name ? { ...variable, value } : variable) }));
           }
-          return <div className="setting-row" key={item.name}><div className="setting-info"><b>{item.name}</b><small>{variableHelp[item.name]}</small></div>
-            <div className="setting-control">{options ? <select aria-label={variableHelp[item.name]} value={value} onChange={(event) => update(event.target.value)}>
+          return <div className="setting-row" key={item.name}><div className="setting-info"><b>{item.name}</b><small>{help}</small></div>
+            <div className="setting-control">{options ? <select aria-label={help} value={value} onChange={(event) => update(event.target.value)}>
               {!options.some((option) => option === value) && <option value={value} disabled>Unsupported saved value</option>}
               {options.map((option) => <option key={option} value={option}>{option}</option>)}
-            </select> : <input aria-label={variableHelp[item.name]} value={item.value} onChange={(event) => update(event.target.value)} placeholder="Not set" />}
+            </select> : <input aria-label={help} value={item.value} onChange={(event) => update(event.target.value)} placeholder="Not set" />}
               <button className="button secondary compact" disabled={busy !== ""} onClick={() => void save(item.name, value, false)}>{busy === item.name ? "Saving…" : "Save"}</button></div>
           </div>;
         })}</div>

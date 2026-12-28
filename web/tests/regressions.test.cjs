@@ -1486,6 +1486,43 @@ test('Actions model setting normalizes pasted invisible characters before updati
   assert.deepEqual(calls, [[`/repos/owner/repo/actions/variables/${name}`, 'PATCH', { value: 'eleven_v3' }]]);
 });
 
+test('portal settings cover the pipeline switches, show the workflow defaults and reject other values', async () => {
+  const { runtimeVariables, maxMotionShards } = load('lib/runtime-variables.ts');
+  const root = path.resolve(__dirname, '../..');
+  const workflows = fs.readdirSync(path.join(root, '.github/workflows')).map((name) => fs.readFileSync(path.join(root, '.github/workflows', name), 'utf8')).join('\n');
+  for (const name of ['FOLIOCASE_WORK_AHEAD', 'FOLIOCASE_TAKELAB_DAILY', 'FOLIOCASE_MOTION_SHARDS', 'TAKELAB_DAILY_MOTION_TIER']) assert.ok(runtimeVariables[name], name);
+  for (const [name, setting] of Object.entries(runtimeVariables)) {
+    assert.ok(workflows.includes(`vars.${name}`), `${name} is not read by any workflow`);
+    const fallback = workflows.match(new RegExp(`vars\\.${name} \\|\\| '([^']*)'`));
+    if (fallback && setting.choices) assert.equal(setting.choices[0], fallback[1], `${name} shows a different default`);
+  }
+  const python = fs.readFileSync(path.join(root, 'src/foliocase/pipeline/motion_jobs.py'), 'utf8');
+  assert.equal(maxMotionShards, Number(python.match(/^MAX_SHARDS = (\d+)/m)[1]));
+  assert.equal(Number(python.match(/^DEFAULT_SHARDS = (\d+)/m)[1]), Number(runtimeVariables.FOLIOCASE_MOTION_SHARDS.choices[0]));
+  assert.equal(runtimeVariables.FOLIOCASE_MOTION_SHARDS.choices.length, maxMotionShards + 1);
+  const calls = [];
+  const { GET, PUT } = load('app/api/settings/route.ts', {
+    '@/lib/api-auth': routeAuth,
+    '@/lib/github': { repositoryPath: () => 'owner/repo', githubFetch: async (path, init) => {
+      if (init) { calls.push([path, init.method, JSON.parse(init.body)]); return null; }
+      return path.includes('/secrets') ? { secrets: [] } : { variables: [{ name: 'FOLIOCASE_WORK_AHEAD', value: 'true' }] };
+    } },
+  });
+  const listed = (await (await GET()).json()).variables.map((item) => item.name);
+  assert.ok(listed.includes('TAKELAB_DAILY_MOTION_TIER') && listed.includes('FOLIOCASE_MOTION_SHARDS'));
+  const put = (name, value) => PUT(portalRequest('/api/settings', { name, value }, undefined, 'PUT'));
+  assert.equal((await put('FOLIOCASE_WORK_AHEAD', 'maybe')).status, 400);
+  assert.equal((await put('FOLIOCASE_MOTION_SHARDS', '17')).status, 400);
+  assert.equal((await put('TAKELAB_DAILY_MOTION_TIER', 'narration_ultra')).status, 400);
+  assert.equal(calls.length, 0);
+  assert.equal((await put('FOLIOCASE_WORK_AHEAD', 'false')).status, 200);
+  assert.equal((await put('FOLIOCASE_MOTION_SHARDS', '6')).status, 200);
+  assert.deepEqual(calls, [
+    ['/repos/owner/repo/actions/variables/FOLIOCASE_WORK_AHEAD', 'PATCH', { value: 'false' }],
+    ['/repos/owner/repo/actions/variables', 'POST', { name: 'FOLIOCASE_MOTION_SHARDS', value: '6' }],
+  ]);
+});
+
 test('M1 and M2 workflow modes dispatch separately and reject conflicting options', async () => {
   const calls = [];
   const { POST } = load('app/api/workflows/route.ts', {

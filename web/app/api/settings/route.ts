@@ -2,21 +2,14 @@ import { NextRequest, NextResponse } from "next/server";
 import { apiError, requireUser } from "@/lib/api-auth";
 import { cleanElevenLabsModel, elevenLabsModels } from "@/lib/elevenlabs-model";
 import { githubFetch, repositoryPath } from "@/lib/github";
+import { runtimeVariable, runtimeVariableNames } from "@/lib/runtime-variables";
 
 // Use the CommonJS export: libsodium-wrappers 0.7.16's ESM entry imports a missing file.
 const sodium: typeof import("libsodium-wrappers") = require("libsodium-wrappers");
 
 export const runtime = "nodejs";
 
-const variableNames = [
-  "FOLIOCASE_REVIEW_REQUIRED",
-  "FOLIOCASE_REVIEW_ON_VOICE_FALLBACK",
-  "FOLIOCASE_NARRATOR_AVATAR",
-  "FOLIOCASE_ELEVENLABS_MODEL",
-  "FOLIOCASE_ELEVENLABS_NONCOMMERCIAL",
-  "ELEVENLABS_VOICE_ID",
-  "ELEVENLABS_VOICE_IDS",
-] as const;
+const variableNames = runtimeVariableNames;
 const secretNames = [
   "ELEVENLABS_PAID_API_KEY",
   "ELEVENLABS_UNFUNDED_API_KEY",
@@ -67,6 +60,10 @@ export async function PUT(request: NextRequest) {
       const value = body.name === "FOLIOCASE_ELEVENLABS_MODEL" ? cleanElevenLabsModel(body.value) : body.value;
       if (body.name === "FOLIOCASE_ELEVENLABS_MODEL" && !elevenLabsModels.some((model) => model === value)) {
         return NextResponse.json({ error: "Choose a supported ElevenLabs model." }, { status: 400 });
+      }
+      const choices = runtimeVariable(body.name)?.choices;
+      if (choices && !choices.includes(value)) {
+        return NextResponse.json({ error: `Choose one of: ${choices.join(", ")}.` }, { status: 400 });
       }
       const current = await githubFetch(`/repos/${path}/actions/variables?per_page=100`);
       const exists = current.variables?.some((item: { name: string }) => item.name === body.name);
