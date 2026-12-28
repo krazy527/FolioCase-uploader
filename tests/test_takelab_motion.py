@@ -5,6 +5,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
 from pathlib import Path
+import subprocess
 from threading import Thread
 from contextlib import contextmanager
 from unittest.mock import Mock
@@ -479,3 +480,103 @@ def test_full_animation_requires_exact_long_and_short_deliveries(tmp_path, media
     assert delivery.short_picture(tmp_path, voice, short, 36, 24).is_file()
     with pytest.raises(ValueError, match="Short voice or shot plan changed"):
         delivery.short_picture(tmp_path, voice, short, 37, 24)
+
+
+def test_a_story_cut_reports_a_still_interval_for_review_instead_of_failing(tmp_path):
+    source = tmp_path / "still.mp4"
+    ffmpeg("-f", "lavfi", "-i", "color=c=blue:s=320x180:r=24:d=2", "-c:v", "libx264", str(source))
+    report = takelab_media.conform_video(source, tmp_path / "paused.mp4", 36, animate=True, allow_hold=False,
+                                         tolerate_freeze=True)
+    assert report["freeze_detected"] is True and report["frames"] == 36
+
+
+def failed_take(base, path, shot, number, reason="An unexpected freeze was detected in the delivered picture."):
+    take = base / f"take-{number}"
+    take.mkdir(parents=True)
+    takelab.write_json(take / "request.json", {"plan_sha256": takelab.sha256(path), "shot": shot["shot"],
+                       "stage": "animate", "attempt": number, "inputs": {"KEYFRAME": shot["image_sha256"]}})
+    takelab.write_json(take / "failure.json", {"request_sha256": takelab.sha256(take / "request.json"), "reason": reason})
+
+
+def held_still_bundle(tmp_path):
+    plate, _ = fixture_media(tmp_path)
+    bundle, _, _, _ = stage_two_bundle(tmp_path, plate)
+    # A keyframe with detail, so the slow push visibly moves it.
+    folder, _ = keys.prepare(bundle)
+    take = folder / "shot-001" / "take-1"
+    image = Image.new("RGB", (1280, 720), "#062734")
+    for x in range(0, 1280, 80):
+        image.paste("#f2c14e", (x, 300, x + 40, 420))
+    image.save(take / "keyframe.png")
+    candidate = {**takelab.read_json(take / "keyframe.json"), "image_sha256": takelab.sha256(take / "keyframe.png")}
+    takelab.write_json(take / "keyframe.json", candidate)
+    takelab.write_json(take / "review.json", keys.assess(candidate, {
+        "image_sha256": candidate["image_sha256"], "ocr": {"engine": "fixture", "text": []},
+        "visual": {"engine": "fixture", "verdict": "pass"}}))
+    path = motion.prepare(bundle)
+    _, folder, reference, plan = motion.context(path)
+    shot = plan["shots"][0]
+    base, _ = motion.stage_path(folder, shot, "animate")
+    for number in (1, 2):
+        failed_take(base, path, shot, number)
+    return bundle, path, base, shot, reference
+
+
+def test_both_failed_animation_takes_fall_back_to_a_moving_keyframe_still(tmp_path):
+    bundle, path, base, shot, reference = held_still_bundle(tmp_path)
+    assert motion.animation_choice(base) is None and motion.technical_failures(base)
+    picture = motion.make_still(base, shot, reference / shot["image"])
+    frames = shot["end_frame"] - shot["start_frame"]
+    assert takelab_media.streams(picture, count=True)[0]["nb_read_frames"] == str(frames)
+    first, last = (subprocess.check_output(["ffmpeg", "-v", "error", "-i", str(picture), "-vf", f"select=eq(n\\,{n})",
+                                            "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "-"]) for n in (0, frames - 1))
+    assert first != last  # a slow push, not a frozen frame
+    choice = motion.animation_choice(base)
+    assert choice["attempt"] == motion.STILL and choice["reason"] == motion.STILL_REASON
+    keys.publish_file(base / "creator-review.json", metadata=choice)
+    assert motion.accepted(base, "animate")[0] == base / motion.STILL / "picture.mp4"
+    assembly = takelab.read_json(motion.assembly_input(path))
+    assert assembly["shots"][0]["picture"].endswith("still/picture.mp4")
+    request = takelab.read_json(base / motion.STILL / "request.json")
+    takelab.write_json(base / motion.STILL / "request.json", {**request, "zoom": 0.5})
+    with pytest.raises(ValueError, match="still no longer matches"):
+        motion.animation_choice(base)
+
+
+def test_a_scene_held_by_two_failed_takes_resumes_with_the_still_and_no_gpu(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    bundle, _, _, _, _ = held_still_bundle(tmp_path)
+    archive = tmp_path / "held.zip"
+    held = cloud.pack(bundle, archive)
+    files = {held: archive.read_bytes()}
+    client = Mock()
+    client.get_object.return_value = {"Body": io.BytesIO(json.dumps({"state": held, "source": "same", "hold": True}).encode())}
+    client.head_object.return_value = {"ContentLength": archive.stat().st_size}
+    client.download_file.side_effect = lambda bucket, key, path: Path(path).write_bytes(files[key])
+    client.upload_file.side_effect = lambda path, bucket, key: files.update({key: Path(path).read_bytes()})
+    monkeypatch.setattr(cloud, "r2", lambda: client)
+    monkeypatch.setenv("R2_BUCKET", "fixture")
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    state = daily.SceneState("ep_pilot_p1", 1, source="same")
+    state.daily_preview = True
+    state.dispatch = Mock()
+    assert state.resume() == held
+    daily.motion_step(state, "shot-001", "animate", "gemini-test", Mock())
+    state.dispatch.assert_not_called()
+    with state.bundle() as (saved, _):
+        path = cloud.motion_plan(saved)
+        marker = takelab.read_json(path.parent / "shot-001" / "animate" / "creator-review.json")
+        assert marker["attempt"] == motion.STILL
+        assert takelab.read_json(motion.assembly_input(path))["shots"][0]["picture"].endswith("still/picture.mp4")
+
+
+def test_a_short_still_keeps_the_portrait_crop_inside_the_locked_frame(tmp_path):
+    _, _, base, shot, reference = held_still_bundle(tmp_path)
+    short = {**shot, "animation_cut": "short"}
+    picture = motion.make_still(base, short, reference / shot["image"])
+    video = takelab_media.streams(picture, count=True)[0]
+    assert (video["width"], video["height"], video["nb_read_frames"]) == (1920, 1080, str(shot["end_frame"] - shot["start_frame"]))
+    frame = subprocess.check_output(["ffmpeg", "-v", "error", "-i", str(picture), "-frames:v", "1", "-f", "rawvideo",
+                                     "-pix_fmt", "gray", "-"])
+    row = frame[540 * 1920:541 * 1920]
+    assert max(row[:600]) < 20 and max(row[656:1264]) > 20  # black pillars beside the centred portrait picture

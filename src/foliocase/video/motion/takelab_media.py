@@ -41,7 +41,9 @@ def dialogue_slice(source, target, shot):
         writer.writeframes(bytes(left * 4) + spoken + bytes((end - start - right) * 4))
 
 
-def conform_video(source, target, frames, *, animate, allow_hold, portrait=False):
+def conform_video(source, target, frames, *, animate, allow_hold, portrait=False, tolerate_freeze=False):
+    """Conform a delivered clip to the locked picture spec. ``tolerate_freeze`` reports a still interval instead of
+    failing, so the reviewer can tell a natural pause from a frozen shot."""
     video = next((stream for stream in streams(source) if stream["codec_type"] == "video"), None)
     if portrait and (not video or not .50 <= video["width"] / video["height"] <= .63):
         raise ValueError("The configured portrait graph must deliver a portrait video stream.")
@@ -72,7 +74,7 @@ def conform_video(source, target, frames, *, animate, allow_hold, portrait=False
     if "black_start:" in report:
         raise ValueError("A black interval was detected in the delivered picture.")
     frozen = "freeze_start:" in report
-    if frozen and not allow_hold:
+    if frozen and not allow_hold and not tolerate_freeze:
         raise ValueError("An unexpected freeze was detected in the delivered picture.")
     return {"frames": frames, "fps": FPS, "size": list(SIZE), "time_base": "1/24000",
             "minimum_source_frames_checked": minimum, "freeze_detected": frozen}

@@ -221,7 +221,10 @@ class SceneDelivery:
             animation = motion / shot["shot"] / "animate" / "creator-review.json"
             if animation.is_file():
                 choice = takelab.read_json(animation)
-                warnings.append(f"{shot['shot']} animation take {choice['attempt']} - check {choice['reason']} and identity")
+                if choice["attempt"] == "still":
+                    warnings.append(f"{shot['shot']} animation - {choice['reason']}")
+                else:
+                    warnings.append(f"{shot['shot']} animation take {choice['attempt']} - check {choice['reason']} and identity")
             for pending in sorted((motion / shot["shot"]).rglob("pending-review.json")):
                 warnings.append(f"{shot['shot']} {takelab.read_json(pending)['stage']} - Gemini unavailable")
         if warnings:

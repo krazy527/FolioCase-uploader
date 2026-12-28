@@ -11,12 +11,13 @@ from foliocase.publishing import episode_release, production_review as review
 from foliocase.trials import takelab_cloud as cloud, takelab_daily as daily, takelab_motion as motion
 
 
-@pytest.mark.parametrize("reason,retry", [
-    ("An unexpected freeze was detected in the delivered picture.", True),
-    ("A black interval was detected in the delivered picture.", True),
-    ("Execution failed https://example.org/?token=private", False),
+@pytest.mark.parametrize("reason", [
+    "An unexpected freeze was detected in the delivered picture.",
+    "A black interval was detected in the delivered picture.",
+    "Execution failed https://example.org/?token=private",
 ])
-def test_held_second_shot_recovery_stops_at_take_limit(tmp_path, monkeypatch, reason, retry):
+def test_a_held_shot_with_failed_takes_always_resumes(tmp_path, monkeypatch, reason):
+    """A failed first take gets a corrective (or generic) second take; two failed takes use the keyframe still."""
     plan = tmp_path / "plan.json"
     shots = [{"shot": name, "image_sha256": name} for name in ("shot-001", "shot-002")]
     daily.takelab.write_json(plan, {"shots": shots})
@@ -36,7 +37,7 @@ def test_held_second_shot_recovery_stops_at_take_limit(tmp_path, monkeypatch, re
             "inputs": {"KEYFRAME": "shot-002"}, "stage": "animate"})
         daily.takelab.write_json(take / "failure.json", {
             "request_sha256": daily.takelab.sha256(take / "request.json"), "reason": reason})
-        assert daily.recoverable_motion(plan) is (retry and number == 1)
+        assert daily.recoverable_motion(plan) is True
     motion.accepted.assert_called_with(previous, "animate")
     assert "shot-002 animate take 2" in summary.read_text()
     assert "private" not in summary.read_text()

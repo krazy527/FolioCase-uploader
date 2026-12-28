@@ -58,11 +58,14 @@ def recoverable_motion(path):
             failures = motion_failures(base, shot["shot"], stage)
             if failures.get(1) and not (base / "take-2").exists() and stage != "lip-sync":
                 return True
+            if stage == "animate" and failures and (not (base / "take-2").exists() or motion.technical_failures(base)):
+                return True  # a generic retry, or the keyframe still, lets the scene go on
             return stage == "animate" and motion.animation_choice(base) is not None
     return False
 
 
 INVALID_IMAGE_CORRECTION = "Render a complete, nonblank scene with visible subjects and clear lighting."
+RETRY_ANIMATION_CORRECTION = "Render the same action again with steady, natural motion throughout the shot."
 
 
 def invalid_image_attempt(folder, plan, shot_id):
@@ -537,7 +540,7 @@ def motion_step(state, shot_id, stage, model, worker, *, failed_attempt=None):
         if reviews or failures:
             number = max([*failures, *(n for n, _ in reviews)])
             if number in failures:
-                correction = failures[number]
+                correction = failures[number] or (RETRY_ANIMATION_CORRECTION if daily_animation else None)
                 if number < motion.MAX_ATTEMPTS and (not correction or stage == "lip-sync"):
                     raise ValueError(f"{shot_id} {stage} needs a worker or graph correction. See the Actions summary.")
             else:
@@ -545,6 +548,12 @@ def motion_step(state, shot_id, stage, model, worker, *, failed_attempt=None):
             if number >= motion.MAX_ATTEMPTS:
                 if daily_animation:
                     choice = motion.animation_choice(base)
+                    if choice is None and motion.technical_failures(base):
+                        _, _, reference, _ = motion.context(path)
+                        motion.make_still(base, shot, reference / shot["image"])
+                        choice = motion.animation_choice(base)
+                        print(f"[TakeLab] {shot_id} uses its keyframe with a slow push: both animation takes failed "
+                              "technically.", flush=True)
                     creator.animation_sheet(base, shot_id, choice and choice["attempt"])
                     if choice:
                         keys.publish_file(marker, metadata=choice)

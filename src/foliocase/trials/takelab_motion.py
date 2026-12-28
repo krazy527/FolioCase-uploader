@@ -24,6 +24,11 @@ MAX_ATTEMPTS = 2
 QA = {"animate": ("continuity", "motion"), "lip-sync": ("continuity", "motion", "lip_sync"),
       "foley": ("sync", "foley_only")}
 OUTPUT = {"animate": "picture.mp4", "lip-sync": "picture.mp4", "foley": "foley.wav"}
+# When every animation take of a shot failed technically, a daily preview uses its approved keyframe with a slow push
+# instead of stopping the scene. It is listed for the creator like any other substitute.
+STILL = "still"
+STILL_ZOOM = 0.06
+STILL_REASON = "Keyframe still with a slow push; both animation takes failed technically"
 
 
 def direction(shot, prompt, settings):
@@ -251,29 +256,84 @@ def animation_choice(base):
                 or request["inputs"]["KEYFRAME"] != shot["image_sha256"]
                 or qc["frames"] != shot["end_frame"] - shot["start_frame"] or qc["fps"] != FPS
                 or qc["size"] != list(media.SIZE) or qc["time_base"] != "1/24000"
-                or (qc["freeze_detected"] and not shot["allow_hold"])):
+                or (qc["freeze_detected"] and not shot["allow_hold"] and not shot.get("animation_cut"))):
             raise ValueError("Animation does not match its shot or technical checks.")
+        paused = bool(qc["freeze_detected"] and not shot["allow_hold"])
         issues = [key for key in QA["animate"] if not evidence[key]]
         if evidence.get("visible_text") or not issues:
             # Older reviews failed despite passing both checks only when OCR found text.
             issues.append("visible text")
+        if paused:
+            issues.append("still interval")
         wrong = evidence.get("wrong_identity", False) is not False or evidence.get("identity_preserved", True) is not True
         story = not shot.get("animation_cut") or (
             evidence.get("story_action") is True and evidence.get("motion") is True
             and evidence.get("identity_preserved") is True and evidence.get("portrait_framing", True) is True)
         if not wrong and story:
-            rank = (len(issues), not evidence["continuity"], -number)
+            rank = (paused, len(issues), not evidence["continuity"], -number)
             options.append((rank, {"attempt": number, "reason": ", ".join(issues), "sha256": evidence["sha256"],
                                    "review_sha256": sha256(review)}))
             continue
         flaws = [*issues, *(["story action"] if evidence.get("story_action") is False else []),
                  *(["portrait framing"] if evidence.get("portrait_framing") is False else []),
                  *(["identity"] if wrong else [])]
-        rank = (wrong, evidence.get("motion") is not True, len(flaws), not evidence["continuity"], -number)
+        rank = (wrong, paused, evidence.get("motion") is not True, len(flaws), not evidence["continuity"], -number)
         fallbacks.append((rank, {"attempt": number, "reason": "Least flawed take: " + ", ".join(flaws),
                                  "sha256": evidence["sha256"], "review_sha256": sha256(review)}))
     chosen = options or fallbacks
-    return min(chosen)[1] if chosen else None
+    if chosen:
+        return min(chosen)[1]
+    still = base / STILL
+    if technical_failures(base) and (still / "result.json").is_file():
+        result = verified_still(still, shot)
+        return {"attempt": STILL, "reason": STILL_REASON, "sha256": result["files"][OUTPUT["animate"]]["sha256"],
+                "review_sha256": sha256(still / "result.json")}
+    return None
+
+
+def technical_failures(base):
+    """True when every animation take of the shot failed technically, so no take can be shown."""
+    return all(failed_media(base, "animate", number) for number in range(1, MAX_ATTEMPTS + 1))
+
+
+def verified_still(still, shot):
+    request = read_json(still / "request.json")
+    if request != {"kind": STILL, "shot": shot["shot"], "keyframe_sha256": shot["image_sha256"],
+                   "frames": shot["end_frame"] - shot["start_frame"], "zoom": STILL_ZOOM}:
+        raise ValueError("The keyframe still no longer matches its shot.")
+    return verified_result(still)
+
+
+def make_still(base, shot, keyframe):
+    """Render the approved keyframe as a gentle push-in at the locked picture spec, ready for assembly."""
+    if sha256(keyframe) != shot["image_sha256"]:
+        raise ValueError("The approved keyframe changed before its still was made.")
+    frames = shot["end_frame"] - shot["start_frame"]
+    still = base / STILL
+    still.mkdir(parents=True, exist_ok=True)
+    request = {"kind": STILL, "shot": shot["shot"], "keyframe_sha256": shot["image_sha256"], "frames": frames,
+               "zoom": STILL_ZOOM}
+    keys.publish_file(still / "request.json", metadata=request)
+    portrait = shot.get("animation_cut") == "short"
+    width, height = (608, 1080) if portrait else media.SIZE
+    length = frames + media.TAIL_FRAMES
+    with tempfile.TemporaryDirectory(prefix=".still-", dir=still) as work:
+        work = Path(work)
+        raw, output = work / "raw.mp4", work / OUTPUT["animate"]
+        progress = f"min(1,on/{max(1, length - 1)})"
+        media.run_ffmpeg("-loop", 1, "-i", keyframe, "-vf",
+                         f"scale=1920:1080,crop={width}:{height},scale={width * 2}:{height * 2},"
+                         f"zoompan=z='1+{STILL_ZOOM}*{progress}':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2'"
+                         f":d={length}:s={width}x{height}:fps={FPS},format=yuv420p",
+                         "-frames:v", length, "-c:v", "libx264", "-preset", "veryfast", "-crf", 16, raw, timeout=300)
+        technical = media.conform_video(raw, output, frames, animate=True, allow_hold=True, portrait=portrait)
+        samples = media.review_frames(output, work, frames)
+        files = file_manifest(work, (OUTPUT["animate"], *samples))
+        for name in files:
+            (work / name).replace(still / name)
+    keys.publish_file(still / "result.json", metadata={"request_sha256": sha256(still / "request.json"),
+                      "technical": technical, "review_frames": samples, "files": files})
+    return still / OUTPUT["animate"]
 
 
 def accepted(base, stage):
@@ -282,7 +342,8 @@ def accepted(base, stage):
         choice = animation_choice(base)
         if not choice or read_json(marker) != choice:
             raise ValueError("The animation selected for creator review has changed.")
-        return base / f"take-{choice['attempt']}" / OUTPUT[stage], choice["sha256"], sha256(marker)
+        folder = STILL if choice["attempt"] == STILL else f"take-{choice['attempt']}"
+        return base / folder / OUTPUT[stage], choice["sha256"], sha256(marker)
     for attempt in range(1, MAX_ATTEMPTS + 1):
         take = base / f"take-{attempt}"
         review_path = take / "review.json"
@@ -477,8 +538,10 @@ def render(path, shot_id, stage, profiles, *, port=8188, wait=300, attempt=1, co
                 technical = media.conform_foley(source, output, frames, work)
                 samples = {}
             else:
+                # In a story cut a short still interval is for the reviewer to judge, not a technical failure.
                 technical = media.conform_video(source, output, frames, animate=stage == "animate",
-                                               allow_hold=shot["allow_hold"], **({"portrait": True} if portrait else {}))
+                                               allow_hold=shot["allow_hold"], **({"portrait": True} if portrait else {}),
+                                               **({"tolerate_freeze": True} if stage == "animate" and shot.get("animation_cut") else {}))
                 samples = media.review_frames(output, work, frames)
         except (ExecutionError, subprocess.CalledProcessError) as error:
             keys.publish_file(take / "failure.json", metadata={"request_sha256": sha256(request_path), "reason": str(error)})
