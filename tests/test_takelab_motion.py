@@ -268,7 +268,9 @@ def test_daily_animation_hold_uses_existing_verified_takes(tmp_path, media_serve
         else:
             receipt["evidence"]["identity_preserved"] = False
         takelab.write_json(review, receipt)
-    assert motion.animation_choice(base) is None
+    # Both takes lost the character: the least flawed one still lets the preview finish, and says why.
+    choice = motion.animation_choice(base)
+    assert choice["attempt"] == 1 and choice["reason"] == "Least flawed take: motion, identity"
 
 
 def test_private_motion_lip_sync_and_foley_handoff(tmp_path, media_server):

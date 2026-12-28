@@ -217,6 +217,8 @@ jobs:
           GOOGLE_YT_REFRESH_TOKEN: ${{ inputs.mode != 'preview' && secrets.GOOGLE_YT_REFRESH_TOKEN || '' }}
           FOLIOCASE_REVIEW_REQUIRED: ${{ vars.FOLIOCASE_REVIEW_REQUIRED }}
           FOLIOCASE_TAKELAB_DAILY: ${{ vars.FOLIOCASE_TAKELAB_DAILY }}
+          # Scheduled days without a posting slot advance the next Video episode; set to false to wait for the slot.
+          FOLIOCASE_WORK_AHEAD: ${{ vars.FOLIOCASE_WORK_AHEAD }}
           TAKELAB_DAILY_FULL_EPISODE: 'true'
           PREVIEW_APPROVAL: ${{ inputs.approve_preview }}
           HF_AUDIO_EPISODE: ${{ inputs.hf_voice_only_episode }}

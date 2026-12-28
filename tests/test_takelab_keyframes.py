@@ -161,8 +161,12 @@ def test_private_review_eligibility(tmp_path, monkeypatch, case):
     folder, plan = keys.prepare(private_bundle(tmp_path / "scene", 48))
     reviewed_take(folder, plan, 1, **{case: True})
     choice = daily.creator.select(folder, plan["shots"][0], exhausted=case in {"wrong", "blank"})
-    if case in {"wrong", "blank"}:
+    if case == "blank":
         assert choice is None
+    elif case == "wrong":
+        # A daily preview must finish: after every take, a wrong-identity image is the last resort, never earlier.
+        assert choice["reason"] == "Visual audit failed, Wrong identity"
+        assert daily.creator.select(folder, plan["shots"][0]) is None
     else:
         assert choice["reason"].startswith("Minor" if case == "minor" else "Gemini unavailable")
 
@@ -428,15 +432,16 @@ def portrait_shot(tmp_path, monkeypatch, responses):
     return bundle, {"kabir": portrait}, fetch
 
 
-def test_a_refused_portrait_shot_retries_once_with_a_shorter_non_graphic_prompt(tmp_path, monkeypatch, capsys):
+def test_a_refused_portrait_shot_retries_with_a_shorter_non_graphic_prompt_and_the_next_seed(tmp_path, monkeypatch, capsys):
     bundle, references, fetch = portrait_shot(tmp_path, monkeypatch, [refused(), "image"])
     take = keys.render_with_portraits(bundle, "shot-001", references).parent
     first, second = (call.args[0] for call in fetch.call_args_list)
     assert keys.SAFE_DIRECTION not in first and keys.SAFE_DIRECTION in second and len(second) < len(first)
-    assert fetch.call_args_list[0].kwargs["seed"] == fetch.call_args_list[1].kwargs["seed"]
+    seed = takelab.read_json(take / "request.json")["seed"]
+    assert [call.kwargs["seed"] for call in fetch.call_args_list] == [seed, (seed + 1) % 2**32]
     assert fetch.call_args_list[0].kwargs["references"] == fetch.call_args_list[1].kwargs["references"]
     saved = takelab.read_json(take / "keyframe.json")
-    assert saved["provider_retry"] == {"status": 400, "code": 3030, "prompt": "safe",
+    assert saved["provider_retry"] == {"status": 400, "code": 3030, "prompt": "safe", "seed": (seed + 1) % 2**32,
                                        "reason": "Input prompt contains NSFW content. (ab12)"}
     assert "provider_retry" not in takelab.read_json(take / "request.json")
     assert "HTTP 400, code 3030: Input prompt contains NSFW content" in capsys.readouterr().out
@@ -445,22 +450,83 @@ def test_a_refused_portrait_shot_retries_once_with_a_shorter_non_graphic_prompt(
     assert fetch.call_count == 2
 
 
-def test_a_second_refusal_reports_cloudflares_reason_and_saves_nothing(tmp_path, monkeypatch):
-    bundle, references, fetch = portrait_shot(tmp_path, monkeypatch, [refused(), refused()])
+def test_repeated_refusals_report_cloudflares_reason_and_save_nothing(tmp_path, monkeypatch):
+    bundle, references, fetch = portrait_shot(tmp_path, monkeypatch, [refused(), refused(), refused()])
     with pytest.raises(keys.ReferenceGenerationError,
                        match=r"shot-001 with cast references \(HTTP 400, code 3030: Input prompt contains NSFW content"):
         keys.render_with_portraits(bundle, "shot-001", references)
     folder, plan = keys.prepare(bundle)
     assert not keys.attempt_folder(folder, plan, "shot-001", 1)[1].exists()
-    assert fetch.call_count == 2
+    assert fetch.call_count == 1 + keys.SAFE_RETRIES
 
 
-@pytest.mark.parametrize("error, detail", [
-    (refused(429, {"errors": [{"code": 3036, "message": "Account limited"}]}), r"HTTP 429, code 3036: Account limited"),
-    (refused(500, b"<html>upstream error</html>"), r"HTTP 500\)"),
+@pytest.mark.parametrize("make_error, detail", [
+    (lambda: refused(429, {"errors": [{"code": 3036, "message": "Account limited"}]}), r"HTTP 429, code 3036: Account limited"),
+    (lambda: refused(500, b"<html>upstream error</html>"), r"HTTP 500\)"),
 ])
-def test_other_provider_errors_are_not_retried(tmp_path, monkeypatch, error, detail):
-    bundle, references, fetch = portrait_shot(tmp_path, monkeypatch, [error])
-    with pytest.raises(keys.ReferenceGenerationError, match=detail):
+def test_a_busy_provider_gets_one_more_try_after_a_wait(tmp_path, monkeypatch, make_error, detail):
+    waits = []
+    monkeypatch.setattr(keys.time, "sleep", waits.append)
+    bundle, references, fetch = portrait_shot(tmp_path, monkeypatch, [make_error(), make_error()])
+    with pytest.raises(keys.ReferenceGenerationError, match=detail) as raised:
+        keys.render_with_portraits(bundle, "shot-001", references)
+    assert not isinstance(raised.value, keys.ProviderQuotaExhausted)
+    assert fetch.call_count == 2 and waits == [keys.BUSY_WAIT_SECONDS]
+    bundle, references, fetch = portrait_shot(tmp_path / "again", monkeypatch, [make_error(), "image"])
+    assert keys.render_with_portraits(bundle, "shot-001", references).is_file()
+
+
+def test_a_used_up_daily_quota_stops_without_retrying(tmp_path, monkeypatch):
+    waits = []
+    monkeypatch.setattr(keys.time, "sleep", waits.append)
+    quota = refused(429, {"errors": [{"code": 4006, "message": "you have used up your daily free allocation of 10,000 neurons"}]})
+    bundle, references, fetch = portrait_shot(tmp_path, monkeypatch, [quota])
+    with pytest.raises(keys.ProviderQuotaExhausted, match="code 4006: you have used up your daily free allocation"):
         keys.render_with_portraits(bundle, "shot-001", references)
     fetch.assert_called_once()
+    assert waits == []
+
+
+def lettering_only(folder, plan, number):
+    """Correct staging, but OCR read lettering: the reviewer passed the picture itself."""
+    take = reviewed_take(folder, plan, number, text=True)
+    candidate = keys.verified_candidate(take)
+    evidence = {"image_sha256": candidate["image_sha256"], "ocr": {"engine": "fixture", "text": ["सेल"]},
+                "visual": {"engine": "fixture", "verdict": "pass", "wrong_identity": False, "minor_position": False}}
+    takelab.write_json(take / "review.json", keys.assess(candidate, evidence))
+    return take
+
+
+def test_daily_keyframes_converge_instead_of_holding(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    select = daily.creator.select
+
+    # Lettering alone on a correct picture goes on at once.
+    folder, plan = keys.prepare(private_bundle(tmp_path / "one", 48))
+    lettering_only(folder, plan, 1)
+    assert select(folder, plan["shots"][0]) == keys.creator_option(folder, plan["shots"][0], 1)
+    assert select(folder, plan["shots"][0])["reason"] == "Visible text"
+
+    # A staging miss gets a second take; then the better of the two is used.
+    folder, plan = keys.prepare(private_bundle(tmp_path / "two", 48))
+    reviewed_take(folder, plan, 1)
+    assert select(folder, plan["shots"][0]) is None
+    reviewed_take(folder, plan, 2, text=True)
+    choice = select(folder, plan["shots"][0])
+    assert choice["attempt"] == 1 and choice["reason"] == "Visual audit failed"
+
+    # Identity misses keep all four takes; only then is the least bad image used, and motion accepts it.
+    bundle = private_bundle(tmp_path / "four", 48)
+    folder, plan = keys.prepare(bundle)
+    shot = plan["shots"][0]
+    for number in (1, 2):
+        reviewed_take(folder, plan, number, wrong=True, text=number == 1)
+    assert select(folder, shot) is None
+    for number in (3, 4):
+        reviewed_take(folder, plan, number, wrong=True, text=True)
+    choice = select(folder, shot, exhausted=True)
+    assert choice["attempt"] == 2 and choice["reason"] == "Visual audit failed, Wrong identity"
+    assert keys.creator_option(folder, shot, 2) is None
+    keys.publish_file(folder / shot["id"] / "creator-review.json", metadata=choice)
+    manifest = takelab.read_json(keys.motion_input(bundle))
+    assert manifest["shots"][0]["creator_review"] == "Visual audit failed, Wrong identity"

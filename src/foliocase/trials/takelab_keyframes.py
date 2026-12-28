@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import re
 import tempfile
+import time
 from urllib.error import HTTPError
 
 from PIL import Image
@@ -26,15 +27,32 @@ NEGATIVE = "visible text, typography, subtitles, logos, watermarks, duplicate fa
 CHARACTER_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 REFERENCE_ENGINE = artwork_providers.CLOUDFLARE_FLUX_MODEL
 MAX_PROVIDER_REFERENCES = 4
-# Cloudflare answers 400 when it refuses a request, most often its content filter on a tense scene. The same prompt is
-# refused again, so the one retry is shorter and asks for non-graphic staging with the same portraits and seed.
+# Cloudflare answers 400 when it refuses a request, most often its filter flagging the generated picture of a tense
+# scene. The retries are shorter, ask for non-graphic staging and use the next seeds, with the same portraits.
+SAFE_RETRIES = 2
 SAFE_PROMPT_LIMIT = 900
 SAFE_DIRECTION = ("All-ages, non-graphic staging: no blood, injury, weapons or violence on screen. "
                   "Keep the moment calm and restrained.")
+# A busy provider (rate limit, server error) gets one more try after a short wait; a used-up daily quota does not.
+BUSY_STATUSES = {429, 500, 502, 503, 504}
+BUSY_WAIT_SECONDS = 20
+QUOTA_CODES = {4006}
 
 
 class ReferenceGenerationError(RuntimeError):
     """The reference-capable image provider could not deliver a keyframe."""
+
+
+class ProviderQuotaExhausted(ReferenceGenerationError):
+    """The provider's daily allowance is used up. Saved work resumes on the next run."""
+
+
+def quota_used(status, code, message):
+    return status == 429 and (code in QUOTA_CODES or "daily free allocation" in message.lower())
+
+
+def identity_issue(issue):
+    return issue == "Wrong identity" or issue.startswith("Identity score below")
 
 
 def cloudflare_reason(error):
@@ -323,11 +341,11 @@ def render_with_portraits(bundle, shot_id, references, *, attempt=1, correction=
                 raise ValueError("A saved cast reference failed its checksum.")
         else:
             publish_file(path, data=row["bytes"])
-    def generate(text):
+    def generate(text, picture_seed):
         account, headers = artwork_providers.cloudflare_account()
         picture = artwork_providers.fetch_cloudflare_flux_image(
             text, "cinematic cel-shaded illustration", WIDTH, HEIGHT, account, headers, model=REFERENCE_ENGINE,
-            seed=seed, references=tuple((key, row["bytes"]) for key, row in images.items()),
+            seed=picture_seed, references=tuple((key, row["bytes"]) for key, row in images.items()),
         )
         output = io.BytesIO()
         with Image.open(io.BytesIO(picture)) as image:
@@ -336,26 +354,34 @@ def render_with_portraits(bundle, shot_id, references, *, attempt=1, correction=
         image_format(raw, keyframe=True)
         return raw
 
-    retry = None
-    try:
+    prompt, picture_seed = " ".join(filter(None, (shot["prompt"], correction))), seed
+    retry, refusals, waited = None, 0, False
+    while True:
         try:
-            raw = generate(" ".join(filter(None, (shot["prompt"], correction))))
+            raw = generate(prompt, picture_seed)
+            break
         except HTTPError as error:
-            if error.code != 400:
-                raise
-            code, message = cloudflare_reason(error)
+            status, (code, message) = error.code, cloudflare_reason(error)
             error.close()
-            retry = {"status": 400, "reason": message, **({"code": code} if code else {}), "prompt": "safe"}
-            print(f"[TakeLab] Cloudflare refused {shot_id} take {attempt} ({provider_detail(400, code, message)}). "
-                  "Retrying once with a shorter, non-graphic prompt.", flush=True)
-            raw = generate(safe_prompt(shot["prompt"], correction))
-    except HTTPError as error:
-        status, (code, message) = error.code, cloudflare_reason(error)
-        error.close()
-        raise ReferenceGenerationError(f"Cloudflare could not generate {shot_id} with cast references "
-                                       f"({provider_detail(status, code, message)}).") from None
-    except (OSError, ValueError) as error:
-        raise ReferenceGenerationError(f"Cloudflare could not generate {shot_id} with cast references ({type(error).__name__}).") from None
+            detail = provider_detail(status, code, message)
+            if status == 400 and refusals < SAFE_RETRIES:
+                refusals += 1
+                picture_seed = (seed + refusals) % 2**32
+                retry = {"status": 400, "reason": message, **({"code": code} if code else {}), "prompt": "safe",
+                         "seed": picture_seed}
+                print(f"[TakeLab] Cloudflare refused {shot_id} take {attempt} ({detail}). Retrying with a shorter, "
+                      f"non-graphic prompt and seed {picture_seed} ({refusals}/{SAFE_RETRIES}).", flush=True)
+                prompt = safe_prompt(shot["prompt"], correction)
+                continue
+            if status in BUSY_STATUSES and not quota_used(status, code, message) and not waited:
+                waited = True
+                print(f"[TakeLab] Cloudflare is busy for {shot_id} ({detail}). Retrying in {BUSY_WAIT_SECONDS}s.", flush=True)
+                time.sleep(BUSY_WAIT_SECONDS)
+                continue
+            kind = ProviderQuotaExhausted if quota_used(status, code, message) else ReferenceGenerationError
+            raise kind(f"Cloudflare could not generate {shot_id} with cast references ({detail}).") from None
+        except (OSError, ValueError) as error:
+            raise ReferenceGenerationError(f"Cloudflare could not generate {shot_id} with cast references ({type(error).__name__}).") from None
 
     take.mkdir(parents=True, exist_ok=True)
     publish_file(request_path, metadata=request)
@@ -449,8 +475,12 @@ def check_picture(path):
             raise ValueError("Blank keyframe")
 
 
-def creator_option(folder, shot, attempt):
-    """A verified private preview candidate. Never change the original review verdict."""
+def creator_option(folder, shot, attempt, *, last_resort=False):
+    """A verified private preview candidate. Never change the original review verdict.
+
+    ``last_resort`` also admits takes the reviewer flagged for identity, so a daily preview can always finish; they
+    rank after every other take and the preview lists them for the creator.
+    """
     take = folder / shot["id"] / f"take-{attempt}"
     candidate = verified_candidate(take)
     review = read_json(take / "review.json")
@@ -461,7 +491,9 @@ def creator_option(folder, shot, attempt):
             or review != assess(candidate, evidence)):
         raise ValueError("Creator review needs the exact shot, references, image and review.")
     issues = review["issues"]
-    if (take / "failure.json").exists() or set(issues) - {"Visual audit failed", "Visible text"}:
+    allowed = {"Visual audit failed", "Visible text"}
+    if (take / "failure.json").exists() or any(issue not in allowed and not (last_resort and identity_issue(issue))
+                                               for issue in issues):
         return None
     if evidence.get("provider_pending") is True and not issues and review["status"] == "held":
         reason = "Gemini unavailable, review picture and identity"
@@ -484,7 +516,7 @@ def motion_input(bundle):
             choice = read_json(marker)
             attempt = choice["attempt"]
             if (type(attempt) is not int or not 1 <= attempt <= MAX_ATTEMPTS
-                    or choice != creator_option(folder, shot, attempt)):
+                    or choice != creator_option(folder, shot, attempt, last_resort=True)):
                 raise ValueError("The creator review selection changed.")
             image = folder / shot["id"] / f"take-{attempt}" / "keyframe.png"
             check_picture(image)

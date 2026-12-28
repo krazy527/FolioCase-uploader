@@ -24,7 +24,7 @@ from foliocase.publishing.publish_metadata import (
     preview_packaging,
 )
 from foliocase.publishing.publishing_schedule import next_long_slot, policy, short_slot, timestamp
-from foliocase.pipeline.render_queue import m2_input, preview_only
+from foliocase.pipeline.render_queue import m2_input, preview_only, work_ahead_candidates, work_ahead_enabled
 from foliocase.audio.voice_catalog import CATALOG_PATH
 from foliocase.publishing.youtube_captions import CAPTIONS_FILE, attach_hinglish
 from foliocase.video.video_style import STYLES, channel_default, pin_video_style, releasing, video_style
@@ -342,6 +342,41 @@ def pending_review(drive, inputs, approval_code="", *, takelab_variant=None, tak
     return True, source
 
 
+def takelab_wanted(drive, episode_folder, episode, brand):
+    """True for a Video (TakeLab) episode: pinned, or the channel default before its first preview."""
+    if video_style(episode) == "video":
+        return True
+    if episode.get("video_style") not in STYLES and not releasing(episode) and channel_default(episode, brand) == "video":
+        _, preview = review.existing_preview(drive, episode_folder)
+        return not preview
+    return False
+
+
+def prepare_ahead(drive):
+    """On a scheduled day without a posting slot, advance the next animated episode with that day's free allowances.
+
+    Only Video (TakeLab) episodes qualify: they take several days of free image quota, and their hosted job saves a
+    Drive Preview, never a release. The first one in posting order whose preview is missing or stale is chosen.
+    """
+    if not work_ahead_enabled() or os.environ.get("FOLIOCASE_TAKELAB_DAILY") != "true":
+        return None, None
+    for inputs in work_ahead_candidates(drive, find_folder):
+        brand, (episode_folder, episode) = inputs[-2:]
+        if releasing(episode) or not takelab_wanted(drive, episode_folder, episode, brand):
+            continue
+        try:
+            render, source = pending_review(drive, inputs)
+        except ValueError as error:
+            print(f"Work ahead skips {episode['episode_id']}: {error}", flush=True)
+            continue
+        if render:
+            cost.bind(episode["episode_id"], drive, episode_folder)
+            print(f"Working ahead on {episode['episode_id']}: its posting slot is not due yet, so today's free "
+                  "allowances advance its animated preview.", flush=True)
+            return inputs, source
+    return None, None
+
+
 def review_preflight(approval_code):
     drive = get_drive_service()
     inputs = m2_input(drive, find_folder)
@@ -350,13 +385,13 @@ def review_preflight(approval_code):
     render = False
     takelab = False
     source = None
-    if inputs:
+    ahead, ahead_source = prepare_ahead(drive) if not inputs and not approval_code else (None, None)
+    if ahead:
+        inputs, render, takelab, source = ahead, True, True, ahead_source
+    elif inputs:
         brand, (episode_folder, episode) = inputs[-2:]
         receipt = episode.get("youtube_upload") or {}
-        takelab = video_style(episode) == "video"
-        if episode.get("video_style") not in STYLES and not releasing(episode) and channel_default(episode, brand) == "video":
-            _, preview = review.existing_preview(drive, episode_folder)
-            takelab = not preview
+        takelab = takelab_wanted(drive, episode_folder, episode, brand)
         configured_review = (takelab or preview_only() or episode.get(review.TAKELAB_SELECTION) or needs_preview(brand, episode)
                              or review.review_required() or review.review_voice_fallback())
         continuing = receipt.get("youtube_video_id") and not receipt.get("approved_preview_sha256")
@@ -369,6 +404,11 @@ def review_preflight(approval_code):
             render = True
         if render and takelab and os.environ.get("FOLIOCASE_TAKELAB_DAILY") != "true":
             raise ValueError("Video requires the hosted TakeLab motion setup and FOLIOCASE_TAKELAB_DAILY=true.")
+        if not render and not approval_code:
+            # The due episode is waiting (for approval, say): use the day for the next animated episode instead.
+            ahead, ahead_source = prepare_ahead(drive)
+            if ahead:
+                inputs, render, takelab, source = ahead, True, True, ahead_source
     if os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
             print(f"render={'true' if render else 'false'}", file=output)

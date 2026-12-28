@@ -757,7 +757,7 @@ def run_episode(episode, worker, *, validate=None, load_cast=None):
             raise ValueError("The selected retry scene is outside the animated episode.")
         references = load_cast(episode, work / "cast") if load_cast else {}
         reference_hashes = {name: takelab.sha256(path) for name, path in references.items()}
-        receipts, held = [], []
+        receipts, held, paused = [], [], ""
         for part in sources:
             scene, initial = part["scene"], part["state"]
             label = "Short" if part["cut"] == "short" else f"Long scene {scene}"
@@ -798,9 +798,18 @@ def run_episode(episode, worker, *, validate=None, load_cast=None):
                     target = work / f"scene-{scene}"
                     shutil.move(str(bundle), target)
                     receipts.append(target / finished[0].relative_to(bundle))
-            except (ValueError, cloud.HostedShotError) as error:
+            except keys.ProviderQuotaExhausted as error:
+                # Every later scene would hit the same wall; the saved shots resume on the next run.
+                paused = label
+                print(f"[TakeLab] {label} paused. {error}", flush=True)
+                break
+            except (ValueError, cloud.HostedShotError, keys.ReferenceGenerationError) as error:
                 print(f"[TakeLab] {label} held. {error}", flush=True)
                 held.append(label)
+        if paused:
+            raise ValueError(f"Cloudflare's daily image allowance ran out at {paused}. Every finished shot is saved in R2 "
+                             "and the next run continues from there. The free allowance resets at 00:00 UTC; "
+                             "Cloudflare Workers Paid removes the daily cap.")
         if held:
             raise ValueError(f"Animation still needs recovery in {', '.join(held)}. Completed cuts are saved.")
         cloud.save_animated_preview(work, episode, receipts)

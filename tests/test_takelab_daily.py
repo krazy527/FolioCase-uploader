@@ -516,3 +516,60 @@ def test_a_failed_prefetch_leaves_the_current_review_running(tmp_path, monkeypat
     daily.keyframe_step(State(), "shot-001", "gemini-fixture", Mock(), next_shot="shot-002")
     assert events == [("keyframe", "shot-001"), ("keyframe", "shot-002"), ("review-keyframe", "shot-001")]
     assert "shot-002 could not be prepared ahead" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("quota", [True, False])
+def test_a_provider_failure_pauses_or_holds_only_what_it_must(tmp_path, monkeypatch, quota):
+    started, completed = [], set()
+
+    class State:
+        def __init__(self, episode_id, scene, *, source, checkpoint):
+            self.scene = scene
+
+        def resume(self, *, retry_shot):
+            return False
+
+        def save(self, initial):
+            pass
+
+        @contextmanager
+        def bundle(self):
+            from tempfile import TemporaryDirectory
+
+            with TemporaryDirectory(dir=tmp_path) as folder:
+                bundle = Path(folder) / "bundle"
+                bundle.mkdir()
+                if self.scene in completed:
+                    path = bundle / "motion" / "revision" / "assembly" / "verified" / "receipt.json"
+                    path.parent.mkdir(parents=True)
+                    path.write_text(str(self.scene))
+                yield bundle, Path(folder)
+
+        def dispatch(self, step):
+            completed.add(self.scene)
+
+    def keyframes(state, *_):
+        started.append(state.scene)
+        if state.scene == 2:
+            kind = daily.keys.ProviderQuotaExhausted if quota else daily.keys.ReferenceGenerationError
+            raise kind("Cloudflare could not generate shot-004 with cast references (HTTP 429, code 4006).")
+
+    monkeypatch.setenv("TAKELAB_DAILY_SOURCE", "a" * 64)
+    monkeypatch.setenv("R2_BUCKET", "test")
+    monkeypatch.setattr(daily, "reviewer", lambda: "gemini-fixture")
+    monkeypatch.setattr(daily.cost, "start", Mock())
+    monkeypatch.setattr(daily.cost, "bind", Mock())
+    monkeypatch.setattr(cloud, "r2", Mock())
+    monkeypatch.setattr(cloud, "episode_sources", Mock(return_value=[
+        {"scene": index, "cut": cut, "state": f"source-{index}"} for index, cut in [(1, "long"), (2, "long"), (3, "long"), (4, "short")]
+    ]))
+    monkeypatch.setattr(cloud, "save_animated_preview", Mock())
+    monkeypatch.setattr(daily, "SceneState", State)
+    monkeypatch.setattr(daily, "shot_plan", lambda *_: ([{"id": "shot-001"}], False))
+    monkeypatch.setattr(daily, "render_keyframes", keyframes)
+    monkeypatch.setattr(daily, "render_motion", Mock())
+    with pytest.raises(ValueError, match="allowance ran out at Long scene 2" if quota else "recovery in Long scene 2") as error:
+        daily.run_episode("ep_story_p1", Mock())
+    # A used-up quota stops at once: later scenes would only fail the same way and resume next run.
+    assert started == ([1, 2] if quota else [1, 2, 3, 4])
+    assert ("00:00 UTC" in str(error.value)) is quota

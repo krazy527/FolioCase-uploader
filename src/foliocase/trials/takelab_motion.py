@@ -221,10 +221,15 @@ def failed_media(base, stage, number):
 
 
 def animation_choice(base):
-    """Rank only fully reviewed animation takes from this exact motion plan."""
+    """Rank only fully reviewed animation takes from this exact motion plan.
+
+    Takes that pass the identity and story checks come first, as before. When none does, the least flawed
+    technically sound take is used so the preview can finish: it keeps its rejected review and the preview lists it
+    for the creator. Only a shot whose takes all failed technically has no choice.
+    """
     plan_path = base.parent.parent / "plan.json"
     shot = selected(read_json(plan_path), base.parent.name)
-    options = []
+    options, fallbacks = [], []
     for number in range(1, MAX_ATTEMPTS + 1):
         take = base / f"take-{number}"
         review = take / "review.json"
@@ -248,20 +253,27 @@ def animation_choice(base):
                 or qc["size"] != list(media.SIZE) or qc["time_base"] != "1/24000"
                 or (qc["freeze_detected"] and not shot["allow_hold"])):
             raise ValueError("Animation does not match its shot or technical checks.")
-        if evidence.get("wrong_identity", False) is not False or evidence.get("identity_preserved", True) is not True:
-            continue
-        if shot.get("animation_cut") and (evidence.get("story_action") is not True or evidence.get("motion") is not True
-                or evidence.get("identity_preserved") is not True or evidence.get("portrait_framing", True) is not True):
-            continue
         issues = [key for key in QA["animate"] if not evidence[key]]
         if evidence.get("visible_text") or not issues:
             # Older reviews failed despite passing both checks only when OCR found text.
             issues.append("visible text")
-        reason = ", ".join(issues)
-        rank = (len(issues), not evidence["continuity"], -number)
-        options.append((rank, {"attempt": number, "reason": reason, "sha256": evidence["sha256"],
-                               "review_sha256": sha256(review)}))
-    return min(options)[1] if options else None
+        wrong = evidence.get("wrong_identity", False) is not False or evidence.get("identity_preserved", True) is not True
+        story = not shot.get("animation_cut") or (
+            evidence.get("story_action") is True and evidence.get("motion") is True
+            and evidence.get("identity_preserved") is True and evidence.get("portrait_framing", True) is True)
+        if not wrong and story:
+            rank = (len(issues), not evidence["continuity"], -number)
+            options.append((rank, {"attempt": number, "reason": ", ".join(issues), "sha256": evidence["sha256"],
+                                   "review_sha256": sha256(review)}))
+            continue
+        flaws = [*issues, *(["story action"] if evidence.get("story_action") is False else []),
+                 *(["portrait framing"] if evidence.get("portrait_framing") is False else []),
+                 *(["identity"] if wrong else [])]
+        rank = (wrong, evidence.get("motion") is not True, len(flaws), not evidence["continuity"], -number)
+        fallbacks.append((rank, {"attempt": number, "reason": "Least flawed take: " + ", ".join(flaws),
+                                 "sha256": evidence["sha256"], "review_sha256": sha256(review)}))
+    chosen = options or fallbacks
+    return min(chosen)[1] if chosen else None
 
 
 def accepted(base, stage):

@@ -76,10 +76,21 @@ def contact_sheet(folder, shot_id, rows, chosen):
     sheet.save(output / review_filename(folder.parents[1], f"{shot_id}.jpg"), quality=90)
 
 
+# A daily preview must finish. Lettering and small staging misses rarely improve with more takes, so the best of two
+# goes to creator review; a lettering-only miss with correct staging is taken at once. Identity misses keep all four
+# takes, and only then is the least bad one used. The strict rule below still decides first, so earlier choices hold.
+EARLY_TAKES = 2
+
+
+def identity_rank(issues):
+    return 2 if "Wrong identity" in issues else int(any(keys.identity_issue(issue) for issue in issues))
+
+
 def select(folder, shot, *, exhausted=False):
     """Prefer clean, minor deviations over larger ones, then the most recent take."""
     base = folder / shot["id"]
-    rows, options = {}, []
+    rows, strict, early, last = {}, [], [], []
+    reviewed = sum((base / f"take-{number}" / "review.json").is_file() for number in range(1, keys.MAX_ATTEMPTS + 1))
     for number in range(1, keys.MAX_ATTEMPTS + 1):
         take = base / f"take-{number}"
         if not (take / "review.json").is_file():
@@ -91,19 +102,24 @@ def select(folder, shot, *, exhausted=False):
                 contact_sheet(folder, shot["id"], rows, number)
             return None
         choice = keys.creator_option(folder, shot, number)
+        fallback = choice or keys.creator_option(folder, shot, number, last_resort=True)
         rows[number] = ", ".join(receipt["issues"]) or "Pending review"
-        if choice is None:
+        if fallback is None:
             continue
         try:
             keys.check_picture(take / "keyframe.png")
         except (OSError, ValueError):
             rows[number] = "Invalid or blank image"
             continue
-        minor = choice["reason"] == "Minor positioning"
+        minor = fallback["reason"] == "Minor positioning"
         pending = receipt["evidence"].get("provider_pending") is True
-        if exhausted or minor or pending:
-            rank = ("Visible text" in receipt["issues"], pending, not minor, -number)
-            options.append((rank, choice))
+        rank = ("Visible text" in receipt["issues"], pending, not minor, -number)
+        if choice and (exhausted or minor or pending):
+            strict.append((rank, choice))
+        if choice and (reviewed >= EARLY_TAKES or receipt["issues"] == ["Visible text"]):
+            early.append((rank, choice))
+        last.append(((identity_rank(receipt["issues"]), *rank), fallback))
+    options = strict or early or (last if exhausted else [])
     selected = min(options)[1] if options else None
     if rows:
         contact_sheet(folder, shot["id"], rows, selected and selected["attempt"])
