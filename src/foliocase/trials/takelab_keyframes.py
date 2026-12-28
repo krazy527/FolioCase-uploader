@@ -14,6 +14,7 @@ import requests
 
 from foliocase.artwork import artwork_providers
 from foliocase.artwork.comfyui import ComfyUI, ExecutionError, MAX_IMAGE_BYTES
+from foliocase.artwork.visual_direction import compact_text
 from foliocase.trials.takelab import FPS, WIDTH, HEIGHT, bundle_plan, fingerprint, read_json, sha256, write_json
 
 
@@ -25,10 +26,36 @@ NEGATIVE = "visible text, typography, subtitles, logos, watermarks, duplicate fa
 CHARACTER_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 REFERENCE_ENGINE = artwork_providers.CLOUDFLARE_FLUX_MODEL
 MAX_PROVIDER_REFERENCES = 4
+# Cloudflare answers 400 when it refuses a request, most often its content filter on a tense scene. The same prompt is
+# refused again, so the one retry is shorter and asks for non-graphic staging with the same portraits and seed.
+SAFE_PROMPT_LIMIT = 900
+SAFE_DIRECTION = ("All-ages, non-graphic staging: no blood, injury, weapons or violence on screen. "
+                  "Keep the moment calm and restrained.")
 
 
 class ReferenceGenerationError(RuntimeError):
     """The reference-capable image provider could not deliver a keyframe."""
+
+
+def cloudflare_reason(error):
+    """Cloudflare's code and short message for a refused request. It names the rule, never the prompt."""
+    try:
+        body = json.loads(error.read(4096) or b"{}")
+    except (OSError, ValueError):
+        body = {}
+    rows = body.get("errors") if isinstance(body, dict) else None
+    first = rows[0] if isinstance(rows, list) and rows and isinstance(rows[0], dict) else {}
+    code = first.get("code") if type(first.get("code")) is int else None
+    message = re.sub(r"^(?:AiError:\s*)+", "", " ".join(str(first.get("message") or "").split()))[:160]
+    return code, message
+
+
+def provider_detail(status, code, message):
+    return f"HTTP {status}" + (f", code {code}" if code else "") + (f": {message}" if message else "")
+
+
+def safe_prompt(prompt, correction):
+    return " ".join(filter(None, (compact_text(prompt, SAFE_PROMPT_LIMIT), SAFE_DIRECTION, compact_text(correction, 300))))
 
 
 def publish_file(path, *, data=None, metadata=None):
@@ -296,11 +323,10 @@ def render_with_portraits(bundle, shot_id, references, *, attempt=1, correction=
                 raise ValueError("A saved cast reference failed its checksum.")
         else:
             publish_file(path, data=row["bytes"])
-    prompt = " ".join(filter(None, (shot["prompt"], correction)))
-    try:
+    def generate(text):
         account, headers = artwork_providers.cloudflare_account()
         picture = artwork_providers.fetch_cloudflare_flux_image(
-            prompt, "cinematic cel-shaded illustration", WIDTH, HEIGHT, account, headers, model=REFERENCE_ENGINE,
+            text, "cinematic cel-shaded illustration", WIDTH, HEIGHT, account, headers, model=REFERENCE_ENGINE,
             seed=seed, references=tuple((key, row["bytes"]) for key, row in images.items()),
         )
         output = io.BytesIO()
@@ -308,19 +334,36 @@ def render_with_portraits(bundle, shot_id, references, *, attempt=1, correction=
             image.convert("RGB").save(output, format="PNG")
         raw = output.getvalue()
         image_format(raw, keyframe=True)
+        return raw
+
+    retry = None
+    try:
+        try:
+            raw = generate(" ".join(filter(None, (shot["prompt"], correction))))
+        except HTTPError as error:
+            if error.code != 400:
+                raise
+            code, message = cloudflare_reason(error)
+            error.close()
+            retry = {"status": 400, "reason": message, **({"code": code} if code else {}), "prompt": "safe"}
+            print(f"[TakeLab] Cloudflare refused {shot_id} take {attempt} ({provider_detail(400, code, message)}). "
+                  "Retrying once with a shorter, non-graphic prompt.", flush=True)
+            raw = generate(safe_prompt(shot["prompt"], correction))
     except HTTPError as error:
-        status = error.code
+        status, (code, message) = error.code, cloudflare_reason(error)
         error.close()
-        raise ReferenceGenerationError(f"Cloudflare could not generate {shot_id} with cast references (HTTP {status}).") from None
+        raise ReferenceGenerationError(f"Cloudflare could not generate {shot_id} with cast references "
+                                       f"({provider_detail(status, code, message)}).") from None
     except (OSError, ValueError) as error:
         raise ReferenceGenerationError(f"Cloudflare could not generate {shot_id} with cast references ({type(error).__name__}).") from None
 
     take.mkdir(parents=True, exist_ok=True)
     publish_file(request_path, metadata=request)
     publish_file(take / "keyframe.png", data=raw)
+    # The retry note stays out of request.json, so a resumed take still matches its request.
     publish_file(take / "keyframe.json", metadata={"image_sha256": hashlib.sha256(raw).hexdigest(),
                  "request_sha256": sha256(request_path), "plan_sha256": request["plan_sha256"], "shot": shot_id,
-                 "attempt": attempt, "references": request["references"]})
+                 "attempt": attempt, "references": request["references"], **({"provider_retry": retry} if retry else {})})
     return take / "keyframe.png"
 
 

@@ -490,3 +490,29 @@ def test_modal_worker_class_is_defined_in_its_own_container():
     source = Path("src/foliocase/trials/takelab_modal.py").read_text(encoding="utf-8")
     env_line = next(line for line in source.splitlines() if line.strip().startswith("env={\"TAKELAB_COMFY_ENTRY\""))
     assert "TAKELAB_COMFY_IMAGE" in env_line and "TAKELAB_MODAL_VOLUME" in env_line
+
+
+def test_a_failed_prefetch_leaves_the_current_review_running(tmp_path, monkeypatch, capsys):
+    events = []
+    shots = [{"id": "shot-001"}, {"id": "shot-002"}]
+
+    class State:
+        state = "capture"
+
+        @contextmanager
+        def bundle(self):
+            yield tmp_path, tmp_path
+
+        def dispatch(self, step, worker=None, *, shot, **options):
+            events.append((step, shot))
+            if step == "keyframe" and shot == "shot-002":
+                raise daily.keys.ReferenceGenerationError(
+                    "Cloudflare could not generate shot-002 with cast references (HTTP 400, code 3030).")
+            if step == "keyframe":
+                self.state = shot
+
+    monkeypatch.setattr(daily.keys, "prepare", lambda _: (tmp_path, {"shots": shots}))
+    monkeypatch.setattr(daily, "keyframe_evidence", lambda *_: ({"image_sha256": "first-image"}, True))
+    daily.keyframe_step(State(), "shot-001", "gemini-fixture", Mock(), next_shot="shot-002")
+    assert events == [("keyframe", "shot-001"), ("keyframe", "shot-002"), ("review-keyframe", "shot-001")]
+    assert "shot-002 could not be prepared ahead" in capsys.readouterr().out

@@ -403,3 +403,64 @@ def test_local_comfy_retries_and_exact_image_gate(tmp_path, comfy_server, monkey
     second.write_bytes(b"tampered")
     with pytest.raises(ValueError, match="keyframe or its request has changed"):
         keys.motion_input(bundle)
+
+
+def refused(code=400, body=None):
+    from urllib.error import HTTPError
+
+    raw = body if isinstance(body, bytes) else json.dumps(body if body is not None else {"success": False, "errors": [
+        {"code": 3030, "message": "AiError: AiError: Input prompt contains NSFW content. (ab12)"}]}).encode()
+    return HTTPError("https://api.cloudflare.com/ai/run/model", code, "Bad Request", {}, io.BytesIO(raw))
+
+
+def portrait_shot(tmp_path, monkeypatch, responses):
+    bundle = private_bundle(tmp_path / "bundle", 48, [{
+        "number": 1, "start_frame": 0, "end_frame": 48, "character_ids": ["kabir"],
+        "visual_prompt": "Kabir stands in the rain at the edge of the terrace where Rohan fell. " * 20,
+    }])
+    portrait = tmp_path / "kabir.jpg"
+    Image.new("RGB", (120, 120), "#335577").save(portrait)
+    picture = io.BytesIO()
+    Image.new("RGB", (keys.WIDTH, keys.HEIGHT), "#456789").save(picture, format="JPEG")
+    fetch = Mock(side_effect=[picture.getvalue() if row == "image" else row for row in responses])
+    monkeypatch.setattr(keys.artwork_providers, "fetch_cloudflare_flux_image", fetch)
+    monkeypatch.setattr(keys.artwork_providers, "cloudflare_account", Mock(return_value=("account", {})))
+    return bundle, {"kabir": portrait}, fetch
+
+
+def test_a_refused_portrait_shot_retries_once_with_a_shorter_non_graphic_prompt(tmp_path, monkeypatch, capsys):
+    bundle, references, fetch = portrait_shot(tmp_path, monkeypatch, [refused(), "image"])
+    take = keys.render_with_portraits(bundle, "shot-001", references).parent
+    first, second = (call.args[0] for call in fetch.call_args_list)
+    assert keys.SAFE_DIRECTION not in first and keys.SAFE_DIRECTION in second and len(second) < len(first)
+    assert fetch.call_args_list[0].kwargs["seed"] == fetch.call_args_list[1].kwargs["seed"]
+    assert fetch.call_args_list[0].kwargs["references"] == fetch.call_args_list[1].kwargs["references"]
+    saved = takelab.read_json(take / "keyframe.json")
+    assert saved["provider_retry"] == {"status": 400, "code": 3030, "prompt": "safe",
+                                       "reason": "Input prompt contains NSFW content. (ab12)"}
+    assert "provider_retry" not in takelab.read_json(take / "request.json")
+    assert "HTTP 400, code 3030: Input prompt contains NSFW content" in capsys.readouterr().out
+    # Resuming the same take reuses the saved image and never asks Cloudflare again.
+    keys.render_with_portraits(bundle, "shot-001", references)
+    assert fetch.call_count == 2
+
+
+def test_a_second_refusal_reports_cloudflares_reason_and_saves_nothing(tmp_path, monkeypatch):
+    bundle, references, fetch = portrait_shot(tmp_path, monkeypatch, [refused(), refused()])
+    with pytest.raises(keys.ReferenceGenerationError,
+                       match=r"shot-001 with cast references \(HTTP 400, code 3030: Input prompt contains NSFW content"):
+        keys.render_with_portraits(bundle, "shot-001", references)
+    folder, plan = keys.prepare(bundle)
+    assert not keys.attempt_folder(folder, plan, "shot-001", 1)[1].exists()
+    assert fetch.call_count == 2
+
+
+@pytest.mark.parametrize("error, detail", [
+    (refused(429, {"errors": [{"code": 3036, "message": "Account limited"}]}), r"HTTP 429, code 3036: Account limited"),
+    (refused(500, b"<html>upstream error</html>"), r"HTTP 500\)"),
+])
+def test_other_provider_errors_are_not_retried(tmp_path, monkeypatch, error, detail):
+    bundle, references, fetch = portrait_shot(tmp_path, monkeypatch, [error])
+    with pytest.raises(keys.ReferenceGenerationError, match=detail):
+        keys.render_with_portraits(bundle, "shot-001", references)
+    fetch.assert_called_once()

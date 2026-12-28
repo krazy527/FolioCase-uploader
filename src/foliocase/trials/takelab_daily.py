@@ -433,7 +433,11 @@ def keyframe_step(state, shot_id, model, worker, *, next_shot=None):
     if prefetch:
         with ThreadPoolExecutor(max_workers=1) as executor:
             audit = executor.submit(keyframe_evidence, state, state.state, shot_id, attempt, model)
-            generate_keyframe(state, next_shot, worker, 1, "")
+            try:
+                generate_keyframe(state, next_shot, worker, 1, "")
+            except keys.ReferenceGenerationError as error:
+                # Nothing was saved for the next shot: it renders again in its own turn, and this review goes on.
+                print(f"[TakeLab] {next_shot} could not be prepared ahead. {error} It renders in its turn.", flush=True)
             evidence, approved = audit.result()
     else:
         evidence, approved = keyframe_evidence(state, state.state, shot_id, attempt, model)
