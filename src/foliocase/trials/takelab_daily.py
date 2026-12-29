@@ -32,7 +32,8 @@ class ReviewUnavailable(ValueError):
 
 def motion_failures(base, shot_id, stage):
     failures = {}
-    for number in range(1, motion.MAX_ATTEMPTS + 1):
+    limit = motion.saved_animation_attempts(base) if stage == "animate" else motion.MAX_ATTEMPTS
+    for number in range(1, limit + 1):
         if failure := motion.failed_media(base, stage, number):
             reason, correction = failure
             line = f"{shot_id} {stage} take {number} excluded. {reason}. {correction or 'Check worker and graph logs.'}"
@@ -58,9 +59,12 @@ def recoverable_motion(path):
             failures = motion_failures(base, shot["shot"], stage)
             if failures.get(1) and not (base / "take-2").exists() and stage != "lip-sync":
                 return True
-            if stage == "animate" and failures and (not (base / "take-2").exists() or motion.technical_failures(base)):
+            if stage == "animate" and failures and (not (base / "take-2").exists()
+                                                     or not shot.get("animation_cut") and motion.technical_failures(base)):
                 return True  # a generic retry, or the keyframe still, lets the scene go on
-            return stage == "animate" and motion.animation_choice(base) is not None
+            return stage == "animate" and (
+                motion.animation_choice(base) is not None or motion.can_retry_story_animation(shot, base)
+            )
     return False
 
 
@@ -117,7 +121,11 @@ class SceneState:
                 self.recovery_state = seed
                 self.save(seed)
                 return seed
-            with self.bundle(state) as (bundle, _):
+            with self.bundle(state) as (bundle, work):
+                if (self.daily_preview and self.source and receipt.get("source") == self.source
+                        and refresh_story_choice(bundle, work)):
+                    self.save(cloud.publish(self.client, self.bucket, bundle, work, state))
+                    return self.state
                 if list((bundle / "motion").glob("*/plan.json")):
                     if (self.daily_preview and self.source and receipt.get("source") == self.source
                             and recoverable_motion(cloud.motion_plan(bundle))):
@@ -523,7 +531,8 @@ def motion_step(state, shot_id, stage, model, worker, *, failed_attempt=None):
         path = cloud.motion_plan(bundle)
         shot = motion.selected(takelab.read_json(path), shot_id)
         base, _ = motion.stage_path(path.parent, shot, stage)
-        reviews = [(number, takelab.read_json(take / "review.json")) for number in range(1, motion.MAX_ATTEMPTS + 1)
+        limit = motion.attempt_limit(shot, stage)
+        reviews = [(number, takelab.read_json(take / "review.json")) for number in range(1, limit + 1)
                    if ((take := base / f"take-{number}") / "review.json").exists()]
         marker = base / "creator-review.json"
         if marker.exists() and not daily_animation:
@@ -548,26 +557,33 @@ def motion_step(state, shot_id, stage, model, worker, *, failed_attempt=None):
             if number >= motion.MAX_ATTEMPTS:
                 if daily_animation:
                     choice = motion.animation_choice(base)
-                    if choice is None and motion.technical_failures(base):
+                    if choice is None and not shot.get("animation_cut") and motion.technical_failures(base):
                         _, _, reference, _ = motion.context(path)
                         motion.make_still(base, shot, reference / shot["image"])
                         choice = motion.animation_choice(base)
                         print(f"[TakeLab] {shot_id} uses its keyframe with a slow push: both animation takes failed "
                               "technically.", flush=True)
-                    creator.animation_sheet(base, shot_id, choice and choice["attempt"])
-                    if choice:
-                        keys.publish_file(marker, metadata=choice)
-                        state.save(cloud.publish(state.client, state.bucket, bundle, work, state.state))
-                        print(f"[TakeLab] Creator review required for {shot_id} animation take "
-                              f"{choice['attempt']} ({choice['reason']}).", flush=True)
-                        return
-                    state.save(state.state, hold=True)
-                raise ValueError(f"{shot_id} has no approved {stage} take.")
+                    if choice or not motion.can_retry_story_animation(shot, base):
+                        creator.animation_sheet(base, shot_id, choice and choice["attempt"])
+                        if choice:
+                            keys.publish_file(marker, metadata=choice)
+                            state.save(cloud.publish(state.client, state.bucket, bundle, work, state.state))
+                            print(f"[TakeLab] Creator review required for {shot_id} animation take "
+                                  f"{choice['attempt']} ({choice['reason']}).", flush=True)
+                            return
+                        state.save(state.state, hold=True)
+                        raise ValueError(f"{shot_id} has no approved {stage} take.")
+                    correction = ("Hold the camera steady and keep faces stable. Use one simple movement for the "
+                                  f"planned action. {correction or ''}")[:400].strip()
+                else:
+                    raise ValueError(f"{shot_id} has no approved {stage} take.")
             attempt = number + 1
         exists = (base / f"take-{attempt}" / "result.json").exists()
         if not exists and attempt > 1 and not correction:
             raise ValueError(f"{shot_id} needs a manual correction for its previous {stage} take.")
     if not exists:
+        if attempt == motion.STORY_ANIMATION_ATTEMPTS:
+            print(f"[TakeLab] {shot_id} animate recovery take {attempt}.", flush=True)
         try:
             state.dispatch("motion", worker, shot=shot_id, stage=stage, attempt=attempt, correction=correction)
         except cloud.HostedShotError:
@@ -683,6 +699,51 @@ def render_motion(state, model, worker, directions, planned):
             motion_step(state, shot["shot"], stage, model, worker)
 
 
+def refresh_story_choice(bundle, work):
+    """Reopen superseded choices in a new checkpoint. The previous R2 archive stays intact."""
+    manifest = bundle / "render_plan.json"
+    if not manifest.is_file() or not takelab.read_json(manifest)["source"].get("animation_cut"):
+        return False
+    keyframes, key_plan = keys.prepare(bundle)
+    rebuilt_keyframe = False
+    for shot in key_plan["shots"]:
+        marker = keyframes / shot["id"] / "creator-review.json"
+        if not marker.is_file():
+            continue
+        choice = takelab.read_json(marker)
+        if choice == keys.creator_option(keyframes, shot, choice["attempt"]):
+            continue
+        if choice != keys.creator_option(keyframes, shot, choice["attempt"], last_resort=True):
+            raise ValueError("The previous keyframe choice failed verification.")
+        marker.replace(work / f"{shot['id']}-previous-keyframe.json")
+        print(f"[TakeLab] {shot['id']} reopened because its previous keyframe had an identity warning.", flush=True)
+        rebuilt_keyframe = True
+
+    if rebuilt_keyframe:
+        if (bundle / "motion").is_dir():
+            (bundle / "motion").replace(work / "previous-motion")
+        return True
+    plans = list(bundle.glob("motion/*/plan.json"))
+    if not plans:
+        return False
+    path = cloud.motion_plan(bundle)
+    reopened = False
+    for shot in takelab.read_json(path)["shots"]:
+        base, _ = motion.stage_path(path.parent, shot, "animate")
+        marker = base / "creator-review.json"
+        if not marker.is_file():
+            continue
+        choice = takelab.read_json(marker)
+        if choice["attempt"] != motion.STILL and not choice["reason"].startswith("Least flawed take:"):
+            continue
+        marker.replace(work / f"{shot['shot']}-previous-animation.json")
+        print(f"[TakeLab] {shot['shot']} reopened for an eligible animation take.", flush=True)
+        reopened = True
+    if reopened and (path.parent / "assembly").is_dir():
+        (path.parent / "assembly").replace(work / "previous-assembly")
+    return reopened
+
+
 def run(episode, worker, *, validate=None):
     model = reviewer()
     if not re.fullmatch(r"ep_[A-Za-z0-9_-]+_p[1-9][0-9]*", episode):
@@ -786,7 +847,9 @@ def run_episode(episode, worker, *, validate=None, load_cast=None):
                     if replace:
                         raise ValueError("The selected scene has no held animation checkpoint.")
                     state.save(initial)
-                with state.bundle() as (bundle, _):
+                with state.bundle() as (bundle, unpacked):
+                    if refresh_story_choice(bundle, unpacked):
+                        state.save(cloud.publish(state.client, state.bucket, bundle, unpacked, state.state))
                     finished = list(bundle.glob("motion/*/assembly/*/receipt.json"))
                 if not finished:
                     shots, planned = shot_plan(state, limit)
@@ -814,6 +877,9 @@ def run_episode(episode, worker, *, validate=None, load_cast=None):
                 break
             except (ValueError, cloud.HostedShotError, keys.ReferenceGenerationError) as error:
                 print(f"[TakeLab] {label} held. {error}", flush=True)
+                if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
+                    with open(summary, "a", encoding="utf-8") as report:
+                        print(f"- {label} held. {error}", file=report)
                 held.append(label)
         if paused:
             raise ValueError(f"Cloudflare's daily image allowance ran out at {paused}. Every finished shot is saved in R2 "

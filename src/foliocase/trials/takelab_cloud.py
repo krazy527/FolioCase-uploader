@@ -75,8 +75,12 @@ def unpack(archive, bundle, state):
 
 
 def m2(work, episode, flag, value):
+    options = {}
+    if flag == "--takelab-episode-delivery":
+        options["env"] = {**os.environ, "FOLIOCASE_FFMPEG_FINISH_TIMEOUT": "900"}
+        print("[TakeLab] Assembling the Long and Short for Drive Preview.", flush=True)
     subprocess.run([sys.executable, str(ROOT / "src/m2_render_upload.py"), "--mode", "preview", "--episode", episode,
-                    flag, str(value)], cwd=work, check=True, timeout=7200)
+                    flag, str(value)], cwd=work, check=True, timeout=7200, **options)
 
 
 def motion_plan(bundle):
@@ -276,7 +280,9 @@ def parse_request(value):
     if request["stage"] not in motion.STAGES:
         raise ValueError("Unknown motion stage.")
     is_keyframe = request["step"] in {"keyframe", "review-keyframe"}
-    limit = keys.MAX_ATTEMPTS if is_keyframe else motion.MAX_ATTEMPTS
+    limit = keys.MAX_ATTEMPTS if is_keyframe else (
+        motion.STORY_ANIMATION_ATTEMPTS if request["stage"] == "animate" else motion.MAX_ATTEMPTS
+    )
     if not 1 <= request["attempt"] <= limit:
         raise ValueError(f"Hosted {request['step']} attempt must be between 1 and {limit}.")
     return request

@@ -111,6 +111,8 @@ def build_vertical_short(episode, files_map, drive, audio_paths, cta_path, work_
     """Render a standalone three-beat Short, or reuse the hook on older buffered episodes.
 
     ``motion`` (a MotionRenderer) turns artwork shots into 2.5D clips; a shot it cannot make keeps the zoom."""
+    if animation_delivery:
+        print("[TakeLab] Finishing the animated Short.", flush=True)
     script = episode["script"]
     scenes = script["scenes"]
     story = validated_short_story(script)

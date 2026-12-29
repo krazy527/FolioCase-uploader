@@ -100,6 +100,8 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
     previous_chapter = None
     cursor = 0.0
     durations = [media_duration(path) for path in audio_paths]
+    if full_animation and take_lab_delivery:
+        print(f"[TakeLab] Preparing final Long with {len(scenes)} animated scenes.", flush=True)
     if intro_path is None and not story_first:
         intro_path = os.path.join(work_dir, "intro.mp4")
         render_brand_clip(intro_path)
@@ -310,6 +312,7 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
         chapter_window = chapter_overlay_window(clip_duration, labels, blocked=blocked, cut=planned_cut) if new_chapter else None
         delivery_plan = plan_records[str(scene_id)]
         if full_animation:
+            print(f"[TakeLab] Finishing Long scene {scene_id}.", flush=True)
             delivery_plan = long_animation_plan(scene, delivery_plan, speech, FRAME_RATE)
         scene_media = take_lab_delivery.scene_media(work_dir, scene_id, audio_path, delivery_plan,
                                                      FRAME_RATE, pace) if take_lab_delivery else {}

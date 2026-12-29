@@ -408,7 +408,7 @@ def test_portrait_animation_keeps_the_audited_crop_moving(tmp_path):
         takelab_media.conform_video(still, tmp_path / "freeze.mp4", 36, animate=True, allow_hold=False, portrait=True)
 
 
-def test_full_animation_requires_exact_long_and_short_deliveries(tmp_path, media_server):
+def test_full_animation_requires_exact_long_and_short_deliveries(tmp_path, media_server, monkeypatch):
     port, plate, _, server, prompts, _ = media_server
     server["pending"] = False
     voice = tmp_path / "story-voice.wav"
@@ -433,6 +433,7 @@ def test_full_animation_requires_exact_long_and_short_deliveries(tmp_path, media
     profiles = write_profiles(tmp_path)
     config = takelab.read_json(profiles)
     config["narration_fast"] = config["dialogue_14b"]
+    config["hero_14b"] = {**config["dialogue_14b"], "engine": "fixture-hero"}
     takelab.write_json(profiles, config)
     receipts = []
     for source_path in takelab.read_json(capture.destination / "episode-sources.json")["bundles"]:
@@ -462,8 +463,51 @@ def test_full_animation_requires_exact_long_and_short_deliveries(tmp_path, media
         takelab.write_json(evidence, {**report, "story_action": False})
         with pytest.raises(ValueError, match="story_action"):
             motion.review(plan_path, shot["id"], "animate", 1, evidence)
-        takelab.write_json(evidence, report)
-        motion.review(plan_path, shot["id"], "animate", 1, evidence)
+        if takelab.bundle_plan(bundle)["source"].get("scene_id") == 1:
+            rejected = {**report, "verdict": "fail", "identity_preserved": False, "wrong_identity": True,
+                        "correction": "Keep the courier's face consistent."}
+            takelab.write_json(evidence, rejected)
+            motion.review(plan_path, shot["id"], "animate", 1, evidence)
+            clip = motion.render(plan_path, shot["id"], "animate", profiles, port=port, attempt=2,
+                                 correction=rejected["correction"])
+            takelab.write_json(evidence, {**rejected, "sha256": takelab.sha256(clip)})
+            review = motion.review(plan_path, shot["id"], "animate", 2, evidence)
+            base = clip.parent.parent
+            marker = base / "creator-review.json"
+            takelab.write_json(marker, {"attempt": 2, "reason": "Least flawed take: identity",
+                                      "sha256": takelab.sha256(clip), "review_sha256": takelab.sha256(review)})
+            stale = plan_path.parent / "assembly" / "previous"
+            stale.mkdir(parents=True)
+            assert daily.refresh_story_choice(bundle, tmp_path)
+            assert not marker.exists() and not stale.exists() and clip.is_file()
+            assert daily.recoverable_motion(plan_path) and motion.animation_choice(base) is None
+
+            class State:
+                daily_preview = True
+
+                @contextmanager
+                def bundle(self):
+                    yield bundle, tmp_path
+
+                def dispatch(self, step, worker=None, **values):
+                    if step == "motion":
+                        assert values["attempt"] == 3 and "steady" in values["correction"]
+                        motion.render(plan_path, values["shot"], values["stage"], profiles, port=port,
+                                      attempt=values["attempt"], correction=values["correction"])
+                    else:
+                        takelab.write_json(evidence, json.loads(values["evidence"]))
+                        motion.review(plan_path, values["shot"], values["stage"], values["attempt"], evidence)
+
+            monkeypatch.setattr(daily, "review_media", Mock(return_value={
+                **report, "text": [], "engine": "fixture", "correction": "",
+            }))
+            daily.motion_step(State(), shot["id"], "animate", "fixture", Mock())
+            selected, _, _ = motion.accepted(base, "animate")
+            assert selected.parent.name == "take-3"
+            assert takelab.read_json(selected.with_name("request.json"))["engine"] == "fixture-hero"
+        else:
+            takelab.write_json(evidence, report)
+            motion.review(plan_path, shot["id"], "animate", 1, evidence)
         handoff = motion.assembly_input(plan_path)
         receipts.append(takelab_assemble.assemble(handoff, takelab_audio.mix(handoff)))
     manifest = tmp_path / "deliveries.json"
@@ -485,9 +529,15 @@ def test_full_animation_requires_exact_long_and_short_deliveries(tmp_path, media
 def test_a_story_cut_reports_a_still_interval_for_review_instead_of_failing(tmp_path):
     source = tmp_path / "still.mp4"
     ffmpeg("-f", "lavfi", "-i", "color=c=blue:s=320x180:r=24:d=2", "-c:v", "libx264", str(source))
-    report = takelab_media.conform_video(source, tmp_path / "paused.mp4", 36, animate=True, allow_hold=False,
+    with pytest.raises(ValueError, match="freeze"):
+        takelab_media.conform_video(source, tmp_path / "frozen.mp4", 36, animate=True, allow_hold=False,
+                                    tolerate_freeze=True)
+    partial = tmp_path / "partial.mp4"
+    ffmpeg("-i", str(source), "-f", "lavfi", "-i", "testsrc2=s=320x180:r=24:d=1",
+           "-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0", "-c:v", "libx264", str(partial))
+    report = takelab_media.conform_video(partial, tmp_path / "paused.mp4", 60, animate=True, allow_hold=False,
                                          tolerate_freeze=True)
-    assert report["freeze_detected"] is True and report["frames"] == 36
+    assert report["freeze_detected"] is True and report["frames"] == 60
 
 
 def failed_take(base, path, shot, number, reason="An unexpected freeze was detected in the delivered picture."):

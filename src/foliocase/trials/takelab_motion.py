@@ -21,6 +21,7 @@ VERSION = 1
 TIERS = ("hero_14b", "dialogue_14b", "narration_fast", "narration_detail")
 STAGES = ("animate", "lip-sync", "foley")
 MAX_ATTEMPTS = 2
+STORY_ANIMATION_ATTEMPTS = 3
 QA = {"animate": ("continuity", "motion"), "lip-sync": ("continuity", "motion", "lip_sync"),
       "foley": ("sync", "foley_only")}
 OUTPUT = {"animate": "picture.mp4", "lip-sync": "picture.mp4", "foley": "foley.wav"}
@@ -235,7 +236,7 @@ def animation_choice(base):
     plan_path = base.parent.parent / "plan.json"
     shot = selected(read_json(plan_path), base.parent.name)
     options, fallbacks = [], []
-    for number in range(1, MAX_ATTEMPTS + 1):
+    for number in range(1, saved_animation_attempts(base) + 1):
         take = base / f"take-{number}"
         review = take / "review.json"
         if failed_media(base, "animate", number):
@@ -274,6 +275,8 @@ def animation_choice(base):
             options.append((rank, {"attempt": number, "reason": ", ".join(issues), "sha256": evidence["sha256"],
                                    "review_sha256": sha256(review)}))
             continue
+        if shot.get("animation_cut"):
+            continue
         flaws = [*issues, *(["story action"] if evidence.get("story_action") is False else []),
                  *(["portrait framing"] if evidence.get("portrait_framing") is False else []),
                  *(["identity"] if wrong else [])]
@@ -283,6 +286,8 @@ def animation_choice(base):
     chosen = options or fallbacks
     if chosen:
         return min(chosen)[1]
+    if shot.get("animation_cut"):
+        return None
     still = base / STILL
     if technical_failures(base) and (still / "result.json").is_file():
         result = verified_still(still, shot)
@@ -344,7 +349,8 @@ def accepted(base, stage):
             raise ValueError("The animation selected for creator review has changed.")
         folder = STILL if choice["attempt"] == STILL else f"take-{choice['attempt']}"
         return base / folder / OUTPUT[stage], choice["sha256"], sha256(marker)
-    for attempt in range(1, MAX_ATTEMPTS + 1):
+    limit = saved_animation_attempts(base) if stage == "animate" else MAX_ATTEMPTS
+    for attempt in range(1, limit + 1):
         take = base / f"take-{attempt}"
         review_path = take / "review.json"
         pending = take / "pending-review.json"
@@ -390,9 +396,38 @@ def selected(plan, shot_id):
     return shot
 
 
-def require_attempt(base, stage, attempt, correction):
-    if not 1 <= attempt <= MAX_ATTEMPTS or len(correction) > 400:
-        raise ValueError("Use attempt 1 or 2 and a correction of at most 400 characters.")
+def attempt_limit(shot, stage):
+    return STORY_ANIMATION_ATTEMPTS if stage == "animate" and shot.get("animation_cut") else MAX_ATTEMPTS
+
+
+def saved_animation_attempts(base):
+    return STORY_ANIMATION_ATTEMPTS if (base / "take-3").exists() else MAX_ATTEMPTS
+
+
+def can_retry_story_animation(shot, base):
+    if not shot.get("animation_cut"):
+        return False
+    retry = base / "take-3"
+    if any((retry / name).exists() for name in ("failure.json", "review.json", "pending-review.json")):
+        return False
+    if failure := failed_media(base, "animate", MAX_ATTEMPTS):
+        return bool(failure[1])
+    previous = base / f"take-{MAX_ATTEMPTS}"
+    review = previous / "review.json"
+    if not review.is_file():
+        return False
+    receipt = read_json(review)
+    evidence = receipt["evidence"]
+    if receipt != assess(previous, "animate", evidence):
+        raise ValueError("Animation review no longer matches its take.")
+    return evidence["verdict"] == "fail" and any(
+        evidence.get(field) is False for field in ("continuity", "identity_preserved", "motion", "story_action", "portrait_framing")
+    )
+
+
+def require_attempt(base, stage, attempt, correction, *, limit=MAX_ATTEMPTS):
+    if not 1 <= attempt <= limit or len(correction) > 400:
+        raise ValueError(f"Use attempt 1 through {limit} and a correction of at most 400 characters.")
     if attempt == 1:
         if correction:
             raise ValueError("Use corrections for a failed or rejected take.")
@@ -439,25 +474,24 @@ def render(path, shot_id, stage, profiles, *, port=8188, wait=300, attempt=1, co
     shot = selected(plan, shot_id)
     base, picture = stage_path(folder, shot, stage)
     correction = correction.strip()
-    require_attempt(base, stage, attempt, correction)
+    require_attempt(base, stage, attempt, correction, limit=attempt_limit(shot, stage))
     profile_path = Path(profiles).resolve()
     render_shot = shot
     if stage == "animate" and attempt > 1 and shot.get("animation_cut"):
         failure = failed_media(base, stage, 1)
-        if failure and failure[0] == "An unexpected freeze":
-            previous_request = base / "take-2" / "request.json"
-            if previous_request.exists():
-                retry_tier = read_json(previous_request)["tier"]
+        if attempt == STORY_ANIMATION_ATTEMPTS or (failure and failure[0] == "An unexpected freeze"):
+            same_request = base / f"take-{attempt}" / "request.json"
+            if same_request.exists():
+                retry_tier = read_json(same_request)["tier"]
             elif "hero_14b" in read_json(profile_path):
                 retry_tier = "hero_14b"
             elif alternate_profiles and shot["tier"] == "narration_fast":
                 retry_tier = "narration_detail"
             else:
                 retry_tier = shot["tier"]
-            if retry_tier != shot["tier"]:
-                render_shot = {**shot, "tier": retry_tier}
-                if retry_tier == "narration_detail" and alternate_profiles:
-                    profile_path = Path(alternate_profiles).resolve()
+            render_shot = {**shot, "tier": retry_tier}
+            if retry_tier == "narration_detail" and alternate_profiles:
+                profile_path = Path(alternate_profiles).resolve()
     row, graph, fps, step = profile(profile_path, render_shot, stage)
     portrait = False
     if stage == "animate" and shot.get("animation_cut") == "short":
@@ -563,9 +597,10 @@ def render(path, shot_id, stage, profiles, *, port=8188, wait=300, attempt=1, co
 
 def review(path, shot_id, stage, attempt, evidence):
     _, folder, _, plan = context(path)
-    if stage not in STAGES or not 1 <= attempt <= MAX_ATTEMPTS:
+    shot = selected(plan, shot_id)
+    if stage not in STAGES or not 1 <= attempt <= attempt_limit(shot, stage):
         raise ValueError("Choose a supported stage and take number.")
-    base, _ = stage_path(folder, selected(plan, shot_id), stage)
+    base, _ = stage_path(folder, shot, stage)
     take = base / f"take-{attempt}"
     receipt = assess(take, stage, read_json(Path(evidence)))
     keys.publish_file(take / "review.json", metadata=receipt)

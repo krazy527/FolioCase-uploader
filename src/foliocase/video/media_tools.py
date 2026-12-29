@@ -2,6 +2,7 @@
 
 import json
 import math
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -65,7 +66,13 @@ def measure_mix(path):
 
 
 def ffmpeg(*args, cwd=None):
-    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *args], cwd=cwd, check=True)
+    finishing_timeout = os.environ.get("FOLIOCASE_FFMPEG_FINISH_TIMEOUT")
+    options = {"timeout": int(finishing_timeout)} if finishing_timeout else {}
+    try:
+        subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *args], cwd=cwd, check=True, **options)
+    except subprocess.TimeoutExpired:
+        output = Path(str(args[-1])).name
+        raise ValueError(f"FFmpeg timed out finishing {output} after {finishing_timeout} seconds.") from None
 
 
 # alimiter latency, -fps_mode, showfreqs rate and the sidechain ducking graphs need FFmpeg 6 or newer.

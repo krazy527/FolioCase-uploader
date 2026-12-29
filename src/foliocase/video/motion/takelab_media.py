@@ -1,6 +1,7 @@
 """Check and conform private TakeLab video and Foley deliverables."""
 
 import json
+import re
 import subprocess
 import wave
 
@@ -74,7 +75,11 @@ def conform_video(source, target, frames, *, animate, allow_hold, portrait=False
     if "black_start:" in report:
         raise ValueError("A black interval was detected in the delivered picture.")
     frozen = "freeze_start:" in report
-    if frozen and not allow_hold and not tolerate_freeze:
+    # A pause can be reviewed in a story clip. A freeze from the first frame to the end has no action to review.
+    starts = [float(value) for value in re.findall(r"freeze_start:\s*([\d.]+)", report)]
+    ends = [float(value) for value in re.findall(r"freeze_end:\s*([\d.]+)", report)]
+    frozen_throughout = bool(starts and starts[0] <= 1 / FPS and (not ends or ends[0] >= (frames - 1) / FPS))
+    if frozen and not allow_hold and (not tolerate_freeze or frozen_throughout):
         raise ValueError("An unexpected freeze was detected in the delivered picture.")
     return {"frames": frames, "fps": FPS, "size": list(SIZE), "time_base": "1/24000",
             "minimum_source_frames_checked": minimum, "freeze_detected": frozen}

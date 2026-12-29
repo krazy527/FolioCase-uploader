@@ -168,6 +168,8 @@ def render_scene_clip(img_path, audio_path, clip_path, duration, zoom_in=True, c
         picture += ",ass=scene_context.ass"
     audio = f"[1:a]atempo={pace:.6f},aresample={PCM_RATE},aformat=channel_layouts=stereo"
     audio += opening_voice_lift(hook_seconds) + ",apad"
+    if scene_picture_required:
+        audio += f",atrim=duration={duration:.6f}"
     effects = ""
     if chapter_fade_in:
         effects += f",fade=t=in:n={CHAPTER_FADE_FRAMES}"

@@ -18,14 +18,15 @@ def review_filename(bundle, name):
 
 
 def animation_sheet(base, shot_id, chosen):
-    """Show start, midpoint and end frames of the two saved animation takes."""
+    """Show start, midpoint and end frames of saved animation takes."""
     if not re.fullmatch(r"shot-[0-9]{3,}", shot_id):
         raise ValueError("Invalid animation shot ID.")
     output = Path("output/trials/takelab-review")
     output.mkdir(parents=True, exist_ok=True)
-    sheet = Image.new("RGB", (1200, 280 * motion.MAX_ATTEMPTS), "#141820")
+    attempts = motion.saved_animation_attempts(base)
+    sheet = Image.new("RGB", (1200, 280 * attempts), "#141820")
     draw = ImageDraw.Draw(sheet)
-    for number in range(1, motion.MAX_ATTEMPTS + 1):
+    for number in range(1, attempts + 1):
         take = base / f"take-{number}"
         if failure := motion.failed_media(base, "animate", number):
             draw.text((12, (number - 1) * 280 + 120), f"TAKE {number} excluded: {failure[0]}", font_size=18)
@@ -102,7 +103,8 @@ def select(folder, shot, *, exhausted=False):
                 contact_sheet(folder, shot["id"], rows, number)
             return None
         choice = keys.creator_option(folder, shot, number)
-        fallback = choice or keys.creator_option(folder, shot, number, last_resort=True)
+        fallback = choice or (keys.creator_option(folder, shot, number, last_resort=True)
+                              if not shot.get("animation_cut") else None)
         rows[number] = ", ".join(receipt["issues"]) or "Pending review"
         if fallback is None:
             continue

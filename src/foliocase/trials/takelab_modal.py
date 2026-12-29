@@ -144,7 +144,8 @@ def render(request, bundle):
         plan = cloud.motion_plan(bundle)
         stage, shot_id = request["stage"], request["shot"]
         profiles = CONFIG / "profiles.json"
-        if stage == "animate" and motion.selected(takelab.read_json(plan), shot_id)["tier"] == "narration_detail":
+        if (stage == "animate" and request["attempt"] < motion.STORY_ANIMATION_ATTEMPTS
+                and motion.selected(takelab.read_json(plan), shot_id)["tier"] == "narration_detail"):
             profiles = BUILTIN_PROFILES / "profiles-detail.json"
         motion.render(plan, shot_id, stage, profiles, alternate_profiles=BUILTIN_PROFILES / "profiles-detail.json", **options)
 

@@ -516,7 +516,7 @@ def motion_input(bundle):
             choice = read_json(marker)
             attempt = choice["attempt"]
             if (type(attempt) is not int or not 1 <= attempt <= MAX_ATTEMPTS
-                    or choice != creator_option(folder, shot, attempt, last_resort=True)):
+                    or choice != creator_option(folder, shot, attempt, last_resort=not shot.get("animation_cut"))):
                 raise ValueError("The creator review selection changed.")
             image = folder / shot["id"] / f"take-{attempt}" / "keyframe.png"
             check_picture(image)

@@ -1,11 +1,14 @@
 import json
 from pathlib import Path
 import shutil
+import subprocess
+from unittest.mock import Mock
 from zipfile import ZipFile
 
 import pytest
 
 from foliocase.trials import takelab, takelab_cloud as cloud
+from foliocase.video import media_tools
 
 
 def scene(root):
@@ -18,6 +21,24 @@ def scene(root):
     takelab.write_json(folder / "render_plan.json", {"version": 1, "source": source,
                        "revision": takelab.fingerprint(source), "files": takelab.file_manifest(inputs, takelab.INPUT_FILES)})
     return folder
+
+
+def test_only_animated_episode_finishing_sets_the_ffmpeg_deadline(tmp_path, monkeypatch):
+    runner = Mock()
+    monkeypatch.setattr(cloud.subprocess, "run", runner)
+    cloud.m2(tmp_path, "ep_cloud_p1", "--takelab-export-scene", 2)
+    assert "env" not in runner.call_args.kwargs
+    cloud.m2(tmp_path, "ep_cloud_p1", "--takelab-episode-delivery", "delivery.json")
+    assert runner.call_args.kwargs["env"]["FOLIOCASE_FFMPEG_FINISH_TIMEOUT"] == "900"
+
+
+def test_finish_deadline_reports_the_media_output(tmp_path, monkeypatch):
+    monkeypatch.setenv("FOLIOCASE_FFMPEG_FINISH_TIMEOUT", "90")
+    runner = Mock(side_effect=subprocess.TimeoutExpired("ffmpeg", 90))
+    monkeypatch.setattr(media_tools.subprocess, "run", runner)
+    with pytest.raises(ValueError, match="clip_001.mp4 after 90 seconds"):
+        media_tools.ffmpeg("-i", "input.mp4", str(tmp_path / "clip_001.mp4"))
+    assert runner.call_args.kwargs["timeout"] == 90
 
 
 def test_cloud_state_round_trip_checks_digest_and_rejects_traversal(tmp_path):
@@ -120,13 +141,15 @@ def test_hosted_request_rejects_non_integer_attempt(number):
         cloud.parse_request(json.dumps({"step": "capture", "attempt": number}))
 
 
-@pytest.mark.parametrize(("step", "limit"), [
-    ("keyframe", 4), ("review-keyframe", 4), ("motion", 2), ("review-motion", 2),
+@pytest.mark.parametrize(("step", "stage", "limit"), [
+    ("keyframe", "animate", 4), ("review-keyframe", "animate", 4),
+    ("motion", "animate", 3), ("review-motion", "animate", 3),
+    ("motion", "lip-sync", 2), ("review-motion", "foley", 2),
 ])
-def test_hosted_take_limits_match_generation_and_review(step, limit):
+def test_hosted_take_limits_match_generation_and_review(step, stage, limit):
     for attempt in range(1, limit + 1):
-        request = cloud.parse_request(json.dumps({"step": step, "attempt": str(attempt)}))
+        request = cloud.parse_request(json.dumps({"step": step, "stage": stage, "attempt": str(attempt)}))
         assert request["attempt"] == attempt
     for attempt in (0, limit + 1):
         with pytest.raises(ValueError, match="attempt must be between"):
-            cloud.parse_request(json.dumps({"step": step, "attempt": attempt}))
+            cloud.parse_request(json.dumps({"step": step, "stage": stage, "attempt": attempt}))
