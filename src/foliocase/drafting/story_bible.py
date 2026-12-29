@@ -307,6 +307,14 @@ def validate_shots(value, meta, *, scene_id, narration):
         anchor = _text(row.get("anchor"), "a shot anchor", 120)
         if len(phrase_hits(narration, anchor)) != 1:
             raise ValueError(f"Scene {scene_id}: shot {shot_id} anchor must be an exact unique narration phrase")
+        requires_end = row.get("requires_end_frame", False)
+        ending = _text(row.get("ending_state"), "the visible ending state", 250, optional=True)
+        if type(requires_end) is not bool or (requires_end and not ending):
+            raise ValueError(f"Scene {scene_id}: shot {shot_id} needs a visible ending state for an end frame")
+        storyboard = {"ending_state": ending,
+                      "opening_state": _text(row.get("opening_state"), "the visible opening state", 250, optional=True),
+                      "camera_angle": _text(row.get("camera_angle"), "the camera angle", 60, optional=True),
+                      "requires_end_frame": requires_end}
         shots.append({
             **({"visual_id": row["visual_id"]} if pool else {}),
             "shot_id": shot_id, "purpose": row["purpose"], "framing": row["framing"], "anchor": anchor,
@@ -315,6 +323,7 @@ def validate_shots(value, meta, *, scene_id, narration):
             "character_ids": _refs(row.get("character_ids"), set(meta["character_ids"]), "shot character_ids", scene_id),
             "prop_ids": _refs(row.get("prop_ids"), set(meta["prop_ids"]), "shot prop_ids", scene_id),
             "camera": _text(row.get("camera"), "the camera direction", 60, optional=True),
+            **{key: value for key, value in storyboard.items() if value},
         })
     return shots
 

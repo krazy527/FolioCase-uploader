@@ -190,7 +190,8 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
             print(f"[TakeLab] Capturing narration and shot timing for {len(scenes)} Long scenes.", flush=True)
             for scene, voice, speech in zip(scenes, audio_paths, timings, strict=True):
                 scene_id = scene["scene_id"]
-                delivery_plan = long_animation_plan(scene, plan_records[str(scene_id)], speech, FRAME_RATE)
+                delivery_plan = long_animation_plan(scene, plan_records[str(scene_id)], speech, FRAME_RATE,
+                                                    script=episode["script"])
                 take_lab_export.capture_scene(work_dir, scene_id, voice, delivery_plan, FRAME_RATE, pace)
             return None, None, None, None
     use_legacy_art = not full_animation or getattr(take_lab_delivery, "short_needs_legacy_art", False)
@@ -313,7 +314,8 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
         delivery_plan = plan_records[str(scene_id)]
         if full_animation:
             print(f"[TakeLab] Finishing Long scene {scene_id}.", flush=True)
-            delivery_plan = long_animation_plan(scene, delivery_plan, speech, FRAME_RATE)
+            delivery_plan = long_animation_plan(scene, delivery_plan, speech, FRAME_RATE, script=episode["script"],
+                                                legacy=take_lab_delivery.legacy_storyboard(scene_id))
         scene_media = take_lab_delivery.scene_media(work_dir, scene_id, audio_path, delivery_plan,
                                                      FRAME_RATE, pace) if take_lab_delivery else {}
         if full_animation:

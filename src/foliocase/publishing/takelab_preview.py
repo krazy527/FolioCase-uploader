@@ -7,7 +7,7 @@ from foliocase.audio import mastering, takelab_mix
 from foliocase.drafting.story_bible import phrase_hits
 from foliocase.publishing.production_review import TAKELAB_SELECTION
 from foliocase.services.drive_utils import read_json, upsert_json
-from foliocase.trials import takelab, takelab_assemble, takelab_motion
+from foliocase.trials import takelab, takelab_assemble, takelab_motion, takelab_storyboard
 from foliocase.video.media_tools import ffmpeg
 from foliocase.video.motion import takelab_assembly as media
 
@@ -45,7 +45,10 @@ def short_source(episode):
             "script_sha256": takelab.fingerprint(script)}
 
 
-def animation_shot(scene, intent, narration, cut):
+def animation_shot(scene, intent, narration, cut, *, framing="", legacy=False):
+    if not legacy:
+        return takelab_storyboard.compile_shot(scene, intent, narration, cut, framing)
+    # Rebuild the byte-identical native plan when finishing a saved pre-storyboard delivery.
     intent = intent or {}
     planned = scene.get("shot_plan") or []
     anchor = intent.get("anchor")
@@ -67,13 +70,15 @@ def animation_shot(scene, intent, narration, cut):
             or shot.get("character_ids") or scene.get("character_ids") or []}
 
 
-def long_animation_plan(scene, plan, speech, fps):
+def long_animation_plan(scene, plan, speech, fps, *, script=None, legacy=False):
     rows = []
+    scene = takelab_storyboard.story_context(scene, script or {})
     for row in plan["shots"]:
         start, end = row["start_frame"] / fps, row["end_frame"] / fps
         spoken = " ".join(sentence for index, sentence in enumerate(speech.sentences)
                           if speech.starts.get(index, 0) < end and speech.starts.get(index + 1, speech.duration) > start)
-        rows.append({**row, "animation": animation_shot(scene, row.get("intent"), spoken or scene["narration"], "long")})
+        rows.append({**row, "animation": animation_shot(scene, row.get("intent"), spoken or scene["narration"], "long",
+                                                        framing=row.get("framing", ""), legacy=legacy)})
     return {**plan, "shots": rows}
 
 
@@ -297,6 +302,10 @@ class EpisodeDelivery:
     @property
     def short_needs_legacy_art(self):
         return self.short.source.get("picture_sha256") is not None
+
+    def legacy_storyboard(self, scene_id=None):
+        delivery = self.short if scene_id is None else self.scenes[scene_id]
+        return "storyboard_version" not in delivery.source
 
     def scene_media(self, work_dir, scene_id, voice, plan, fps, tempo):
         options = self.scenes[scene_id].scene_media(work_dir, scene_id, voice, plan, fps, tempo)

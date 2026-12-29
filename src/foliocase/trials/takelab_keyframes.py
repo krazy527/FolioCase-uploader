@@ -16,6 +16,7 @@ import requests
 from foliocase.artwork import artwork_providers
 from foliocase.artwork.comfyui import ComfyUI, ExecutionError, MAX_IMAGE_BYTES
 from foliocase.artwork.visual_direction import compact_text
+from foliocase.trials import takelab_storyboard as storyboard
 from foliocase.trials.takelab import FPS, WIDTH, HEIGHT, bundle_plan, fingerprint, read_json, sha256, write_json
 
 
@@ -111,14 +112,17 @@ def prepare(bundle):
         framing = (row.get("framing") or "").replace("_", " ").strip()
         count = (end - start + MAX_SHOT_FRAMES - 1) // MAX_SHOT_FRAMES
         for part in range(count):
-            story = {field: row[field] for field in ("animation_cut", "action", "narration_anchor") if field in row}
+            story = {field: row[field] for field in ("animation_cut", "action", "narration_anchor", "storyboard") if field in row}
+            prompt = " ".join(filter(None, ("Original 2D cel-shaded film illustration.",
+                                           f"{framing.capitalize()}." if framing else "",
+                                           description, "Keep the image free of lettering.")))
+            if brief := row.get("storyboard"):
+                prompt = storyboard.opening_prompt(brief, row["animation_cut"])
             shots.append({"id": f"shot-{len(shots) + 1:03d}", "source_shot": row["number"],
                           "start_frame": start + (end - start) * part // count,
                           "end_frame": start + (end - start) * (part + 1) // count,
                           "character_ids": sorted(set(people)), **story,
-                          "prompt": " ".join(filter(None, ("Original 2D cel-shaded film illustration.",
-                                                           f"{framing.capitalize()}." if framing else "",
-                                                           description, "Keep the image free of lettering.")))})
+                          "prompt": prompt})
     if cursor != total:
         raise ValueError("TakeLab source shots must cover the entire scene.")
     payload = {"version": VERSION, "bundle_sha256": sha256(bundle / "render_plan.json"), "frames": total,
@@ -205,6 +209,64 @@ def verified_candidate(take):
     return candidate
 
 
+def require_storyboard(shot):
+    if issues := (shot.get("storyboard") or {}).get("issues"):
+        raise ValueError(f"{shot['id']} needs a storyboard correction. {' '.join(issues)}")
+
+
+def attempt_limit(shot):
+    return 2 if shot.get("storyboard") else MAX_ATTEMPTS
+
+
+def storyboard_approved(shot, evidence):
+    if not shot.get("storyboard"):
+        return True
+    visual = evidence.get("visual") or {}
+    return all(visual.get(field) is True for field in ("story_beat", "story_framing"))
+
+
+def ending_input(folder, shot):
+    brief = shot.get("storyboard") or {}
+    if brief.get("requires_end_frame") is not True:
+        return {}
+    ending = folder / shot["id"] / "ending"
+    image, review_path = ending / "keyframe.png", ending / "review.json"
+    if not image.is_file() or not review_path.is_file():
+        raise ValueError(f"{shot['id']} needs an explicitly reviewed end frame before animation.")
+    digest = sha256(image)
+    review = read_json(review_path)
+    if (review != {"storyboard_sha256": fingerprint(brief), "image_sha256": digest, "verdict": "pass"}):
+        raise ValueError(f"{shot['id']} end frame review no longer matches its storyboard and image.")
+    check_picture(image)
+    return {"end_image": image.relative_to(folder).as_posix(), "end_image_sha256": digest,
+            "end_review_sha256": sha256(review_path)}
+
+
+def approve_ending(bundle, shot_id, image):
+    """Record a human-reviewed ending image for one exact storyboard revision."""
+    folder, plan = prepare(bundle)
+    shot, _ = attempt_folder(folder, plan, shot_id, 1)
+    require_storyboard(shot)
+    brief = shot.get("storyboard") or {}
+    if brief.get("requires_end_frame") is not True:
+        raise ValueError(f"{shot_id} does not require an end frame.")
+    check_picture(image)
+    ending = folder / shot_id / "ending"
+    ending.mkdir(exist_ok=True, parents=True)
+    target, receipt = ending / "keyframe.png", ending / "review.json"
+    digest = sha256(image)
+    if receipt.is_file():
+        if ending_input(folder, shot)["end_image_sha256"] != digest:
+            raise ValueError("The existing approved end frame is locked to this storyboard revision.")
+        return receipt
+    data = image.read_bytes()
+    if hashlib.sha256(data).hexdigest() != digest:
+        raise ValueError("The end frame changed during approval.")
+    publish_file(target, data=data)
+    publish_file(receipt, metadata={"storyboard_sha256": fingerprint(brief), "image_sha256": digest, "verdict": "pass"})
+    return receipt
+
+
 def drive_references(names, references):
     if not 1 <= len(names) <= MAX_PROVIDER_REFERENCES or not set(names) <= references.keys():
         return {}
@@ -227,7 +289,8 @@ def retryable(take):
 def take_seed(plan, shot_id, attempt, folder):
     original = int(fingerprint([plan, shot_id, attempt])[:8], 16)
     recovery = folder / shot_id / "recovery.json"
-    if attempt != MAX_ATTEMPTS or not recovery.is_file():
+    shot, _ = attempt_folder(folder, plan, shot_id, attempt)
+    if attempt != attempt_limit(shot) or not recovery.is_file():
         return original
     seed = read_json(recovery)["seed"]
     if type(seed) is not int or not 0 <= seed < 2**32:
@@ -238,6 +301,7 @@ def take_seed(plan, shot_id, attempt, folder):
 def render(bundle, shot_id, workflow, output_node, engine, references, *, attempt=1, correction="", port=8188, wait=180):
     folder, plan = prepare(bundle)
     shot, take = attempt_folder(folder, plan, shot_id, attempt)
+    require_storyboard(shot)
     engine, correction = engine.strip(), correction.strip()
     if not engine or not 1 <= wait <= 1800 or not 1 <= port <= 65535 or len(correction) > 400 or "\0" in correction:
         raise ValueError("Supply an engine revision, a valid port and wait time, and a short correction for retries.")
@@ -313,6 +377,7 @@ def render(bundle, shot_id, workflow, output_node, engine, references, *, attemp
 def render_with_portraits(bundle, shot_id, references, *, attempt=1, correction=""):
     folder, plan = prepare(bundle)
     shot, take = attempt_folder(folder, plan, shot_id, attempt)
+    require_storyboard(shot)
     correction = correction.strip()
     if not drive_references(shot["character_ids"], references):
         raise ValueError(f"{shot_id} requires every cast portrait and a maximum of four reference inputs.")
@@ -416,6 +481,9 @@ def assess(candidate, evidence):
         issues.append("Wrong identity")
     if visual.get("blank") is True:
         issues.append("Blank image")
+    for field, label in (("story_beat", "Required story detail missing"), ("story_framing", "Storyboard framing mismatch")):
+        if visual.get(field) is False:
+            issues.append(label)
     if candidate["references"]:
         identity = evidence.get("identity") or {}
         if not isinstance(identity, dict):
@@ -433,8 +501,10 @@ def assess(candidate, evidence):
 
 def review(bundle, shot_id, attempt, evidence_file):
     folder, plan = prepare(bundle)
-    _, take = attempt_folder(folder, plan, shot_id, attempt)
+    shot, take = attempt_folder(folder, plan, shot_id, attempt)
     report = assess(verified_candidate(take), read_json(Path(evidence_file)))
+    if report["status"] == "approved" and not storyboard_approved(shot, report["evidence"]):
+        raise ValueError(f"{shot_id} needs explicit story beat and framing evidence.")
     publish_file(take / "review.json", metadata=report)
     return report
 
@@ -491,6 +561,8 @@ def creator_option(folder, shot, attempt, *, last_resort=False):
             or review != assess(candidate, evidence)):
         raise ValueError("Creator review needs the exact shot, references, image and review.")
     issues = review["issues"]
+    if not storyboard_approved(shot, evidence):
+        return None
     allowed = {"Visual audit failed", "Visible text"}
     if (take / "failure.json").exists() or any(issue not in allowed and not (last_resort and identity_issue(issue))
                                                for issue in issues):
@@ -511,6 +583,7 @@ def motion_input(bundle):
     folder, plan = prepare(bundle)
     accepted = []
     for shot in plan["shots"]:
+        require_storyboard(shot)
         marker = folder / shot["id"] / "creator-review.json"
         if marker.is_file():
             choice = read_json(marker)
@@ -531,7 +604,7 @@ def motion_input(bundle):
                 continue
             raw_review = decision.read_bytes()
             report = json.loads(raw_review)
-            if report.get("status") != "approved":
+            if report.get("status") != "approved" or not storyboard_approved(shot, report["evidence"]):
                 continue
             candidate = verified_candidate(take)
             if (candidate.get("plan_sha256") != sha256(folder / "plan.json") or candidate.get("shot") != shot["id"]
@@ -557,12 +630,15 @@ def motion_input(bundle):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    for command in ("plan", "render", "review", "audit", "motion-input"):
+    for command in ("plan", "render", "review", "audit", "motion-input", "approve-ending"):
         child = commands.add_parser(command)
         child.add_argument("bundle", type=Path)
         if command in {"render", "review", "audit"}:
             child.add_argument("--shot", required=True)
             child.add_argument("--attempt", type=int, default=1)
+        if command == "approve-ending":
+            child.add_argument("--shot", required=True)
+            child.add_argument("--image", type=Path, required=True)
         if command in {"render", "audit"}:
             child.add_argument("--reference", metavar="CHARACTER=FILE", action="append", default=[])
         if command == "render":
@@ -600,6 +676,8 @@ def main():
                                       recognition=args.ocr_recognition, references=refs, weights=args.clip_weights,
                                       regions=read_json(args.regions) if args.regions else {},
                                       vision_model=args.vision_model), ensure_ascii=False)
+        elif args.command == "approve-ending":
+            result = approve_ending(args.bundle, args.shot, args.image)
         else:
             result = motion_input(args.bundle)
     except (OSError, ValueError, KeyError, AttributeError, ImportError, requests.RequestException) as error:

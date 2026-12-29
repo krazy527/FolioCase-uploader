@@ -292,6 +292,12 @@ def build_vertical_short(episode, files_map, drive, audio_paths, cta_path, work_
                 boundaries = sorted({0, frames, left, right, *(point for point in boundaries
                                     if point <= left - SHORT_FRAME_RATE or point >= right + SHORT_FRAME_RATE)})
         artwork = []
+        if animation_export or animation_delivery:
+            from foliocase.publishing.takelab_preview import animation_shot
+            from foliocase.trials.takelab_storyboard import story_context
+
+            story_scene = story_context(scene, script)
+            legacy_storyboard = animation_delivery and animation_delivery.legacy_storyboard()
         for shot, (left, right) in enumerate(zip(boundaries, boundaries[1:])):
             end_frame = start_frame + right
             if end_frame <= previous_frame:
@@ -318,12 +324,12 @@ def build_vertical_short(episode, files_map, drive, audio_paths, cta_path, work_
                 shot_type, detail = intent["shot_type"], intent["shot_type"] in ("close_up", "detail")
             shot_id = len(clip_paths) + 1
             if animation_export or animation_delivery:
-                from foliocase.publishing.takelab_preview import animation_shot
                 relevant = " ".join(cue.text for cue in segment["captions"]
                                     if cue.start < right / SHORT_FRAME_RATE and cue.end > left / SHORT_FRAME_RATE)
                 animation_shots.append({
                     "number": shot_id, "start_frame": previous_frame, "end_frame": end_frame,
-                    "framing": shot_type, "animation": animation_shot(scene, intent, relevant or segment["text"], "short"),
+                    "framing": shot_type, "animation": animation_shot(story_scene, intent, relevant or segment["text"], "short",
+                                                                     framing=shot_type, legacy=legacy_storyboard),
                 })
             picture = str(work_dir / f"short_shot_{shot_id:03d}.jpg")
             clip = str(work_dir / f"vclip_{shot_id:03d}.mp4")

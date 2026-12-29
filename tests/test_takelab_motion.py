@@ -471,7 +471,8 @@ def test_full_animation_requires_exact_long_and_short_deliveries(tmp_path, media
                 "request_sha256": takelab.sha256(request), "plan_sha256": takelab.sha256(folder / "plan.json")}
         takelab.write_json(take / "keyframe.json", data)
         takelab.write_json(take / "review.json", keys.assess(data, {"image_sha256": data["image_sha256"],
-                           "ocr": {"engine": "fixture", "text": []}, "visual": {"engine": "fixture", "verdict": "pass"}}))
+                           "ocr": {"engine": "fixture", "text": []}, "visual": {"engine": "fixture", "verdict": "pass",
+                               "story_beat": True, "story_framing": True}}))
         plan_path = motion.prepare(bundle)
         clip = motion.render(plan_path, shot["id"], "animate", profiles, port=port)
         assert shot["action"] in list(prompts.values())[-1]["1"]["inputs"]["prompt"]

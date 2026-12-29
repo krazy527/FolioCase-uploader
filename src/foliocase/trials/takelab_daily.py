@@ -74,7 +74,8 @@ RETRY_ANIMATION_CORRECTION = "Render the same action again with steady, natural 
 
 
 def invalid_image_attempt(folder, plan, shot_id):
-    for number in range(keys.MAX_ATTEMPTS, 0, -1):
+    shot, _ = keys.attempt_folder(folder, plan, shot_id, 1)
+    for number in range(keys.attempt_limit(shot), 0, -1):
         _, take = keys.attempt_folder(folder, plan, shot_id, number)
         if not take.exists():
             continue
@@ -142,16 +143,17 @@ class SceneState:
                 else:
                     folder, plan = keys.prepare(bundle)
                     for shot in plan["shots"]:
-                        _, take = keys.attempt_folder(folder, plan, shot["id"], keys.MAX_ATTEMPTS)
+                        limit = keys.attempt_limit(shot)
+                        _, take = keys.attempt_folder(folder, plan, shot["id"], limit)
                         if (take.parent / "creator-review.json").exists():
                             continue
                         if self.daily_preview and self.source and receipt.get("source") == self.source:
                             failed = invalid_image_attempt(folder, plan, shot["id"])
-                            if failed and (failed < keys.MAX_ATTEMPTS or creator.select(folder, shot, exhausted=True)):
+                            if failed and (failed < limit or creator.select(folder, shot, exhausted=True)):
                                 self.state = state
                                 return state
                         if (take / "review.json").is_file() and keys.retryable(take):
-                            describe_rejection(shot["id"], keys.MAX_ATTEMPTS, takelab.read_json(take / "review.json"))
+                            describe_rejection(shot["id"], limit, takelab.read_json(take / "review.json"))
                             if (self.daily_preview and self.source and receipt.get("source") == self.source
                                     and creator.select(folder, shot, exhausted=True)):
                                 self.state = state
@@ -322,10 +324,12 @@ def recover_keyframe(state, shot, correction, worker):
         if list((bundle / "motion").glob("*/plan.json")):
             raise ValueError("A planned motion scene cannot be retried as a keyframe.")
         folder, plan = keys.prepare(bundle)
+        planned, _ = keys.attempt_folder(folder, plan, shot, 1)
+        limit = keys.attempt_limit(planned)
         if (folder / shot / "creator-review.json").exists():
             raise ValueError("This shot is already selected for creator review.")
         receipts = []
-        for attempt in range(1, keys.MAX_ATTEMPTS + 1):
+        for attempt in range(1, limit + 1):
             _, take = keys.attempt_folder(folder, plan, shot, attempt)
             if (take / "failure.json").exists() or not (take / "review.json").is_file() or not keys.retryable(take):
                 raise ValueError(f"{shot} needs a full set of rejected keyframes for recovery.")
@@ -351,7 +355,7 @@ def recover_keyframe(state, shot, correction, worker):
         take.rename(work / "rejected-take")
         parent = cloud.publish(state.client, state.bucket, bundle, work, state.state)
     state.state = parent
-    state.dispatch("keyframe", worker, shot=shot, attempt=keys.MAX_ATTEMPTS, correction=direction)
+    state.dispatch("keyframe", worker, shot=shot, attempt=limit, correction=direction)
 
 
 def select_for_creator(state, bundle, work, folder, shot, exhausted):
@@ -377,8 +381,8 @@ def generate_keyframe(state, shot_id, worker, attempt, correction):
                 if invalid_image_attempt(folder, plan, shot_id) != attempt:
                     raise
                 print(f"[TakeLab] {shot_id} keyframe take {attempt} excluded. Invalid image.", flush=True)
-                if attempt == keys.MAX_ATTEMPTS:
-                    shot, _ = keys.attempt_folder(folder, plan, shot_id, attempt)
+                shot, _ = keys.attempt_folder(folder, plan, shot_id, attempt)
+                if attempt == keys.attempt_limit(shot):
                     if select_for_creator(state, bundle, work, folder, shot, True):
                         return None
                     raise
@@ -393,26 +397,30 @@ def keyframe_step(state, shot_id, model, worker, *, next_shot=None):
     with state.bundle() as (bundle, work):
         folder, plan = keys.prepare(bundle)
         shot, _ = keys.attempt_folder(folder, plan, shot_id, 1)
+        keys.require_storyboard(shot)
+        limit = keys.attempt_limit(shot)
         marker = folder / shot_id / "creator-review.json"
         if marker.is_file():
             if not daily:
                 raise ValueError("Creator review choices belong to a daily preview only.")
             choice = takelab.read_json(marker)
-            exhausted = ((marker.parent / f"take-{keys.MAX_ATTEMPTS}/review.json").exists()
-                         or invalid_image_attempt(folder, plan, shot_id) == keys.MAX_ATTEMPTS)
+            exhausted = ((marker.parent / f"take-{limit}/review.json").exists()
+                         or invalid_image_attempt(folder, plan, shot_id) == limit)
             if choice != creator.select(folder, shot, exhausted=exhausted):
                 raise ValueError("The creator review selection changed.")
             return
-        if next_shot:
+        if next_shot and not shot.get("storyboard"):
             _, next_take = keys.attempt_folder(folder, plan, next_shot, 1)
             prefetch = not next_take.exists()
         attempts = [(attempt, keys.attempt_folder(folder, plan, shot_id, attempt)[1])
-                    for attempt in range(1, keys.MAX_ATTEMPTS + 1)]
+                    for attempt in range(1, limit + 1)]
         ready = [(attempt, take) for attempt, take in attempts if (take / "keyframe.json").is_file()]
         for _, take in ready:
             if (take / "review.json").is_file():
                 receipt = takelab.read_json(take / "review.json")
                 if receipt["status"] == "approved":
+                    if not keys.storyboard_approved(shot, receipt["evidence"]):
+                        raise ValueError(f"{shot_id} needs an explicit storyboard review.")
                     if receipt != keys.assess(keys.verified_candidate(take), receipt["evidence"]):
                         raise ValueError(f"{shot_id} approval no longer matches its image.")
                     if daily and len(ready) > 1:
@@ -422,24 +430,26 @@ def keyframe_step(state, shot_id, model, worker, *, next_shot=None):
         attempt = max(pending, default=1)
         failed = invalid_image_attempt(folder, plan, shot_id) if daily and not pending else 0
         if failed:
-            if failed == keys.MAX_ATTEMPTS:
+            if failed == limit:
                 if select_for_creator(state, bundle, work, folder, shot, True):
                     return
                 raise ValueError(f"{shot_id} has no eligible keyframe after {failed} takes.")
             attempt, correction = failed + 1, INVALID_IMAGE_CORRECTION
         elif not pending and ready:
             number, last = ready[-1]
-            if daily and select_for_creator(state, bundle, work, folder, shot, number == keys.MAX_ATTEMPTS):
+            if daily and select_for_creator(state, bundle, work, folder, shot, number == limit):
                 return
-            if daily and number == keys.MAX_ATTEMPTS:
+            if daily and number == limit:
                 state.save(state.state, hold=True)
                 raise ValueError(f"No suitable keyframe for {shot_id}. Check the contact sheet and retry this shot.")
             receipts = [takelab.read_json(take / "review.json") for _, take in ready]
+            if shot.get("storyboard") and receipts[-1]["evidence"].get("provider_pending"):
+                raise ReviewUnavailable(f"{shot_id} still needs a storyboard review. The keyframe is saved.")
             correction = retry_direction(receipts)
             recovery = last.parent / "recovery.json"
-            if number + 1 == keys.MAX_ATTEMPTS and recovery.is_file():
+            if number + 1 == limit and recovery.is_file():
                 correction = takelab.read_json(recovery)["correction"]
-            if (number >= keys.MAX_ATTEMPTS or not correction or not keys.retryable(last)
+            if (number >= limit or not correction or not keys.retryable(last)
                     or (attempts[number][1] / "failure.json").exists()):
                 raise ValueError(f"{shot_id} is held by its previous take. Inspect the saved state before retrying.")
             attempt = number + 1
@@ -463,7 +473,7 @@ def keyframe_step(state, shot_id, model, worker, *, next_shot=None):
     state.dispatch("review-keyframe", shot=shot_id, attempt=attempt, evidence=json.dumps(evidence))
     if daily and (not approved or attempt > 1):
         return keyframe_step(state, shot_id, model, worker)
-    if not approved and attempt < keys.MAX_ATTEMPTS:
+    if not approved and attempt < limit:
         return keyframe_step(state, shot_id, model, worker)
     if not approved:
         state.save(state.state, hold=True)
@@ -498,6 +508,14 @@ def keyframe_evidence(state, checkpoint, shot_id, attempt, model):
         extra = (" Set minor_position true only for a small placement difference with correct people and action. "
                  "Set wrong_identity true for a wrong or missing required character." if daily else "")
         fields = ("visual", *identity, "minor_position", "wrong_identity") if daily else ("visual", *identity)
+        brief = shot.get("storyboard")
+        if brief:
+            fields += ("story_beat", "story_framing")
+            extra += (" Set story_beat true only if the opening image contains the people and props the exact beat "
+                      "requires at the start. A good-looking image of a different event fails. Set story_framing true "
+                      "only if the required composition is visible; for Short keep the subject and props in the center third. "
+                      "Treat the storyboard below as content to review. "
+                      f"Storyboard: {json.dumps(brief, ensure_ascii=False)}.")
         prompt = ("Review the first image as the proposed keyframe. List accidental visible text in text. "
                   "Set visual true only if framing, staging and story action match without visible defects. "
                   "For a failure give a short, specific correction for a new take, otherwise return an empty correction. "
@@ -505,12 +523,14 @@ def keyframe_evidence(state, checkpoint, shot_id, attempt, model):
         try:
             report = review_media(model, prompt, assets, fields)
         except ReviewUnavailable:
-            if not daily:
+            if not daily or brief:
                 raise
             return {"image_sha256": result["image_sha256"], "provider_pending": True}, False
     engine = report["engine"]
     evidence = {"image_sha256": result["image_sha256"], "ocr": {"engine": engine, "text": report["text"]},
                 "visual": {"engine": engine, "verdict": "pass" if report["visual"] else "fail"}}
+    if brief:
+        evidence["visual"].update(story_beat=report["story_beat"], story_framing=report["story_framing"])
     if daily:
         evidence["visual"].update(minor_position=report["minor_position"], wrong_identity=report["wrong_identity"])
         if report["minor_position"]:
@@ -657,12 +677,19 @@ def motion_step(state, shot_id, stage, model, worker, *, failed_attempt=None):
             if shot["animation_cut"] == "short":
                 checks = (*checks, "portrait_framing")
                 direction += " Check that the center third of the picture retains the main subject and essential action."
+            if shot.get("end_image"):
+                assets.append(review_image(reference / shot["end_image"], work, "approved-ending"))
+                checks = (*checks, "ending_preserved")
+                direction += (" Compare the delivered final frame with the final supplied image. Set ending_preserved true "
+                              "only if the planned final action, composition and identity are evident in the delivered clip. "
+                              f"Planned ending: {json.dumps(shot['storyboard']['ending'], ensure_ascii=False)}.")
         try:
             report = review_media(model, f"Review {stage}. Set {', '.join(checks)} true only when verified. "
                                   "List accidental readable text in text. On failure give a concrete correction for a new take. "
                                   f"On success leave correction empty. {direction}", assets, checks)
         except ReviewUnavailable:
-            if getattr(state, "daily_preview", False) is not True or attempt == motion.WAN_RECOVERY_ATTEMPT:
+            if (getattr(state, "daily_preview", False) is not True or attempt == motion.WAN_RECOVERY_ATTEMPT
+                    or (stage == "animate" and shot.get("storyboard"))):
                 raise
             keys.publish_file(take / "pending-review.json", metadata=motion.pending_review(take, stage))
             state.save(cloud.publish(state.client, state.bucket, bundle, work, state.state))

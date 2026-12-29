@@ -68,8 +68,10 @@ def measure_mix(path):
 def ffmpeg(*args, cwd=None):
     finishing_timeout = os.environ.get("FOLIOCASE_FFMPEG_FINISH_TIMEOUT")
     options = {"timeout": int(finishing_timeout)} if finishing_timeout else {}
+    progress = ["-progress", "pipe:1", "-stats_period", "15"] if finishing_timeout else []
     try:
-        subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *args], cwd=cwd, check=True, **options)
+        subprocess.run(["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y", *progress, *args],
+                       cwd=cwd, check=True, **options)
     except subprocess.TimeoutExpired:
         output = Path(str(args[-1])).name
         raise ValueError(f"FFmpeg timed out finishing {output} after {finishing_timeout} seconds.") from None

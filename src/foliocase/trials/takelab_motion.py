@@ -12,6 +12,7 @@ import requests
 
 from foliocase.artwork.comfyui import ComfyUI, ExecutionError
 from foliocase.trials import takelab_keyframes as keys
+from foliocase.trials import takelab_storyboard as storyboard
 from foliocase.trials.takelab import FPS, SAMPLE_RATE, SAMPLES_PER_FRAME, bundle_plan, file_manifest, fingerprint, read_json, sha256, verify_files
 from foliocase.video.media_tools import require_media_tools
 from foliocase.video.motion import takelab_media as media
@@ -60,7 +61,7 @@ def direction(shot, prompt, settings):
     sound = settings.get("foley_prompt", "")
     if not isinstance(action, str) or not action.strip() or len(action) > 800 or not isinstance(sound, str) or len(sound) > 500:
         raise ValueError("Provide a concise motion direction and Foley cue description.")
-    if shot.get("animation_cut"):
+    if shot.get("animation_cut") and not shot.get("storyboard"):
         action = (f"Animate this as a continuous shot. {action.strip()} Start the visible action early. "
                   "Maintain natural motion through the cut and preserve the faces, staging and props from the keyframe.")
     if foley and not sound.strip():
@@ -72,7 +73,9 @@ def direction(shot, prompt, settings):
     seed = settings.get("seed")
     if seed is not None and (type(seed) is not int or not 0 <= seed < 2**32):
         raise ValueError("Use a 32-bit unsigned motion seed.")
-    return {**shot, "tier": tier, "prompt": f"{prompt} {action.strip()}", "speech": spoken or None,
+    text = (storyboard.motion_prompt(shot["storyboard"], shot["animation_cut"], action.strip())
+            if shot.get("storyboard") else f"{prompt} {action.strip()}")
+    return {**shot, "tier": tier, "prompt": text, "speech": spoken or None,
             "allow_hold": hold, "foley": foley, "foley_prompt": sound.strip(),
             **({"foley_replaces": sorted(set(replaces))} if replaces else {}),
             **({"seed": seed} if seed is not None else {})}
@@ -90,7 +93,9 @@ def prepare(bundle, directions=None):
     planned = []
     for shot in approved["shots"]:
         keyframe = keyframe_shots[shot["shot"]]
-        story = {field: keyframe[field] for field in ("animation_cut", "action", "narration_anchor") if field in keyframe}
+        story = {field: keyframe[field] for field in ("animation_cut", "action", "narration_anchor", "storyboard")
+                 if field in keyframe}
+        story.update(keys.ending_input(handoff.parent, keyframe))
         planned.append(direction({**shot, **story}, keyframe["prompt"], choices.get(shot["shot"], {})))
     plan = {"version": VERSION, "bundle_sha256": sha256(bundle / "render_plan.json"),
             "keyframes_sha256": sha256(handoff), "fps": FPS, "frames": parent["frames"],
@@ -116,6 +121,11 @@ def context(path):
     handoff = keys.motion_input(bundle)
     if (sha256(bundle / "render_plan.json") != plan["bundle_sha256"] or sha256(handoff) != plan["keyframes_sha256"]):
         raise ValueError("The private bundle or approved keyframes changed. Prepare a new motion plan.")
+    for shot in plan["shots"]:
+        if shot.get("end_image"):
+            endpoint = keys.ending_input(handoff.parent, {**shot, "id": shot["shot"]})
+            if any(shot.get(key) != value for key, value in endpoint.items()):
+                raise ValueError("The approved end frame changed. Prepare a new motion plan.")
     return bundle, path.parent, handoff.parent, plan
 
 
@@ -144,6 +154,48 @@ def profile(path, shot, stage):
             or node.get("inputs", {}).get("filename_prefix") != "__FOLIOCASE_OUTPUT__"):
         raise ValueError(f"Choose a supported output node for {stage} with the __FOLIOCASE_OUTPUT__ prefix.")
     return row, graph, fps, step
+
+
+def ltx_end_frame_graph(graph):
+    """Attach an ending image to the pinned native LTX graph, then drop the guide latents before decode."""
+    expected = {"6": "LTXVImgToVideo", "7": "LTXVConditioning", "8": "LTXVScheduler",
+                "10": "SamplerCustom", "11": "VAEDecode"}
+    if any(graph.get(key, {}).get("class_type") != name for key, name in expected.items()) or set(graph) & {"14", "15", "16"}:
+        raise ValueError("A reviewed end frame requires the built-in LTX first/last-frame workflow.")
+    graph["14"] = {"class_type": "LoadImage", "inputs": {"image": "__FOLIOCASE_END_KEYFRAME__"}}
+    graph["15"] = {"class_type": "LTXVAddGuide", "inputs": {"positive": ["7", 0], "negative": ["7", 1],
+                   "vae": graph["6"]["inputs"]["vae"], "latent": ["6", 2], "image": ["14", 0],
+                   "frame_idx": -1, "strength": 1.0}}
+    graph["8"]["inputs"]["latent"] = ["15", 2]
+    graph["10"]["inputs"].update(positive=["15", 0], negative=["15", 1], latent_image=["15", 2])
+    graph["16"] = {"class_type": "LTXVCropGuides", "inputs": {"positive": ["15", 0], "negative": ["15", 1],
+                   "latent": ["10", 0]}}
+    graph["11"]["inputs"]["samples"] = ["16", 2]
+
+
+def animation_profile(path, shot, stage):
+    row, graph, fps, step = profile(path, shot, stage)
+    portrait = False
+    if stage == "animate":
+        if shot.get("end_image"):
+            ltx_end_frame_graph(graph)
+        nodes = [node["inputs"] for node in graph.values()
+                 if node.get("class_type") in {"LTXVImgToVideo", "Wan22ImageToVideoLatent"}]
+        if len(nodes) == 1 and shot.get("animation_cut") == "short":
+            size = nodes[0]
+            size["width"], size["height"] = min(size["width"], size["height"]), max(size["width"], size["height"])
+            portrait = True
+    return row, graph, fps, step, portrait
+
+
+def animation_controls(graph):
+    fields = {"LTXVImgToVideo": ("width", "height", "strength", "length"),
+              "Wan22ImageToVideoLatent": ("width", "height", "length"),
+              "LTXVAddGuide": ("strength", "frame_idx"), "LTXVScheduler": ("steps", "base_shift", "max_shift"),
+              "KSamplerSelect": ("sampler_name",), "SamplerCustom": ("cfg", "noise_seed"),
+              "KSampler": ("steps", "cfg", "sampler_name", "scheduler", "seed")}
+    return {node["class_type"]: {key: node["inputs"][key] for key in fields[node["class_type"]] if key in node["inputs"]}
+            for node in graph.values() if node["class_type"] in fields}
 
 
 def bind(graph, values):
@@ -176,10 +228,12 @@ def assess(take, stage, evidence):
     if evidence.get("sha256") != result["files"][OUTPUT[stage]]["sha256"]:
         raise ValueError("Review the exact delivered picture or Foley SHA-256.")
     required = QA[stage]
-    if stage == "animate" and (cut := read_json(take / "request.json").get("animation_cut")):
+    if stage == "animate" and (cut := (request := read_json(take / "request.json")).get("animation_cut")):
         required += ("identity_preserved", "story_action")
         if cut == "short":
             required += ("portrait_framing",)
+        if "END_KEYFRAME" in request.get("inputs", {}):
+            required += ("ending_preserved",)
     verdict = evidence.get("verdict")
     if verdict not in {"pass", "fail"} or (verdict == "pass" and any(evidence.get(key) is not True for key in required)):
         raise ValueError(f"Approval for {stage} requires explicit checks for {', '.join(required)}.")
@@ -237,6 +291,8 @@ def animation_choice(base):
     """
     plan_path = base.parent.parent / "plan.json"
     shot = selected(read_json(plan_path), base.parent.name)
+    if shot.get("storyboard"):
+        return None
     options, fallbacks = [], []
     for number in range(1, saved_animation_attempts(base) + 1):
         take = base / f"take-{number}"
@@ -411,6 +467,8 @@ def saved_animation_attempts(base):
 def can_retry_story_animation(shot, base, previous_attempt=MAX_ATTEMPTS):
     if not shot.get("animation_cut"):
         return False
+    if shot.get("end_image") and previous_attempt == STORY_ANIMATION_ATTEMPTS:
+        return False  # the installed Wan 5B recovery graph accepts only an opening frame
     retry = base / f"take-{previous_attempt + 1}"
     if any((retry / name).exists() for name in ("failure.json", "review.json", "pending-review.json")):
         return False
@@ -425,7 +483,8 @@ def can_retry_story_animation(shot, base, previous_attempt=MAX_ATTEMPTS):
     if receipt != assess(previous, "animate", evidence):
         raise ValueError("Animation review no longer matches its take.")
     return evidence["verdict"] == "fail" and any(
-        evidence.get(field) is False for field in ("continuity", "identity_preserved", "motion", "story_action", "portrait_framing")
+        evidence.get(field) is False for field in ("continuity", "identity_preserved", "motion", "story_action",
+                                                   "portrait_framing", "ending_preserved")
     )
 
 
@@ -482,6 +541,7 @@ def render(path, shot_id, stage, profiles, *, port=8188, wait=300, attempt=1, co
     require_attempt(base, stage, attempt, correction, limit=attempt_limit(shot, stage))
     profile_path = Path(profiles).resolve()
     render_shot = shot
+    guided = stage == "animate" and bool(shot.get("end_image"))
     if attempt == WAN_RECOVERY_ATTEMPT:
         if wan_profiles is None:
             raise ValueError("Install the Wan recovery profile before rendering this take.")
@@ -493,7 +553,7 @@ def render(path, shot_id, stage, profiles, *, port=8188, wait=300, attempt=1, co
             same_request = base / f"take-{attempt}" / "request.json"
             if same_request.exists():
                 retry_tier = read_json(same_request)["tier"]
-            elif "hero_14b" in read_json(profile_path):
+            elif not guided and "hero_14b" in read_json(profile_path):
                 retry_tier = "hero_14b"
             elif alternate_profiles and shot["tier"] == "narration_fast":
                 retry_tier = "narration_detail"
@@ -502,21 +562,15 @@ def render(path, shot_id, stage, profiles, *, port=8188, wait=300, attempt=1, co
             render_shot = {**shot, "tier": retry_tier}
             if retry_tier == "narration_detail" and alternate_profiles:
                 profile_path = Path(alternate_profiles).resolve()
-    row, graph, fps, step = profile(profile_path, render_shot, stage)
-    portrait = False
-    if stage == "animate" and shot.get("animation_cut") == "short":
-        portrait_nodes = [node for node in graph.values()
-                          if node.get("class_type") in {"LTXVImgToVideo", "Wan22ImageToVideoLatent"}]
-        if len(portrait_nodes) == 1:
-            size = portrait_nodes[0]["inputs"]
-            size["width"], size["height"] = min(size["width"], size["height"]), max(size["width"], size["height"])
-            portrait = True
+    row, graph, fps, step, portrait = animation_profile(profile_path, render_shot, stage)
     frames = shot["end_frame"] - shot["start_frame"]
     take = base / f"take-{attempt}"
     take.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".stage-", dir=take) as work:
         work = Path(work)
         inputs = {"KEYFRAME": (keyframes / shot["image"], "image/png")} if stage == "animate" else {"VIDEO": (picture, "video/mp4")}
+        if guided:
+            inputs["END_KEYFRAME"] = (keyframes / shot["end_image"], "image/png")
         if stage == "lip-sync":
             voice = work / "dialogue.wav"
             media.dialogue_slice(bundle / "input" / "voice.wav", voice, shot)
@@ -524,6 +578,8 @@ def render(path, shot_id, stage, profiles, *, port=8188, wait=300, attempt=1, co
         hashes = {key: sha256(file) for key, (file, _) in inputs.items()}
         if stage == "animate" and hashes["KEYFRAME"] != shot["image_sha256"]:
             raise ValueError("The approved keyframe changed before submission.")
+        if guided and hashes["END_KEYFRAME"] != shot["end_image_sha256"]:
+            raise ValueError("The approved end frame changed before submission.")
         if stage != "animate" and hashes["VIDEO"][:24] != base.name:
             raise ValueError("The approved input picture changed before submission.")
         request = {"version": VERSION, "plan_sha256": sha256(folder / "plan.json"), "shot": shot_id, "stage": stage,
@@ -534,14 +590,16 @@ def render(path, shot_id, stage, profiles, *, port=8188, wait=300, attempt=1, co
             request["animation_cut"] = shot["animation_cut"]
         if stage == "animate" and "seed" in shot:
             request["seed"] = (shot["seed"] + attempt - 1) % 2**32
-        duration = frames + (12 if stage == "animate" else 0)
-        if attempt > 1 and (base / "take-1" / "failure.json").exists():
+        duration = frames + (12 if stage == "animate" and not guided else 0)
+        if not guided and attempt > 1 and (base / "take-1" / "failure.json").exists():
             diagnosis, _ = failed_media(base, stage, 1)
             if diagnosis == "Motion output is too short" or diagnosis.startswith("Foley output is more than"):
                 duration += FPS // 2
                 request["duration_frames"] = duration
         native = (duration * fps + FPS - 1) // FPS
         native = 1 + (native - 1 + step - 1) // step * step
+        if guided:
+            native = max(9, native)
         prompts = {"animate": shot["prompt"],
                    "lip-sync": "Match the original visible character's mouth to the supplied solo dialogue and preserve staging.",
                    "foley": shot["foley_prompt"] + " Literal synchronized effects only. No music or speech."}
@@ -586,6 +644,7 @@ def render(path, shot_id, stage, profiles, *, port=8188, wait=300, attempt=1, co
                 # In a story cut a short still interval is for the reviewer to judge, not a technical failure.
                 technical = media.conform_video(source, output, frames, animate=stage == "animate",
                                                allow_hold=shot["allow_hold"], **({"portrait": True} if portrait else {}),
+                                               **({"end_guided_frames": native} if guided else {}),
                                                **({"tolerate_freeze": True} if stage == "animate" and shot.get("animation_cut") else {}))
                 samples = media.review_frames(output, work, frames)
         except (ExecutionError, subprocess.CalledProcessError) as error:
@@ -601,8 +660,11 @@ def render(path, shot_id, stage, profiles, *, port=8188, wait=300, attempt=1, co
         files = file_manifest(work, (OUTPUT[stage], *samples))
         for name in files:
             (work / name).replace(take / name)
-        keys.publish_file(take / "result.json", metadata={"request_sha256": sha256(request_path), "technical": technical,
-                          "review_frames": samples, "files": files})
+        result = {"request_sha256": sha256(request_path), "technical": technical, "review_frames": samples, "files": files}
+        if stage == "animate":
+            result["generation"] = {"engine": row["engine"], "fps": fps, "native_frames": native,
+                                    "inputs": hashes, "controls": animation_controls(bound)}
+        keys.publish_file(take / "result.json", metadata=result)
     return take / OUTPUT[stage]
 
 

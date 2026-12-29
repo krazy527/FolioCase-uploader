@@ -396,6 +396,18 @@ Use a fresh M2 Drive Preview on the same episode, scene, tier and directions. Le
 - A technically failed take can never supply preview media. If the other animation take passed local checks and has a creative rejection, it remains eligible for creator review subject to the identity checks above.
 - Both technical attempts failing, an unresolved submission, a changed request, an unknown worker error or a fixed lip-sync graph need investigation. Inspect the Actions summary and worker location before changing the graph or supplying a corrected state. Repeating the same held run does not grant more attempts.
 
+### Review a saved storyboard offline
+
+Run from the repository with `PYTHONPATH=src` and a local, unpacked TakeLab bundle.
+
+```sh
+python -m foliocase.trials.takelab_storyboard_report PATH_TO_BUNDLE --output output/trials/takelab-storyboard/review
+```
+
+Open `index.html` to compare revised story briefs and prompts with the saved stills, clips, and reviews. `storyboard.json` includes native model settings, request provenance, and holds. Use `--corrections PATH_TO_JSON` to propose changes using an object keyed by shot ID. Each correction can specify `opening`, `action`, `ending`, `framing`, `camera_angle`, `camera_movement`, `props`, and `requires_end_frame`. The report reads the source bundle and writes local review files. It makes no provider or Modal calls. Proposed corrections in a report are drafts for the timed shot plan.
+
+For a new shot that requires an ending, put a reviewed, full-size PNG into the exact keyframe plan with `python -m foliocase.trials.takelab_keyframes approve-ending PATH_TO_BUNDLE --shot shot-001 --image ending.png`. The approval is tied to the image and the storyboard revision. The built-in LTX I2V profile then guides both endpoints. The normal Wan 5B recovery profile is for shots that take an opening image only.
+
 ### Pilot Wan recovery on one held animation shot
 
 1. Run **TakeLab - Prepare motion model** with `profile=wan_recovery`. This one-time Modal Volume setup verifies about 18.1 GB of model files.

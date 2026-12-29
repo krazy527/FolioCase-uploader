@@ -146,6 +146,10 @@ def export_scene(episode, scene_id, voice, picture, *, output_root=OUTPUT_ROOT, 
         if animation_cut not in {"long", "short"} or native_plan is None:
             raise ValueError("Animated cuts need a timed Long or Short shot plan.")
         sources["animation_cut"] = animation_cut
+        if any("storyboard" in row.get("animation", {}) for row in native_plan["shots"]):
+            from foliocase.trials.takelab_storyboard import VERSION as STORYBOARD_VERSION
+
+            sources["storyboard_version"] = STORYBOARD_VERSION
     revision = fingerprint(sources)
     folder = Path(output_root).resolve() / episode_id / f"scene-{scene_id}" / revision[:24]
     if folder.exists():

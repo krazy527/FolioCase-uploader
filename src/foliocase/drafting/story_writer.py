@@ -40,7 +40,8 @@ character_ids (characters present), prop_ids, character_states [{character_id, w
 when they differ from the Bible, dialogue_turns (up to 3 [{character_id of a speaking character present, text copied
 exactly once from the narration, intent, optional performance_tag}]), shot_plan (up to 6 [{shot_id, purpose
 new_information, action, reaction or intentional_hold; framing wide, interaction, close_up or detail; anchor, an exact
-unique narration phrase inside one speaker's words; action; English visual_prompt; character_ids; prop_ids; camera}]),
+unique narration phrase inside one speaker's words; action; English visual_prompt; character_ids; prop_ids; camera;
+camera_angle; opening_state; ending_state; requires_end_frame only for a reveal or pose whose exact ending matters}]),
 setup_ids, payoff_ids, mood and continue_frame. Give every character in frame an emotion in character_states: it sets
 their facial expression in the picture. The mood sets the narrator's acting (suspenseful, eerie, tense, melancholic,
 warm, hopeful, reflective or relieved), so choose it per scene. Each visual_prompt must agree with the narration: the
