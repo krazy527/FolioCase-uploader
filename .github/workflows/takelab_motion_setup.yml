@@ -2,6 +2,12 @@ name: TakeLab - Prepare motion model
 
 on:
   workflow_dispatch:
+    inputs:
+      profile:
+        description: Existing LTX narration model or optional Wan recovery model.
+        type: choice
+        options: [narration_fast, wan_recovery]
+        default: narration_fast
 
 permissions:
   contents: read
@@ -26,4 +32,5 @@ jobs:
           MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
           MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
           TAKELAB_MODAL_VOLUME: ${{ vars.TAKELAB_MODAL_VOLUME }}
-        run: modal run scripts/takelab_setup_motion.py
+          MOTION_PROFILE: ${{ inputs.profile }}
+        run: modal run scripts/takelab_setup_motion.py --profile "$MOTION_PROFILE"

@@ -408,6 +408,22 @@ def test_portrait_animation_keeps_the_audited_crop_moving(tmp_path):
         takelab_media.conform_video(still, tmp_path / "freeze.mp4", 36, animate=True, allow_hold=False, portrait=True)
 
 
+def test_wan_recovery_workflow_binds_native_image_to_video_inputs():
+    profiles = Path(__file__).resolve().parents[1] / "docker/takelab-comfy/motion-pilot/profiles-wan-recovery.json"
+    profile, graph, fps, step = motion.profile(profiles, {"tier": "wan_recovery"}, "animate")
+    values = {"PROMPT": "The witness turns to speak.", "KEYFRAME": "approved.png", "FRAMES": 49,
+              "FPS": fps, "SEED": 42, "OUTPUT": "clip"}
+    inputs = {f"__FOLIOCASE_{key}__": value for key, value in values.items()}
+    bound, used = motion.bind(graph, inputs)
+    latent = bound["8"]
+    assert step == 4 and fps == 24
+    assert profile["engine"] == f"wan2.2-ti2v-5b@{motion.WAN_RECOVERY_REVISION}"
+    assert used == set(inputs)
+    assert latent["class_type"] == "Wan22ImageToVideoLatent"
+    assert latent["inputs"]["start_image"] == ["7", 0] and bound["7"]["inputs"]["image"] == "approved.png"
+    assert latent["inputs"]["length"] == 49 and bound[profile["output_node"]]["class_type"] == "SaveVideo"
+
+
 def test_full_animation_requires_exact_long_and_short_deliveries(tmp_path, media_server, monkeypatch):
     port, plate, _, server, prompts, _ = media_server
     server["pending"] = False
@@ -435,6 +451,8 @@ def test_full_animation_requires_exact_long_and_short_deliveries(tmp_path, media
     config["narration_fast"] = config["dialogue_14b"]
     config["hero_14b"] = {**config["dialogue_14b"], "engine": "fixture-hero"}
     takelab.write_json(profiles, config)
+    wan_profiles = tmp_path / "wan-profiles.json"
+    takelab.write_json(wan_profiles, {"wan_recovery": {**config["dialogue_14b"], "engine": "fixture-wan"}})
     receipts = []
     for source_path in takelab.read_json(capture.destination / "episode-sources.json")["bundles"]:
         bundle = Path(source_path)
@@ -484,6 +502,13 @@ def test_full_animation_requires_exact_long_and_short_deliveries(tmp_path, media
 
             class State:
                 daily_preview = True
+                use_wan = False
+
+                def __init__(self, *_args, **_kwargs):
+                    self.state = "takelab/ep_full_p1/scene-1/" + "a" * 64 + ".zip"
+
+                def receipt(self):
+                    return {"state": self.state, "source": "saved-source", "hold": True}
 
                 @contextmanager
                 def bundle(self):
@@ -491,9 +516,12 @@ def test_full_animation_requires_exact_long_and_short_deliveries(tmp_path, media
 
                 def dispatch(self, step, worker=None, **values):
                     if step == "motion":
-                        assert values["attempt"] == 3 and "steady" in values["correction"]
+                        assert values["attempt"] == (4 if self.use_wan else 3)
+                        assert "steady" in values["correction"]
+                        if self.use_wan:
+                            assert self.wan_correction in values["correction"]
                         motion.render(plan_path, values["shot"], values["stage"], profiles, port=port,
-                                      attempt=values["attempt"], correction=values["correction"])
+                                      attempt=values["attempt"], correction=values["correction"], wan_profiles=wan_profiles)
                     else:
                         takelab.write_json(evidence, json.loads(values["evidence"]))
                         motion.review(plan_path, values["shot"], values["stage"], values["attempt"], evidence)
@@ -505,6 +533,22 @@ def test_full_animation_requires_exact_long_and_short_deliveries(tmp_path, media
             selected, _, _ = motion.accepted(base, "animate")
             assert selected.parent.name == "take-3"
             assert takelab.read_json(selected.with_name("request.json"))["engine"] == "fixture-hero"
+            selected.with_name("review.json").unlink()
+            takelab.write_json(evidence, {**rejected, "sha256": takelab.sha256(selected)})
+            motion.review(plan_path, shot["id"], "animate", 3, evidence)
+            assert not daily.recoverable_motion(plan_path)
+            assert daily.recoverable_motion(plan_path, use_wan=True)
+            monkeypatch.setattr(daily, "SceneState", State)
+            monkeypatch.setattr(daily, "reviewer", lambda: "fixture")
+            output = tmp_path / "recovery-artifact"
+            with pytest.raises(ValueError, match="latest state"):
+                daily.recover_wan_shot(State().state.replace("a" * 64, "b" * 64), shot["id"], "", Mock(), output)
+            daily.recover_wan_shot(State().state, shot["id"], "Keep both hands on the door.", Mock(), output)
+            selected, _, _ = motion.accepted(base, "animate")
+            assert selected.parent.name == "take-4"
+            assert takelab.read_json(selected.with_name("request.json"))["engine"] == "fixture-wan"
+            assert takelab.sha256(output / f"scene-1-{shot['id']}-wan.mp4") == takelab.sha256(selected)
+            assert (output / "review.json").read_bytes() == selected.with_name("review.json").read_bytes()
         else:
             takelab.write_json(evidence, report)
             motion.review(plan_path, shot["id"], "animate", 1, evidence)

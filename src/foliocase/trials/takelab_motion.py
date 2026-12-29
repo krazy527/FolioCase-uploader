@@ -22,6 +22,8 @@ TIERS = ("hero_14b", "dialogue_14b", "narration_fast", "narration_detail")
 STAGES = ("animate", "lip-sync", "foley")
 MAX_ATTEMPTS = 2
 STORY_ANIMATION_ATTEMPTS = 3
+WAN_RECOVERY_ATTEMPT = 4
+WAN_RECOVERY_REVISION = "c4f60d30c55a624e35427060fdd217579a6c1d77"
 QA = {"animate": ("continuity", "motion"), "lip-sync": ("continuity", "motion", "lip_sync"),
       "foley": ("sync", "foley_only")}
 OUTPUT = {"animate": "picture.mp4", "lip-sync": "picture.mp4", "foley": "foley.wav"}
@@ -397,22 +399,24 @@ def selected(plan, shot_id):
 
 
 def attempt_limit(shot, stage):
-    return STORY_ANIMATION_ATTEMPTS if stage == "animate" and shot.get("animation_cut") else MAX_ATTEMPTS
+    return WAN_RECOVERY_ATTEMPT if stage == "animate" and shot.get("animation_cut") else MAX_ATTEMPTS
 
 
 def saved_animation_attempts(base):
+    if (base / f"take-{WAN_RECOVERY_ATTEMPT}").exists():
+        return WAN_RECOVERY_ATTEMPT
     return STORY_ANIMATION_ATTEMPTS if (base / "take-3").exists() else MAX_ATTEMPTS
 
 
-def can_retry_story_animation(shot, base):
+def can_retry_story_animation(shot, base, previous_attempt=MAX_ATTEMPTS):
     if not shot.get("animation_cut"):
         return False
-    retry = base / "take-3"
+    retry = base / f"take-{previous_attempt + 1}"
     if any((retry / name).exists() for name in ("failure.json", "review.json", "pending-review.json")):
         return False
-    if failure := failed_media(base, "animate", MAX_ATTEMPTS):
+    if failure := failed_media(base, "animate", previous_attempt):
         return bool(failure[1])
-    previous = base / f"take-{MAX_ATTEMPTS}"
+    previous = base / f"take-{previous_attempt}"
     review = previous / "review.json"
     if not review.is_file():
         return False
@@ -467,7 +471,8 @@ def submit(take, request, graph, inputs, node, stage, port, wait):
         return comfy.output(read_json(job)["prompt_id"], node, kind, wait)
 
 
-def render(path, shot_id, stage, profiles, *, port=8188, wait=300, attempt=1, correction="", alternate_profiles=None):
+def render(path, shot_id, stage, profiles, *, port=8188, wait=300, attempt=1, correction="", alternate_profiles=None,
+           wan_profiles=None):
     if stage not in STAGES or not 1 <= port <= 65535 or not 1 <= wait <= 1800:
         raise ValueError("Choose a supported stage, loopback port and wait time.")
     bundle, folder, keyframes, plan = context(path)
@@ -477,7 +482,12 @@ def render(path, shot_id, stage, profiles, *, port=8188, wait=300, attempt=1, co
     require_attempt(base, stage, attempt, correction, limit=attempt_limit(shot, stage))
     profile_path = Path(profiles).resolve()
     render_shot = shot
-    if stage == "animate" and attempt > 1 and shot.get("animation_cut"):
+    if attempt == WAN_RECOVERY_ATTEMPT:
+        if wan_profiles is None:
+            raise ValueError("Install the Wan recovery profile before rendering this take.")
+        profile_path = Path(wan_profiles).resolve()
+        render_shot = {**shot, "tier": "wan_recovery"}
+    elif stage == "animate" and attempt > 1 and shot.get("animation_cut"):
         failure = failed_media(base, stage, 1)
         if attempt == STORY_ANIMATION_ATTEMPTS or (failure and failure[0] == "An unexpected freeze"):
             same_request = base / f"take-{attempt}" / "request.json"
@@ -495,7 +505,8 @@ def render(path, shot_id, stage, profiles, *, port=8188, wait=300, attempt=1, co
     row, graph, fps, step = profile(profile_path, render_shot, stage)
     portrait = False
     if stage == "animate" and shot.get("animation_cut") == "short":
-        portrait_nodes = [node for node in graph.values() if node.get("class_type") == "LTXVImgToVideo"]
+        portrait_nodes = [node for node in graph.values()
+                          if node.get("class_type") in {"LTXVImgToVideo", "Wan22ImageToVideoLatent"}]
         if len(portrait_nodes) == 1:
             size = portrait_nodes[0]["inputs"]
             size["width"], size["height"] = min(size["width"], size["height"]), max(size["width"], size["height"])

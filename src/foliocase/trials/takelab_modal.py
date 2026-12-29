@@ -147,6 +147,10 @@ def render(request, bundle):
         if (stage == "animate" and request["attempt"] < motion.STORY_ANIMATION_ATTEMPTS
                 and motion.selected(takelab.read_json(plan), shot_id)["tier"] == "narration_detail"):
             profiles = BUILTIN_PROFILES / "profiles-detail.json"
+        if request["attempt"] == motion.WAN_RECOVERY_ATTEMPT:
+            if not (CONFIG / "wan-recovery-ready.json").is_file():
+                raise ValueError("Run TakeLab - Prepare motion model with wan_recovery first.")
+            options.update(wan_profiles=BUILTIN_PROFILES / "profiles-wan-recovery.json", wait=960)
         motion.render(plan, shot_id, stage, profiles, alternate_profiles=BUILTIN_PROFILES / "profiles-detail.json", **options)
 
 
@@ -211,7 +215,8 @@ class ComfyServer:
         self.clear_media()
         command = [sys.executable, COMFY, "--listen", "127.0.0.1", "--port", "8188",
                    "--output-directory", str(self.media[1]), "--input-directory", str(self.media[0])]
-        configs = [CONFIG / "extra_model_paths.yaml", CONFIG / "extra_motion_model_paths.yaml"]
+        configs = [CONFIG / "extra_model_paths.yaml", CONFIG / "extra_motion_model_paths.yaml",
+                   CONFIG / "extra_wan_recovery_model_paths.yaml"]
         if paths := [str(config) for config in configs if config.is_file()]:
             command += ["--extra-model-paths-config", *paths]
         self.process = subprocess.Popen(command, cwd=Path(COMFY).parent)
@@ -281,6 +286,13 @@ def main():
     def validate(shots, directions, **options):
         validate_volume(volume, shots, directions, **options)
 
+    def require_wan():
+        if "wan-recovery-ready.json" not in {entry.path.lstrip("/") for entry in volume.listdir("/")}:
+            raise ValueError("Run TakeLab - Prepare motion model with wan_recovery first.")
+        ready = json.loads(b"".join(volume.read_file("wan-recovery-ready.json")))
+        if ready.get("revision") != motion.WAN_RECOVERY_REVISION:
+            raise ValueError("Prepare the current Wan recovery model on the Modal Volume.")
+
     if episode := os.getenv("TAKELAB_DAILY_EPISODE"):
         from foliocase.trials import takelab_daily
 
@@ -290,7 +302,10 @@ def main():
             raise ValueError(f"Prepare the daily Modal Volume files first: {', '.join(sorted(missing))}.")
         if os.getenv("TAKELAB_DAILY_FULL_EPISODE") == "true":
             from foliocase.trials.takelab_cast import load_episode_cast
-            takelab_daily.run_episode(episode, worker, validate=validate, load_cast=load_episode_cast)
+            use_wan = os.getenv("TAKELAB_WAN_RECOVERY") == "true"
+            if use_wan:
+                require_wan()
+            takelab_daily.run_episode(episode, worker, validate=validate, load_cast=load_episode_cast, use_wan=use_wan)
         else:
             takelab_daily.run(episode, worker, validate=validate)
     else:
@@ -299,5 +314,11 @@ def main():
             from foliocase.trials import takelab_daily
 
             takelab_daily.compare(request["state"], worker, Path("output/trials/takelab-comparison"), validate=validate)
+        elif request["step"] == "recover-motion":
+            from foliocase.trials import takelab_daily
+
+            require_wan()
+            takelab_daily.recover_wan_shot(request["state"], request["shot"], request["correction"], worker,
+                                         Path("output/trials/takelab-motion-recovery"))
         else:
             cloud.dispatch(request, worker)

@@ -396,6 +396,14 @@ Use a fresh M2 Drive Preview on the same episode, scene, tier and directions. Le
 - A technically failed take can never supply preview media. If the other animation take passed local checks and has a creative rejection, it remains eligible for creator review subject to the identity checks above.
 - Both technical attempts failing, an unresolved submission, a changed request, an unknown worker error or a fixed lip-sync graph need investigation. Inspect the Actions summary and worker location before changing the graph or supplying a corrected state. Repeating the same held run does not grant more attempts.
 
+### Pilot Wan recovery on one held animation shot
+
+1. Run **TakeLab - Prepare motion model** with `profile=wan_recovery`. This one-time Modal Volume setup verifies about 18.1 GB of model files.
+2. Run **TakeLab - Private hosted scene** with `step=recover-motion`, `state` set to the latest R2 checkpoint for the held cut and `shot` set to the exhausted animation shot ID. Leave `correction` empty to use the saved review direction. The runner verifies the previous rejections and the approved source keyframe before generating one Wan2.2 take. It reuses the previous shot's reviewed ending for continuity where applicable.
+3. Open **Artifacts → takelab-motion-recovery** on the Actions run to play the clip and read its review or see a technical failure report. The result is saved with the cut in R2. If Gemini was unavailable after the render, rerun the recovery step with the latest checkpoint to review the saved clip. Once you have reviewed the pilot, setting `TAKELAB_WAN_RECOVERY=true` as a repository Actions variable enables one Wan take for each other eligible held animation shot on a fresh full-episode M2 Drive Preview.
+
+The episode still requires a reviewed animation for every shot and uses the regular Drive Preview approval before release. Use the keyframe recovery flow for holds that occurred before motion planning.
+
 ### Recover a rejected daily keyframe
 
 Actions logs show the shot, take, failed checks and suggested correction for each rejected keyframe. An ordinary run that encounters an existing four-take hold reads the saved review from R2 and prints the latest rejection. No manual ZIP download is needed. The log contains the correction, so keep private information out of correction text.

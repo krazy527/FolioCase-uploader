@@ -45,7 +45,7 @@ def motion_failures(base, shot_id, stage):
     return failures
 
 
-def recoverable_motion(path):
+def recoverable_motion(path, *, use_wan=False):
     _, folder, _, plan = motion.context(path)
     for stage in motion.STAGES:
         for shot in plan["shots"]:
@@ -64,6 +64,7 @@ def recoverable_motion(path):
                 return True  # a generic retry, or the keyframe still, lets the scene go on
             return stage == "animate" and (
                 motion.animation_choice(base) is not None or motion.can_retry_story_animation(shot, base)
+                or use_wan and motion.can_retry_story_animation(shot, base, motion.STORY_ANIMATION_ATTEMPTS)
             )
     return False
 
@@ -88,6 +89,8 @@ def invalid_image_attempt(folder, plan, shot_id):
 class SceneState:
     daily_preview = False
     cast_references = None
+    use_wan = False
+    wan_correction = ""
 
     def __init__(self, episode, scene, *, source="", checkpoint="daily-state"):
         self.client, self.bucket = cloud.r2(), os.environ["R2_BUCKET"]
@@ -97,7 +100,7 @@ class SceneState:
         self.recovery_state = None
         self.source = source
 
-    def resume(self, seed="", *, retry_shot=""):
+    def receipt(self):
         try:
             result = self.client.get_object(Bucket=self.bucket, Key=self.pointer)
         except self.client.exceptions.ClientError as error:
@@ -105,7 +108,12 @@ class SceneState:
                 return None
             raise
         with result["Body"] as body:
-            receipt = json.loads(body.read(4096))
+            return json.loads(body.read(4096))
+
+    def resume(self, seed="", *, retry_shot=""):
+        receipt = self.receipt()
+        if receipt is None:
+            return None
         state = receipt["state"]
         self.validate(state)
         self.recovery_state = receipt.get("recovery_state")
@@ -128,7 +136,7 @@ class SceneState:
                     return self.state
                 if list((bundle / "motion").glob("*/plan.json")):
                     if (self.daily_preview and self.source and receipt.get("source") == self.source
-                            and recoverable_motion(cloud.motion_plan(bundle))):
+                            and recoverable_motion(cloud.motion_plan(bundle), use_wan=self.use_wan)):
                         self.state = state
                         return state
                 else:
@@ -563,7 +571,10 @@ def motion_step(state, shot_id, stage, model, worker, *, failed_attempt=None):
                         choice = motion.animation_choice(base)
                         print(f"[TakeLab] {shot_id} uses its keyframe with a slow push: both animation takes failed "
                               "technically.", flush=True)
-                    if choice or not motion.can_retry_story_animation(shot, base):
+                    standard_retry = number == motion.MAX_ATTEMPTS and motion.can_retry_story_animation(shot, base)
+                    wan_retry = (number == motion.STORY_ANIMATION_ATTEMPTS and getattr(state, "use_wan", False)
+                                 and motion.can_retry_story_animation(shot, base, number))
+                    if choice or not (standard_retry or wan_retry):
                         creator.animation_sheet(base, shot_id, choice and choice["attempt"])
                         if choice:
                             keys.publish_file(marker, metadata=choice)
@@ -572,7 +583,13 @@ def motion_step(state, shot_id, stage, model, worker, *, failed_attempt=None):
                                   f"{choice['attempt']} ({choice['reason']}).", flush=True)
                             return
                         state.save(state.state, hold=True)
-                        raise ValueError(f"{shot_id} has no approved {stage} take.")
+                        recovery = ""
+                        if (number == motion.STORY_ANIMATION_ATTEMPTS
+                                and motion.can_retry_story_animation(shot, base, number)):
+                            recovery = " Use recover-motion in TakeLab - Private hosted scene to test Wan on this shot."
+                        raise ValueError(f"{shot_id} has no approved {stage} take. State {state.state}.{recovery}")
+                    if wan_retry and state.wan_correction:
+                        correction = state.wan_correction
                     correction = ("Hold the camera steady and keep faces stable. Use one simple movement for the "
                                   f"planned action. {correction or ''}")[:400].strip()
                 else:
@@ -582,7 +599,9 @@ def motion_step(state, shot_id, stage, model, worker, *, failed_attempt=None):
         if not exists and attempt > 1 and not correction:
             raise ValueError(f"{shot_id} needs a manual correction for its previous {stage} take.")
     if not exists:
-        if attempt == motion.STORY_ANIMATION_ATTEMPTS:
+        if attempt == motion.WAN_RECOVERY_ATTEMPT:
+            print(f"[TakeLab] {shot_id} animate recovery take {attempt} with Wan2.2.", flush=True)
+        elif attempt == motion.STORY_ANIMATION_ATTEMPTS:
             print(f"[TakeLab] {shot_id} animate recovery take {attempt}.", flush=True)
         try:
             state.dispatch("motion", worker, shot=shot_id, stage=stage, attempt=attempt, correction=correction)
@@ -643,7 +662,7 @@ def motion_step(state, shot_id, stage, model, worker, *, failed_attempt=None):
                                   "List accidental readable text in text. On failure give a concrete correction for a new take. "
                                   f"On success leave correction empty. {direction}", assets, checks)
         except ReviewUnavailable:
-            if getattr(state, "daily_preview", False) is not True:
+            if getattr(state, "daily_preview", False) is not True or attempt == motion.WAN_RECOVERY_ATTEMPT:
                 raise
             keys.publish_file(take / "pending-review.json", metadata=motion.pending_review(take, stage))
             state.save(cloud.publish(state.client, state.bucket, bundle, work, state.state))
@@ -793,7 +812,7 @@ def run(episode, worker, *, validate=None):
     state.dispatch("preview")
 
 
-def run_episode(episode, worker, *, validate=None, load_cast=None):
+def run_episode(episode, worker, *, validate=None, load_cast=None, use_wan=False):
     if not re.fullmatch(r"ep_[A-Za-z0-9_-]+_p[1-9][0-9]*", episode):
         raise ValueError("Animated previews need a buffered episode ID from M2 preflight.")
     model = reviewer()
@@ -840,6 +859,7 @@ def run_episode(episode, worker, *, validate=None, load_cast=None):
             state = SceneState(episode, scene, checkpoint="animated-state", source=takelab.fingerprint(state_inputs))
             state.daily_preview = True
             state.cast_references = references
+            state.use_wan = use_wan
             replace = retry and scene == retry_scene
             print(f"[TakeLab] {label}", flush=True)
             try:
@@ -888,6 +908,59 @@ def run_episode(episode, worker, *, validate=None, load_cast=None):
         if held:
             raise ValueError(f"Animation still needs recovery in {', '.join(held)}. Completed cuts are saved.")
         cloud.save_animated_preview(work, episode, receipts)
+
+
+def recover_wan_shot(checkpoint, shot, correction, worker, output):
+    """Test one exhausted shot on the live episode checkpoint and keep the review with that cut."""
+    match = cloud.STATE.fullmatch(checkpoint)
+    if not match or not re.fullmatch(r"shot-[0-9]{3,}", shot) or len(correction) > 400 or "\0" in correction:
+        raise ValueError("Select the latest held R2 state and one shot. A correction can be up to 400 characters.")
+    episode, scene, _ = match.groups()
+    state = SceneState(episode, int(scene), checkpoint="animated-state")
+    receipt = state.receipt()
+    if not receipt or receipt["state"] != checkpoint or not receipt.get("source"):
+        raise ValueError("Use the latest state in the episode's animated checkpoint.")
+    state.source, state.state = receipt["source"], checkpoint
+    state.recovery_state = receipt.get("recovery_state")
+    state.daily_preview, state.use_wan = True, True
+    state.wan_correction = correction.strip()
+    model = reviewer()
+    cost.start("m2-takelab-wan-recovery", "preview")
+    cost.bind(episode)
+    with state.bundle() as (bundle, _):
+        path = cloud.motion_plan(bundle)
+        plan = takelab.read_json(path)
+        planned = motion.selected(plan, shot)
+        base, _ = motion.stage_path(path.parent, planned, "animate")
+        if any(takelab.read_json(review)["evidence"]["verdict"] == "pass" for review in base.glob("take-*/review.json")):
+            raise ValueError(f"{shot} already has an approved animation.")
+        if motion.animation_choice(base) or not motion.can_retry_story_animation(planned, base, motion.STORY_ANIMATION_ATTEMPTS):
+            raise ValueError(f"{shot} needs three rejected story animation takes and an unused Wan recovery take.")
+        previous = next((row for row in plan["shots"] if row["end_frame"] == planned["start_frame"]), None)
+        if previous:
+            previous_base, _ = motion.stage_path(path.parent, previous, "animate")
+            motion.accepted(previous_base, "animate")
+    try:
+        motion_step(state, shot, "animate", model, worker)
+    finally:
+        with state.bundle() as (bundle, _):
+            plan = cloud.motion_plan(bundle)
+            take = plan.parent / shot / "animate" / f"take-{motion.WAN_RECOVERY_ATTEMPT}"
+            if failure := motion.failed_media(take.parent, "animate", motion.WAN_RECOVERY_ATTEMPT):
+                output.mkdir(parents=True, exist_ok=True)
+                reason, correction = failure
+                takelab.write_json(output / "failure.json", {"shot": shot, "state": state.state, "reason": reason,
+                                                             "correction": correction})
+            if (take / "result.json").is_file():
+                result = motion.verified_result(take)
+                output.mkdir(parents=True, exist_ok=True)
+                name = motion.OUTPUT["animate"]
+                picture = output / f"scene-{scene}-{shot}-wan.mp4"
+                shutil.copyfile(take / name, picture)
+                if takelab.sha256(picture) != result["files"][name]["sha256"]:
+                    raise ValueError("The Wan review clip changed before artifact upload.")
+                if (review := take / "review.json").is_file():
+                    shutil.copyfile(review, output / review.name)
 
 
 def compare(seed, worker, output, *, validate=None):

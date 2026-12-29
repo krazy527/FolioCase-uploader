@@ -275,13 +275,13 @@ def parse_request(value):
         if type(number) is not int:
             raise ValueError(f"Hosted {field} must be a whole number.")
         request[field] = number
-    if request["step"] not in GPU_STEPS | CPU_STEPS | {"compare"}:
+    if request["step"] not in GPU_STEPS | CPU_STEPS | {"compare", "recover-motion"}:
         raise ValueError("Unknown hosted step.")
     if request["stage"] not in motion.STAGES:
         raise ValueError("Unknown motion stage.")
     is_keyframe = request["step"] in {"keyframe", "review-keyframe"}
     limit = keys.MAX_ATTEMPTS if is_keyframe else (
-        motion.STORY_ANIMATION_ATTEMPTS if request["stage"] == "animate" else motion.MAX_ATTEMPTS
+        motion.WAN_RECOVERY_ATTEMPT if request["stage"] == "animate" else motion.MAX_ATTEMPTS
     )
     if not 1 <= request["attempt"] <= limit:
         raise ValueError(f"Hosted {request['step']} attempt must be between 1 and {limit}.")

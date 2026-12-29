@@ -1,0 +1,9 @@
+{
+  "wan_recovery": {
+    "workflow": "wan22-5b-i2v.json",
+    "output_node": "12",
+    "engine": "wan2.2-ti2v-5b@c4f60d30c55a624e35427060fdd217579a6c1d77",
+    "fps": 24,
+    "frame_step": 4
+  }
+}

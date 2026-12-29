@@ -143,7 +143,7 @@ def test_hosted_request_rejects_non_integer_attempt(number):
 
 @pytest.mark.parametrize(("step", "stage", "limit"), [
     ("keyframe", "animate", 4), ("review-keyframe", "animate", 4),
-    ("motion", "animate", 3), ("review-motion", "animate", 3),
+    ("motion", "animate", 4), ("review-motion", "animate", 4),
     ("motion", "lip-sync", 2), ("review-motion", "foley", 2),
 ])
 def test_hosted_take_limits_match_generation_and_review(step, stage, limit):
