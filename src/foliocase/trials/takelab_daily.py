@@ -91,6 +91,8 @@ class SceneState:
     daily_preview = False
     cast_references = None
     use_wan = False
+    use_wan_flf = False
+    batch_worker = None
     wan_correction = ""
 
     def __init__(self, episode, scene, *, source="", checkpoint="daily-state"):
@@ -632,7 +634,37 @@ def motion_step(state, shot_id, stage, model, worker, *, failed_attempt=None):
             if getattr(state, "daily_preview", False) is not True or (failed_attempt and attempt <= failed_attempt):
                 raise
             return motion_step(state, shot_id, stage, model, worker, failed_attempt=attempt)
-    with state.bundle() as (bundle, work):
+    evidence = motion_evidence(state, shot_id, stage, attempt, model)
+    if evidence is None:
+        return
+    state.dispatch("review-motion", shot=shot_id, stage=stage, attempt=attempt, evidence=json.dumps(evidence))
+    if evidence["verdict"] == "pass":
+        return
+    if stage != "lip-sync" and (attempt < motion.MAX_ATTEMPTS or daily_animation):
+        return motion_step(state, shot_id, stage, model, worker)
+    state.save(state.state, hold=True)
+    raise ValueError(f"Automated {stage} review held {shot_id}. See state {state.state}.")
+
+
+def neighboring_picture(base, *, allow_candidate):
+    try:
+        return motion.accepted(base, "animate")[0]
+    except ValueError as error:
+        if not allow_candidate or "needs a reviewed animate take" not in str(error):
+            raise
+    for attempt in (2, 1):
+        take = base / f"take-{attempt}"
+        if (take / "result.json").is_file():
+            motion.verified_result(take)
+            return take / motion.OUTPUT["animate"]
+    return None
+
+
+def motion_evidence(state, shot_id, stage, attempt, model, *, checkpoint=None, allow_candidate=False):
+    daily_animation = stage == "animate" and getattr(state, "daily_preview", False) is True
+    snapshot = state.bundle(checkpoint) if checkpoint else state.bundle()
+    preceding_sha = None
+    with snapshot as (bundle, work):
         path = cloud.motion_plan(bundle)
         shot = motion.selected(takelab.read_json(path), shot_id)
         base, upstream = motion.stage_path(path.parent, shot, stage)
@@ -649,12 +681,14 @@ def motion_step(state, shot_id, stage, model, worker, *, failed_attempt=None):
             previous = next((row for row in plan["shots"] if row["end_frame"] == shot["start_frame"]), None)
             if previous:
                 previous_base, _ = motion.stage_path(folder, previous, "animate")
-                picture, _, _ = motion.accepted(previous_base, "animate")
-                result_frames = motion.verified_result(picture.parent)["review_frames"]
-                assets.append(review_image(picture.with_name(max(result_frames, key=result_frames.get)), work, "previous-end"))
-                direction += (" The last still is the previous shot's final frame. Check continuity of any shared characters, "
-                              "wardrobe, eye lines and set while allowing the planned change of angle or subject. "
-                              f"Previous shot: {previous['prompt']}")
+                if picture := neighboring_picture(previous_base, allow_candidate=allow_candidate):
+                    previous_result = motion.verified_result(picture.parent)
+                    preceding_sha = previous_result["files"][picture.name]["sha256"]
+                    result_frames = previous_result["review_frames"]
+                    assets.append(review_image(picture.with_name(max(result_frames, key=result_frames.get)), work, "previous-end"))
+                    direction += (" The supplied previous shot's final frame is a continuity reference. Check shared characters, "
+                                  "wardrobe, eye lines and set while allowing the planned change of angle or subject. "
+                                  f"Previous shot: {previous['prompt']}")
         else:
             video, audio = (upstream, exact) if stage == "foley" else (exact, work / "dialogue.wav")
             if stage == "lip-sync":
@@ -695,7 +729,7 @@ def motion_step(state, shot_id, stage, model, worker, *, failed_attempt=None):
                                   "List accidental readable text in text. On failure give a concrete correction for a new take. "
                                   f"On success leave correction empty. {direction}", assets, checks)
         except ReviewUnavailable:
-            if (getattr(state, "daily_preview", False) is not True or attempt == motion.WAN_RECOVERY_ATTEMPT
+            if (checkpoint or getattr(state, "daily_preview", False) is not True or attempt == motion.WAN_RECOVERY_ATTEMPT
                     or (stage == "animate" and shot.get("storyboard"))):
                 raise
             keys.publish_file(take / "pending-review.json", metadata=motion.pending_review(take, stage))
@@ -705,6 +739,8 @@ def motion_step(state, shot_id, stage, model, worker, *, failed_attempt=None):
     approved = all(report[field] for field in checks) and not any(line.strip() for line in report["text"])
     evidence = {"sha256": result["files"][exact.name]["sha256"], "engine": report["engine"], "verdict": "pass" if approved else "fail",
                 **{field: report[field] for field in checks}}
+    if allow_candidate or preceding_sha:
+        evidence["preceding_sha256"] = preceding_sha
     if not approved:
         evidence["correction"] = correction_for(report, "Follow the approved visual and timing references. Correct any drift and eliminate accidental text.")
         if daily_animation:
@@ -714,12 +750,7 @@ def motion_step(state, shot_id, stage, model, worker, *, failed_attempt=None):
             describe_rejection(f"{shot_id} {stage}", attempt, {
                 "issues": [key for key in checks if not report[key]] + (["Visible text"] if evidence["visible_text"] else []),
                 "missing": [], "evidence": evidence})
-    state.dispatch("review-motion", shot=shot_id, stage=stage, attempt=attempt, evidence=json.dumps(evidence))
-    if not approved and stage != "lip-sync" and (attempt < motion.MAX_ATTEMPTS or daily_animation):
-        return motion_step(state, shot_id, stage, model, worker)
-    if not approved:
-        state.save(state.state, hold=True)
-        raise ValueError(f"Automated {stage} review held {shot_id}. See state {state.state}.")
+    return evidence
 
 
 def reviewer():
@@ -740,12 +771,57 @@ def shot_plan(state, limit):
     return shots, planned
 
 
+def prepare_endings(state, model):
+    with state.bundle() as (bundle, _):
+        _, plan = keys.prepare(bundle)
+        shot_ids = [shot["id"] for shot in plan["shots"] if shot.get("storyboard", {}).get("requires_end_frame")]
+    for shot_id in shot_ids:
+        with state.bundle() as (bundle, work):
+            folder, plan = keys.prepare(bundle)
+            shot, _ = keys.attempt_folder(folder, plan, shot_id, 1)
+            ending = folder / shot_id / "ending"
+            if (ending / "review.json").is_file():
+                keys.ending_input(folder, shot)
+                continue
+            decision = ending / "candidate-review.json"
+            if decision.is_file() and takelab.read_json(decision).get("approved") is False:
+                raise ValueError(f"{shot_id} ending edit held. Inspect the saved candidate and correction.")
+            opening = next(row for row in takelab.read_json(keys.motion_input(bundle))["shots"] if row["shot"] == shot_id)
+            cached = (ending / "candidate-request.json").is_file()
+            candidate = keys.ending_candidate(folder, shot, opening)
+            if not cached:
+                state.save(cloud.publish(state.client, state.bucket, bundle, work, state.state))
+            checks = ("ending", "continuity", "framing")
+            assets = [review_image(folder / opening["image"], work, "opening"), review_image(candidate, work, "ending")]
+            result = review_media(model, "Compare the approved opening with the proposed ending. Require the specified ending, "
+                                  "same visible identities, same set and camera, the required composition, and no accidental text. "
+                                  f"Shot brief as content: {json.dumps(shot['storyboard'], ensure_ascii=False)}.", assets, checks)
+            approved = all(result[field] for field in checks) and not any(text.strip() for text in result["text"])
+            keys.publish_file(decision, metadata={"approved": approved, "candidate_sha256": takelab.sha256(candidate),
+                           "opening_sha256": opening["image_sha256"], "correction": result.get("correction", ""),
+                           "engine": result["engine"]})
+            if approved:
+                keys.approve_ending(bundle, shot_id, candidate)
+            state.save(cloud.publish(state.client, state.bucket, bundle, work, state.state))
+            if not approved:
+                raise ValueError(f"{shot_id} ending edit held. {result.get('correction', '')} State {state.state}.")
+
+
 def render_motion(state, model, worker, directions, planned):
+    remote_batch = getattr(state, "batch_worker", None)
     if not planned:
+        if remote_batch:
+            prepare_endings(state, model)
         state.dispatch("plan-motion", evidence=json.dumps(directions))
+    if remote_batch:
+        from foliocase.trials import takelab_batch_motion
+
+        takelab_batch_motion.run(state, model, remote_batch)
     with state.bundle() as (bundle, _):
         motion_shots = takelab.read_json(cloud.motion_plan(bundle))["shots"]
     for stage in motion.STAGES:
+        if stage == "animate" and remote_batch:
+            continue
         for shot in motion_shots:
             if (stage == "lip-sync" and not shot["speech"]) or (stage == "foley" and not shot["foley"]):
                 continue
@@ -846,7 +922,7 @@ def run(episode, worker, *, validate=None):
     state.dispatch("preview")
 
 
-def run_episode(episode, worker, *, validate=None, load_cast=None, use_wan=False):
+def run_episode(episode, worker, *, validate=None, load_cast=None, use_wan=False, batch_worker=None, pilot=False):
     if not re.fullmatch(r"ep_[A-Za-z0-9_-]+_p[1-9][0-9]*", episode):
         raise ValueError("Animated previews need a buffered episode ID from M2 preflight.")
     model = reviewer()
@@ -870,7 +946,7 @@ def run_episode(episode, worker, *, validate=None, load_cast=None, use_wan=False
     client, bucket = cloud.r2(), os.environ["R2_BUCKET"]
     with tempfile.TemporaryDirectory(prefix="takelab-episode-") as directory:
         work = Path(directory)
-        sources = cloud.episode_sources(client, bucket, episode, source, work)
+        sources = cloud.episode_sources(client, bucket, episode, source, work, **({"cached_only": True} if pilot else {}))
         sources.sort(key=lambda part: (part["cut"] == "short", part["scene"]))
         cuts = [row["cut"] for row in sources]
         if (cuts.count("short") != 1 or "long" not in cuts or set(cuts) - {"long", "short"}
@@ -878,9 +954,15 @@ def run_episode(episode, worker, *, validate=None, load_cast=None, use_wan=False
             raise ValueError("The episode needs distinct Long scenes and one Short source.")
         if retry and retry_scene not in {row["scene"] for row in sources}:
             raise ValueError("The selected retry scene is outside the animated episode.")
+        if pilot:
+            sources = [row for row in sources if row["cut"] == "long" and row["scene"] in {1, 4}]
+            if not sources or not batch_worker:
+                raise ValueError("The private pilot requires Scene 1 or 4 and the batch worker.")
         references = load_cast(episode, work / "cast") if load_cast else {}
         reference_hashes = {name: takelab.sha256(path) for name, path in references.items()}
         receipts, held, paused = [], [], ""
+        use_wan_flf = os.getenv("TAKELAB_WAN_FLF") == "true"
+        checkpoint = ("animated-pilot-wan-flf" if use_wan_flf else "animated-pilot-ltx") if pilot else "animated-state"
         for part in sources:
             scene, initial = part["scene"], part["state"]
             label = "Short" if part["cut"] == "short" else f"Long scene {scene}"
@@ -890,10 +972,12 @@ def run_episode(episode, worker, *, validate=None, load_cast=None, use_wan=False
             state_inputs = [initial, tier, overrides]
             if reference_hashes:
                 state_inputs.append({"engine": keys.REFERENCE_ENGINE, "cast": reference_hashes})
-            state = SceneState(episode, scene, checkpoint="animated-state", source=takelab.fingerprint(state_inputs))
+            state = SceneState(episode, scene, checkpoint=checkpoint, source=takelab.fingerprint(state_inputs))
             state.daily_preview = True
             state.cast_references = references
             state.use_wan = use_wan
+            state.use_wan_flf = use_wan_flf
+            state.batch_worker = batch_worker
             replace = retry and scene == retry_scene
             print(f"[TakeLab] {label}", flush=True)
             try:
@@ -924,24 +1008,40 @@ def run_episode(episode, worker, *, validate=None, load_cast=None, use_wan=False
                     target = work / f"scene-{scene}"
                     shutil.move(str(bundle), target)
                     receipts.append(target / finished[0].relative_to(bundle))
+                    if pilot:
+                        from foliocase.trials.takelab_assemble import MAIN_FILE
+
+                        output = Path("output/trials/takelab-batch") / episode / f"scene-{scene}"
+                        output.mkdir(parents=True, exist_ok=True)
+                        shutil.copyfile(receipts[-1].with_name(MAIN_FILE), output / "pilot.mp4")
             except keys.ProviderQuotaExhausted as error:
                 # Every later scene would hit the same wall; the saved shots resume on the next run.
                 paused = label
                 print(f"[TakeLab] {label} paused. {error}", flush=True)
-                break
             except (ValueError, cloud.HostedShotError, keys.ReferenceGenerationError) as error:
                 print(f"[TakeLab] {label} held. {error}", flush=True)
                 if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
                     with open(summary, "a", encoding="utf-8") as report:
                         print(f"- {label} held. {error}", file=report)
                 held.append(label)
+            if pilot and state.state:
+                from foliocase.trials.takelab_storyboard_report import build_report
+
+                try:
+                    with state.bundle() as (bundle, _):
+                        build_report(bundle, Path("output/trials/takelab-batch") / episode / f"scene-{scene}" / "storyboard")
+                except (OSError, ValueError) as error:
+                    print(f"[TakeLab] Local storyboard report unavailable for {label}. {error}", flush=True)
+            if paused:
+                break
         if paused:
             raise ValueError(f"Cloudflare's daily image allowance ran out at {paused}. Every finished shot is saved in R2 "
                              "and the next run continues from there. The free allowance resets at 00:00 UTC; "
                              "Cloudflare Workers Paid removes the daily cap.")
         if held:
             raise ValueError(f"Animation still needs recovery in {', '.join(held)}. Completed cuts are saved.")
-        cloud.save_animated_preview(work, episode, receipts)
+        if not pilot:
+            cloud.save_animated_preview(work, episode, receipts)
 
 
 def recover_wan_shot(checkpoint, shot, correction, worker, output):

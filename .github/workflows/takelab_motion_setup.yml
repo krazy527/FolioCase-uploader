@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       profile:
-        description: Existing LTX narration model or optional Wan recovery model.
+        description: Install LTX, Wan 5B recovery, or the optional Wan 14B first/last-frame profile.
         type: choice
-        options: [narration_fast, wan_recovery]
+        options: [narration_fast, wan_recovery, wan_flf]
         default: narration_fast
 
 permissions:

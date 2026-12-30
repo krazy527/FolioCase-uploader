@@ -22,6 +22,7 @@ STATE = re.compile(r"takelab/(ep_[A-Za-z0-9_-]+_p[1-9][0-9]*)/scene-([1-9][0-9]*
 GPU_STEPS = {"keyframe", "motion"}
 CPU_STEPS = {"capture", "review-keyframe", "plan-motion", "review-motion", "preview", "assemble"}
 MAX_ARCHIVE = 2 * 1024**3
+MOTION_BATCH_SIZE = 6
 ROOT = Path(__file__).resolve().parents[3]
 
 
@@ -80,8 +81,11 @@ def m2(work, episode, flag, value):
     if flag == "--takelab-episode-delivery":
         options["env"] = {**os.environ, "FOLIOCASE_FFMPEG_FINISH_TIMEOUT": "900"}
         print("[TakeLab] Assembling the Long and Short for Drive Preview.", flush=True)
-    subprocess.run([sys.executable, str(ROOT / "src/m2_render_upload.py"), "--mode", "preview", "--episode", episode,
-                    flag, str(value)], cwd=work, check=True, timeout=7200, **options)
+    try:
+        subprocess.run([sys.executable, str(ROOT / "src/m2_render_upload.py"), "--mode", "preview", "--episode", episode,
+                        flag, str(value)], cwd=work, check=True, timeout=7200, **options)
+    except subprocess.TimeoutExpired:
+        raise ValueError(f"M2 stage {flag} exceeded its 7200-second budget. Earlier TakeLab checkpoints are saved.") from None
 
 
 def motion_plan(bundle):
@@ -149,7 +153,7 @@ def publish(client, bucket, bundle, work, parent=None):
     return state
 
 
-def episode_sources(client, bucket, episode, source, work):
+def episode_sources(client, bucket, episode, source, work, *, cached_only=False):
     # This is a render-input cache. Keep the release fingerprint and reviewed archives independent of the compiler.
     version = takelab_storyboard.VERSION
     key = f"takelab/{episode}/episode-sources-v{version}-{source}.json"
@@ -163,6 +167,9 @@ def episode_sources(client, bucket, episode, source, work):
             sources = json.loads(body.read(1024 * 1024))
         print(f"[TakeLab] Loaded {len(sources)} saved storyboard v{version} episode sources.", flush=True)
         return sources
+
+    if cached_only:
+        raise ValueError(f"No saved storyboard v{version} sources match this episode. The pilot did not start a full export.")
 
     destination = work / "sources"
     print(f"[TakeLab] Preparing episode narration and storyboard v{version} shot plans.", flush=True)
@@ -203,6 +210,47 @@ def save_animated_preview(work, episode, receipts):
     if (variant.get("coverage") != "long_and_short"
             or [row["delivery_receipt_sha256"] for row in variant.get("scenes", [])] != expected):
         raise ValueError("M2 did not save the fully animated Drive Preview for the exact assembled cuts.")
+
+
+def stream_motion(initial, requests, remote_batch):
+    if not STATE.fullmatch(initial) or not 1 <= len(requests) <= MOTION_BATCH_SIZE:
+        raise ValueError("Use an exact checkpoint and a bounded scene animation batch.")
+    if (len({row["shot"] for row in requests}) != len(requests)
+            or any(row["step"] != "motion" or row["stage"] != "animate" or row["state"] != initial
+                   or not re.fullmatch(r"shot-[0-9]{3,}", row["shot"]) or row["attempt"] not in (1, 2)
+                   for row in requests)):
+        raise ValueError("A motion batch requires distinct shots from the same checkpoint.")
+    client, bucket = r2(), os.environ["R2_BUCKET"]
+    pending = [f"takelab/pending/{uuid4().hex}.zip" for _ in requests]
+    get = client.generate_presigned_url("get_object", Params={"Bucket": bucket, "Key": initial}, ExpiresIn=3600)
+    jobs = [(row, client.generate_presigned_url("put_object", Params={"Bucket": bucket, "Key": key}, ExpiresIn=3600))
+            for row, key in zip(requests, pending, strict=True)]
+    parent, count = initial, 0
+    try:
+        for index, state, status, stats in remote_batch(initial, get, jobs):
+            if (index != count or index >= len(pending) or not STATE.fullmatch(state)
+                    or state.rsplit("/", 1)[0] != initial.rsplit("/", 1)[0]):
+                raise ValueError("The batch worker returned an unexpected scene checkpoint.")
+            key = pending[index]
+            with tempfile.TemporaryDirectory(prefix="takeLab-batch-") as directory:
+                work = Path(directory)
+                if client.head_object(Bucket=bucket, Key=key)["ContentLength"] > MAX_ARCHIVE:
+                    raise ValueError("Hosted batch output exceeds the scene archive limit.")
+                archive = work / "worker.zip"
+                client.download_file(bucket, key, str(archive))
+                bundle = work / "bundle"
+                unpack(archive, bundle, state)
+                parent = publish(client, bucket, bundle, work, parent)
+            count += 1
+            row = requests[index]
+            print(f"[TakeLab] {row['shot']} take {row['attempt']} {status} · "
+                  f"{'warm' if stats['warm'] else 'cold'} · render/QC {stats['render_seconds']:.1f}s", flush=True)
+            yield row, parent, status
+        if count != len(pending):
+            raise ValueError("The batch ended early. Resume using the last saved shot checkpoint.")
+    finally:
+        for key in pending:
+            client.delete_object(Bucket=bucket, Key=key)
 
 
 def dispatch(request, worker=None):

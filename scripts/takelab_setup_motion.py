@@ -27,6 +27,19 @@ WAN_MODELS = (
     ("vae/wan2.2_vae.safetensors", 1_409_400_960,
      "e40321bd36b9709991dae2530eb4ac303dd168276980d3e9bc4b6e2b75fed156"),
 )
+WAN_FLF_MODELS = (
+    ("diffusion_models/wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors", 14_294_742_832,
+     "6122e79d55e0f235698d11d657f3b196c5273c830da00b2b013c5a048d5e6a42"),
+    ("diffusion_models/wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors", 14_294_742_832,
+     "5471a457b6ac404202a5fbe6c11595a3d5641fc766b00f38763f72303fffc21e"),
+    ("loras/wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors", 1_226_977_424,
+     "d176c808d6fc461999b68e321efcb7501b20b8c3797523ed0df14f7d1deff11e"),
+    ("loras/wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors", 1_226_977_424,
+     "024f21de095bc8fad9809ded3e9e49a2e170dcf27075da8145ba7d60d8aab7f9"),
+    ("vae/wan_2.1_vae.safetensors", 253_815_318,
+     "2fc39d31359a4b0a64f55876d8ff7fa8d780956ae2cb13463b0223e15148976b"),
+    WAN_MODELS[1],
+)
 TEMPLATES = Path(__file__).resolve().parents[1] / "docker/takelab-comfy/motion-pilot"
 VOLUME = os.getenv("TAKELAB_MODAL_VOLUME", "").strip()
 MOUNT = Path("/takelab-config")
@@ -62,21 +75,23 @@ def setup(profile):
     if not (MOUNT / "keyframes.json").is_file():
         raise ValueError("Run TakeLab - Prepare first keyframe model on this Volume first.")
     config = Path("/opt/takelab-motion-pilot")
-    if profile == "wan_recovery":
+    if profile in {"wan_recovery", "wan_flf"}:
         volume = modal.Volume.from_name(os.environ["TAKELAB_PILOT_VOLUME"])
-        for path, size, digest in WAN_MODELS:
-            install_model(f"wan-recovery/{path}", WAN_REPOSITORY, WAN_REVISION, size, digest,
+        models = WAN_FLF_MODELS if profile == "wan_flf" else WAN_MODELS
+        subdirectory = profile.replace("_", "-")
+        for path, size, digest in models:
+            install_model(f"{subdirectory}/{path}", WAN_REPOSITORY, WAN_REVISION, size, digest,
                           remote_path=f"split_files/{path}")
             volume.commit()
             print(f"Verified {path}.", flush=True)
-        filename = "extra_wan_recovery_model_paths.yaml"
+        filename = f"extra_{profile}_model_paths.yaml"
         (MOUNT / filename).write_bytes((config / filename).read_bytes())
-        (MOUNT / "wan-recovery-ready.json").write_text(json.dumps({"revision": WAN_REVISION}), encoding="utf-8")
+        (MOUNT / f"{subdirectory}-ready.json").write_text(json.dumps({"revision": WAN_REVISION}), encoding="utf-8")
         volume.commit()
-        print("The optional Wan recovery profile is ready for a private shot test.", flush=True)
+        print(f"The optional {profile} profile is ready for a private shot test.", flush=True)
         return
     if profile != "narration_fast":
-        raise ValueError("Choose narration_fast or wan_recovery.")
+        raise ValueError("Choose narration_fast, wan_recovery or wan_flf.")
     files = ["ltx-2b-i2v.json", "extra_motion_model_paths.yaml", "profiles.json"]
     for name in files:
         target = MOUNT / name

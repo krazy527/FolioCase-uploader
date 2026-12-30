@@ -2,6 +2,7 @@ __pycache__/
 /output/trials/adaptive/
 /output/trials/takelab/
 /output/trials/takelab-storyboard/
+/output/trials/takelab-batch/
 *.py[cod]
 /output/foliocase-narrator-preview.mp4
 /output/foliocase-outro-preview.mp4

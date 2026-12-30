@@ -13,6 +13,14 @@ TAIL_FRAMES = 10
 CLOCK = f"setpts=PTS-STARTPTS,fps={FPS}:round=up"
 
 
+class RejectedPicture(ValueError):
+    """A completed render failed picture validation. The model server can stay warm."""
+
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
 def run_ffmpeg(*args, level="error", timeout=180):
     return subprocess.run(["ffmpeg", "-nostdin", "-hide_banner", "-v", level, "-y", *map(str, args)],
                           capture_output=True, check=True, timeout=timeout)
@@ -49,21 +57,21 @@ def conform_video(source, target, frames, *, animate, allow_hold, portrait=False
     video = next((stream for stream in streams(source, **({"count": True} if end_guided_frames else {}))
                   if stream["codec_type"] == "video"), None)
     if portrait and (not video or not .50 <= video["width"] / video["height"] <= .63):
-        raise ValueError("The configured portrait graph must deliver a portrait video stream.")
+        raise RejectedPicture("framing", "The configured portrait graph must deliver a portrait video stream.")
     if not portrait and (not video or not 1.6 <= video["width"] / video["height"] <= 2.0):
-        raise ValueError("A motion take needs a landscape video stream close to 16:9.")
+        raise RejectedPicture("framing", "A motion take needs a landscape video stream close to 16:9.")
     minimum = frames + TAIL_FRAMES if animate and not end_guided_frames else frames
     clock = CLOCK
     if end_guided_frames:
         if frames < 2 or end_guided_frames < 2 or video.get("nb_read_frames") != str(end_guided_frames):
-            raise ValueError("The guided picture did not deliver its exact first-to-last frame span.")
+            raise RejectedPicture("duration", "The guided picture did not deliver its exact first-to-last frame span.")
         # Put the actual last decoded frame on the final delivery tick; keep it visible to the FPS filter at EOF.
         clock = ("tpad=stop_mode=clone:stop=1,settb=1/2400000,"
                  f"setpts=N*100000*{frames - 1}/{end_guided_frames - 1},fps={FPS}:round=near")
     counted = run_ffmpeg("-xerror", "-i", source, "-map", "0:v:0", "-an", "-vf", clock + ",scale=160:90",
                          "-frames:v", minimum, "-f", "framehash", "-").stdout
     if sum(line[:1].isdigit() for line in counted.splitlines()) != minimum:
-        raise ValueError(f"Motion output is too short. It must cover {minimum} frames on the {FPS} fps clock.")
+        raise RejectedPicture("duration", f"Motion output is too short. It must cover {minimum} frames on the {FPS} fps clock.")
     width, height = SIZE
     filters = (f"{clock},scale={width}:{height}:force_original_aspect_ratio=increase:flags=lanczos,"
                f"crop={width}:{height},setsar=1")
@@ -77,19 +85,19 @@ def conform_video(source, target, frames, *, animate, allow_hold, portrait=False
                 "pix_fmt": "yuv420p", "avg_frame_rate": f"{FPS}/1", "time_base": "1/24000",
                 "nb_read_frames": str(frames)}
     if streams(target, count=True) != [expected]:
-        raise ValueError("Conformed picture does not match its locked frame count and stream format.")
+        raise RejectedPicture("format", "Conformed picture does not match its locked frame count and stream format.")
     filters = (("crop=608:1080," if portrait else "") + "blackdetect=d=0.25:pix_th=0.05,freezedetect=n=-50dB:d=0.8")
     report = run_ffmpeg("-xerror", "-i", target, "-map", "0:v:0", "-vf", filters, "-f", "null", "-",
                         level="info").stderr.decode(errors="replace")
     if "black_start:" in report:
-        raise ValueError("A black interval was detected in the delivered picture.")
+        raise RejectedPicture("black", "A black interval was detected in the delivered picture.")
     frozen = "freeze_start:" in report
     # A pause can be reviewed in a story clip. A freeze from the first frame to the end has no action to review.
     starts = [float(value) for value in re.findall(r"freeze_start:\s*([\d.]+)", report)]
     ends = [float(value) for value in re.findall(r"freeze_end:\s*([\d.]+)", report)]
     frozen_throughout = bool(starts and starts[0] <= 1 / FPS and (not ends or ends[0] >= (frames - 1) / FPS))
     if frozen and not allow_hold and (not tolerate_freeze or frozen_throughout):
-        raise ValueError("An unexpected freeze was detected in the delivered picture.")
+        raise RejectedPicture("freeze", "An unexpected freeze was detected in the delivered picture.")
     return {"frames": frames, "fps": FPS, "size": list(SIZE), "time_base": "1/24000",
             "minimum_source_frames_checked": minimum, "freeze_detected": frozen}
 

@@ -1,0 +1,54 @@
+name: TakeLab - Validate and prepare motion
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Run offline checks or additionally install the pinned Wan first/last profile on Modal.
+        type: choice
+        options: [validate, validate_and_install_wan_flf]
+        default: validate
+
+permissions:
+  contents: read
+
+concurrency:
+  group: foliocase-takelab-motion-setup
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      PYTHONPATH: src
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-dejavu-core fonts-noto-core
+          python -m pip install -r requirements.txt pytest
+      - name: Verify the offline suite
+        run: python -m pytest -q
+  setup:
+    if: inputs.operation == 'validate_and_install_wan_flf'
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install Modal client
+        run: python -m pip install 'modal>=1.1.4,<2'
+      - name: Verify and install Wan weights in the existing volume
+        env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+          TAKELAB_MODAL_VOLUME: ${{ vars.TAKELAB_MODAL_VOLUME }}
+        run: modal run scripts/takelab_setup_motion.py --profile wan_flf

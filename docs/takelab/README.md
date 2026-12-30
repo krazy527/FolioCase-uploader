@@ -418,6 +418,16 @@ A new storyboard assigns clear hands-only and waveform-only inserts detail frami
 
 Run a fresh private preview from the branch with the updated compiler and leave shot retry, correction and approval empty. The daily runner keys its source index by storyboard version and logs which version it captures or reuses. This recaptures sources on a compiler upgrade and gives changed source bundles their own generation checkpoints. Saved pre-storyboard and version 1 deliveries can still reconstruct their original prompts for playback. Earlier held archives remain available for comparison. A changed native shot plan may require new keyframes and clips. For an illustrated episode dominated by dialogue and inserts, the existing **2.5D** style provides camera movement from stills without running generative video for every shot.
 
+### Validate, install and test two-round animation
+
+Run **TakeLab - Validate and prepare motion** with its default `validate` operation for offline fixtures. `validate_and_install_wan_flf` runs the same checks and installs the pinned Wan 14B FP8 experts, Lightx2v LoRAs, encoder and VAE into the configured Modal Volume. Installation is an explicit cloud operation and stores about 38 GB. The same setup is available as `profile=wan_flf` in **TakeLab - Prepare motion model**.
+
+For a paid private test, start **M2** in `preview` mode with a buffered episode and `takelab_pilot=batch` or `takelab_pilot=wan_flf`. The pilot selects Long scenes 1 and 4 from matching saved storyboard sources and stops if those sources need a fresh full export. Open **Artifacts → takelab-batch-review** for the review manifest and any finished scene MP4s. The full-episode Drive approval flow applies after every required cut is ready.
+
+The batch loads a saved scene once per bounded chunk. The Actions runner reviews rendered snapshots with up to three concurrent reviews and saves receipts against the latest cumulative revision. A confirmed failure with an actionable correction can run in round two. Reviewer outages keep the rendered result for a later review. A changed predecessor triggers a fresh continuity check on the next accepted clip. The Modal worker stays warm across picture QC rejections. Its configured idle scale-down still applies after the batch returns.
+
+The ending-image pass edits the exact approved opening only for shots whose brief requires an ending. It saves the candidate before review and preserves its hash for retry or inspection. The usual Cloudflare quota pause applies, with saved candidates reused on resume. The optional Wan profile uses the documented 16 fps, four-step two-expert workflow. GPU quality is reviewed on the delivered clip, including its final frame. For scheduled runs, `TAKELAB_BATCH_MOTION` and `TAKELAB_WAN_FLF` are explicit repository options.
+
 ### Pilot Wan recovery on one held animation shot
 
 1. Run **TakeLab - Prepare motion model** with `profile=wan_recovery`. This one-time Modal Volume setup verifies about 18.1 GB of model files.

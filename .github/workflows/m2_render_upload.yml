@@ -20,6 +20,11 @@ on:
         description: 'Optional new direction for the held shot. Leave blank to adapt the prompt from prior rejections.'
         type: string
         required: false
+      takelab_pilot:
+        description: 'Drive Preview only. Private Scene 1 and 4 test from saved source plans.'
+        type: choice
+        options: ['off', batch, wan_flf]
+        default: 'off'
       background_music:
         description: 'Use horror_piano, an exact Drive bgm_library MP3 filename, or auto. Blank keeps the episode choice.'
         type: string
@@ -216,15 +221,20 @@ jobs:
           GOOGLE_DRIVE_REFRESH_TOKEN: ${{ secrets.GOOGLE_DRIVE_REFRESH_TOKEN }}
           GOOGLE_YT_REFRESH_TOKEN: ${{ inputs.mode != 'preview' && secrets.GOOGLE_YT_REFRESH_TOKEN || '' }}
           FOLIOCASE_REVIEW_REQUIRED: ${{ vars.FOLIOCASE_REVIEW_REQUIRED }}
-          FOLIOCASE_TAKELAB_DAILY: ${{ vars.FOLIOCASE_TAKELAB_DAILY }}
+          FOLIOCASE_TAKELAB_DAILY: ${{ (inputs.mode == 'preview' && (inputs.takelab_pilot == 'batch' || inputs.takelab_pilot == 'wan_flf')) && 'true' || vars.FOLIOCASE_TAKELAB_DAILY }}
           # Scheduled days without a posting slot advance the next Video episode; set to false to wait for the slot.
-          FOLIOCASE_WORK_AHEAD: ${{ vars.FOLIOCASE_WORK_AHEAD }}
+          FOLIOCASE_WORK_AHEAD: ${{ (inputs.takelab_pilot == 'batch' || inputs.takelab_pilot == 'wan_flf') && 'false' || vars.FOLIOCASE_WORK_AHEAD }}
           TAKELAB_DAILY_FULL_EPISODE: 'true'
           PREVIEW_APPROVAL: ${{ inputs.approve_preview }}
           HF_AUDIO_EPISODE: ${{ inputs.hf_voice_only_episode }}
           RETRY_SHOT: ${{ inputs.takelab_retry_shot }}
           RETRY_CORRECTION: ${{ inputs.takelab_correction }}
+          TAKELAB_PILOT: ${{ inputs.takelab_pilot }}
         run: |
+          if [[ "$TAKELAB_PILOT" =~ ^(batch|wan_flf)$ && ( "$FOLIOCASE_M2_MODE" != preview || -z "$FOLIOCASE_M2_EPISODE" || -n "$PREVIEW_APPROVAL$RETRY_SHOT$HF_AUDIO_EPISODE" ) ]]; then
+            echo 'A TakeLab pilot needs preview mode, a buffered episode, and empty approval and recovery inputs.'
+            exit 1
+          fi
           if [[ -n "$RETRY_SHOT$RETRY_CORRECTION" && ( "$FOLIOCASE_M2_MODE" != preview || -z "$FOLIOCASE_M2_EPISODE" || -z "$RETRY_SHOT" || -n "$PREVIEW_APPROVAL" ) ]]; then
             echo 'TakeLab recovery requires preview mode, an episode and a held shot. Leave approval empty.'
             exit 1
@@ -534,7 +544,7 @@ jobs:
 
   takelab-daily-preview:
     needs: [production-review, elevenlabs-voice, hf-voice]
-    if: ${{ !cancelled() && vars.FOLIOCASE_TAKELAB_DAILY == 'true' && needs.production-review.result == 'success' && needs.production-review.outputs.takelab_requested == 'true' && (inputs.voice_provider != 'hf-parallel' || needs.hf-voice.result == 'success') }}
+    if: ${{ !cancelled() && (vars.FOLIOCASE_TAKELAB_DAILY == 'true' || (inputs.mode == 'preview' && (inputs.takelab_pilot == 'batch' || inputs.takelab_pilot == 'wan_flf'))) && needs.production-review.result == 'success' && needs.production-review.outputs.takelab_requested == 'true' && (inputs.voice_provider != 'hf-parallel' || needs.hf-voice.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 350
     permissions:
@@ -556,6 +566,9 @@ jobs:
           TAKELAB_DAILY_FULL_EPISODE: 'true'
           TAKELAB_DAILY_SOURCE: ${{ needs.production-review.outputs.takelab_source }}
           TAKELAB_WAN_RECOVERY: ${{ vars.TAKELAB_WAN_RECOVERY }}
+          TAKELAB_PILOT: ${{ inputs.takelab_pilot }}
+          TAKELAB_WAN_FLF: ${{ inputs.takelab_pilot == 'wan_flf' && 'true' || vars.TAKELAB_WAN_FLF }}
+          TAKELAB_BATCH_MOTION: ${{ (inputs.takelab_pilot == 'batch' || inputs.takelab_pilot == 'wan_flf') && 'true' || vars.TAKELAB_BATCH_MOTION }}
           TAKELAB_DAILY_SCENE: ${{ vars.TAKELAB_DAILY_SCENE || '1' }}
           TAKELAB_DAILY_MAX_SHOTS: '60'
           TAKELAB_DAILY_MOTION_TIER: ${{ vars.TAKELAB_DAILY_MOTION_TIER || 'narration_fast' }}
@@ -594,6 +607,13 @@ jobs:
         run: |
           test -n "$TAKELAB_DAILY_EPISODE"
           modal run src/foliocase/trials/takelab_modal.py
+      - name: Save private TakeLab pilot and batch review
+        if: ${{ !cancelled() && hashFiles('output/trials/takelab-batch/**') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: takelab-batch-review
+          path: output/trials/takelab-batch/
+          retention-days: 7
       - name: Save TakeLab contact sheets
         if: ${{ !cancelled() && hashFiles('output/trials/takelab-review/*.jpg') != '' }}
         uses: actions/upload-artifact@v4

@@ -1,0 +1,9 @@
+{
+  "wan_flf": {
+    "workflow": "wan22-14b-flf2v.json",
+    "output_node": "18",
+    "engine": "wan2.2-i2v-a14b-fp8-lightx2v@c4f60d30c55a624e35427060fdd217579a6c1d77",
+    "fps": 16,
+    "frame_step": 4
+  }
+}

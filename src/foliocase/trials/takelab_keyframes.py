@@ -267,6 +267,48 @@ def approve_ending(bundle, shot_id, image):
     return receipt
 
 
+def ending_candidate(folder, shot, opening):
+    """Cache one reference edit of the exact approved opening for this ending brief."""
+    brief = shot["storyboard"]
+    target = folder / shot["id"] / "ending"
+    target.mkdir(parents=True, exist_ok=True)
+    candidate, request_path = target / "candidate.png", target / "candidate-request.json"
+    prompt = (f"Edit this same opening image into the end of the same shot. Ending: {brief['ending']}. "
+              f"Change only what this action requires: {brief['action']}. Keep the {brief['framing']}, "
+              "camera angle, lighting, wardrobe, identities and cel-shaded style. Avoid accidental text.")
+    opening_file = folder / opening["image"]
+    raw_opening = opening_file.read_bytes()
+    if hashlib.sha256(raw_opening).hexdigest() != opening["image_sha256"]:
+        raise ValueError("The approved opening changed before the ending edit.")
+    request = {"engine": REFERENCE_ENGINE, "storyboard_sha256": fingerprint(brief),
+               "opening_sha256": opening["image_sha256"], "prompt": prompt}
+    if request_path.exists():
+        saved = read_json(request_path)
+        if saved != {**request, "candidate_sha256": sha256(candidate)}:
+            raise ValueError(f"{shot['id']} ending edit no longer matches its source.")
+        return candidate
+    account, headers = artwork_providers.cloudflare_account()
+    try:
+        raw = artwork_providers.fetch_cloudflare_flux_image(
+            prompt, "cinematic cel-shaded illustration", WIDTH, HEIGHT, account, headers, model=REFERENCE_ENGINE,
+            seed=int(fingerprint(request)[:8], 16),
+            references=((artwork_providers.CLOUDFLARE_PREVIOUS_FRAME_REF, raw_opening),),
+        )
+    except HTTPError as error:
+        status, (code, message) = error.code, cloudflare_reason(error)
+        error.close()
+        kind = ProviderQuotaExhausted if quota_used(status, code, message) else ReferenceGenerationError
+        raise kind(f"Cloudflare could not edit the ending for {shot['id']} ({provider_detail(status, code, message)}).") from None
+    with Image.open(io.BytesIO(raw)) as image:
+        encoded = io.BytesIO()
+        image.convert("RGB").save(encoded, format="PNG")
+    raw = encoded.getvalue()
+    image_format(raw, keyframe=True)
+    publish_file(candidate, data=raw)
+    publish_file(request_path, metadata={**request, "candidate_sha256": sha256(candidate)})
+    return candidate
+
+
 def drive_references(names, references):
     if not 1 <= len(names) <= MAX_PROVIDER_REFERENCES or not set(names) <= references.keys():
         return {}

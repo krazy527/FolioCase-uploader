@@ -150,6 +150,7 @@ def join_picture(segments, target, scratch):
     if len(specs) == 1 and next(iter(specs))[-1]:
         listing = scratch / "picture.ffconcat"
         concat_list(listing, segments)
+        print(f"[TakeLab] Joining {len(segments)} compatible picture segments by stream copy.", flush=True)
         try:
             ffmpeg("-xerror", "-f", "concat", "-safe", "0", "-auto_convert", "0", "-i", listing,
                    "-map", "0:v:0", "-an", "-c:v", "copy", "-video_track_timescale", VIDEO_CLOCK, target)
@@ -161,6 +162,7 @@ def join_picture(segments, target, scratch):
         except ValueError:
             reason = "copy_validation_failed"
     inputs = [arg for path, _ in segments for arg in ("-i", path)]
+    print(f"[TakeLab] Normalizing {len(segments)} picture segments before joining ({reason}).", flush=True)
     parts = [f"[{index}:v]{sdr_filter(stream)}[seg{index}]" for index, stream in enumerate(sources)]
     joined = "".join(f"[seg{index}]" for index in range(len(sources)))
     parts.append(f"{joined}concat=n={len(segments)}:v=1:a=0,setpts=N/({FPS}*TB),format=yuv420p[v]")

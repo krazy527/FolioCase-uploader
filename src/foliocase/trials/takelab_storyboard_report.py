@@ -136,7 +136,8 @@ def build_report(bundle, output, corrections=None):
     models = {}
     for name, filename, endpoint in (("LTX fast", "profiles.json", False), ("LTX detail", "profiles-detail.json", False),
                                      ("LTX first/last", "profiles-detail.json", True),
-                                     ("Wan recovery", "profiles-wan-recovery.json", False)):
+                                     ("Wan recovery", "profiles-wan-recovery.json", False),
+                                     ("Wan first/last", "profiles-wan-flf.json", True)):
         path = PROFILES / filename
         tier = next(iter(takelab.read_json(path)))
         row, graph, fps, step, portrait = motion.animation_profile(path, {"tier": tier, "end_image": endpoint,

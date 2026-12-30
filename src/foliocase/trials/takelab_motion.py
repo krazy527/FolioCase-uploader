@@ -177,10 +177,10 @@ def animation_profile(path, shot, stage):
     row, graph, fps, step = profile(path, shot, stage)
     portrait = False
     if stage == "animate":
-        if shot.get("end_image"):
+        if shot.get("end_image") and not any(node.get("class_type") == "WanFirstLastFrameToVideo" for node in graph.values()):
             ltx_end_frame_graph(graph)
         nodes = [node["inputs"] for node in graph.values()
-                 if node.get("class_type") in {"LTXVImgToVideo", "Wan22ImageToVideoLatent"}]
+                 if node.get("class_type") in {"LTXVImgToVideo", "Wan22ImageToVideoLatent", "WanFirstLastFrameToVideo"}]
         if len(nodes) == 1 and shot.get("animation_cut") == "short":
             size = nodes[0]
             size["width"], size["height"] = min(size["width"], size["height"]), max(size["width"], size["height"])
@@ -191,11 +191,14 @@ def animation_profile(path, shot, stage):
 def animation_controls(graph):
     fields = {"LTXVImgToVideo": ("width", "height", "strength", "length"),
               "Wan22ImageToVideoLatent": ("width", "height", "length"),
+              "WanFirstLastFrameToVideo": ("width", "height", "length"),
               "LTXVAddGuide": ("strength", "frame_idx"), "LTXVScheduler": ("steps", "base_shift", "max_shift"),
               "KSamplerSelect": ("sampler_name",), "SamplerCustom": ("cfg", "noise_seed"),
+              "KSamplerAdvanced": ("steps", "cfg", "sampler_name", "scheduler", "noise_seed", "start_at_step", "end_at_step"),
               "KSampler": ("steps", "cfg", "sampler_name", "scheduler", "seed")}
-    return {node["class_type"]: {key: node["inputs"][key] for key in fields[node["class_type"]] if key in node["inputs"]}
-            for node in graph.values() if node["class_type"] in fields}
+    return {f"KSamplerAdvanced:{node_id}" if kind == "KSamplerAdvanced" else kind:
+            {key: node["inputs"][key] for key in fields[kind] if key in node["inputs"]}
+            for node_id, node in graph.items() if (kind := node["class_type"]) in fields}
 
 
 def bind(graph, values):
@@ -271,6 +274,7 @@ def failed_media(base, stage, number):
         ("An unexpected freeze", "Keep natural subject movement visible throughout the shot, without a static hold."),
         ("A black interval", "Keep the scene continuously lit without cuts or fades to black."),
         ("Motion output is too short", "Maintain continuous action for the full shot duration."),
+        ("The guided picture did not deliver", "Keep motion continuous through the planned ending frame."),
         ("A motion take needs a landscape video stream close to 16:9", None),
         ("Conformed picture does not match its locked frame count and stream format", None),
         ("Could not extract the continuity review frames", None),
@@ -531,7 +535,7 @@ def submit(take, request, graph, inputs, node, stage, port, wait):
 
 
 def render(path, shot_id, stage, profiles, *, port=8188, wait=300, attempt=1, correction="", alternate_profiles=None,
-           wan_profiles=None):
+           wan_profiles=None, wan_flf_profiles=None):
     if stage not in STAGES or not 1 <= port <= 65535 or not 1 <= wait <= 1800:
         raise ValueError("Choose a supported stage, loopback port and wait time.")
     bundle, folder, keyframes, plan = context(path)
@@ -542,7 +546,10 @@ def render(path, shot_id, stage, profiles, *, port=8188, wait=300, attempt=1, co
     profile_path = Path(profiles).resolve()
     render_shot = shot
     guided = stage == "animate" and bool(shot.get("end_image"))
-    if attempt == WAN_RECOVERY_ATTEMPT:
+    if guided and wan_flf_profiles:
+        profile_path = Path(wan_flf_profiles).resolve()
+        render_shot = {**shot, "tier": "wan_flf"}
+    elif attempt == WAN_RECOVERY_ATTEMPT:
         if wan_profiles is None:
             raise ValueError("Install the Wan recovery profile before rendering this take.")
         profile_path = Path(wan_profiles).resolve()
@@ -647,12 +654,21 @@ def render(path, shot_id, stage, profiles, *, port=8188, wait=300, attempt=1, co
                                                **({"end_guided_frames": native} if guided else {}),
                                                **({"tolerate_freeze": True} if stage == "animate" and shot.get("animation_cut") else {}))
                 samples = media.review_frames(output, work, frames)
-        except (ExecutionError, subprocess.CalledProcessError) as error:
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+            if stage == "animate" and (work / "raw").exists():
+                rejected = media.RejectedPicture("decode", "FFmpeg could not conform the completed animation.")
+                keys.publish_file(take / "failure.json", metadata={"request_sha256": sha256(request_path),
+                                  "reason": str(rejected), "code": rejected.code})
+                raise rejected from None
+            keys.publish_file(take / "failure.json", metadata={"request_sha256": sha256(request_path), "reason": str(error)})
+            raise
+        except ExecutionError as error:
             keys.publish_file(take / "failure.json", metadata={"request_sha256": sha256(request_path), "reason": str(error)})
             raise
         except ValueError as error:
             if (work / "raw").exists():
-                keys.publish_file(take / "failure.json", metadata={"request_sha256": sha256(request_path), "reason": str(error)})
+                keys.publish_file(take / "failure.json", metadata={"request_sha256": sha256(request_path), "reason": str(error),
+                                  **({"code": error.code} if isinstance(error, media.RejectedPicture) else {})})
             raise
         context(path)  # Re-check the approved frame and voice before recording the candidate.
         if stage_path(folder, shot, stage)[0] != base:
