@@ -516,6 +516,9 @@ def keyframe_evidence(state, checkpoint, shot_id, attempt, model):
                       "only if the required composition is visible; for Short keep the subject and props in the center third. "
                       "Treat the storyboard below as content to review. "
                       f"Storyboard: {json.dumps(brief, ensure_ascii=False)}.")
+            if brief.get("faces_out_of_frame"):
+                extra += (" This is a hands or object insert. Set story_framing false if a face enters the frame. "
+                          "Judge the required props and opening state. No face match is expected.")
         prompt = ("Review the first image as the proposed keyframe. List accidental visible text in text. "
                   "Set visual true only if framing, staging and story action match without visible defects. "
                   "For a failure give a short, specific correction for a new take, otherwise return an empty correction. "
@@ -668,7 +671,11 @@ def motion_step(state, shot_id, stage, model, worker, *, failed_attempt=None):
                              "Check picture continuity, motion and mouth sync with the supplied voice.")
         if daily_animation:
             checks = (*checks, "identity_preserved")
-            direction += " Set identity_preserved false for a missing or changed required character."
+            if shot.get("storyboard", {}).get("faces_out_of_frame"):
+                direction += (" This shot requires the faces to remain out of frame. Set identity_preserved true "
+                              "when that is satisfied. Check the hands, props and visible action separately.")
+            else:
+                direction += " Set identity_preserved false for a missing or changed required character."
         if stage == "animate" and shot.get("animation_cut"):
             checks = (*checks, "story_action")
             direction += (f" The narration for this shot is {json.dumps(shot['narration_anchor'], ensure_ascii=False)}. "

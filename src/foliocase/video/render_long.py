@@ -314,8 +314,9 @@ def render_long_video(episode, audio_paths, work_dir, intro_path=None, tracks=()
         delivery_plan = plan_records[str(scene_id)]
         if full_animation:
             print(f"[TakeLab] Finishing Long scene {scene_id}.", flush=True)
+            storyboard_version = take_lab_delivery.storyboard_version(scene_id)
             delivery_plan = long_animation_plan(scene, delivery_plan, speech, FRAME_RATE, script=episode["script"],
-                                                legacy=take_lab_delivery.legacy_storyboard(scene_id))
+                                                legacy=storyboard_version is None, storyboard_version=storyboard_version)
         scene_media = take_lab_delivery.scene_media(work_dir, scene_id, audio_path, delivery_plan,
                                                      FRAME_RATE, pace) if take_lab_delivery else {}
         if full_animation:

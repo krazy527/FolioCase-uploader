@@ -45,9 +45,9 @@ def short_source(episode):
             "script_sha256": takelab.fingerprint(script)}
 
 
-def animation_shot(scene, intent, narration, cut, *, framing="", legacy=False):
+def animation_shot(scene, intent, narration, cut, *, framing="", legacy=False, storyboard_version=takelab_storyboard.VERSION):
     if not legacy:
-        return takelab_storyboard.compile_shot(scene, intent, narration, cut, framing)
+        return takelab_storyboard.compile_shot(scene, intent, narration, cut, framing, version=storyboard_version)
     # Rebuild the byte-identical native plan when finishing a saved pre-storyboard delivery.
     intent = intent or {}
     planned = scene.get("shot_plan") or []
@@ -70,7 +70,7 @@ def animation_shot(scene, intent, narration, cut, *, framing="", legacy=False):
             or shot.get("character_ids") or scene.get("character_ids") or []}
 
 
-def long_animation_plan(scene, plan, speech, fps, *, script=None, legacy=False):
+def long_animation_plan(scene, plan, speech, fps, *, script=None, legacy=False, storyboard_version=takelab_storyboard.VERSION):
     rows = []
     scene = takelab_storyboard.story_context(scene, script or {})
     for row in plan["shots"]:
@@ -78,7 +78,8 @@ def long_animation_plan(scene, plan, speech, fps, *, script=None, legacy=False):
         spoken = " ".join(sentence for index, sentence in enumerate(speech.sentences)
                           if speech.starts.get(index, 0) < end and speech.starts.get(index + 1, speech.duration) > start)
         rows.append({**row, "animation": animation_shot(scene, row.get("intent"), spoken or scene["narration"], "long",
-                                                        framing=row.get("framing", ""), legacy=legacy)})
+                                                        framing=row.get("framing", ""), legacy=legacy,
+                                                        storyboard_version=storyboard_version)})
     return {**plan, "shots": rows}
 
 
@@ -304,8 +305,11 @@ class EpisodeDelivery:
         return self.short.source.get("picture_sha256") is not None
 
     def legacy_storyboard(self, scene_id=None):
+        return self.storyboard_version(scene_id) is None
+
+    def storyboard_version(self, scene_id=None):
         delivery = self.short if scene_id is None else self.scenes[scene_id]
-        return "storyboard_version" not in delivery.source
+        return delivery.source.get("storyboard_version")
 
     def scene_media(self, work_dir, scene_id, voice, plan, fps, tempo):
         options = self.scenes[scene_id].scene_media(work_dir, scene_id, voice, plan, fps, tempo)

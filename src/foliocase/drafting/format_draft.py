@@ -135,7 +135,8 @@ def _write(entry, brand, preset, sources, service, folder_id, trial, recent, sta
                           "alternate_opening string replacing only the first scene narration with a different entry "
                           "into the same beat, image, facts and next scene. Keep a supplied refrain verbatim.\n"
                           + json.dumps(outline, ensure_ascii=False, sort_keys=True), validate_script,
-                          **({"max_output_tokens": 16000} if story else {}))
+                          **({"max_output_tokens": 16000, "prompt_additions": (story_writer.TAKELAB_SHOT_GUIDANCE,)}
+                             if story else {}))
     scenes = [{**row, "chapter": beat["chapter"]} for row, beat in zip(result["scenes"], beats, strict=True)]
     if story:
         # Story mode speaks one paragraph per scene so dialogue turns can map to exact speaker beats.

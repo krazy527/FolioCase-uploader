@@ -50,6 +50,18 @@ Give a character the line when it carries their decision, reaction or
 relationship change; the narrator does not repeat it. Dialogue fits each character's age, knowledge and situation.
 The alternate_opening keeps scene 1's dialogue lines, shot anchors and clue evidence verbatim.
 """.strip()
+TAKELAB_SHOT_GUIDANCE = """
+For illustrated video, stage most beats as a medium or close view of one foreground subject.
+Use a wide view when the audience needs to learn the layout or understand a group action.
+Anonymous background extras never need character IDs. List only the named faces the viewer can recognize
+in this shot in shot_plan.character_ids. Keep speaking or present characters in the scene's cast.
+Use detail framing and character_ids: [] when only hands, an object, or a display are in frame.
+State what the opening shows and describe one clear visible change in order. Use one camera move at most.
+Keep the picture legible for the duration of the beat. Avoid two consecutive views of the same prop or action
+unless the second shows a new clue or consequence. Use a display with no readable labels unless the story needs them.
+Reserve an exact end frame for a payoff that depends on the final pose, object state or reveal.
+""".strip()
+
 MYSTERY_SCRIPT = ("Return top-level clue_evidence [{clue_id, text}] for every clue and red herring, where text is an "
                   "exact phrase from its planted scene's narration that lets the viewer hear it before the reveal.")
 SHORT_PLAN = """

@@ -44,6 +44,52 @@ def test_ambiguous_timed_beat_blocks_rendering_even_if_visual_looks_reusable():
         keys.require_storyboard({**row, "id": "shot-001"})
 
 
+@pytest.mark.parametrize("cut", ["long", "short"])
+def test_scene_nine_macro_insert_overrides_inherited_cast_and_wide_metadata(cut):
+    visual = ("Macro shot of Kabir's fingers holding a silver five-rupee coin "
+              "against a scratched black plastic intercom handset.")
+    scene = {"character_ids": ["kabir", "anvita"], "visual_prompt": visual}
+    narration = "अन्विता देखती रही। सिक्का रिसीवर से चिपककर हल्का काँपा।"
+    intent = {"anchor": "सिक्का रिसीवर से चिपककर", "character_ids": ["kabir", "anvita"]}
+    original = board.compile_shot(scene, intent, narration, cut, "wide", version=1)
+    current = board.compile_shot(scene, intent, narration, cut, "wide")
+    assert original["character_ids"] == scene["character_ids"]
+    assert original["storyboard"]["version"] == 1 and original["storyboard"]["framing"] == "wide shot"
+    assert "Exact narration beat" in board.opening_prompt(original["storyboard"], cut)
+    assert current["character_ids"] == [] and scene["character_ids"] == ["kabir", "anvita"]
+    brief = current["storyboard"]
+    assert brief["version"] == 2 and brief["framing"] == "detail insert" and brief["faces_out_of_frame"]
+    assert brief["beat"] == intent["anchor"] and brief["context"] == narration
+    opening = board.opening_prompt(brief, cut)
+    assert "silver five-rupee coin" in opening and "faces out of frame" in opening
+    assert narration not in opening and "Exact narration beat" not in opening
+    motion_prompt = board.motion_prompt(brief, cut, "The coin trembles lightly against the handset.")
+    assert motion_prompt.startswith("The coin trembles")
+    assert "faces out of frame" in motion_prompt and "Narration context" not in motion_prompt
+    if cut == "short":
+        assert "center third" in opening and "center third" in motion_prompt
+
+
+@pytest.mark.parametrize("visual", [
+    "Close-up of Anvita's eyes widening as she sees Kabir's fingers grip the coin.",
+    "Macro shot of Kabir’s fingers closing over a coin, with Anvita's face visible behind it.",
+    "Macro shot of Kabir’s fingers gripping the coin while Anvita watches from the bench.",
+])
+def test_detail_that_includes_a_face_preserves_identity_requirements(visual):
+    scene = {"character_ids": ["anvita", "kabir"], "visual_prompt": visual}
+    current = board.compile_shot(scene, None, "अन्विता चौंक गई।", "long", "close_up")
+    assert current["character_ids"] == scene["character_ids"]
+    assert not current["storyboard"].get("faces_out_of_frame")
+
+
+def test_waveform_only_reframes_but_ambiguous_closeup_keeps_cast():
+    scene = {"character_ids": ["anvita"], "visual_prompt": "Blue audio waveform on a black background"}
+    shot = board.compile_shot(scene, None, "आवाज़ गूँज उठी।", "long", "wide")
+    assert not shot["character_ids"] and shot["storyboard"]["framing"] == "detail insert"
+    scene["visual_prompt"] = "Close-up of a phone in Anvita's office"
+    assert board.compile_shot(scene, None, "फ़ोन बजा।", "long", "close_up")["character_ids"] == ["anvita"]
+
+
 def test_end_frame_is_locked_to_both_the_image_and_the_storyboard(tmp_path):
     brief = board.compile_shot(reveal_scene(), {"shot_id": "leak"}, "The rooftop video appeared.", "long")["storyboard"]
     shot = {"id": "shot-001", "storyboard": brief}

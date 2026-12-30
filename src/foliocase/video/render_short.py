@@ -294,10 +294,10 @@ def build_vertical_short(episode, files_map, drive, audio_paths, cta_path, work_
         artwork = []
         if animation_export or animation_delivery:
             from foliocase.publishing.takelab_preview import animation_shot
-            from foliocase.trials.takelab_storyboard import story_context
+            from foliocase.trials.takelab_storyboard import VERSION as STORYBOARD_VERSION, story_context
 
             story_scene = story_context(scene, script)
-            legacy_storyboard = animation_delivery and animation_delivery.legacy_storyboard()
+            storyboard_version = animation_delivery.storyboard_version() if animation_delivery else STORYBOARD_VERSION
         for shot, (left, right) in enumerate(zip(boundaries, boundaries[1:])):
             end_frame = start_frame + right
             if end_frame <= previous_frame:
@@ -329,7 +329,8 @@ def build_vertical_short(episode, files_map, drive, audio_paths, cta_path, work_
                 animation_shots.append({
                     "number": shot_id, "start_frame": previous_frame, "end_frame": end_frame,
                     "framing": shot_type, "animation": animation_shot(story_scene, intent, relevant or segment["text"], "short",
-                                                                     framing=shot_type, legacy=legacy_storyboard),
+                                                                     framing=shot_type, legacy=storyboard_version is None,
+                                                                     storyboard_version=storyboard_version),
                 })
             picture = str(work_dir / f"short_shot_{shot_id:03d}.jpg")
             clip = str(work_dir / f"vclip_{shot_id:03d}.mp4")

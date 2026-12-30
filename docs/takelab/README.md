@@ -408,6 +408,16 @@ Open `index.html` to compare revised story briefs and prompts with the saved sti
 
 For a new shot that requires an ending, put a reviewed, full-size PNG into the exact keyframe plan with `python -m foliocase.trials.takelab_keyframes approve-ending PATH_TO_BUNDLE --shot shot-001 --image ending.png`. The approval is tied to the image and the storyboard revision. The built-in LTX I2V profile then guides both endpoints. The normal Wan 5B recovery profile is for shots that take an opening image only.
 
+### Plan shots that are easier to animate
+
+Use a medium or close shot of one foreground subject for most dialogue and reactions. Use a wide for new geography or an action that needs the group. Place a clue insert when the viewer learns something new, then show the consequence. Keep background extras anonymous unless the viewer needs to identify them. The fiction writer uses this guidance on new drafts. Existing writing passes can still reuse their saved results.
+
+Compose an opening still around the subject, position, props and framing. Give the motion model one observable action, its result and at most one camera move. For example, in a tight insert Kabir's fingers hold the silver coin flush against the receiver. The coin trembles slightly while the grip and camera stay steady. Keep the intended clue visible. Use a required ending image when a reveal or physical change depends on the final frame. The [LTX-Video prompt guide](https://github.com/Lightricks/LTX-Video#-prompt-engineering) and [ComfyUI workflow examples](https://github.com/Lightricks/ComfyUI-LTXVideo#example-workflows) show the underlying image-to-video approach.
+
+A new storyboard assigns clear hands-only and waveform-only inserts detail framing and an empty shot-level face cast. The scene still retains its cast and narration. The separate visual review checks composition, props and action. Face shots keep their reference and identity checks. A close-up that could include a visible person keeps its planned cast. Narration and beat context stay available in the storyboard for timing and review. Image generation uses the opening composition and motion generation starts with the requested action.
+
+Run a fresh private preview to capture the revised plan. Saved pre-storyboard and version 1 deliveries can still reconstruct their original prompts for playback. Earlier held archives remain available for comparison. A changed native shot plan has a new fingerprint and may require new keyframes and clips. For an illustrated episode dominated by dialogue and inserts, the existing **2.5D** style provides camera movement from stills without running generative video for every shot. Compare the two styles on the same kind of story beat before choosing a channel default.
+
 ### Pilot Wan recovery on one held animation shot
 
 1. Run **TakeLab - Prepare motion model** with `profile=wan_recovery`. This one-time Modal Volume setup verifies about 18.1 GB of model files.

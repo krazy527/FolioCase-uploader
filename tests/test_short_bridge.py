@@ -111,6 +111,9 @@ class ShortBridgeTests(unittest.TestCase):
                     animated.update(voice=Path(voice).read_bytes(), shots=shots, frames=frames, fps=fps)
 
             class Delivery:
+                def storyboard_version(self):
+                    return animated["shots"][0]["animation"]["storyboard"]["version"]
+
                 def short_picture(self, work_dir, voice, shots, frames, fps):
                     assert animated == {"voice": Path(voice).read_bytes(), "shots": shots, "frames": frames, "fps": fps}
                     fixture = work_dir / "animation-fixture.mp4"
