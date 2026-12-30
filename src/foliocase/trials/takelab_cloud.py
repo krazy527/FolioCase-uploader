@@ -15,6 +15,7 @@ from uuid import uuid4
 from zipfile import ZipFile, ZipInfo
 
 from foliocase.trials import takelab, takelab_assemble, takelab_audio, takelab_keyframes as keys, takelab_motion as motion
+from foliocase.trials import takelab_storyboard
 
 
 STATE = re.compile(r"takelab/(ep_[A-Za-z0-9_-]+_p[1-9][0-9]*)/scene-([1-9][0-9]*)/([a-f0-9]{64})\.zip")
@@ -149,7 +150,9 @@ def publish(client, bucket, bundle, work, parent=None):
 
 
 def episode_sources(client, bucket, episode, source, work):
-    key = f"takelab/{episode}/episode-sources-{source}.json"
+    # This is a render-input cache. Keep the release fingerprint and reviewed archives independent of the compiler.
+    version = takelab_storyboard.VERSION
+    key = f"takelab/{episode}/episode-sources-v{version}-{source}.json"
     try:
         result = client.get_object(Bucket=bucket, Key=key)
     except client.exceptions.ClientError as error:
@@ -158,11 +161,11 @@ def episode_sources(client, bucket, episode, source, work):
     else:
         with result["Body"] as body:
             sources = json.loads(body.read(1024 * 1024))
-        print(f"[TakeLab] Loaded {len(sources)} saved episode sources.", flush=True)
+        print(f"[TakeLab] Loaded {len(sources)} saved storyboard v{version} episode sources.", flush=True)
         return sources
 
     destination = work / "sources"
-    print("[TakeLab] Preparing episode narration and shot plans.", flush=True)
+    print(f"[TakeLab] Preparing episode narration and storyboard v{version} shot plans.", flush=True)
     m2(work, episode, "--takelab-export-episode", destination)
     index = destination / "episode-sources.json"
     if not index.is_file():
@@ -174,6 +177,8 @@ def episode_sources(client, bucket, episode, source, work):
         identity = plan["source"]
         if identity["episode_id"] != episode or identity.get("animation_cut") not in {"long", "short"}:
             raise ValueError("M2 returned an unexpected animated episode source.")
+        if identity.get("storyboard_version") != version:
+            raise ValueError("M2 returned an animated episode source from a different storyboard version.")
         sources.append({"scene": identity["scene_id"], "cut": identity["animation_cut"],
                         "state": publish(client, bucket, bundle, work)})
     client.put_object(Bucket=bucket, Key=key, Body=json.dumps(sources).encode(), ContentType="application/json")

@@ -1,3 +1,4 @@
+import io
 import json
 from pathlib import Path
 import shutil
@@ -30,6 +31,44 @@ def test_only_animated_episode_finishing_sets_the_ffmpeg_deadline(tmp_path, monk
     assert "env" not in runner.call_args.kwargs
     cloud.m2(tmp_path, "ep_cloud_p1", "--takelab-episode-delivery", "delivery.json")
     assert runner.call_args.kwargs["env"]["FOLIOCASE_FFMPEG_FINISH_TIMEOUT"] == "900"
+
+
+def test_animated_source_cache_is_scoped_to_the_storyboard_compiler(tmp_path, monkeypatch):
+    episode, source = "ep_cloud_p1", "a" * 64
+    old_key = f"takelab/{episode}/episode-sources-{source}.json"
+    objects, captured = {old_key: b'[{"state":"old-held-source"}]'}, []
+
+    class ClientError(Exception):
+        response = {"Error": {"Code": "NoSuchKey"}}
+
+    class R2:
+        exceptions = Mock(ClientError=ClientError)
+
+        def get_object(self, *, Bucket, Key):
+            if Key not in objects:
+                raise ClientError()
+            return {"Body": io.BytesIO(objects[Key])}
+
+        def put_object(self, *, Bucket, Key, Body, ContentType):
+            objects[Key] = Body
+
+    def capture(_, episode_id, flag, destination):
+        assert (episode_id, flag) == (episode, "--takelab-export-episode")
+        captured.append(cloud.takelab_storyboard.VERSION)
+        destination.mkdir(exist_ok=True)
+        takelab.write_json(destination / "episode-sources.json", {"bundles": [str(destination)]})
+
+    monkeypatch.setattr(cloud, "m2", capture)
+    monkeypatch.setattr(takelab, "bundle_plan", lambda _: {"source": {"episode_id": episode, "scene_id": 1,
+        "animation_cut": "long", "storyboard_version": captured[-1]}})
+    monkeypatch.setattr(cloud, "publish", lambda *args: f"archive-v{captured[-1]}")
+    cached = cloud.episode_sources(R2(), "private", episode, source, tmp_path)
+    assert cached == [{"scene": 1, "cut": "long", "state": f"archive-v{captured[0]}"}]
+    assert cloud.episode_sources(R2(), "private", episode, source, tmp_path) == cached
+    monkeypatch.setattr(cloud.takelab_storyboard, "VERSION", captured[0] + 1)
+    assert cloud.episode_sources(R2(), "private", episode, source, tmp_path) != cached
+    assert len(captured) == 2
+    assert objects[old_key] == b'[{"state":"old-held-source"}]'
 
 
 def test_finish_deadline_reports_the_media_output(tmp_path, monkeypatch):
