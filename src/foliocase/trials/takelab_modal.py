@@ -253,7 +253,8 @@ if IMAGE and VOLUME:
     registry = modal.Secret.from_name(registry_name) if registry_name else None
     worker_image = (modal.Image.from_registry(IMAGE, secret=registry)
                     .pip_install_from_requirements(str(cloud.ROOT / "requirements.txt"))
-                    .add_local_python_source("foliocase")
+                    # The storyboard import reads the adjacent story catalog at worker startup.
+                    .add_local_python_source("foliocase", ignore=[])
                     .add_local_dir(str(cloud.ROOT / "docker/takelab-comfy/motion-pilot"), PROFILES_MOUNT))
 
     @app.cls(image=worker_image, gpu="L40S", timeout=1200, max_containers=1, scaledown_window=60,

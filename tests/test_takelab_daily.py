@@ -493,6 +493,12 @@ def test_modal_worker_class_is_defined_in_its_own_container():
     assert "TAKELAB_COMFY_IMAGE" in env_line and "TAKELAB_MODAL_VOLUME" in env_line
 
 
+def test_modal_worker_mount_includes_non_python_package_data():
+    source = Path("src/foliocase/trials/takelab_modal.py").read_text(encoding="utf-8")
+    # Modal's default policy would omit the JSON read by the Story Bible import.
+    assert '.add_local_python_source("foliocase", ignore=[])' in source
+
+
 def test_a_failed_prefetch_leaves_the_current_review_running(tmp_path, monkeypatch, capsys):
     events = []
     shots = [{"id": "shot-001"}, {"id": "shot-002"}]
