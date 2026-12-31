@@ -16,6 +16,14 @@ on:
         description: 'Drive Preview only. Retry one held keyframe, e.g. shot-005. Keep the same episode.'
         type: string
         required: false
+      takelab_retry_scene:
+        description: 'Long scene number or short for takelab_retry_shot. Runs only that keyframe.'
+        type: string
+        required: false
+      takelab_recover_held:
+        description: 'Keyframe recovery from saved checkpoints. Enter all or a list like 1,3,short. Allows one replacement per eligible cut.'
+        type: string
+        required: false
       takelab_correction:
         description: 'Optional new direction for the held shot. Leave blank to adapt the prompt from prior rejections.'
         type: string
@@ -96,7 +104,7 @@ env:
 
 jobs:
   render-trial:
-    if: ${{ inputs.mode == 'trial' || inputs.trial_takelab || inputs.trial_episode != '' || inputs.trial_scene != '' || (inputs.trial_art != '' && inputs.trial_art != 'reuse') }}
+    if: ${{ inputs.takelab_recover_held == '' && inputs.takelab_retry_scene == '' && (inputs.mode == 'trial' || inputs.trial_takelab || inputs.trial_episode != '' || inputs.trial_scene != '' || (inputs.trial_art != '' && inputs.trial_art != 'reuse')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -165,7 +173,7 @@ jobs:
           retention-days: 7
 
   retry-captions:
-    if: ${{ inputs.mode != 'trial' && !inputs.trial_takelab && inputs.trial_episode == '' && inputs.trial_scene == '' && (inputs.trial_art == '' || inputs.trial_art == 'reuse') && inputs.retry_captions_episode != '' }}
+    if: ${{ inputs.takelab_recover_held == '' && inputs.takelab_retry_scene == '' && inputs.mode != 'trial' && !inputs.trial_takelab && inputs.trial_episode == '' && inputs.trial_scene == '' && (inputs.trial_art == '' || inputs.trial_art == 'reuse') && inputs.retry_captions_episode != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -195,7 +203,7 @@ jobs:
           PYTHONPATH=src python -m foliocase.publishing.youtube_captions "$EPISODE_ID"
 
   production-review:
-    if: ${{ inputs.mode != 'trial' && !inputs.trial_takelab && inputs.trial_episode == '' && inputs.trial_scene == '' && (inputs.trial_art == '' || inputs.trial_art == 'reuse') && inputs.retry_captions_episode == '' && (inputs.approve_preview != '' || inputs.hf_voice_only_episode == '') }}
+    if: ${{ inputs.takelab_recover_held != '' || inputs.takelab_retry_scene != '' || (inputs.mode != 'trial' && !inputs.trial_takelab && inputs.trial_episode == '' && inputs.trial_scene == '' && (inputs.trial_art == '' || inputs.trial_art == 'reuse') && inputs.retry_captions_episode == '' && (inputs.approve_preview != '' || inputs.hf_voice_only_episode == '')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     outputs:
@@ -221,16 +229,34 @@ jobs:
           GOOGLE_DRIVE_REFRESH_TOKEN: ${{ secrets.GOOGLE_DRIVE_REFRESH_TOKEN }}
           GOOGLE_YT_REFRESH_TOKEN: ${{ inputs.mode != 'preview' && secrets.GOOGLE_YT_REFRESH_TOKEN || '' }}
           FOLIOCASE_REVIEW_REQUIRED: ${{ vars.FOLIOCASE_REVIEW_REQUIRED }}
-          FOLIOCASE_TAKELAB_DAILY: ${{ (inputs.mode == 'preview' && (inputs.takelab_pilot == 'batch' || inputs.takelab_pilot == 'wan_flf')) && 'true' || vars.FOLIOCASE_TAKELAB_DAILY }}
+          FOLIOCASE_TAKELAB_DAILY: ${{ (inputs.mode == 'preview' && (inputs.takelab_recover_held != '' || inputs.takelab_retry_scene != '' || inputs.takelab_pilot == 'batch' || inputs.takelab_pilot == 'wan_flf')) && 'true' || vars.FOLIOCASE_TAKELAB_DAILY }}
           # Scheduled days without a posting slot advance the next Video episode; set to false to wait for the slot.
-          FOLIOCASE_WORK_AHEAD: ${{ (inputs.takelab_pilot == 'batch' || inputs.takelab_pilot == 'wan_flf') && 'false' || vars.FOLIOCASE_WORK_AHEAD }}
+          FOLIOCASE_WORK_AHEAD: ${{ (inputs.takelab_recover_held != '' || inputs.takelab_retry_scene != '' || inputs.takelab_pilot == 'batch' || inputs.takelab_pilot == 'wan_flf') && 'false' || vars.FOLIOCASE_WORK_AHEAD }}
           TAKELAB_DAILY_FULL_EPISODE: 'true'
           PREVIEW_APPROVAL: ${{ inputs.approve_preview }}
           HF_AUDIO_EPISODE: ${{ inputs.hf_voice_only_episode }}
           RETRY_SHOT: ${{ inputs.takelab_retry_shot }}
           RETRY_CORRECTION: ${{ inputs.takelab_correction }}
+          TAKELAB_RETRY_SCENE: ${{ inputs.takelab_retry_scene }}
+          TAKELAB_RECOVER_HELD: ${{ inputs.takelab_recover_held }}
           TAKELAB_PILOT: ${{ inputs.takelab_pilot }}
+          OTHER_M2_ACTION: ${{ inputs.retry_captions_episode != '' || inputs.trial_takelab || inputs.trial_episode != '' || inputs.trial_scene != '' || (inputs.trial_art != '' && inputs.trial_art != 'reuse') }}
         run: |
+          if [[ -n "$TAKELAB_RECOVER_HELD$TAKELAB_RETRY_SCENE" ]]; then
+            if [[ "$FOLIOCASE_M2_MODE" != preview || ! "$FOLIOCASE_M2_EPISODE" =~ ^ep_[A-Za-z0-9_-]+_p[1-9][0-9]*$ || -n "$PREVIEW_APPROVAL$HF_AUDIO_EPISODE" || "$OTHER_M2_ACTION" == true || "$TAKELAB_PILOT" =~ ^(batch|wan_flf)$ ]]; then
+              echo 'Choose Drive Preview and a buffered Video episode for keyframe recovery.'
+              exit 1
+            fi
+            if [[ -n "$TAKELAB_RECOVER_HELD" ]]; then
+              if [[ -n "$TAKELAB_RETRY_SCENE$RETRY_SHOT$RETRY_CORRECTION" || ! "$TAKELAB_RECOVER_HELD" =~ ^(all|([1-9][0-9]*|short)(,[[:blank:]]*([1-9][0-9]*|short))*)$ ]]; then
+                echo 'Use all or a list such as 1,3,short and clear the single-shot inputs.'
+                exit 1
+              fi
+            elif [[ ! "$TAKELAB_RETRY_SCENE" =~ ^([1-9][0-9]*|short)$ || ! "$RETRY_SHOT" =~ ^shot-[0-9]{3,}$ || ${#RETRY_CORRECTION} -gt 400 ]]; then
+              echo 'Enter one Long scene number or short and a shot ID such as shot-005. A correction can be up to 400 characters.'
+              exit 1
+            fi
+          fi
           if [[ "$TAKELAB_PILOT" =~ ^(batch|wan_flf)$ && ( "$FOLIOCASE_M2_MODE" != preview || -z "$FOLIOCASE_M2_EPISODE" || -n "$PREVIEW_APPROVAL$RETRY_SHOT$HF_AUDIO_EPISODE" ) ]]; then
             echo 'A TakeLab pilot needs preview mode, a buffered episode, and empty approval and recovery inputs.'
             exit 1
@@ -247,7 +273,7 @@ jobs:
 
   elevenlabs-voice:
     needs: production-review
-    if: ${{ !cancelled() && inputs.mode != 'trial' && !inputs.trial_takelab && inputs.trial_episode == '' && inputs.trial_scene == '' && (inputs.trial_art == '' || inputs.trial_art == 'reuse') && inputs.retry_captions_episode == '' && inputs.approve_preview == '' && inputs.hf_voice_only_episode == '' && (needs.production-review.result == 'skipped' || needs.production-review.outputs.render == 'true') && (inputs.voice_provider == 'auto' || inputs.voice_provider == '') }}
+    if: ${{ !cancelled() && inputs.takelab_recover_held == '' && inputs.takelab_retry_scene == '' && inputs.mode != 'trial' && !inputs.trial_takelab && inputs.trial_episode == '' && inputs.trial_scene == '' && (inputs.trial_art == '' || inputs.trial_art == 'reuse') && inputs.retry_captions_episode == '' && inputs.approve_preview == '' && inputs.hf_voice_only_episode == '' && (needs.production-review.result == 'skipped' || needs.production-review.outputs.render == 'true') && (inputs.voice_provider == 'auto' || inputs.voice_provider == '') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     outputs:
@@ -307,7 +333,7 @@ jobs:
 
   hf-voice:
     needs: [production-review, elevenlabs-voice]
-    if: ${{ !cancelled() && inputs.mode != 'trial' && !inputs.trial_takelab && inputs.trial_episode == '' && inputs.trial_scene == '' && (inputs.trial_art == '' || inputs.trial_art == 'reuse') && inputs.retry_captions_episode == '' && inputs.approve_preview == '' && (needs.production-review.result == 'skipped' || needs.production-review.outputs.render == 'true') && (inputs.hf_voice_only_episode != '' || inputs.voice_provider == 'hf-parallel' || ((inputs.voice_provider == 'auto' || inputs.voice_provider == '') && needs.elevenlabs-voice.outputs.folder_id == '')) }}
+    if: ${{ !cancelled() && inputs.takelab_recover_held == '' && inputs.takelab_retry_scene == '' && inputs.mode != 'trial' && !inputs.trial_takelab && inputs.trial_episode == '' && inputs.trial_scene == '' && (inputs.trial_art == '' || inputs.trial_art == 'reuse') && inputs.retry_captions_episode == '' && inputs.approve_preview == '' && (needs.production-review.result == 'skipped' || needs.production-review.outputs.render == 'true') && (inputs.hf_voice_only_episode != '' || inputs.voice_provider == 'hf-parallel' || ((inputs.voice_provider == 'auto' || inputs.voice_provider == '') && needs.elevenlabs-voice.outputs.folder_id == '')) }}
     name: HF voice ${{ matrix.shard }}/8
     runs-on: ubuntu-latest
     timeout-minutes: 85
@@ -544,7 +570,7 @@ jobs:
 
   takelab-daily-preview:
     needs: [production-review, elevenlabs-voice, hf-voice]
-    if: ${{ !cancelled() && (vars.FOLIOCASE_TAKELAB_DAILY == 'true' || (inputs.mode == 'preview' && (inputs.takelab_pilot == 'batch' || inputs.takelab_pilot == 'wan_flf'))) && needs.production-review.result == 'success' && needs.production-review.outputs.takelab_requested == 'true' && (inputs.voice_provider != 'hf-parallel' || needs.hf-voice.result == 'success') }}
+    if: ${{ !cancelled() && needs.production-review.result == 'success' && needs.production-review.outputs.takelab_requested == 'true' && (inputs.takelab_recover_held != '' || inputs.takelab_retry_scene != '' || ((vars.FOLIOCASE_TAKELAB_DAILY == 'true' || (inputs.mode == 'preview' && (inputs.takelab_pilot == 'batch' || inputs.takelab_pilot == 'wan_flf'))) && (inputs.voice_provider != 'hf-parallel' || needs.hf-voice.result == 'success'))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 350
     permissions:
@@ -576,6 +602,8 @@ jobs:
           TAKELAB_DAILY_REVIEW_FALLBACK_MODEL: ${{ vars.TAKELAB_DAILY_REVIEW_FALLBACK_MODEL }}
           TAKELAB_DAILY_DIRECTIONS: ${{ vars.TAKELAB_DAILY_DIRECTIONS }}
           TAKELAB_RETRY_SHOT: ${{ inputs.takelab_retry_shot }}
+          TAKELAB_RETRY_SCENE: ${{ inputs.takelab_retry_scene }}
+          TAKELAB_RECOVER_HELD: ${{ inputs.takelab_recover_held }}
           TAKELAB_CORRECTION: ${{ inputs.takelab_correction }}
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID || vars.R2_ACCOUNT_ID }}
           R2_BUCKET: ${{ secrets.R2_BUCKET || vars.R2_BUCKET }}
@@ -607,6 +635,13 @@ jobs:
         run: |
           test -n "$TAKELAB_DAILY_EPISODE"
           modal run src/foliocase/trials/takelab_modal.py
+      - name: Save keyframe recovery report
+        if: ${{ !cancelled() && hashFiles('output/trials/takelab-keyframe-recovery/recovery.json') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: takelab-keyframe-recovery
+          path: output/trials/takelab-keyframe-recovery/
+          retention-days: 7
       - name: Save private TakeLab pilot and batch review
         if: ${{ !cancelled() && hashFiles('output/trials/takelab-batch/**') != '' }}
         uses: actions/upload-artifact@v4

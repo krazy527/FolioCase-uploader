@@ -320,13 +320,14 @@ def retry_direction(receipts, *, recovery=False):
     return f"{direction} {suggestion}".strip()[:400]
 
 
-def recover_keyframe(state, shot, correction, worker):
+def recover_keyframe(state, shot, correction, worker, *, automatic=False):
     """Fork the held archive. Keep the daily pointer unchanged until the replacement is saved."""
     with state.bundle() as (bundle, work):
         if list((bundle / "motion").glob("*/plan.json")):
             raise ValueError("A planned motion scene cannot be retried as a keyframe.")
         folder, plan = keys.prepare(bundle)
         planned, _ = keys.attempt_folder(folder, plan, shot, 1)
+        keys.require_storyboard(planned)
         limit = keys.attempt_limit(planned)
         if (folder / shot / "creator-review.json").exists():
             raise ValueError("This shot is already selected for creator review.")
@@ -346,18 +347,120 @@ def recover_keyframe(state, shot, correction, worker):
         if not direction or len(direction) > 400 or "\0" in direction:
             raise ValueError("Supply a targeted takelab_correction of up to 400 characters.")
         prior = takelab.read_json(take / "request.json")
-        if correction and direction == prior.get("correction"):
-            raise ValueError("That direction was already tried. Supply a different takelab_correction.")
+        marker = take.parent / "recovery.json"
+        previous = takelab.read_json(marker) if marker.exists() else {}
+        if (correction or previous) and direction == prior.get("correction"):
+            if automatic:
+                # The latest audit can repeat the same instruction verbatim.
+                direction = ("Recompose from scratch around the required subject and action. " + direction)[:400]
+            else:
+                raise ValueError("That direction was already tried. Supply a different takelab_correction.")
         # Advance only the replacement seed. Reopening the same fork must reproduce it exactly.
         previous_seed = prior.get("seed", keys.take_seed(plan, shot, attempt, folder))
         seed = (previous_seed + 1) % 2**32
-        takelab.write_json(take.parent / "recovery.json", {"seed": seed, "correction": direction})
+        replacement = {"seed": seed, "correction": direction}
+        if automatic or previous.get("automatic"):
+            replacement["automatic"] = True
+        takelab.write_json(marker, replacement)
         print(f"[TakeLab] {shot} replacement seed {seed} (previous {previous_seed}).", flush=True)
         # Only the scratch copy changes. The original R2 archive retains all rejected takes.
         take.rename(work / "rejected-take")
         parent = cloud.publish(state.client, state.bucket, bundle, work, state.state)
     state.state = parent
     state.dispatch("keyframe", worker, shot=shot, attempt=limit, correction=direction)
+
+
+def recovery_scenes(selector, sources):
+    scene_ids = {str(row["scene"]): row["scene"] for row in sources if row["cut"] == "long"}
+    scene_ids["short"] = next(row["scene"] for row in sources if row["cut"] == "short")
+    if selector == "all":
+        return set(scene_ids.values())
+    requested = {part.strip() for part in selector.split(",")}
+    if requested - scene_ids.keys():
+        raise ValueError("Select existing Long scene numbers or short from this episode.")
+    return {scene_ids[part] for part in requested}
+
+
+def held_keyframe(state, receipt, requested):
+    """Identify a saved rejection or a replacement which still needs its audit."""
+    with state.bundle(receipt["state"]) as (bundle, _):
+        if list((bundle / "motion").glob("*/plan.json")):
+            return {"status": "motion checkpoint", "detail": "Use the saved animation review for this cut."}
+        folder, plan = keys.prepare(bundle)
+        for shot in plan["shots"]:
+            shot_id = shot["id"]
+            if requested and requested != shot_id:
+                continue
+            base = folder / shot_id
+            if (base / "creator-review.json").is_file():
+                continue
+            limit = keys.attempt_limit(shot)
+            takes = [keys.attempt_folder(folder, plan, shot_id, n)[1] for n in range(1, limit + 1)]
+            marker = base / "recovery.json"
+            last = takes[-1]
+            pending = ((last / "keyframe.json").is_file() and not (last / "review.json").exists()
+                       and not (last / "failure.json").exists())
+            if marker.is_file() and pending:
+                return {"status": "saved replacement", "shot": shot_id}
+            if receipt.get("hold") and all((take / "keyframe.json").is_file()
+                                           and (take / "review.json").is_file()
+                                           and not (take / "failure.json").exists()
+                                           and keys.retryable(take) for take in takes):
+                review = takelab.read_json(last / "review.json")
+                diagnostics = {"shot": shot_id, "issues": review["issues"], "missing": review["missing"],
+                               "correction": review["evidence"].get("correction", "")}
+                tried = marker.is_file() and takelab.read_json(marker).get("automatic") is True
+                return {"status": "manual direction required" if tried else "rejected keyframe", **diagnostics}
+        status = "no eligible keyframe" if receipt.get("hold") else "not held"
+        return {"status": status}
+
+
+def recover_held_keyframe(state, model, worker, *, requested, correction, report):
+    receipt = state.receipt()
+    if not receipt:
+        report["status"] = "no checkpoint"
+        return
+    state.validate(receipt["state"])
+    report["state"] = receipt["state"]
+    if receipt.get("source") != state.source:
+        report["status"] = "source changed"
+        return
+    report.update(held_keyframe(state, receipt, requested))
+    if report["status"] == "manual direction required" and requested and correction:
+        report["status"] = "rejected keyframe"
+    if report["status"] not in {"rejected keyframe", "saved replacement"}:
+        return
+    state.state, state.recovery_state = receipt["state"], receipt.get("recovery_state")
+    shot = report["shot"]
+    if report["status"] == "rejected keyframe":
+        try:
+            recover_keyframe(state, shot, correction, worker, automatic=not requested)
+        except cloud.HostedShotError as error:
+            report["state"] = error.state
+            raise
+    try:
+        keyframe_step(state, shot, model, worker)
+    finally:
+        report["state"] = state.state
+    with state.bundle() as (bundle, _):
+        folder, _ = keys.prepare(bundle)
+        report["status"] = ("creator review required" if (folder / shot / "creator-review.json").is_file()
+                            else "keyframe approved")
+
+
+def save_keyframe_recovery(episode, reports):
+    output = Path("output/trials/takelab-keyframe-recovery")
+    output.mkdir(parents=True, exist_ok=True)
+    takelab.write_json(output / "recovery.json", {"episode": episode, "cuts": reports})
+    row = reports[-1]
+    target = f"{row['cut']} {row['shot']}" if row.get("shot") else row["cut"]
+    message = f"{target} · {row['status']}"
+    print(f"[TakeLab] {message}", flush=True)
+    if detail := row.get("detail"):
+        print(f"[TakeLab] {json.dumps(detail, ensure_ascii=False).replace('##[', '# [')}", flush=True)
+    if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(summary, "a", encoding="utf-8") as report:
+            print(f"- {message}", file=report)
 
 
 def select_for_creator(state, bundle, work, folder, shot, exhausted):
@@ -936,31 +1039,42 @@ def run_episode(episode, worker, *, validate=None, load_cast=None, use_wan=False
     directions = json.loads(os.getenv("TAKELAB_DAILY_DIRECTIONS") or "{}").get(episode, {})
     retry = os.getenv("TAKELAB_RETRY_SHOT", "").strip()
     correction = os.getenv("TAKELAB_CORRECTION", "").strip()
-    retry_scene = int(os.getenv("TAKELAB_DAILY_SCENE", "1"))
+    retry_scene = os.getenv("TAKELAB_RETRY_SCENE", "").strip()
+    recover = os.getenv("TAKELAB_RECOVER_HELD", "").strip()
+    scoped = bool(recover or retry_scene)
     if (tier not in {"narration_fast", "narration_detail"} or not 1 <= limit <= 60
             or not isinstance(directions, dict) or not all(isinstance(value, dict) for value in directions.values())):
         raise ValueError("Check motion tier, shot cap and animated episode directions.")
     if (retry or correction) and (not re.fullmatch(r"shot-[0-9]{3,}", retry)
                                   or os.getenv("FOLIOCASE_M2_MODE") != "preview"):
         raise ValueError("Use Drive Preview and select a held keyframe shot.")
+    if scoped and (os.getenv("FOLIOCASE_M2_MODE") != "preview" or pilot
+                   or recover and (retry_scene or retry or correction)
+                   or retry_scene and (not retry or not re.fullmatch(r"[1-9][0-9]*|short", retry_scene))):
+        raise ValueError("Use Drive Preview and choose either bulk recovery or one scene and held shot.")
     client, bucket = cloud.r2(), os.environ["R2_BUCKET"]
     with tempfile.TemporaryDirectory(prefix="takelab-episode-") as directory:
         work = Path(directory)
-        sources = cloud.episode_sources(client, bucket, episode, source, work, **({"cached_only": True} if pilot else {}))
+        sources = cloud.episode_sources(client, bucket, episode, source, work,
+                                        **({"cached_only": True} if pilot or scoped else {}))
         sources.sort(key=lambda part: (part["cut"] == "short", part["scene"]))
         cuts = [row["cut"] for row in sources]
         if (cuts.count("short") != 1 or "long" not in cuts or set(cuts) - {"long", "short"}
                 or len({row["scene"] for row in sources}) != len(sources)):
             raise ValueError("The episode needs distinct Long scenes and one Short source.")
-        if retry and retry_scene not in {row["scene"] for row in sources}:
+        legacy_scene = int(os.getenv("TAKELAB_DAILY_SCENE", "1")) if retry and not scoped else None
+        if legacy_scene is not None and legacy_scene not in {row["scene"] for row in sources}:
             raise ValueError("The selected retry scene is outside the animated episode.")
+        if scoped:
+            selected = recovery_scenes(recover or retry_scene, sources)
+            sources = [row for row in sources if row["scene"] in selected]
         if pilot:
             sources = [row for row in sources if row["cut"] == "long" and row["scene"] in {1, 4}]
             if not sources or not batch_worker:
                 raise ValueError("The private pilot requires Scene 1 or 4 and the batch worker.")
-        references = load_cast(episode, work / "cast") if load_cast else {}
+        references = load_cast(episode, work / "cast", **({"cached_only": True} if scoped else {})) if load_cast else {}
         reference_hashes = {name: takelab.sha256(path) for name, path in references.items()}
-        receipts, held, paused = [], [], ""
+        receipts, held, recovery, paused = [], [], [], ""
         use_wan_flf = os.getenv("TAKELAB_WAN_FLF") == "true"
         checkpoint = ("animated-pilot-wan-flf" if use_wan_flf else "animated-pilot-ltx") if pilot else "animated-state"
         for part in sources:
@@ -978,8 +1092,25 @@ def run_episode(episode, worker, *, validate=None, load_cast=None, use_wan=False
             state.use_wan = use_wan
             state.use_wan_flf = use_wan_flf
             state.batch_worker = batch_worker
-            replace = retry and scene == retry_scene
+            replace = retry and scene == legacy_scene
             print(f"[TakeLab] {label}", flush=True)
+            if scoped:
+                row = {"cut": label, "scene": scene, "status": "unchecked"}
+                recovery.append(row)
+                try:
+                    recover_held_keyframe(state, model, worker, requested=retry, correction=correction, report=row)
+                except keys.ProviderQuotaExhausted as error:
+                    paused = label
+                    row.update(status="quota paused", detail=str(error))
+                except ReviewUnavailable as error:
+                    row.update(status="review pending", detail=str(error))
+                except (OSError, ValueError, cloud.HostedShotError, keys.ReferenceGenerationError) as error:
+                    row.update(status="recovery held", detail=str(error))
+                finally:
+                    save_keyframe_recovery(episode, recovery)
+                if paused:
+                    break
+                continue
             try:
                 if not state.resume(retry_shot=retry if replace else ""):
                     if replace:
@@ -1034,6 +1165,12 @@ def run_episode(episode, worker, *, validate=None, load_cast=None, use_wan=False
                     print(f"[TakeLab] Local storyboard report unavailable for {label}. {error}", flush=True)
             if paused:
                 break
+        if scoped:
+            if paused or any(row["status"] in {"recovery held", "review pending"} for row in recovery):
+                raise ValueError("Some keyframe recoveries are still held. See the takelab-keyframe-recovery artifact.")
+            if retry and recovery[0]["status"] not in {"creator review required", "keyframe approved"}:
+                raise ValueError("The requested shot could not be recovered. See the takelab-keyframe-recovery artifact.")
+            return
         if paused:
             raise ValueError(f"Cloudflare's daily image allowance ran out at {paused}. Every finished shot is saved in R2 "
                              "and the next run continues from there. The free allowance resets at 00:00 UTC; "

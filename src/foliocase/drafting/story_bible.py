@@ -16,6 +16,9 @@ ID = re.compile(r"[a-z][a-z0-9_]{0,31}")
 RESERVED_IDS = {"narrator"}
 MAX_CHARACTERS, MAX_SPEAKERS, MAX_LOCATIONS, MAX_ITEMS, MAX_CLUES = 8, 5, 6, 12, 10
 MAX_TURNS, MAX_SHOTS = 3, 6
+MOOD_ALIASES = {"suspense": "suspenseful", "suspense filled": "suspenseful", "tension": "tense",
+                "ominous": "eerie", "creepy": "eerie", "sad": "melancholic", "melancholy": "melancholic",
+                "nostalgic": "reflective", "thoughtful": "reflective", "comforting": "warm", "relief": "relieved"}
 
 
 def _text(value, label, limit, *, optional=False):
@@ -212,7 +215,7 @@ def phrase_hits(narration, phrase):
     return [match.span() for match in re.finditer(r"(?<!\w)" + re.escape(phrase) + r"(?!\w)", narration)]
 
 
-def validate_scene(row, bible, *, scene_id, narration):
+def validate_scene(row, bible, *, scene_id, narration, authored=False):
     """Normalize the story fields of one scene. The spoken narration itself is never rewritten here."""
     ids = bible_ids(bible)
     location = row.get("location_id")
@@ -227,10 +230,17 @@ def validate_scene(row, bible, *, scene_id, narration):
         if row["time_id"] not in ids["times"]:
             raise ValueError(f"Scene {scene_id}: choose a time_id from the Story Bible timeline")
         meta["time_id"] = row["time_id"]
-    if row.get("mood") not in (None, ""):
-        if row["mood"] not in CATALOG["moods"]:
+    if (value := row.get("mood")) not in (None, ""):
+        if not isinstance(value, str):
+            raise ValueError(f"Scene {scene_id}: the scene mood must be text")
+        mood = " ".join(value.casefold().replace("-", " ").replace("_", " ").split())
+        mood = MOOD_ALIASES.get(mood, mood)
+        if mood in CATALOG["moods"]:
+            meta["mood"] = mood
+        elif authored:
+            print(f"[M1] Scene {scene_id} uses the default performance for an unsupported optional mood.", flush=True)
+        else:
             raise ValueError(f"Scene {scene_id}: choose a supported scene mood")
-        meta["mood"] = row["mood"]
     turns = row.get("dialogue_turns") or []
     if not isinstance(turns, list) or len(turns) > MAX_TURNS:
         raise ValueError(f"Scene {scene_id}: use up to {MAX_TURNS} dialogue turns")

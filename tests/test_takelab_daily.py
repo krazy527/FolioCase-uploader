@@ -388,6 +388,49 @@ def test_animated_episode_resumes_completed_cuts_after_one_scene_holds(tmp_path,
     assert all(call.kwargs["drive_cast"] == {"kabir": portrait} for call in validate.call_args_list)
 
 
+@pytest.mark.parametrize(("selection", "retry", "scenes"), [
+    ({"TAKELAB_RECOVER_HELD": "2,short,2"}, "", [2, 19]),
+    ({"TAKELAB_RETRY_SCENE": "short", "TAKELAB_RETRY_SHOT": "shot-012"}, "shot-012", [19]),
+])
+def test_episode_keyframe_recovery_loads_only_saved_sources_and_targets_selected_cuts(
+        tmp_path, monkeypatch, selection, retry, scenes):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("FOLIOCASE_M2_MODE", "preview")
+    monkeypatch.setenv("TAKELAB_DAILY_SOURCE", "a" * 64)
+    monkeypatch.setenv("R2_BUCKET", "test")
+    for key, value in selection.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setattr(daily, "reviewer", lambda: "gemini-fixture")
+    monkeypatch.setattr(daily.cost, "start", Mock())
+    monkeypatch.setattr(daily.cost, "bind", Mock())
+    monkeypatch.setattr(cloud, "r2", Mock())
+    sources = Mock(return_value=[
+        {"scene": index, "cut": cut, "state": f"source-{index}"} for index, cut in [(1, "long"), (2, "long"), (19, "short")]
+    ])
+    monkeypatch.setattr(cloud, "episode_sources", sources)
+    save_preview = Mock()
+    monkeypatch.setattr(cloud, "save_animated_preview", save_preview)
+    state = Mock()
+    state.state = None
+    make_state = Mock(return_value=state)
+    monkeypatch.setattr(daily, "SceneState", make_state)
+    load_cast = Mock(return_value={})
+
+    def recover(state, model, worker, *, requested, correction, report):
+        assert requested == retry
+        report["status"] = "keyframe approved"
+
+    monkeypatch.setattr(daily, "recover_held_keyframe", recover)
+    daily.run_episode("ep_story_p1", Mock(), load_cast=load_cast)
+    assert [row.args[1] for row in make_state.call_args_list] == scenes
+    sources.assert_called_once()
+    assert sources.call_args.kwargs == load_cast.call_args.kwargs == {"cached_only": True}
+    save_preview.assert_not_called()
+    state.dispatch.assert_not_called()
+    report = json.loads((tmp_path / "output/trials/takelab-keyframe-recovery/recovery.json").read_text())
+    assert [row["scene"] for row in report["cuts"]] == scenes
+
+
 @pytest.mark.parametrize("job", ["render-trial", "production-review"])
 def test_m2_lightweight_jobs_install_takelab_import_dependencies(job):
     workflow = Path(".github/workflows/m2_render_upload.yml").read_text(encoding="utf-8")

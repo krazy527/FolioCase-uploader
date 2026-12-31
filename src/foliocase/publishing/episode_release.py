@@ -378,6 +378,9 @@ def prepare_ahead(drive):
 
 
 def review_preflight(approval_code):
+    recovery = bool(os.environ.get("TAKELAB_RETRY_SCENE") or os.environ.get("TAKELAB_RECOVER_HELD"))
+    if recovery and (not preview_only() or approval_code or not os.environ.get("FOLIOCASE_M2_EPISODE", "").strip()):
+        raise ValueError("Choose a buffered episode in Drive Preview for keyframe recovery.")
     drive = get_drive_service()
     inputs = m2_input(drive, find_folder)
     if not inputs and approval_code:
@@ -385,7 +388,7 @@ def review_preflight(approval_code):
     render = False
     takelab = False
     source = None
-    ahead, ahead_source = prepare_ahead(drive) if not inputs and not approval_code else (None, None)
+    ahead, ahead_source = prepare_ahead(drive) if not inputs and not (approval_code or recovery) else (None, None)
     if ahead:
         inputs, render, takelab, source = ahead, True, True, ahead_source
     elif inputs:
@@ -404,11 +407,13 @@ def review_preflight(approval_code):
             render = True
         if render and takelab and os.environ.get("FOLIOCASE_TAKELAB_DAILY") != "true":
             raise ValueError("Video requires the hosted TakeLab motion setup and FOLIOCASE_TAKELAB_DAILY=true.")
-        if not render and not approval_code:
+        if not render and not (approval_code or recovery):
             # The due episode is waiting (for approval, say): use the day for the next animated episode instead.
             ahead, ahead_source = prepare_ahead(drive)
             if ahead:
                 inputs, render, takelab, source = ahead, True, True, ahead_source
+    if recovery and not (render and takelab and source):
+        raise ValueError("Keyframe recovery needs a buffered Video episode with a pending animated preview.")
     if os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
             print(f"render={'true' if render else 'false'}", file=output)

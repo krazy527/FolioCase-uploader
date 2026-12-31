@@ -1276,6 +1276,17 @@ test('portal allowlist exposes every declared workflow_dispatch input', () => {
   }
 });
 
+test('TakeLab recovery dispatch validates the cut and keeps single-shot and bulk inputs separate', () => {
+  const { workflowInputIssue } = load('lib/workflows.ts');
+  const inputs = { mode: 'preview', episode: 'ep_story_p1' };
+  const issue = (changes) => workflowInputIssue('m2_render_upload.yml', { ...inputs, ...changes });
+  assert.equal(issue({ takelab_recover_held: '1, 2,short' }), '');
+  assert.equal(issue({ takelab_retry_scene: 'short', takelab_retry_shot: 'shot-012' }), '');
+  assert.match(issue({ takelab_retry_scene: 'short' }), /held shot/);
+  assert.match(issue({ takelab_recover_held: 'all', takelab_retry_shot: 'shot-012' }), /bulk recovery/);
+  assert.match(issue({ takelab_recover_held: 'all', takelab_pilot: 'batch' }), /pilot/);
+});
+
 test('Drive comparison copies are scoped, resumable and never provide approval options', async () => {
   const code = 'a'.repeat(64), id = 'buffer-folder-14', version = 'version-folder-14';
   const folder = { id, name: 'ep_story_014_p1' };

@@ -252,7 +252,7 @@ def authored_story(script, submission, profile, *, dialogue_voices=True, series=
         raise ValueError("Use Story Bible locations instead of free-text recurring settings")
     bible = validate_bible(submission["story_bible"], scene_count=len(rows), mystery=uses_mystery_checks(profile))
     bible = with_series(bible, profile, series)
-    metas = [validate_scene(row, bible, scene_id=index, narration=normalized(row["narration"]))
+    metas = [validate_scene(row, bible, scene_id=index, narration=normalized(row["narration"]), authored=True)
              for index, row in enumerate(rows, 1)]
     # Manual effects are timed against the finished speech, independently of who speaks each line.
     return series_script(apply_story(script, bible, metas, dialogue_voices=dialogue_voices), series)

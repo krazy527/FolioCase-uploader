@@ -20,7 +20,10 @@ export const workflows = {
       mode: ["prod", "preview", "trial"],
       episode: "text",
       takelab_retry_shot: "text",
+      takelab_retry_scene: "text",
+      takelab_recover_held: "text",
       takelab_correction: "text",
+      takelab_pilot: ["off", "batch", "wan_flf"],
       background_music: "text",
       trial_episode: "text",
       trial_scene: "text",
@@ -75,9 +78,24 @@ export function workflowInputIssue(workflow: keyof typeof workflows, inputs: Rec
     if (inputs.refresh_scene && !/^[1-9]\d*$/.test(String(inputs.refresh_scene))) return "Enter a positive scene number.";
   }
   if (workflow === "m2_render_upload.yml") {
-    if (inputs.takelab_retry_shot || inputs.takelab_correction) {
+    if (inputs.takelab_pilot && inputs.takelab_pilot !== "off" &&
+        (inputs.mode !== "preview" || !inputs.episode || inputs.takelab_recover_held ||
+          inputs.takelab_retry_scene || inputs.takelab_retry_shot || inputs.takelab_correction)) {
+      return "Choose Drive Preview and a buffered episode for the TakeLab pilot. Clear the recovery inputs.";
+    }
+    if (inputs.takelab_recover_held) {
+      if (inputs.mode !== "preview" || !inputs.episode || inputs.takelab_retry_scene ||
+          inputs.takelab_retry_shot || inputs.takelab_correction ||
+          !/^(all|([1-9]\d*|short)(,[ \t]*([1-9]\d*|short))*)$/.test(String(inputs.takelab_recover_held))) {
+        return "Choose Drive Preview and an episode. Use all or scene numbers such as 1,3,short for bulk recovery.";
+      }
+    }
+    if (inputs.takelab_retry_shot || inputs.takelab_correction || inputs.takelab_retry_scene) {
       if (inputs.mode !== "preview" || !inputs.episode || !/^shot-\d{3,}$/.test(String(inputs.takelab_retry_shot))) {
         return "Choose Drive Preview, a buffered episode and a held shot such as shot-005.";
+      }
+      if (inputs.takelab_retry_scene && !/^([1-9]\d*|short)$/.test(String(inputs.takelab_retry_scene))) {
+        return "Enter one Long scene number or short for the held shot.";
       }
       if (String(inputs.takelab_correction || "").length > 400) return "Keep the correction within 400 characters.";
     }

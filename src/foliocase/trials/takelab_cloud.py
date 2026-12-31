@@ -169,7 +169,7 @@ def episode_sources(client, bucket, episode, source, work, *, cached_only=False)
         return sources
 
     if cached_only:
-        raise ValueError(f"No saved storyboard v{version} sources match this episode. The pilot did not start a full export.")
+        raise ValueError(f"No saved storyboard v{version} sources match this episode. This run requires cached sources.")
 
     destination = work / "sources"
     print(f"[TakeLab] Preparing episode narration and storyboard v{version} shot plans.", flush=True)

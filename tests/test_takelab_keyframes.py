@@ -1,5 +1,5 @@
 from collections import Counter
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
@@ -227,6 +227,10 @@ def test_held_keyframe_diagnostics_and_scoped_recovery(tmp_path, monkeypatch, ca
     monkeypatch.setenv("R2_BUCKET", "fixture")
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
     state = daily.SceneState("ep_private_p1", 1, source="same")
+    report = daily.held_keyframe(state, state.receipt(), "")
+    assert report == {"status": "rejected keyframe", "shot": "shot-002", "issues": ["Visual audit failed"],
+                      "missing": [], "correction": "Fix framing"}
+    assert daily.held_keyframe(state, state.receipt(), "shot-001")["status"] == "no eligible keyframe"
     with pytest.raises(ValueError, match="takelab_retry_shot=shot-002"):
         state.resume()
     assert "Fix framing" in capsys.readouterr().out
@@ -239,7 +243,7 @@ def test_held_keyframe_diagnostics_and_scoped_recovery(tmp_path, monkeypatch, ca
     with pytest.raises(ValueError, match="already tried"):
         daily.recover_keyframe(state, "shot-002", "previous", None)
     assert not uploads
-    daily.recover_keyframe(state, "shot-002", "", None)
+    daily.recover_keyframe(state, "shot-002", "", None, automatic=True)
     direction = state.dispatch.call_args.kwargs["correction"]
     assert "Simplify" in direction and direction.endswith("Fix framing")
     state.dispatch.assert_called_once_with("keyframe", None, shot="shot-002", attempt=4, correction=direction)
@@ -250,6 +254,7 @@ def test_held_keyframe_diagnostics_and_scoped_recovery(tmp_path, monkeypatch, ca
     cloud.unpack(fork, tmp_path / "new", state.state)
     new_folder, _ = keys.prepare(tmp_path / "new")
     assert not (new_folder / "shot-002/take-4").exists()
+    assert takelab.read_json(new_folder / "shot-002/recovery.json")["automatic"] is True
     for name in ("shot-001/take-1/review.json", "shot-002/take-3/review.json"):
         assert (new_folder / name).read_bytes() == (folder / name).read_bytes()
     port, calls, server, _ = comfy_server
@@ -268,6 +273,28 @@ def test_held_keyframe_diagnostics_and_scoped_recovery(tmp_path, monkeypatch, ca
     assert keys.take_seed(plan, "shot-002", 3, new_folder) == keys.take_seed(plan, "shot-002", 3, folder)
     assert keys.render(*args, port=port, attempt=4, correction=direction) == image
     assert calls["/prompt"] == 1
+    monkeypatch.setattr(state, "bundle", lambda *_: nullcontext((tmp_path / "new", tmp_path)))
+    assert daily.held_keyframe(state, {"state": state.state, "hold": False}, "") == {
+        "status": "saved replacement", "shot": "shot-002"}
+    receipt = {"state": state.state, "hold": False, "source": "edited"}
+    monkeypatch.setattr(state, "receipt", lambda: receipt)
+    report = {}
+    daily.recover_held_keyframe(state, "test-model", None, requested="", correction="", report=report)
+    assert report == {"state": state.state, "status": "source changed"}
+    receipt["source"] = "same"
+    generate = Mock()
+    audit = Mock(side_effect=daily.ReviewUnavailable("Try Gemini later"))
+    monkeypatch.setattr(daily, "recover_keyframe", generate)
+    monkeypatch.setattr(daily, "keyframe_step", audit)
+    with pytest.raises(daily.ReviewUnavailable):
+        daily.recover_held_keyframe(state, "test-model", None, requested="", correction="", report=report)
+    assert report == {"state": receipt["state"], "status": "saved replacement", "shot": "shot-002"}
+    audit.assert_called_once_with(state, "shot-002", "test-model", None)
+    generate.assert_not_called()
+    candidate = keys.verified_candidate(image.parent)
+    evidence.update(image_sha256=candidate["image_sha256"])
+    takelab.write_json(image.parent / "review.json", keys.assess(candidate, evidence))
+    assert daily.held_keyframe(state, {"state": state.state, "hold": True}, "")["status"] == "manual direction required"
     with pytest.raises(ValueError, match="needs an approved keyframe"):
         keys.motion_input(tmp_path / "new")
 

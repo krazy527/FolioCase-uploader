@@ -3,6 +3,7 @@ __pycache__/
 /output/trials/takelab/
 /output/trials/takelab-storyboard/
 /output/trials/takelab-batch/
+/output/trials/takelab-keyframe-recovery/
 *.py[cod]
 /output/foliocase-narrator-preview.mp4
 /output/foliocase-outro-preview.mp4

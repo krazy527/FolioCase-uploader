@@ -9,7 +9,7 @@ from foliocase.services import drive_utils
 from foliocase.trials import takelab_keyframes as keys
 
 
-def load_episode_cast(episode_id, destination):
+def load_episode_cast(episode_id, destination, *, cached_only=False):
     try:
         artwork_providers.cloudflare_account()
     except ValueError as error:
@@ -26,10 +26,10 @@ def load_episode_cast(episode_id, destination):
     if episode["episode_id"] != episode_id:
         raise ValueError("The Drive folder contains a different episode.")
     brand = drive_utils.read_json(drive, "brand.json", state)
-    return prepare_cast(drive, folder, episode, brand, destination)
+    return prepare_cast(drive, folder, episode, brand, destination, cached_only=cached_only)
 
 
-def prepare_cast(drive, folder, episode, brand, destination):
+def prepare_cast(drive, folder, episode, brand, destination, *, cached_only=False):
     script = deepcopy(episode["script"])
     cast = [character for _, character in visual_character_entries(script.get("characters"))]
     if not cast:
@@ -64,6 +64,8 @@ def prepare_cast(drive, folder, episode, brand, destination):
         if needs_portraits or not cast_gate.cast_approved(rows, decision):
             raise ValueError("Open Buffer → Cast and approve the saved portraits for this episode.")
     elif needs_portraits:
+        if cached_only:
+            raise ValueError("Keyframe recovery needs all canonical portraits already saved in Drive.")
         artwork_assets.upload_visuals(drive, folder, script, brand, episode["episode_id"],
                                       category=episode.get("category", ""), resume=True, portraits_only=True,
                                       portrait_ids=needs_portraits)

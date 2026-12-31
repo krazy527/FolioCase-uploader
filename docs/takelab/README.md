@@ -438,13 +438,14 @@ The episode still requires a reviewed animation for every shot and uses the regu
 
 ### Recover a rejected daily keyframe
 
-Actions logs show the shot, take, failed checks and suggested correction for each rejected keyframe. An ordinary run that encounters an existing four-take hold reads the saved review from R2 and prints the latest rejection. No manual ZIP download is needed. The log contains the correction, so keep private information out of correction text.
+Open **M2 → Run workflow**, select **preview**, and use the same buffered Video episode and preview settings.
 
-1. Open **M2 → Run workflow** on the updated branch. Select **preview** and the same buffered episode. Keep its source, scene, tier and directions unchanged. Leave approval and `TAKELAB_DAILY_SEED_STATE` empty.
-2. Set `takelab_retry_shot` to the held ID, for example `shot-005`. Leave `takelab_correction` blank for automatic correction. The runner combines the latest reviewer suggestion with guidance for recurring issues. Visible lettering on a held shot triggers a plain, softly blurred background. Repeated identity failures emphasize reference matching, and repeated visual failures simplify the staging. These rules run locally without a separate model call. An explicit direction of up to 400 characters overrides the rules. Repeating the previous manual direction stops before GPU dispatch.
-3. The job verifies the four rejected reviews and their exact images, then creates a new R2 revision with a replacement fourth take. The original archive stays intact. Approved shots and their reviews are reused. The replacement must pass the usual checks before the scene can proceed to motion and Drive Preview.
+- For multiple cuts, enter `all` or a list such as `1,3,short` in `takelab_recover_held`. Leave the single-shot inputs empty. The workflow tries at most one automatic replacement per eligible cut from the matching saved receipts. Each shot gets one automatic replacement across runs.
+- For one cut, enter the Long scene number or `short` in `takelab_retry_scene` and the held ID in `takelab_retry_shot`. Use `takelab_correction` for a new direction of up to 400 characters if the automatic replacement was rejected.
+- Open **Artifacts → takelab-keyframe-recovery** for each cut's result, R2 checkpoint and available rejection details. Run the same recovery again to audit a saved replacement after a review outage. Motion checkpoints are listed in the report and use the saved animation review flow.
+- Run a regular M2 Drive Preview with the recovery fields empty to continue animation and assembly after keyframe recovery.
 
-Each new recovery advances the rejected take's seed. The shot's `recovery.json` in the new R2 revision preserves that seed and direction across resumes. Existing archives without that file keep their original seed calculation. Each recovery dispatch can incur GPU and review charges. If review was interrupted after the replacement was saved, resume with both retry inputs empty. These inputs apply only to held keyframes before motion planning. Technical and motion holds still require separate recovery.
+Recovery keeps the rejected archive, verifies the exact images and reviews, and advances only the selected replacement's seed. It uses saved storyboard sources and portraits and can incur image generation and review charges.
 
 ### Compare the two motion profiles
 

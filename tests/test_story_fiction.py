@@ -264,11 +264,13 @@ def test_blocked_story_cannot_be_approved_and_spoilers_are_flagged():
                                                     "similarity_decisions": {}})
 
 
-def test_authored_story_keeps_locked_words_and_reports_narrator_fallback():
+def test_authored_story_keeps_locked_words_and_reports_narrator_fallback(capsys):
     item = submission("original_story")
     rows = []
     for scene, story in zip(item["content_submission"]["scenes"], ({"character_ids": ["asha"]}, {"character_ids": []})):
         rows.append({**scene, "location_id": "door", **story})
+    rows[0]["mood"] = " Suspense-filled "
+    rows[1]["mood"] = "very nervous and curious"
     rows[0]["dialogue_turns"] = [{"character_id": "asha", "text": "बाहर कोई नहीं था।"}]
     bible = {"premise": "एक सुबह का दरवाज़ा", "world": {"summary": "A quiet house", "locations": [
         {"id": "door", "name": "Door", "visual_anchor": "Blue wooden door"}]},
@@ -284,6 +286,9 @@ def test_authored_story_keeps_locked_words_and_reports_narrator_fallback():
     script, *_ = format_draft.format_draft(item, brand(), None, None)
     assert script["scenes"][0]["narration"] == "उसने सुबह दरवाज़ा खोला।\nबाहर कोई नहीं था।"
     assert script["scenes"][0]["dialogue_turns"][0]["character_id"] == "asha"
+    assert script["scenes"][0]["mood"] == "suspenseful"
+    assert "mood" not in script["scenes"][1] and script["scenes"][1]["narration"] == rows[1]["narration"]
+    assert "Scene 2 uses the default performance" in capsys.readouterr().out
     assert "presentation_profile" not in script and "narrator reads" in script["dialogue_voice_note"]
     assert script["characters"][0]["appearance"].startswith("Woman with short grey hair")
     review = story_review.review_story(script, [], profile=script["story_profile"])
