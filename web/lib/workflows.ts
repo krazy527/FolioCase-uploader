@@ -86,8 +86,8 @@ export function workflowInputIssue(workflow: keyof typeof workflows, inputs: Rec
     if (inputs.takelab_recover_held) {
       if (inputs.mode !== "preview" || !inputs.episode || inputs.takelab_retry_scene ||
           inputs.takelab_retry_shot || inputs.takelab_correction ||
-          !/^(all|([1-9]\d*|short)(,[ \t]*([1-9]\d*|short))*)$/.test(String(inputs.takelab_recover_held))) {
-        return "Choose Drive Preview and an episode. Use all or scene numbers such as 1,3,short for bulk recovery.";
+          !/^(all|follow-up|([1-9]\d*|short)(,[ \t]*([1-9]\d*|short))*)$/.test(String(inputs.takelab_recover_held))) {
+        return "Choose Drive Preview and an episode. Use all, follow-up, or scene numbers such as 1,3,short for bulk recovery.";
       }
     }
     if (inputs.takelab_retry_shot || inputs.takelab_correction || inputs.takelab_retry_scene) {

@@ -440,7 +440,8 @@ The episode still requires a reviewed animation for every shot and uses the regu
 
 Open **M2 → Run workflow**, select **preview**, and use the same buffered Video episode and preview settings.
 
-- For multiple cuts, enter `all` or a list such as `1,3,short` in `takelab_recover_held`. Leave the single-shot inputs empty. The workflow tries at most one automatic replacement per eligible cut from the matching saved receipts. Each shot gets one automatic replacement across runs.
+- For multiple cuts, enter `all` or a list such as `1,3,short` in `takelab_recover_held`. Leave the single-shot inputs empty. The workflow tries at most one first replacement per eligible cut from the matching saved receipts.
+- Set `takelab_recover_held=follow-up` to handle cuts marked **manual direction required** in a single run. The workflow uses the latest saved rejection for one further replacement per eligible cut and saves each result for review. A repeat run can finish a pending audit of that replacement. If a shot is still held afterwards, supply an explicit correction for it.
 - For one cut, enter the Long scene number or `short` in `takelab_retry_scene` and the held ID in `takelab_retry_shot`. Use `takelab_correction` for a new direction of up to 400 characters if the automatic replacement was rejected.
 - Open **Artifacts → takelab-keyframe-recovery** for each cut's result, R2 checkpoint and available rejection details. Run the same recovery again to audit a saved replacement after a review outage. Motion checkpoints are listed in the report and use the saved animation review flow.
 - Run a regular M2 Drive Preview with the recovery fields empty to continue animation and assembly after keyframe recovery.

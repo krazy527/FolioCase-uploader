@@ -320,7 +320,7 @@ def retry_direction(receipts, *, recovery=False):
     return f"{direction} {suggestion}".strip()[:400]
 
 
-def recover_keyframe(state, shot, correction, worker, *, automatic=False):
+def recover_keyframe(state, shot, correction, worker, *, automatic=False, follow_up=False):
     """Fork the held archive. Keep the daily pointer unchanged until the replacement is saved."""
     with state.bundle() as (bundle, work):
         if list((bundle / "motion").glob("*/plan.json")):
@@ -349,6 +349,12 @@ def recover_keyframe(state, shot, correction, worker, *, automatic=False):
         prior = takelab.read_json(take / "request.json")
         marker = take.parent / "recovery.json"
         previous = takelab.read_json(marker) if marker.exists() else {}
+        if follow_up:
+            if not previous.get("automatic") or previous.get("follow_up"):
+                raise ValueError(f"{shot} has no unused automatic follow-up.")
+            guidance = "Follow the storyboard and match each required character to their own reference portrait. "
+            if len(guidance) + len(direction) <= 400:
+                direction = guidance + direction
         if (correction or previous) and direction == prior.get("correction"):
             if automatic:
                 # The latest audit can repeat the same instruction verbatim.
@@ -361,6 +367,8 @@ def recover_keyframe(state, shot, correction, worker, *, automatic=False):
         replacement = {"seed": seed, "correction": direction}
         if automatic or previous.get("automatic"):
             replacement["automatic"] = True
+        if follow_up or previous.get("follow_up"):
+            replacement["follow_up"] = True
         takelab.write_json(marker, replacement)
         print(f"[TakeLab] {shot} replacement seed {seed} (previous {previous_seed}).", flush=True)
         # Only the scratch copy changes. The original R2 archive retains all rejected takes.
@@ -373,7 +381,7 @@ def recover_keyframe(state, shot, correction, worker, *, automatic=False):
 def recovery_scenes(selector, sources):
     scene_ids = {str(row["scene"]): row["scene"] for row in sources if row["cut"] == "long"}
     scene_ids["short"] = next(row["scene"] for row in sources if row["cut"] == "short")
-    if selector == "all":
+    if selector in {"all", "follow-up"}:
         return set(scene_ids.values())
     requested = {part.strip() for part in selector.split(",")}
     if requested - scene_ids.keys():
@@ -381,7 +389,7 @@ def recovery_scenes(selector, sources):
     return {scene_ids[part] for part in requested}
 
 
-def held_keyframe(state, receipt, requested):
+def held_keyframe(state, receipt, requested, *, follow_up=False):
     """Identify a saved rejection or a replacement which still needs its audit."""
     with state.bundle(receipt["state"]) as (bundle, _):
         if list((bundle / "motion").glob("*/plan.json")):
@@ -400,7 +408,7 @@ def held_keyframe(state, receipt, requested):
             last = takes[-1]
             pending = ((last / "keyframe.json").is_file() and not (last / "review.json").exists()
                        and not (last / "failure.json").exists())
-            if marker.is_file() and pending:
+            if marker.is_file() and pending and (not follow_up or takelab.read_json(marker).get("follow_up")):
                 return {"status": "saved replacement", "shot": shot_id}
             if receipt.get("hold") and all((take / "keyframe.json").is_file()
                                            and (take / "review.json").is_file()
@@ -409,13 +417,21 @@ def held_keyframe(state, receipt, requested):
                 review = takelab.read_json(last / "review.json")
                 diagnostics = {"shot": shot_id, "issues": review["issues"], "missing": review["missing"],
                                "correction": review["evidence"].get("correction", "")}
-                tried = marker.is_file() and takelab.read_json(marker).get("automatic") is True
+                recovery = takelab.read_json(marker) if marker.is_file() else {}
+                tried = recovery.get("automatic") is True
+                if follow_up:
+                    if not tried:
+                        continue
+                    if not recovery.get("follow_up") and diagnostics["correction"].strip():
+                        return {"status": "follow-up ready", **diagnostics}
+                    if recovery.get("follow_up"):
+                        diagnostics["detail"] = "The automatic follow-up for this shot has already been used."
                 return {"status": "manual direction required" if tried else "rejected keyframe", **diagnostics}
         status = "no eligible keyframe" if receipt.get("hold") else "not held"
         return {"status": status}
 
 
-def recover_held_keyframe(state, model, worker, *, requested, correction, report):
+def recover_held_keyframe(state, model, worker, *, requested, correction, report, follow_up=False):
     receipt = state.receipt()
     if not receipt:
         report["status"] = "no checkpoint"
@@ -425,16 +441,19 @@ def recover_held_keyframe(state, model, worker, *, requested, correction, report
     if receipt.get("source") != state.source:
         report["status"] = "source changed"
         return
-    report.update(held_keyframe(state, receipt, requested))
+    report.update(held_keyframe(state, receipt, requested, follow_up=follow_up))
     if report["status"] == "manual direction required" and requested and correction:
         report["status"] = "rejected keyframe"
-    if report["status"] not in {"rejected keyframe", "saved replacement"}:
+    if report["status"] not in {"rejected keyframe", "saved replacement", "follow-up ready"}:
         return
     state.state, state.recovery_state = receipt["state"], receipt.get("recovery_state")
     shot = report["shot"]
-    if report["status"] == "rejected keyframe":
+    if report["status"] in {"rejected keyframe", "follow-up ready"}:
         try:
-            recover_keyframe(state, shot, correction, worker, automatic=not requested)
+            if follow_up:
+                recover_keyframe(state, shot, report["correction"].strip(), worker, automatic=True, follow_up=True)
+            else:
+                recover_keyframe(state, shot, correction, worker, automatic=not requested)
         except cloud.HostedShotError as error:
             report["state"] = error.state
             raise
@@ -1041,6 +1060,7 @@ def run_episode(episode, worker, *, validate=None, load_cast=None, use_wan=False
     correction = os.getenv("TAKELAB_CORRECTION", "").strip()
     retry_scene = os.getenv("TAKELAB_RETRY_SCENE", "").strip()
     recover = os.getenv("TAKELAB_RECOVER_HELD", "").strip()
+    follow_up = recover == "follow-up"
     scoped = bool(recover or retry_scene)
     if (tier not in {"narration_fast", "narration_detail"} or not 1 <= limit <= 60
             or not isinstance(directions, dict) or not all(isinstance(value, dict) for value in directions.values())):
@@ -1098,7 +1118,8 @@ def run_episode(episode, worker, *, validate=None, load_cast=None, use_wan=False
                 row = {"cut": label, "scene": scene, "status": "unchecked"}
                 recovery.append(row)
                 try:
-                    recover_held_keyframe(state, model, worker, requested=retry, correction=correction, report=row)
+                    recover_held_keyframe(state, model, worker, requested=retry, correction=correction,
+                                          report=row, follow_up=follow_up)
                 except keys.ProviderQuotaExhausted as error:
                     paused = label
                     row.update(status="quota paused", detail=str(error))

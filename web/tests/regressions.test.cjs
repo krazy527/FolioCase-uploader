@@ -1281,10 +1281,12 @@ test('TakeLab recovery dispatch validates the cut and keeps single-shot and bulk
   const inputs = { mode: 'preview', episode: 'ep_story_p1' };
   const issue = (changes) => workflowInputIssue('m2_render_upload.yml', { ...inputs, ...changes });
   assert.equal(issue({ takelab_recover_held: '1, 2,short' }), '');
+  assert.equal(issue({ takelab_recover_held: 'follow-up' }), '');
   assert.equal(issue({ takelab_retry_scene: 'short', takelab_retry_shot: 'shot-012' }), '');
   assert.match(issue({ takelab_retry_scene: 'short' }), /held shot/);
   assert.match(issue({ takelab_recover_held: 'all', takelab_retry_shot: 'shot-012' }), /bulk recovery/);
   assert.match(issue({ takelab_recover_held: 'all', takelab_pilot: 'batch' }), /pilot/);
+  assert.match(issue({ takelab_recover_held: 'follow-up', takelab_correction: 'new direction' }), /bulk recovery/);
 });
 
 test('Drive comparison copies are scoped, resumable and never provide approval options', async () => {

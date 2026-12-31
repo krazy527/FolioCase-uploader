@@ -390,6 +390,7 @@ def test_animated_episode_resumes_completed_cuts_after_one_scene_holds(tmp_path,
 
 @pytest.mark.parametrize(("selection", "retry", "scenes"), [
     ({"TAKELAB_RECOVER_HELD": "2,short,2"}, "", [2, 19]),
+    ({"TAKELAB_RECOVER_HELD": "follow-up"}, "", [1, 2, 19]),
     ({"TAKELAB_RETRY_SCENE": "short", "TAKELAB_RETRY_SHOT": "shot-012"}, "shot-012", [19]),
 ])
 def test_episode_keyframe_recovery_loads_only_saved_sources_and_targets_selected_cuts(
@@ -416,8 +417,9 @@ def test_episode_keyframe_recovery_loads_only_saved_sources_and_targets_selected
     monkeypatch.setattr(daily, "SceneState", make_state)
     load_cast = Mock(return_value={})
 
-    def recover(state, model, worker, *, requested, correction, report):
+    def recover(state, model, worker, *, requested, correction, report, follow_up):
         assert requested == retry
+        assert follow_up is (selection.get("TAKELAB_RECOVER_HELD") == "follow-up")
         report["status"] = "keyframe approved"
 
     monkeypatch.setattr(daily, "recover_held_keyframe", recover)

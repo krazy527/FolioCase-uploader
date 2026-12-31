@@ -231,6 +231,7 @@ def test_held_keyframe_diagnostics_and_scoped_recovery(tmp_path, monkeypatch, ca
     assert report == {"status": "rejected keyframe", "shot": "shot-002", "issues": ["Visual audit failed"],
                       "missing": [], "correction": "Fix framing"}
     assert daily.held_keyframe(state, state.receipt(), "shot-001")["status"] == "no eligible keyframe"
+    assert daily.held_keyframe(state, state.receipt(), "", follow_up=True)["status"] == "no eligible keyframe"
     with pytest.raises(ValueError, match="takelab_retry_shot=shot-002"):
         state.resume()
     assert "Fix framing" in capsys.readouterr().out
@@ -284,10 +285,11 @@ def test_held_keyframe_diagnostics_and_scoped_recovery(tmp_path, monkeypatch, ca
     receipt["source"] = "same"
     generate = Mock()
     audit = Mock(side_effect=daily.ReviewUnavailable("Try Gemini later"))
-    monkeypatch.setattr(daily, "recover_keyframe", generate)
-    monkeypatch.setattr(daily, "keyframe_step", audit)
-    with pytest.raises(daily.ReviewUnavailable):
-        daily.recover_held_keyframe(state, "test-model", None, requested="", correction="", report=report)
+    with monkeypatch.context() as patch:
+        patch.setattr(daily, "recover_keyframe", generate)
+        patch.setattr(daily, "keyframe_step", audit)
+        with pytest.raises(daily.ReviewUnavailable):
+            daily.recover_held_keyframe(state, "test-model", None, requested="", correction="", report=report)
     assert report == {"state": receipt["state"], "status": "saved replacement", "shot": "shot-002"}
     audit.assert_called_once_with(state, "shot-002", "test-model", None)
     generate.assert_not_called()
@@ -297,6 +299,35 @@ def test_held_keyframe_diagnostics_and_scoped_recovery(tmp_path, monkeypatch, ca
     assert daily.held_keyframe(state, {"state": state.state, "hold": True}, "")["status"] == "manual direction required"
     with pytest.raises(ValueError, match="needs an approved keyframe"):
         keys.motion_input(tmp_path / "new")
+    receipt["hold"] = True
+    assert daily.held_keyframe(state, receipt, "", follow_up=True)["status"] == "follow-up ready"
+    state.dispatch.reset_mock()
+    audit.reset_mock()
+    monkeypatch.setattr(daily, "keyframe_step", audit)
+    with pytest.raises(daily.ReviewUnavailable):
+        daily.recover_held_keyframe(state, "test-model", None, requested="", correction="", report=report, follow_up=True)
+    replacement = takelab.read_json(new_folder / "shot-002/recovery.json")
+    assert replacement["automatic"] is True and replacement["follow_up"] is True
+    assert replacement["correction"].startswith("Follow the storyboard") and replacement["correction"].endswith("Fix framing")
+    assert replacement["seed"] == (request["seed"] + 1) % 2**32
+    state.dispatch.assert_called_once_with("keyframe", None, shot="shot-002", attempt=4,
+                                           correction=replacement["correction"])
+    audit.assert_called_once_with(state, "shot-002", "test-model", None)
+    # Replay the same fixture bytes to exercise both saved audit states without another render.
+    (tmp_path / "rejected-take").rename(image.parent)
+    state.dispatch.reset_mock()
+    audit.reset_mock()
+    daily.recover_held_keyframe(state, "test-model", None, requested="", correction="", report=report, follow_up=True)
+    assert report["status"] == "manual direction required"
+    state.dispatch.assert_not_called()
+    audit.assert_not_called()
+    (image.parent / "review.json").unlink()
+    receipt["hold"] = False
+    with pytest.raises(daily.ReviewUnavailable):
+        daily.recover_held_keyframe(state, "test-model", None, requested="", correction="", report=report, follow_up=True)
+    assert report["status"] == "saved replacement"
+    state.dispatch.assert_not_called()
+    audit.assert_called_once_with(state, "shot-002", "test-model", None)
 
 
 def test_plan_retains_source_cuts_and_leaves_cards_out_of_motion(tmp_path):
