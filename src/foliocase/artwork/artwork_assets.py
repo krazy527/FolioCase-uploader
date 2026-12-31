@@ -36,6 +36,33 @@ from foliocase.artwork.visual_pool import allocated_frames, image_limit, ordered
 QA_RETRY_SEED = 7919  # a different seed for the one regeneration after a failed image check
 
 
+def scene_art_style(script, brand, category, bible, *, resume):
+    if script.get("story_first"):
+        if script.get("channel_copy"):
+            return brand.get("visual_style_suffix") or STORY_CINEMATOGRAPHY
+        return STORY_CINEMATOGRAPHY
+    style = brand.get("visual_style_suffix") or ASSET_STYLE
+    if not resume or script.get("visual_asset_cache") == 1 or script.get("visual_prompt_version") == VISUAL_PROMPT_VERSION or bible:
+        return f"{style}. Cinematography: {category_cinematography(category)}"
+    return style
+
+
+def portrait_asset(character, scene_style, seed_base, position, *, retake=0):
+    appearance = character["appearance"].rstrip(". ")
+    prompt = (
+        f"Head-and-shoulders character reference portrait of {appearance}. "
+        "One subject, front-facing with a neutral expression, hair and clothing fully visible, "
+        "plain background, no lettering."
+    )
+    seed = seed_base + 300 + position + 1000 * retake
+    identity = hashlib.sha256(f"{FLUX_MODEL}\n{prompt}\n{scene_style}\n{seed}".encode()).hexdigest()[:10]
+    return f"ref_{character['id']}_{identity}", prompt, seed
+
+
+def episode_art_seed(episode_id):
+    return int.from_bytes(hashlib.sha256(episode_id.encode()).digest()[:3], "big")
+
+
 def upload_visuals(service, folder_id, script, brand, episode_id, *, category="", prefix="", resume=False,
                    include_short=True, scene_id=None, asset=None, defer_long=False, long_only=False, extra_art=None,
                    skip_scene_ids=(), base_intents=None, portraits_only=False, portrait_retakes=None, portrait_ids=None):
@@ -66,13 +93,8 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, category=""
     reused = 0
     style = brand.get("visual_style_suffix") or ASSET_STYLE
     bible = normalize_visual_bible(script.get("visual_bible"))
-    scene_style = style
-    if script.get("story_first"):
-        scene_style = (brand.get("visual_style_suffix") or STORY_CINEMATOGRAPHY
-                       if script.get("channel_copy") else STORY_CINEMATOGRAPHY)
-    elif content_cache or not resume or script.get("visual_prompt_version") == VISUAL_PROMPT_VERSION or bible:
-        scene_style = f"{style}. Cinematography: {category_cinematography(category)}"
-    seed_base = int.from_bytes(hashlib.sha256(episode_id.encode()).digest()[:3], "big")
+    scene_style = scene_art_style(script, brand, category, bible, resume=resume)
+    seed_base = episode_art_seed(episode_id)
     # Bound provider requests and Drive uploads together.
     deadline = time.monotonic() + 18 * 60
     cast = visual_character_entries(script.get("characters"))
@@ -269,16 +291,8 @@ def upload_visuals(service, folder_id, script, brand, episode_id, *, category=""
                               "Using text.", flush=True)
                 character["reference"] = {"image_file": series_portrait["image_file"], "series": True}
                 continue
-            prompt = (
-                f"Head-and-shoulders character reference portrait of {appearance.rstrip('. ')}. "
-                "One subject, front-facing with a neutral expression, hair and clothing fully visible, "
-                "plain background, no lettering."
-            )
-            # A requested retake moves to a new seed, so the next run draws a different portrait.
-            seed = seed_base + 300 + index + 1000 * (portrait_retakes or {}).get(char_id, 0)
-            # Keep the same portrait on a retry or a visual refresh with an unchanged description.
-            identity = hashlib.sha256(f"{FLUX_MODEL}\n{prompt}\n{scene_style}\n{seed}".encode()).hexdigest()[:10]
-            basename = f"ref_{char_id}_{identity}"
+            basename, prompt, seed = portrait_asset(character, scene_style, seed_base, index,
+                                                     retake=(portrait_retakes or {}).get(char_id, 0))
             image_name, details_name = f"{basename}.jpg", f"{basename}.json"
             model = None
             file_id = files.get(image_name)

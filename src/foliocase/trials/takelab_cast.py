@@ -4,7 +4,7 @@ from copy import deepcopy
 import re
 
 from foliocase.artwork import artwork_assets, artwork_providers, cast_gate
-from foliocase.artwork.visual_direction import visual_character_entries
+from foliocase.artwork.visual_direction import normalize_visual_bible, visual_character_entries
 from foliocase.services import drive_utils
 from foliocase.trials import takelab_keyframes as keys
 
@@ -31,15 +31,20 @@ def load_episode_cast(episode_id, destination, *, cached_only=False):
 
 def prepare_cast(drive, folder, episode, brand, destination, *, cached_only=False):
     script = deepcopy(episode["script"])
-    cast = [character for _, character in visual_character_entries(script.get("characters"))]
+    cast = visual_character_entries(script.get("characters"))
     if not cast:
         return {}
+    gated = bool(episode.get("cast_review")) or cast_gate.cast_approval_enabled(brand, script)
+    category = episode.get("category", "")
+    scene_style = artwork_assets.scene_art_style(script, brand, category,
+                                                 normalize_visual_bible(script.get("visual_bible")), resume=True)
+    seed_base = artwork_assets.episode_art_seed(episode["episode_id"])
 
     def portrait_ids():
         portraits = drive_utils.find_folder(drive, "character_references", folder)
         files = drive_utils.list_files_in_folder(drive, portraits) if portraits else {}
         found = {}
-        for character in cast:
+        for position, character in cast:
             name = character["id"]
             if not keys.CHARACTER_ID.fullmatch(name):
                 raise ValueError("Invalid character ID in the buffered visual cast.")
@@ -50,11 +55,15 @@ def prepare_cast(drive, folder, episode, brand, destination, *, cached_only=Fals
                 found[name] = series["file_id"]
             elif match and match[1] in files:
                 found[name] = files[match[1]]
+            elif not gated:
+                # M2 can save a portrait while its reference link lives only in the working copy of the script.
+                basename, _, _ = artwork_assets.portrait_asset(character, scene_style, seed_base, position)
+                if file_id := files.get(f"{basename}.jpg"):
+                    found[name] = file_id
         return found
 
     saved = portrait_ids()
-    needs_portraits = {character["id"] for character in cast} - saved.keys()
-    gated = bool(episode.get("cast_review")) or cast_gate.cast_approval_enabled(brand, script)
+    needs_portraits = {character["id"] for _, character in cast} - saved.keys()
     if gated:
         rows = cast_gate.portrait_rows(script)
         try:
@@ -65,9 +74,10 @@ def prepare_cast(drive, folder, episode, brand, destination, *, cached_only=Fals
             raise ValueError("Open Buffer → Cast and approve the saved portraits for this episode.")
     elif needs_portraits:
         if cached_only:
-            raise ValueError("Keyframe recovery needs all canonical portraits already saved in Drive.")
+            raise ValueError(f"Keyframe recovery could not find the saved Drive portraits for "
+                             f"{', '.join(sorted(needs_portraits))}.")
         artwork_assets.upload_visuals(drive, folder, script, brand, episode["episode_id"],
-                                      category=episode.get("category", ""), resume=True, portraits_only=True,
+                                      category=category, resume=True, portraits_only=True,
                                       portrait_ids=needs_portraits)
         saved = portrait_ids()
         missing = sorted(needs_portraits - saved.keys())
